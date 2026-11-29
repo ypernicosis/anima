@@ -18,7 +18,7 @@ pub const TEMA_TIPOS: [(&str, &str); 7] = [("personagem", "Personagem"), ("capit
 pub const AUDIO_EXT: [&str; 7] = ["mp3", "m4a", "ogg", "wav", "flac", "aac", "opus"];
 
 pub fn path(b: &Book) -> String {
-    format!("{}/Trilha.md", b.folder)
+    book::join(&b.folder, "Trilha.md")
 }
 
 pub fn blank() -> Json {

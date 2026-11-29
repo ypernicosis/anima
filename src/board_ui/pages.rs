@@ -532,6 +532,8 @@ impl BoardEditor {
             if text != bl["text"].as_str().unwrap_or("") {
                 if let Some(b) = self.balloons_mut().iter_mut().find(|b| b["id"].as_str() == Some(id.as_str())) {
                     b["text"] = json!(text);
+                    self.doc.mark_frame(self.frame);
+                    self.schedule_save();
                 }
             }
             if done {
@@ -701,8 +703,7 @@ impl BoardEditor {
         let mut script = self.doc.frame(self.frame)["script"].as_str().unwrap_or("").to_string();
         if ui.add(egui::TextEdit::multiline(&mut script).desired_rows(4).desired_width(f32::INFINITY).hint_text("O trecho do roteiro que a página cobre")).changed() {
             self.doc.board["frames"][self.frame]["script"] = json!(script);
-            self.dirty = true;
-            self.last_change = Some(Instant::now());
+            self.schedule_save();
         }
         ui.add_space(8.0);
         kit::hairline(ui, p);
@@ -759,8 +760,7 @@ impl BoardEditor {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::DragValue::new(&mut secs).range(0.04..=600.0).speed(0.05).max_decimals(2).suffix(" s")).changed() {
                     self.doc.board["frames"][f]["duration"] = json!((secs * fps).round().max(1.0));
-                    self.dirty = true;
-                    self.last_change = Some(Instant::now());
+                    self.schedule_save();
                 }
             });
         });
@@ -774,8 +774,7 @@ impl BoardEditor {
                     self.doc.board["frames"][f]["notes"] = json!({});
                 }
                 self.doc.board["frames"][f]["notes"][k] = json!(v);
-                self.dirty = true;
-                self.last_change = Some(Instant::now());
+                self.schedule_save();
             }
         }
         ui.add_space(8.0);

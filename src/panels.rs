@@ -305,7 +305,6 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
     let Some(v) = &app.vault else { return };
     let p = app.palette;
     let name = v.name.clone();
-    let tree = v.tree.clone();
     ui.horizontal(|ui| {
         ui.label(RichText::new(&name).font(kit::medium(theme::UI)).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -349,13 +348,14 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
         Some(v) if !sort.starts_with("alpha") => v.files.iter().map(|e| (e.path.clone(), (e.mtime, e.ctime))).collect(),
         _ => HashMap::new(),
     };
+    let Some(v) = &app.vault else { return };
     let order = Order { sort: &sort, times: &times };
     let mut sel: Selection = ui.data(|d| d.get_temp(Selection::id())).unwrap_or_default();
     let mut drawn: Vec<String> = Vec::new();
     let resp = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         let mut fx = FolderCx { active: active.as_deref(), open: &mut open, ask: &mut ask, new_in: &mut new_in, marks: &marks, cmd: &mut cmd, order: &order, sel: &mut sel, drawn: &mut drawn, p };
-        folder_ui(ui, &tree, "", 0, &mut fx);
+        folder_ui(ui, &v.tree, "", 0, &mut fx);
         // the space below: drop here to move to the root; a click clears the selection
         let (rest, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui.available_height().max(40.0)), Sense::click());
         if let Some(c) = dropped(&r, "") {

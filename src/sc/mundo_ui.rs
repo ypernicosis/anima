@@ -121,7 +121,7 @@ pub struct MundoView {
     pub(super) home: Option<Book>,
     loaded: bool,
     mtime: Option<SystemTime>,
-    dirty: bool,
+    pub(crate) dirty: bool,
     last_edit: Option<Instant>,
     // codex
     pub(super) cat: String,
@@ -246,10 +246,10 @@ impl MundoView {
             return None;
         }
         let home = self.home.clone()?;
-        let r = mu::save(root, ix, &home, &self.data).ok();
+        let path = mu::save(root, ix, &home, &self.data).ok()?;
         self.dirty = false;
         self.mtime = Self::file_mtime(root, &home);
-        r
+        Some(path)
     }
 
     /// Index the world (and find its names in the chapters) in the background.

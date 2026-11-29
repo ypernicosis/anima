@@ -87,18 +87,16 @@ impl Journal {
         for pv in views {
             b.unsettled.insert(pv.n);
         }
-        let mut guard = 0;
-        while let Some(n) = b.unsettled.pop_first() {
-            guard += 1;
-            if guard > 24 {
-                break;
-            }
+        for _ in 0..24 {
+            let Some(n) = b.unsettled.pop_first() else { break };
             let Some(path) = b.page_ref(n).map(|r| r.path.clone()) else { continue };
             if let Some(set) = b.settle(ctx, n, self.sets.get(&path)) {
                 self.sets.insert(path, set);
             }
         }
-        b.unsettled.clear();
+        if !b.unsettled.is_empty() {
+            ctx.request_repaint();
+        }
         let typing = b.editing.as_ref().map(|e| (e.page, e.id.clone(), e.buf.clone(), e.cursor));
         for pv in views {
             let Some(path) = b.page_ref(pv.n).map(|r| r.path.clone()) else { continue };
@@ -297,6 +295,7 @@ impl Journal {
         let mut e = Editing::new(pv.n, &id, typed.to_string(), true, None);
         if !typed.is_empty() {
             e.typed = Some(std::time::Instant::now());
+            b.touch(pv.n);
         }
         b.editing = Some(e);
     }
@@ -782,6 +781,68 @@ fn selected(b: &Book) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ateliet_core::journal::Notebook;
+
+    fn book() -> Book {
+        let root = std::env::temp_dir().join(format!("ateliet-journal-test-{}", ateliet_core::journal::short_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let index = Notebook::new_text("", "A5", "grade-5mm", "", "#222222", "", false);
+        std::fs::write(root.join("Caderno.md"), &index).unwrap();
+        Book::open(root, Notebook::parse("Caderno.md", &index).unwrap(), None)
+    }
+
+    #[test]
+    fn first_immersive_input_is_saved_without_another_keystroke() {
+        let mut b = book();
+        let mut j = Journal::default();
+        let view = b.views(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))).0.pop().unwrap();
+        j.write_free(&mut b, &view, "Olá");
+        b.commit_edit();
+        b.save(true, &mut j.out);
+        let path = &b.page_ref(1).unwrap().path;
+        let saved = std::fs::read_to_string(b.root.join(path)).unwrap();
+        assert_eq!(ateliet_core::journal::Page::parse(&saved).items[0].content(), "Olá");
+        std::fs::remove_dir_all(b.root).unwrap();
+    }
+
+    #[test]
+    fn undo_redo_includes_text_that_overflowed_to_a_new_page() {
+        let mut b = book();
+        let mut it = Item::new(Kind::Text, 10.0, 10.0, 60.0, 5.0);
+        it.set_content("Antes");
+        let id = it.id.clone();
+        b.page(1).unwrap().items.push(it);
+        b.checkpoint();
+        b.set_text(1, &id, "Antes\nContinuação");
+        b.overflow(1, &id, 6);
+        assert_eq!(b.count(), 2);
+        assert_eq!(b.page(2).unwrap().items[0].content(), "Continuação");
+        b.undo();
+        assert!(b.page(1).unwrap().item(&id).unwrap().flow.is_none());
+        assert!(b.page(2).unwrap().items.is_empty());
+        b.redo();
+        assert_eq!(b.page(2).unwrap().items[0].content(), "Continuação");
+        std::fs::remove_dir_all(b.root).unwrap();
+    }
+
+    #[test]
+    fn long_reflow_continues_across_frames() {
+        let mut b = book();
+        let mut j = Journal::default();
+        for _ in 1..30 {
+            b.append_page("");
+        }
+        b.unsettled.extend(1..=b.count());
+        let ctx = egui::Context::default();
+        let palette = crate::theme::Palette::new(&Default::default());
+        for _ in 0..8 {
+            let _ = ctx.run(Default::default(), |ctx| j.settle_shown(ctx, &mut b, &[], palette));
+            if b.unsettled.is_empty() { break; }
+        }
+        assert!(b.unsettled.is_empty());
+        assert_eq!(j.sets.len(), 30);
+        std::fs::remove_dir_all(b.root).unwrap();
+    }
 
     #[test]
     fn words_and_lines() {

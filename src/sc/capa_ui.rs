@@ -29,8 +29,8 @@ struct Sim {
 
 pub struct CapaView {
     pub book: String,
-    model: Option<Json>,
-    edit: Option<Compositor>,
+    pub(super) model: Option<Json>,
+    pub(super) edit: Option<Compositor>,
     sim: Sim,
     yaw: f32,
     pitch: f32,
@@ -140,21 +140,7 @@ impl CapaView {
         // editing
         if let Some(ed) = self.edit.as_mut() {
             match ed.ui(ui, cx) {
-                Some(Event::Save(m)) => {
-                    let saved = {
-                        let ix = cx.vault.index.read().unwrap();
-                        capa::save(&cx.vault.root, &ix, &b, &m)
-                    };
-                    match saved {
-                        Ok(rel) => {
-                            acts.push(Action::Saved(rel));
-                            ed.mark_saved();
-                            self.model = Some(m);
-                            self.toast = Some("Capa salva.".into());
-                        }
-                        Err(e) => self.toast = Some(format!("Não consegui salvar: {e}")),
-                    }
-                }
+                Some(Event::Save) => acts.push(Action::SaveComposition(format!("scriptorium:capa:{}", self.book))),
                 Some(Event::Close) => self.edit = None,
                 None => {}
             }

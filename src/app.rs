@@ -59,7 +59,15 @@ impl Tab {
         match &self.view {
             Some(crate::sc::View::Capa(c)) => return c.dirty(),
             Some(crate::sc::View::Pagina(c)) => return c.dirty(),
+            Some(crate::sc::View::Sheet(v)) => return v.dirty,
+            Some(crate::sc::View::Mapa(v)) => return v.dirty,
+            Some(crate::sc::View::Enredo(v)) => return v.dirty,
+            Some(crate::sc::View::Mundo(v)) => return v.dirty,
+            Some(crate::sc::View::Trilha(v)) => return v.dirty,
             _ => {}
+        }
+        if let Some(b) = &self.board {
+            return b.dirty;
         }
         if let Some(q) = &self.quadro {
             return q.dirty;
@@ -329,6 +337,9 @@ impl App {
 
     pub fn open_vault(&mut self, ctx: &egui::Context, root: PathBuf) {
         self.save_all();
+        if self.tabs.iter().any(Tab::dirty) {
+            return;
+        }
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
@@ -532,7 +543,17 @@ impl App {
                 return;
             }
         }
-        let text = if is_board || is_quadro { String::new() } else { std::fs::read_to_string(v.abs(path)).unwrap_or_default() };
+        let text = if is_board || is_quadro {
+            String::new()
+        } else {
+            match std::fs::read_to_string(v.abs(path)) {
+                Ok(text) => text,
+                Err(e) => {
+                    self.toast(format!("Não foi possível abrir {path}: {e}"));
+                    return;
+                }
+            }
+        };
         let mut tab = Tab { uid: next_uid(), sync: 0, path: path.to_string(), saved: text.clone(), text, mode: self.default_mode, doc: None, last_edit: None, cursor: 0, highlight: Default::default(), find: Default::default(), scroll_to: None, live: Default::default(), board: None, quadro: None, view: None, reader: None, back: Vec::new(), fwd: Vec::new() };
         tab.board = board;
         tab.quadro = quadro;
@@ -551,6 +572,13 @@ impl App {
     /// Show `tab` in place of the active one; the history moves along.
     pub(crate) fn replace_active(&mut self, mut tab: Tab) {
         self.save_tab(self.active);
+        if self.tabs[self.active].dirty() {
+            // Keep the unsaved draft available and open the requested document beside it.
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+            self.nav = None;
+            return;
+        }
         let old = &mut self.tabs[self.active];
         let (mut back, mut fwd) = (std::mem::take(&mut old.back), std::mem::take(&mut old.fwd));
         match self.nav.take() {
@@ -623,6 +651,13 @@ impl App {
             return;
         }
         self.save_tab(i);
+        if self.tabs[i].dirty() {
+            return;
+        }
+        self.remove_tab(i);
+    }
+
+    fn remove_tab(&mut self, i: usize) {
         let closing_active = i == self.active;
         let uid = self.tabs[i].uid;
         // a pane in use closing: the one before it (or after) takes the focus
@@ -727,12 +762,14 @@ impl App {
             // the tab in use wins when several changed
             let src = group.iter().position(|&j| j == self.active).filter(|&k| changed(k)).or_else(|| (0..group.len()).find(|&k| changed(k)));
             let Some(k) = src else { continue };
+            let last_edit = self.tabs[group[k]].last_edit;
             let (text, saved, h) = (self.tabs[group[k]].text.clone(), self.tabs[group[k]].saved.clone(), hashes[k]);
             for (m, &j) in group.iter().enumerate() {
                 let t = &mut self.tabs[j];
                 if m != k {
                     t.text = text.clone();
                     t.saved = saved.clone();
+                    t.last_edit = last_edit;
                     t.cursor = t.cursor.min(t.text.chars().count());
                 }
                 t.sync = h;
@@ -915,10 +952,19 @@ impl App {
     }
 
     pub fn save_tab(&mut self, i: usize) {
+        // A shortcut or a close can save between the edit and the next frame's sync.
+        let has_twins = self.tabs.get(i).is_some_and(|t| t.is_note()
+            && self.tabs.iter().any(|other| other.uid != t.uid && other.is_note() && other.path == t.path));
+        if has_twins {
+            self.sync_clones();
+        }
         let Some(v) = &self.vault else { return };
         let Some(t) = self.tabs.get_mut(i) else { return };
         if let Some(b) = t.board.as_mut() {
             b.save();
+            if let Some(message) = b.error.take() {
+                self.toast(message);
+            }
             return;
         }
         if let Some(q) = t.quadro.as_mut() {
@@ -930,9 +976,19 @@ impl App {
             }
             return;
         }
+        if matches!(t.view, Some(crate::sc::View::Capa(_) | crate::sc::View::Pagina(_))) {
+            if t.dirty() {
+                if let Err(e) = self.save_composition(i) {
+                    self.toast(format!("Não foi possível salvar a composição: {e}"));
+                }
+            }
+            return;
+        }
         if let Some(crate::sc::View::Sheet(s)) = t.view.as_mut() {
             if let Some(p) = s.save(&v.root) {
                 v.index.write().unwrap().update(&[p]);
+            } else if t.dirty() {
+                self.toast("Não foi possível salvar as alterações.");
             }
             return;
         }
@@ -943,12 +999,16 @@ impl App {
             };
             if let Some(p) = saved {
                 v.index.write().unwrap().update(&[p]);
+            } else if t.dirty() {
+                self.toast("Não foi possível salvar as alterações.");
             }
             return;
         }
         if let Some(crate::sc::View::Mapa(m)) = t.view.as_mut() {
             if let Some(p) = m.save(&v.root) {
                 v.index.write().unwrap().update(&[p]);
+            } else if t.dirty() {
+                self.toast("Não foi possível salvar as alterações.");
             }
             return;
         }
@@ -959,6 +1019,8 @@ impl App {
             };
             if let Some(p) = saved {
                 v.index.write().unwrap().update(&[p]);
+            } else if t.dirty() {
+                self.toast("Não foi possível salvar as alterações.");
             }
             return;
         }
@@ -970,6 +1032,8 @@ impl App {
             };
             if let Some(p) = saved {
                 v.index.write().unwrap().update(&[p]);
+            } else if t.dirty() {
+                self.toast("Não foi possível salvar as alterações.");
             }
             return;
         }
@@ -980,6 +1044,9 @@ impl App {
             Ok(()) => {
                 t.saved = t.text.clone();
                 t.last_edit = None;
+                if has_twins {
+                    self.sync_clones();
+                }
             }
             Err(e) => {
                 let msg = format!("Não foi possível salvar {}: {e}", t.path);
@@ -1112,6 +1179,9 @@ impl App {
     /// other notes follow.
     pub fn rename(&mut self, from: &str, new_name: &str) {
         self.save_all();
+        if self.tabs.iter().any(Tab::dirty) {
+            return;
+        }
         let Some(v) = &self.vault else { return };
         let dir = vault::parent(from);
         let ext = if from.to_lowercase().ends_with(".md") && !new_name.to_lowercase().ends_with(".md") { ".md" } else { "" };
@@ -1195,6 +1265,24 @@ impl App {
             } else if let Some(rest) = t.path.strip_prefix(&prefix) {
                 t.path = format!("{to}/{rest}");
             }
+            if let Some(b) = t.board.as_mut() {
+                b.moved(&t.path, v.abs(&t.path));
+            }
+            match t.view.as_mut() {
+                Some(crate::sc::View::Sheet(sheet)) if sheet.path != t.path => sheet.moved(&t.path),
+                Some(crate::sc::View::Pagina(page)) => {
+                    if let Some((_, new)) = moves.iter().find(|(old, _)| *old == page.note) {
+                        page.moved(new);
+                        t.path = format!("scriptorium:pagina:{}#{}", page.note, page.id);
+                    }
+                }
+                Some(crate::sc::View::Mapa(map)) => {
+                    if let Some((_, new)) = moves.iter().find(|(old, _)| *old == map.path) {
+                        map.path.clone_from(new);
+                    }
+                }
+                _ => {}
+            }
             if let Some(q) = t.quadro.as_mut() {
                 q.moved(&t.path, v.abs(&t.path));
             }
@@ -1225,14 +1313,32 @@ impl App {
     }
 
     pub fn delete(&mut self, path: &str) {
+        let prefix = format!("{path}/");
+        let open: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.path == path || t.path.starts_with(&prefix)).map(|(i, _)| i).rev().collect();
+        // The copy in the trash should include even the last keystroke.
+        for &i in &open {
+            self.save_tab(i);
+            if self.tabs[i].dirty() {
+                return;
+            }
+        }
         let Some(v) = &self.vault else { return };
         let abs = v.abs(path);
         let root = v.root.clone();
         let index = v.index.clone();
         let local = self.cfg.as_ref().map(|c| c.read("app.json")["trashOption"].as_str() == Some("local")).unwrap_or(false);
         let res = if local {
-            let dest = root.join(".trash").join(path.rsplit('/').next().unwrap_or(path));
-            std::fs::create_dir_all(root.join(".trash")).and_then(|_| std::fs::rename(&abs, dest))
+            let trash = root.join(".trash");
+            let name = abs.file_name().unwrap_or_default();
+            let mut dest = trash.join(name);
+            let mut n = 1;
+            while dest.symlink_metadata().is_ok() {
+                let stem = abs.file_stem().unwrap_or(name).to_string_lossy();
+                let ext = abs.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+                dest = trash.join(format!("{stem} {n}{ext}"));
+                n += 1;
+            }
+            std::fs::create_dir_all(trash).and_then(|_| std::fs::rename(&abs, dest))
         } else {
             trash::delete(&abs).map_err(std::io::Error::other)
         };
@@ -1240,11 +1346,8 @@ impl App {
             self.toast(format!("Não foi possível excluir: {e}"));
             return;
         }
-        let prefix = format!("{path}/");
-        let open: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.path == path || t.path.starts_with(&prefix)).map(|(i, _)| i).rev().collect();
         for i in open {
-            self.tabs[i].saved = self.tabs[i].text.clone();
-            self.close_tab(i);
+            self.remove_tab(i);
         }
         index.write().unwrap().update(&[path.to_string()]);
         self.vault.as_mut().unwrap().rescan();
@@ -1526,7 +1629,7 @@ impl eframe::App for App {
         if !changed.is_empty() {
             let v = self.vault.as_ref().unwrap();
             for t in &mut self.tabs {
-                if changed.contains(&t.path) && !t.dirty() {
+                if t.is_note() && changed.contains(&t.path) && !t.dirty() {
                     if let Ok(text) = std::fs::read_to_string(v.abs(&t.path)) {
                         if text != t.text {
                             t.text = text.clone();
@@ -1561,9 +1664,6 @@ impl eframe::App for App {
         let due: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.dirty() && t.last_edit.is_some_and(|e| e.elapsed() > Duration::from_millis(900))).map(|(i, _)| i).collect();
         for i in due {
             self.save_tab(i);
-            if let (Some(v), Some(t)) = (&self.vault, self.tabs.get(i)) {
-                v.index.write().unwrap().update(std::slice::from_ref(&t.path));
-            }
         }
         if self.tabs.iter().any(|t| t.dirty()) {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -2022,7 +2122,7 @@ impl App {
                     t.path = want;
                 }
             }
-            *sc_actions = acts;
+            sc_actions.extend(acts);
             return;
         }
         if self.tabs.get(self.active).is_some_and(|t| t.quadro.is_some()) {
@@ -2444,6 +2544,7 @@ impl App {
                                     h.finish()
                                 };
                                 let resp = ui.add(editor::editor_widget(&mut tab.text, id, &mut tab.highlight, &st, 30));
+                                tab.highlight.schedule_advance(ui.ctx());
                                 if let Some(state) = egui::TextEdit::load_state(ui.ctx(), id) {
                                     if let Some(r) = state.cursor.char_range() {
                                         tab.cursor = r.primary.index;
@@ -2532,3 +2633,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod workflow_tests;

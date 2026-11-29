@@ -29,7 +29,7 @@ impl BoardEditor {
             self.doc.board["view"] = json!({});
         }
         self.doc.board["view"][k] = v;
-        self.dirty = true;
+        self.schedule_save();
     }
 
     fn ref_place(&self) -> String {
@@ -311,7 +311,7 @@ impl BoardEditor {
                             }
                             self.doc.mark_frame(self.frame);
                             self.invalidate();
-                            self.dirty = true;
+                            self.schedule_save();
                         }
                     }
                     if self.has_timeline() {
@@ -319,7 +319,7 @@ impl BoardEditor {
                         if kit::icon_button(ui, icons::LAYERS_2, "Papel de cebola (O)", onion, p).clicked() {
                             self.doc.board["onion"]["enabled"] = json!(!onion);
                             self.invalidate();
-                            self.dirty = true;
+                            self.schedule_save();
                         }
                     }
                     if !self.is_pages() && kit::icon_button(ui, icons::FLIP_HORIZONTAL_2, "Espelhar a vista (F)", self.mirror, p).clicked() {

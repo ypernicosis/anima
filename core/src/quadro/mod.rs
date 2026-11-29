@@ -288,15 +288,7 @@ pub fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-/// Write atomically (a temporary file beside it, then a rename).
-pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = path.with_extension("ateliet-tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
+pub use crate::vault::write_atomic;
 
 /// A new quadro note: Kanban columns the plugin reads, nothing drawn yet.
 pub fn new_board_text(columns: &[&str]) -> String {

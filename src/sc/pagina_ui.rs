@@ -10,7 +10,7 @@ use ateliet_core::typeset::compose;
 pub struct PaginaView {
     pub note: String,
     pub id: String,
-    edit: Option<Compositor>,
+    pub(super) edit: Option<Compositor>,
     missing: bool,
 }
 
@@ -23,6 +23,14 @@ impl PaginaView {
 
     pub fn title(&self) -> String {
         format!("Página — {}", crate::vault::basename(&self.note))
+    }
+
+    pub(crate) fn moved(&mut self, path: &str) {
+        self.note = path.to_owned();
+        let title = self.title();
+        if let Some(editor) = &mut self.edit {
+            editor.retarget(path, title);
+        }
     }
 
     pub fn dirty(&self) -> bool {
@@ -49,18 +57,7 @@ impl PaginaView {
             return acts;
         };
         match ed.ui(ui, cx) {
-            Some(Event::Save(m)) => {
-                let full = cx.vault.root.join(&self.note);
-                let text = std::fs::read_to_string(&full).unwrap_or_default();
-                match compose::replace_page(&text, &self.id, &m) {
-                    Some(t) if std::fs::write(&full, &t).is_ok() => {
-                        ed.mark_saved();
-                        acts.push(Action::Saved(self.note.clone()));
-                        acts.push(Action::Toast("Página salva.".into()));
-                    }
-                    _ => acts.push(Action::Toast("Não consegui salvar a página: o bloco sumiu da nota.".into())),
-                }
-            }
+            Some(Event::Save) => acts.push(Action::SaveComposition(format!("scriptorium:pagina:{}#{}", self.note, self.id))),
             Some(Event::Close) => acts.push(Action::Open(self.note.clone(), false)),
             None => {}
         }

@@ -20,7 +20,7 @@ pub struct SheetView {
     pub path: String,
     pub sheet: Sheet,
     mtime: Option<SystemTime>,
-    dirty: bool,
+    pub(crate) dirty: bool,
     last_edit: Option<Instant>,
     editing: Option<usize>,
     section_highlights: Vec<HighlightCache>,
@@ -100,6 +100,29 @@ fn card<R>(ui: &mut egui::Ui, p: Palette, add: impl FnOnce(&mut egui::Ui) -> R) 
     .inner
 }
 
+/// Keep the user's separators and spaces visible while a list is focused.
+fn attribute_value(ui: &mut egui::Ui, sheet: &mut Sheet, key: &str, p: Palette) -> egui::Response {
+    let id = ui.make_persistent_id(("attr-value", key));
+    let list = sheet.fm.get(key).is_some_and(Json::is_array);
+    let focused = list && ui.memory(|m| m.has_focus(id));
+    let mut text = focused.then(|| ui.data(|d| d.get_temp::<String>(id))).flatten().unwrap_or_else(|| sheet.str(key));
+    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).frame(false).desired_width((ui.available_width() - 34.0).max(40.0)).hint_text(RichText::new("—").color(p.faint)));
+    if response.changed() {
+        let value = if list {
+            Json::Array(text.split(',').map(str::trim).filter(|part| !part.is_empty()).map(|part| json!(part)).collect())
+        } else {
+            json!(text)
+        };
+        sheet.fm.insert(key.to_string(), value);
+    }
+    if list && response.has_focus() && (response.changed() || response.gained_focus()) {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else if response.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+    response
+}
+
 fn card_head(ui: &mut egui::Ui, p: Palette, glyph: &str, title: &str) {
     ui.horizontal(|ui| {
         ui.label(kit::icon(glyph, 13.0).color(p.faint));
@@ -114,6 +137,11 @@ impl SheetView {
         let text = std::fs::read_to_string(&abs).unwrap_or_default();
         let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md").to_string();
         SheetView { path: path.into(), sheet: Sheet::parse(&text), mtime: std::fs::metadata(&abs).and_then(|m| m.modified()).ok(), dirty: false, last_edit: None, editing: None, section_highlights: Vec::new(), phrase_highlight: HighlightCache::default(), name, rename_attr: None, new_attr: None, new_section: None }
+    }
+
+    pub fn moved(&mut self, path: &str) {
+        self.path = path.into();
+        self.name = self.title();
     }
 
     pub fn changed(&mut self) {
@@ -358,12 +386,7 @@ impl SheetView {
                             }
                         }
                     }
-                    let was_list = self.sheet.fm.get(k).is_some_and(|v| v.is_array());
-                    let mut v = self.sheet.str(k);
-                    let r = ui.add(egui::TextEdit::singleline(&mut v).frame(false).desired_width((ui.available_width() - 34.0).max(40.0)).hint_text(RichText::new("—").color(p.faint)));
-                    if r.changed() {
-                        let val = if was_list { Json::Array(v.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| json!(x)).collect()) } else { json!(v) };
-                        self.sheet.fm.insert(k.clone(), val);
+                    if attribute_value(ui, &mut self.sheet, k, p).changed() {
                         self.changed();
                     }
                     let mr = kit::icon_button_sized(ui, icons::ELLIPSIS_VERTICAL, "", false, p, 20.0, 12.0);
@@ -875,4 +898,29 @@ pub fn person_picker(cx: &Cx, sheet: &str, list: &str) -> Picker {
     let mut p = Picker::new("Personagem, facção ou grupo", items, Purpose::Person(sheet.to_string(), list.to_string()), icons::USER_ROUND);
     p.free = true;
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_attribute_accepts_separators_and_spaces_typed_in_separate_frames() {
+        let ctx = egui::Context::default();
+        let mut sheet = Sheet::parse("---\ntalentos: []\n---\n");
+        let p = Palette::new(&Default::default());
+        for typed in [None, Some("canto"), Some(","), Some(" "), Some("artes"), Some(" "), Some("visuais")] {
+            let events = typed.into_iter().map(|s| egui::Event::Text(s.into())).collect();
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let r = attribute_value(ui, &mut sheet, "talentos", p);
+                    if typed.is_none() {
+                        r.request_focus();
+                    }
+                });
+            });
+        }
+        assert_eq!(sheet.fm["talentos"], json!(["canto", "artes visuais"]));
+        assert_eq!(Sheet::parse(&sheet.to_text()).fm["talentos"], sheet.fm["talentos"]);
+    }
 }

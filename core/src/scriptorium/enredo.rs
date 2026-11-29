@@ -63,7 +63,7 @@ pub fn uid(prefix: &str) -> String {
 }
 
 pub fn path(book: &Book) -> String {
-    format!("{}/Enredo/Enredo.md", book.folder)
+    book::join(&book.folder, "Enredo/Enredo.md")
 }
 
 pub fn blank() -> Json {
@@ -81,7 +81,7 @@ pub fn load(root: &Path, book: &Book) -> Json {
     }
     if data["relacoes"].is_null() {
         // the old board (Enredo/Quadro.md) becomes the "Relações" view
-        let old = std::fs::read_to_string(root.join(format!("{}/Enredo/Quadro.md", book.folder))).ok().and_then(|t| read_json_block(&t, "scriptorium-quadro"));
+        let old = std::fs::read_to_string(root.join(book::join(&book.folder, "Enredo/Quadro.md"))).ok().and_then(|t| read_json_block(&t, "scriptorium-quadro"));
         data["relacoes"] = match old {
             Some(o) if o["cards"].is_array() => {
                 let cards: Vec<Json> = o["cards"].as_array().unwrap().iter().filter(|c| !(c["t"] == "nota" && c["texto"].as_str().unwrap_or("").starts_with("Comece aqui"))).cloned().collect();
