@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 pub const LANG: &str = "scriptorium-capa";
 
 pub fn path(b: &Book) -> String {
-    format!("{}/Capa.md", b.folder)
+    book::join(&b.folder, "Capa.md")
 }
 
 /// The saved cover, if there is one.
@@ -46,14 +46,26 @@ pub fn link_text(s: &str) -> String {
     s.split('|').next().unwrap_or(s).trim().to_string()
 }
 
+pub fn cover_note(ix: &Index, b: &Book, existing: Option<&str>, model: &Json) -> String {
+    let header;
+    let text = match existing {
+        Some(text) => text,
+        None => {
+            header = format!("---\nscriptorium: capa\nlivro: \"{}\"\n---\n\nCapa aberta de **{}**. Edite pela visão Capa do Scriptorium.\n", book::note_link(ix, &b.path, &path(b)), b.title);
+            &header
+        }
+    };
+    write_json_block(text, LANG, model)
+}
+
 pub fn save(root: &Path, ix: &Index, b: &Book, model: &Json) -> Result<String, String> {
     let p = path(b);
-    let full = root.join(&p);
-    let text = match std::fs::read_to_string(&full) {
-        Ok(t) => t,
-        Err(_) => format!("---\nscriptorium: capa\nlivro: \"{}\"\n---\n\nCapa aberta de **{}**. Edite pela visão Capa do Scriptorium.\n", book::note_link(ix, &b.path, &p), b.title),
+    let existing = match std::fs::read_to_string(root.join(&p)) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
     };
-    book::write(root, &p, &write_json_block(&text, LANG, model))?;
+    book::write(root, &p, &cover_note(ix, b, existing.as_deref(), model))?;
     Ok(p)
 }
 

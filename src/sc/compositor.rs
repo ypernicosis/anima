@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub enum Event {
-    Save(Json),
+    Save,
     Close,
 }
 
@@ -141,6 +141,14 @@ impl Compositor {
             confirm: None,
             sinopse: String::new(),
         }
+    }
+
+    pub(super) fn retarget(&mut self, path: &str, title: String) {
+        self.from = path.into();
+        self.title = title;
+        self.pics = None;
+        self.shown.clear();
+        self.job = None;
     }
 
     pub fn with_back_text(mut self, t: &str) -> Self {
@@ -392,7 +400,7 @@ impl Compositor {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if kit::primary_icon(ui, icons::CHECK, "Salvar", p).clicked() {
                     self.commit();
-                    ev = Some(Event::Save(self.model.clone()));
+                    ev = Some(Event::Save);
                 }
                 if kit::button(ui, None, "Fechar", p).clicked() {
                     ev = Some(Event::Close);

@@ -99,7 +99,7 @@ pub struct EnredoView {
     pub(super) data: Json,
     loaded: bool,
     mtime: Option<SystemTime>,
-    dirty: bool,
+    pub(crate) dirty: bool,
     last_edit: Option<Instant>,
     pub(super) sel: Option<Sel>,
     filter_tramas: Option<Vec<String>>,

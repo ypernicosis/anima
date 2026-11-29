@@ -538,6 +538,10 @@ impl Book {
                     self.repull.insert(it.id.clone());
                 }
             }
+            // Flow can reach a page that wasn't loaded when the typing step began.
+            if let Some(step) = self.undo.last_mut() {
+                step.pages.push((path.clone(), l.page.clone()));
+            }
             self.loaded.insert(path.clone(), l);
         }
         self.loaded.get_mut(&path)

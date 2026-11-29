@@ -54,7 +54,7 @@ pub struct TrilhaView {
     data: Json,
     loaded: bool,
     mtime: Option<SystemTime>,
-    dirty: bool,
+    pub(crate) dirty: bool,
     last_edit: Option<Instant>,
     sel: Option<String>,
     q: String,
@@ -89,10 +89,10 @@ impl TrilhaView {
             return None;
         }
         let b = book::book_by_path(ix, &self.book, author)?;
-        let r = tr::save(root, ix, &b, &self.data).ok();
+        let path = tr::save(root, ix, &b, &self.data).ok()?;
         self.dirty = false;
         self.mtime = Self::mtime(root, &b);
-        r
+        Some(path)
     }
 
     fn faixas(&self) -> Vec<Json> {

@@ -170,6 +170,14 @@ impl App {
             Action::Continue(b) => self.continue_book(&b),
             Action::Export(b) => self.open_export(&b),
             Action::Pick(p) => self.picker = Some(*p),
+            Action::SaveComposition(path) => {
+                if let Some(i) = self.tabs.iter().position(|tab| tab.path == path) {
+                    match self.save_composition(i) {
+                        Ok(()) => self.toast("Composição salva."),
+                        Err(e) => self.toast(format!("Não foi possível salvar a composição: {e}")),
+                    }
+                }
+            }
             Action::Saved(p) => {
                 if let Some(v) = &self.vault {
                     v.index.write().unwrap().update(&[p]);
@@ -181,7 +189,7 @@ impl App {
                 let to = format!("{}{name}.md", p.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default());
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.path == to) {
                     if let Some(crate::sc::View::Sheet(s)) = t.view.as_mut() {
-                        s.path = to.clone();
+                        s.moved(&to);
                     }
                 }
             }
@@ -631,6 +639,61 @@ impl App {
 }
 
 impl App {
+    /// Merge a composition into its Markdown note, including edits in an open pane.
+    pub(crate) fn save_composition(&mut self, i: usize) -> Result<(), String> {
+        use super::View;
+        use ateliet_core::{scriptorium::capa, typeset::compose};
+
+        self.sync_clones();
+        let v = self.vault.as_ref().ok_or("Cofre fechado.")?;
+        let source = |path: &str| -> Result<Option<String>, String> {
+            if let Some(t) = self.tabs.iter().find(|t| t.is_note() && t.path == path && t.dirty()) {
+                return Ok(Some(t.text.clone()));
+            }
+            match std::fs::read_to_string(v.abs(path)) {
+                Ok(text) => Ok(Some(text)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let (path, text) = match self.tabs[i].view.as_ref() {
+            Some(View::Pagina(page)) => {
+                let Some(ed) = page.edit.as_ref().filter(|ed| ed.dirty()) else { return Ok(()) };
+                let src = source(&page.note)?.ok_or("Nota não encontrada.")?;
+                let text = compose::replace_page(&src, &page.id, &ed.model).ok_or("O bloco da página sumiu da nota.")?;
+                (page.note.clone(), text)
+            }
+            Some(View::Capa(cover)) => {
+                let Some(ed) = cover.edit.as_ref().filter(|ed| ed.dirty()) else { return Ok(()) };
+                let ix = v.index.read().unwrap();
+                let author = self.sc.as_ref().map(|s| s.author()).unwrap_or_default();
+                let b = book::book_by_path(&ix, &cover.book, &author).ok_or("Livro não encontrado.")?;
+                let path = capa::path(&b);
+                let src = source(&path)?;
+                let text = capa::cover_note(&ix, &b, src.as_deref(), &ed.model);
+                (path, text)
+            }
+            _ => return Ok(()),
+        };
+        v.write(&path, &text).map_err(|e| e.to_string())?;
+        for t in self.tabs.iter_mut().filter(|t| t.is_note() && t.path == path) {
+            t.text.clone_from(&text);
+            t.saved.clone_from(&text);
+            t.last_edit = None;
+        }
+        match self.tabs[i].view.as_mut() {
+            Some(View::Pagina(page)) => page.edit.as_mut().unwrap().mark_saved(),
+            Some(View::Capa(cover)) => {
+                let ed = cover.edit.as_mut().unwrap();
+                ed.mark_saved();
+                cover.model = Some(ed.model.clone());
+            }
+            _ => unreachable!(),
+        }
+        v.index.write().unwrap().update(&[path]);
+        Ok(())
+    }
+
     /// A blank composed page at the cursor of the open note, opened in the compositor.
     pub fn insert_composed_page(&mut self) {
         use ateliet_core::typeset::compose;
@@ -662,5 +725,60 @@ impl App {
             v.index.write().unwrap().update(std::slice::from_ref(&path));
         }
         self.open(&format!("scriptorium:pagina:{path}#{id}"), true);
+    }
+}
+
+#[cfg(test)]
+mod composition_tests {
+    use super::*;
+    use crate::sc::{compositor::Compositor, View};
+    use ateliet_core::{scriptorium::capa, typeset::compose};
+
+    #[test]
+    fn saving_pages_and_covers_merges_into_the_real_note() {
+        let ctx = eframe::egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        let root = std::env::temp_dir().join(format!("ateliet-composition-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let model = json!({ "id": "pg1", "tipo": "pagina", "camadas": [] });
+        std::fs::write(root.join("Nota.md"), compose::page_block(&model)).unwrap();
+        std::fs::write(root.join("Livro.md"), "---\nscriptorium: livro\ntitulo: Livro\n---\n").unwrap();
+        app.vault = Some(crate::vault::Vault::open(&root, ctx));
+        app.open("Nota.md", true);
+        app.tabs[0].text.push_str("Anotação ainda não salva.\n");
+        let page = "scriptorium:pagina:Nota.md#pg1";
+        app.open(page, true);
+        let Some(View::Pagina(view)) = app.tabs[1].view.as_mut() else { panic!("expected page") };
+        let mut ed = Compositor::new(model, false, json!({}), 0, "Nota.md", "Página");
+        ed.model["tipo"] = json!("dupla");
+        view.edit = Some(ed);
+        app.save_tab(1);
+        let saved = std::fs::read_to_string(root.join("Nota.md")).unwrap();
+        assert_eq!(compose::page_blocks(&saved)[0].1["tipo"], "dupla");
+        assert!(saved.contains("Anotação ainda não salva."));
+        assert_eq!(app.tabs[0].text, saved);
+        assert!(!app.tabs[0].dirty() && !app.tabs[1].dirty());
+        assert!(!root.join(page).exists());
+
+        let cover = "scriptorium:capa:Livro.md";
+        app.open(cover, true);
+        let Some(View::Capa(view)) = app.tabs[2].view.as_mut() else { panic!("expected cover") };
+        let mut ed = Compositor::new(json!({"camadas":[]}), true, json!({}), 100, "Livro.md", "Capa");
+        ed.model["camadas"] = json!([{"t":"texto","texto":"Título final"}]);
+        view.edit = Some(ed);
+        app.vault.as_ref().unwrap().index.write().unwrap().update(&["Livro.md".into()]);
+        app.close_tab(2);
+        assert_eq!(app.tabs.len(), 2);
+        let ix = app.vault.as_ref().unwrap().index.read().unwrap();
+        let book = book::book_by_path(&ix, "Livro.md", "").unwrap();
+        assert_eq!(capa::path(&book), "Capa.md");
+        assert_eq!(capa::load(&root, &book).unwrap()["camadas"][0]["texto"], "Título final");
+        assert_eq!(ateliet_core::scriptorium::enredo::path(&book), "Enredo/Enredo.md");
+        assert_eq!(ateliet_core::scriptorium::mundo::path(&book), "Mundo/Mundo.md");
+        assert_eq!(ateliet_core::scriptorium::trilha::path(&book), "Trilha.md");
+        assert!(!root.join(cover).exists());
+        drop(ix);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

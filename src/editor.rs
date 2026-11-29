@@ -525,7 +525,7 @@ pub fn highlight_lines(text: &str, st: &Styles, reveal: Reveal) -> (LayoutJob, V
     let mut carry = Carry::default();
     let mut at = 0;
     for (n, line) in text.split_inclusive('\n').enumerate() {
-        let end = at + line.trim_end_matches(['\n', '\r']).len();
+        let end = at + line.strip_suffix('\n').unwrap_or(line).len();
         let table = tables.iter().find(|r| r.start < end && r.end > at && !reveal.touches(r.start, r.end.saturating_sub(1)));
         let local = if st.live { local_reveal(reveal, at, end) } else { Reveal(None) };
         let (sections, mut info) = highlight_line(st, &mut carry, n == 0, line, table.is_some(), local);
@@ -680,6 +680,8 @@ fn inline(job: &mut LayoutJob, text: &str, offset: usize, base: TextFormat, st: 
 /// and the selection is taken out of it before it is used again.
 #[derive(Default)]
 pub struct HighlightCache {
+    // Glyph meshes carry UVs into this atlas; neither layout survives its replacement.
+    atlas: std::sync::Weak<egui::epaint::mutex::Mutex<egui::epaint::TextureAtlas>>,
     pub(crate) rendered: Option<(Arc<egui::Galley>, egui::Pos2)>,
     cur: Option<Layout>,
     spare: Option<Layout>,
@@ -851,6 +853,17 @@ impl Layout {
 }
 
 impl HighlightCache {
+    fn sync_atlas(&mut self, fonts: &egui::text::Fonts) {
+        let atlas = Arc::downgrade(&fonts.texture_atlas());
+        if !self.atlas.ptr_eq(&atlas) {
+            self.atlas = atlas;
+            self.cur = None;
+            self.spare = None;
+            self.copying = None;
+            self.rendered = None;
+        }
+    }
+
     /// The note laid out at `width`, and what to draw with it (all of it at once).
     #[cfg(test)]
     pub fn live(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, width: f32) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
@@ -862,6 +875,7 @@ impl HighlightCache {
     /// lines below it, and the lines out of view when the width changes, are
     /// laid out by [`Self::advance`] over the next frames.
     pub(crate) fn layout(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, width: f32, view: Option<(f32, f32)>) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
+        self.sync_atlas(fonts);
         let note = crate::align::current();
         let style = ahash_of((st.size.to_bits(), st.p.dark, st.p.accent, st.live, st.typo_key));
         let geo = ahash_of((width.to_bits(), note as u8)) | 1;
@@ -937,6 +951,17 @@ impl HighlightCache {
         self.cur.as_ref().is_some_and(|c| c.incomplete)
     }
 
+    const EDIT_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
+
+    /// Only a note with an idle layout pass needs to wake for offscreen rows.
+    /// Embedded editors lay them out on demand when scrolled into view.
+    pub(crate) fn schedule_advance(&self, ctx: &egui::Context) {
+        if self.incomplete() {
+            let delay = self.busy_at.map_or(std::time::Duration::ZERO, |t| Self::EDIT_PAUSE.saturating_sub(t.elapsed()));
+            ctx.request_repaint_after(delay);
+        }
+    }
+
     /// Lays out lines the editor left for later (below the view when the
     /// note was opened, out of view when its width changed), once the person
     /// has paused (`busy`: keys, pointer or scrolling this frame): a batch
@@ -945,7 +970,6 @@ impl HighlightCache {
     /// the lines above the view grew or shrank is returned, to move the view
     /// by it.
     pub(crate) fn advance(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, busy: bool) -> f32 {
-        const PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
         const BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
         if !self.incomplete() {
             return 0.0;
@@ -954,9 +978,10 @@ impl HighlightCache {
         if busy {
             self.busy_at = Some(now);
         }
-        if self.busy_at.is_some_and(|t| now - t < PAUSE) {
+        if self.busy_at.is_some_and(|t| now - t < Self::EDIT_PAUSE) {
             return 0.0;
         }
+        self.sync_atlas(fonts);
         self.rendered = None;
         let Some(cur) = self.cur.as_mut() else { return 0.0 };
         if !cur.unique() {
@@ -1167,7 +1192,9 @@ impl Layout {
         for (k, &(src, len)) in srcs.iter().enumerate() {
             let line = &text[at..at + len];
             let pseudo = len == 0 && k + 1 == n_lines;
-            let end = at + line.trim_end_matches(['\n', '\r']).len();
+            // Only LF is represented by ends_with_newline. Keep CR as a
+            // zero-width glyph so cursor indices still match a CRLF document.
+            let end = at + line.strip_suffix('\n').unwrap_or(line).len();
             while tables.get(ti).is_some_and(|r| r.end <= at) {
                 ti += 1;
             }
@@ -1190,8 +1217,10 @@ impl Layout {
                 if o.laid == geo {
                     return false;
                 }
-                // where it was: the view is known in the layout as it was
-                let in_view = !below(o.top) && !above(o.top + o.height);
+                // After an edit, a distant line can move into view in this frame.
+                // During idle layout the scroll correction follows the old view.
+                let top = if deadline.is_some() { o.top } else { y + o.gap };
+                let in_view = !below(top) && !above(top + o.height);
                 view.is_none() || in_view || deadline.is_some_and(|d| std::time::Instant::now() < d)
             });
             if let Some(i) = again {
@@ -1957,10 +1986,8 @@ pub(crate) fn reveal_of(ctx: &egui::Context, id: egui::Id, text: &str) -> Reveal
 }
 
 /// The galley an editor shows for `text` at `width`, as the layouter makes it.
-pub fn galley(ui: &egui::Ui, text: &str, cache: &mut HighlightCache, st: &Styles, reveal: Reveal, width: f32) -> std::sync::Arc<egui::Galley> {
-    // what of the note is in view, from where its text starts (the text edit puts it at the cursor)
+pub fn galley(ui: &egui::Ui, text: &str, cache: &mut HighlightCache, st: &Styles, reveal: Reveal, width: f32, top: f32) -> std::sync::Arc<egui::Galley> {
     let clip = ui.clip_rect();
-    let top = ui.cursor().min.y;
     let view = (clip.top() - top, clip.bottom() - top);
     ui.fonts(|f| cache.layout(f, text, st, reveal, width, Some(view)).0)
 }
@@ -2043,7 +2070,10 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         // the text edit has the layout to itself while it runs (see HighlightCache)
         cache.rendered = None;
         cache.lend = true;
-        let mut layouter = |ui: &egui::Ui, s: &str, wrap: f32| galley(ui, s, cache, st, reveal, wrap);
+        // TextEdit lays out again after each edit, once allocate_space has moved
+        // the UI cursor past the whole document. All layouts share the same top.
+        let top = ui.cursor().min.y;
+        let mut layouter = |ui: &egui::Ui, s: &str, wrap: f32| galley(ui, s, cache, st, reveal, wrap, top);
         // a right click must not move the caret: the menu acts on the selection
         let prev = selection(ui.ctx(), id);
         crate::writing::before(ui, id);
@@ -2064,10 +2094,6 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         ui.visuals_mut().text_cursor.stroke = Stroke::NONE;
         let out = edit.show(ui);
         cache.give_back(&out.galley, out.response.has_focus());
-        if cache.incomplete() {
-            // the lines left for later are laid out over the next frames
-            ui.ctx().request_repaint();
-        }
         cache.rendered = Some((out.galley.clone(), out.galley_pos));
         if let Some(slot) = deco_slot {
             let decos = &cache.decos();
@@ -2259,6 +2285,26 @@ mod tests {
                 check(&mut cache, &text, Reveal(None), what);
             }
         }
+    }
+
+    #[test]
+    fn cached_text_uses_the_current_font_atlas() {
+        let fonts = egui::text::Fonts::new(1.0, 1024, crate::fonts::definitions());
+        let st = styles();
+        let text = "Letras com acentuação.";
+        let mut cache = HighlightCache::default();
+        let _ = cache.live(&fonts, text, &st, Reveal(None), 320.0);
+        // Moving to another display or changing zoom rebuilds the font atlas.
+        fonts.begin_pass(2.0, 1024);
+        let (scaled, _) = cache.live(&fonts, text, &st, Reveal(None), 320.0);
+        assert_eq!(scaled.pixels_per_point, 2.0);
+
+        // A replacement at the same scale may place glyphs at different UVs.
+        fonts.begin_pass(2.0, 2048);
+        let _ = fonts.layout_no_wrap("Outra ordem".into(), FontId::proportional(24.0), Color32::WHITE);
+        let (updated, _) = cache.live(&fonts, text, &st, Reveal(None), 320.0);
+        let (fresh, _) = HighlightCache::default().live(&fonts, text, &st, Reveal(None), 320.0);
+        assert_same_layout(&updated, &fresh, "font atlas replaced");
     }
 
     #[test]
@@ -2545,7 +2591,7 @@ mod tests {
     fn composed_galley_holds_every_character() {
         let st = styles();
         let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
-        for text in ["", "a", "a\n", "# T\n\npara **b** [[x|y]]\n- one two three four five six seven eight nine ten\n    - b\n> q\n```\ncode\n```\n", "\n\n"] {
+        for text in ["", "a", "a\n", "ação\r\n\r\núltima\r\n", "# T\n\npara **b** [[x|y]]\n- one two three four five six seven eight nine ten\n    - b\n> q\n```\ncode\n```\n", "\n\n"] {
             for a in crate::align::ALL {
                 crate::align::set_current(a);
                 let mut cache = HighlightCache::default();

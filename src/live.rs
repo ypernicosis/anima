@@ -397,7 +397,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, host: &mut dyn Host, st: &editor::
         if let Some((rect, line)) = target {
             let cursor = if let Some(seg) = tab.live.segs.iter().find(|s| s.start == line) {
                 let offset: usize = tab.text.split_inclusive('\n').take(line).map(|l| l.chars().count()).sum();
-                let galley = editor::galley(ui, &seg.text, &mut tab.highlight, st, editor::Reveal(None), rect.width());
+                let galley = editor::galley(ui, &seg.text, &mut tab.highlight, st, editor::Reveal(None), rect.width(), rect.top());
                 offset + galley.cursor_from_pos(at.unwrap() - rect.min).ccursor.index
             } else { tab.text.chars().count() };
             tab.live.open_document(&tab.text, cursor);
@@ -510,6 +510,7 @@ fn document_editor(ui: &mut egui::Ui, tab: &mut Tab, st: &editor::Styles) {
         crate::find::request_scroll(ui.ctx(), id, range);
     }
     let response = ui.add(editor::editor_widget(&mut tab.text, id, &mut tab.highlight, st, 1));
+    tab.highlight.schedule_advance(ui.ctx());
     let range = egui::TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range());
     if let Some(range) = range {
         tab.cursor = range.primary.index;
@@ -732,6 +733,73 @@ mod editing_tests {
         // the context's fonts: their atlas places the glyphs the editor's galley uses
         let (fresh, _) = ctx.fonts(|f| editor::HighlightCache::default().live(f, &tab.text, &st, editor::Reveal(reveal), g.rect.width()));
         editor::assert_same_layout(g, &fresh, what);
+    }
+
+    #[test]
+    fn embedded_source_editor_draws_on_scroll_and_sleeps_while_idle() {
+        let ctx = context();
+        let mut text = "Uma linha de texto.\n".repeat(300);
+        let mut cache = editor::HighlightCache::default();
+        let st = editor::Styles::source(16.0, TestHost.palette());
+        let mut frame = |offset| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 300.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical().vertical_scroll_offset(offset).show(ui, |ui| {
+                        ui.add(editor::editor_widget(&mut text, egui::Id::new("piece"), &mut cache, &st, 1));
+                        let (g, origin) = cache.rendered.as_ref().unwrap();
+                        let clip = ui.clip_rect();
+                        let visible: Vec<_> = g.rows.iter().filter(|r| r.rect.translate(origin.to_vec2()).intersects(clip)).collect();
+                        assert!(!visible.is_empty());
+                        assert!(visible.iter().all(|r| editor::drawn(r)));
+                    });
+                });
+            })
+        };
+        let _ = frame(0.0);
+        for _ in 0..6 { let _ = frame(1500.0); }
+        let out = frame(1500.0);
+        assert!(out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > std::time::Duration::from_millis(20));
+    }
+
+    #[test]
+    fn visible_rows_stay_drawn_in_the_input_frame() {
+        let ctx = context();
+        let mut tab = note(&"Texto de uma nota longa.\n".repeat(300));
+        tab.live.open_document(&tab.text, 3);
+        let _ = frame(&ctx, &mut tab, vec![], Modifiers::NONE);
+        for events in [
+            vec![Event::Text("ç".into()), Event::Text("ã".into())],
+            vec![Event::Paste("texto colado".into())],
+            vec![key(Key::Backspace, Modifiers::NONE)],
+        ] {
+            let _ = frame(&ctx, &mut tab, events, Modifiers::NONE);
+            let (g, _) = tab.highlight.rendered.as_ref().unwrap();
+            assert_eq!(g.job.text, tab.text);
+            assert!(editor::drawn(&g.rows[0]), "the edited line disappeared in the input frame");
+        }
+        assert!(tab.text.starts_with("Texçãtexto colad"));
+    }
+
+    #[test]
+    fn deleting_a_large_selection_draws_the_newly_visible_lines_immediately() {
+        let ctx = context();
+        let text: String = (0..300).map(|i| format!("Linha {i}\n")).collect();
+        let mut tab = note(&text);
+        tab.live.open_document(&tab.text, 0);
+        let _ = frame(&ctx, &mut tab, vec![], Modifiers::NONE);
+        let id = tab.editor_id();
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0), egui::text::CCursor::new(text.find("Linha 250").unwrap()),
+        )));
+        state.store(&ctx, id);
+        let _ = frame(&ctx, &mut tab, vec![key(Key::Backspace, Modifiers::NONE)], Modifiers::NONE);
+        assert!(tab.text.starts_with("Linha 250"));
+        let (g, origin) = tab.highlight.rendered.as_ref().unwrap();
+        assert!(g.rows.iter().take_while(|r| origin.y + r.max_y() < 990.0).all(editor::drawn));
     }
 
     #[test]

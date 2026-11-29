@@ -232,7 +232,7 @@ impl BoardEditor {
                 let mut on = self.doc.board["guides"][k].as_bool().unwrap_or(false);
                 if ui.checkbox(&mut on, label).changed() {
                     self.doc.board["guides"][k] = json!(on);
-                    self.dirty = true;
+                    self.schedule_save();
                 }
             }
             let mut n = self.doc.board["guides"]["grid"].as_u64().unwrap_or(0) as u32;
@@ -240,7 +240,7 @@ impl BoardEditor {
                 ui.label(RichText::new("Grade").size(12.0).color(p.muted));
                 if ui.add(egui::Slider::new(&mut n, 0..=16).custom_formatter(|v, _| if v < 2.0 { "sem".into() } else { format!("{v:.0}") })).changed() {
                     self.doc.board["guides"]["grid"] = json!(if n < 2 { 0 } else { n });
-                    self.dirty = true;
+                    self.schedule_save();
                 }
             });
         });
@@ -284,7 +284,7 @@ impl BoardEditor {
             }
             if changed {
                 self.invalidate();
-                self.dirty = true;
+                self.schedule_save();
             }
         });
     }

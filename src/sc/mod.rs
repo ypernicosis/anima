@@ -84,6 +84,7 @@ pub enum Action {
     Pick(Box<picker::Picker>),
     /// A sheet wrote its note.
     Saved(String),
+    SaveComposition(String),
     Rename(String, String),
     AsMarkdown(String),
     CreateSheetFor { sheet: String, list: String, idx: usize, name: String },

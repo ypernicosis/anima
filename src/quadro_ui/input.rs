@@ -951,6 +951,10 @@ impl QuadroEditor {
                 }
                 _ => {}
             }
+            if self.editing.is_some() {
+                // The Enter that opens the field must not also submit it.
+                ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            }
         }
         if ui.input(|i| i.key_pressed(egui::Key::Num1) && i.modifiers.shift && !i.modifiers.command) {
             self.fit = true;
@@ -1120,9 +1124,10 @@ impl QuadroEditor {
                 (r, size, true, align, draw::ink(c, p.dark))
             }
         };
-        let buf = match ed {
-            Editing::Card { buf, .. } | Editing::Lane { buf, .. } | Editing::Text { buf, .. } => buf,
+        let (id, buf) = match ed {
+            Editing::Card { id, buf, .. } | Editing::Lane { id, buf, .. } | Editing::Text { id, buf, .. } => (id, buf),
         };
+        let field = ui.id().with(("quadro-text", &self.abs, &*id));
         let focus = std::mem::take(&mut self.focus_edit);
         let mut done = false;
         let mut cancel = false;
@@ -1133,6 +1138,7 @@ impl QuadroEditor {
                 ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             }
             let te = egui::TextEdit::multiline(buf)
+                .id(field)
                 .font(egui::FontId::proportional(size))
                 .text_color(color)
                 .horizontal_align(align)
@@ -1179,5 +1185,52 @@ impl QuadroEditor {
                 self.changed();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_edits_the_selected_title_and_undo_stays_in_that_title() {
+        let root = std::env::temp_dir().join(format!("ateliet-quadro-test-{}", ateliet_core::journal::short_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let abs = root.join("Quadro.md");
+        std::fs::write(&abs, ateliet_core::quadro::new_board_text(&["Ideias", "Rascunhos"])).unwrap();
+        let mut editor = QuadroEditor::open("Quadro.md", abs).unwrap();
+        let ids: Vec<_> = editor.board.lanes.iter().map(|l| l.id.clone()).collect();
+        for id in &ids {
+            editor.scene.lanes.push(ateliet_core::quadro::layout::LaneBox {
+                id: id.clone(), rect: (20.0, 20.0, 300.0, 160.0), cards: Vec::new(),
+            });
+        }
+        let ctx = egui::Context::default();
+        let vault = crate::vault::Vault::open(&root, ctx.clone());
+        let palette = crate::theme::Palette::new(&Default::default());
+        let mut caches = crate::host::Caches::default();
+        let mut cx = Cx { vault: &vault, palette, caches: &mut caches };
+        let mut frame = |e: &mut QuadroEditor, events| {
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if e.editing.is_none() { e.keys(ui, &mut cx); }
+                    e.edit_overlay(ui, &View { origin: Pos2::ZERO, zoom: 1.0 }, palette);
+                });
+            });
+        };
+        let key = |key, modifiers| egui::Event::Key { key, modifiers, physical_key: None, pressed: true, repeat: false };
+        let enter = || key(egui::Key::Enter, egui::Modifiers::NONE);
+        editor.sel = vec![Sel::Lane(ids[0].clone())];
+        frame(&mut editor, vec![enter()]);
+        assert!(editor.editing.is_some(), "opening Enter was also submitted");
+        frame(&mut editor, vec![egui::Event::Text("!".into())]);
+        frame(&mut editor, vec![enter()]);
+        assert!(editor.board.lanes[0].title.contains('!'));
+        editor.sel = vec![Sel::Lane(ids[1].clone())];
+        frame(&mut editor, vec![enter()]);
+        frame(&mut editor, vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
+        frame(&mut editor, vec![enter()]);
+        assert_eq!(editor.board.lanes[1].title, "Rascunhos");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

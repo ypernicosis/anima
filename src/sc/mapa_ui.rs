@@ -76,7 +76,7 @@ pub struct MapaView {
     d: Json,
     loaded: bool,
     mtime: Option<SystemTime>,
-    dirty: bool,
+    pub(crate) dirty: bool,
     last_edit: Option<Instant>,
     tool: Tool,
     stamp: String,
@@ -163,10 +163,10 @@ impl MapaView {
         if !self.dirty {
             return None;
         }
-        let r = ma::save(root, &self.path, &self.d).ok().map(|_| self.path.clone());
+        ma::save(root, &self.path, &self.d).ok()?;
         self.dirty = false;
         self.mtime = self.file_mtime(root);
-        r
+        Some(self.path.clone())
     }
 
     fn layers(&self) -> Vec<Json> {

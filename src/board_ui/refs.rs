@@ -319,7 +319,7 @@ impl BoardEditor {
             }
             self.doc.mark_frame(self.frame);
             self.invalidate();
-            self.dirty = true;
+            self.schedule_save();
         }
         if shift_t {
             for id in &traces {
@@ -330,7 +330,7 @@ impl BoardEditor {
             self.pics.clear();
             self.doc.mark_frame(self.frame);
             self.invalidate();
-            self.dirty = true;
+            self.schedule_save();
             let m = self.doc.layer(&traces[0])["trace"]["mode"].as_str().unwrap_or("photo").to_string();
             self.error = Some(format!("Decalque: {}", TRACE_MODES.iter().find(|x| x.0 == m).map(|x| x.1).unwrap_or("")));
         }
@@ -495,7 +495,7 @@ impl BoardEditor {
         if self.doc.frame(self.frame)["reference"].is_string() {
             let id = self.references()[j]["id"].clone();
             self.doc.board["frames"][self.frame]["reference"] = id;
-            self.dirty = true;
+            self.schedule_save();
         }
     }
 }

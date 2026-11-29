@@ -20,6 +20,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 walkdir = "2"
+tempfile = "3"
 rayon = "1"
 regex = "1"
 fancy-regex = "0.14"

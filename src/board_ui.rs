@@ -178,6 +178,11 @@ impl BoardEditor {
         }
     }
 
+    pub(crate) fn moved(&mut self, path: &str, abs: PathBuf) {
+        self.path = path.to_owned();
+        self.abs = abs;
+    }
+
     pub fn save(&mut self) {
         self.commit_float();
         if !self.dirty {
@@ -194,9 +199,13 @@ impl BoardEditor {
         }
     }
 
-    fn changed(&mut self) {
+    fn schedule_save(&mut self) {
         self.dirty = true;
         self.last_change = Some(Instant::now());
+    }
+
+    fn changed(&mut self) {
+        self.schedule_save();
         let id = self.doc.frame_id(self.frame);
         *self.versions.entry(id).or_default() += 1;
     }
@@ -872,7 +881,7 @@ impl BoardEditor {
         if kit::icon_button(ui, icons::LAYERS_2, "Papel de cebola (O)", onion, p).clicked() {
             self.doc.board["onion"]["enabled"] = json!(!onion);
             self.invalidate();
-            self.dirty = true;
+            self.schedule_save();
         }
         ui.add_space(6.0);
         ui.add_enabled_ui(!self.redo.is_empty(), |ui| {
@@ -1132,9 +1141,9 @@ impl BoardEditor {
                     }
                     ui.horizontal(|ui| {
                         let mut name = l["name"].as_str().unwrap_or_default().to_string();
-                        if ui.add(egui::TextEdit::singleline(&mut name).desired_width((ui.available_width() - 90.0).max(60.0)).margin(egui::Margin::symmetric(8, 4))).changed() {
+                        if ui.add(egui::TextEdit::singleline(&mut name).id_salt((&self.abs, "layer-name", id)).desired_width((ui.available_width() - 90.0).max(60.0)).margin(egui::Margin::symmetric(8, 4))).changed() {
                             self.doc.layer_mut(id)["name"] = json!(name);
-                            self.dirty = true;
+                            self.schedule_save();
                         }
                         ui.spacing_mut().item_spacing.x = 0.0;
                         if kit::icon_button_sized(ui, icons::TRASH_2, if l["shared"].as_bool() == Some(true) { "Excluir camada (de todos os quadros)" } else { "Excluir camada" }, false, p, 26.0, 13.0).clicked() {
@@ -1172,7 +1181,7 @@ impl BoardEditor {
         }
         if let Some(id) = set_active {
             self.doc.board["frames"][f]["active"] = json!(id);
-            self.dirty = true;
+            self.schedule_save();
         }
         if changed_props {
             self.doc.mark_frame(f);
@@ -1255,7 +1264,7 @@ impl BoardEditor {
                 let on = self.doc.board["onion"]["enabled"].as_bool().unwrap_or(false);
                 self.doc.board["onion"]["enabled"] = json!(!on);
                 self.invalidate();
-                self.dirty = true;
+                self.schedule_save();
             }
             if self.is_pages() {
                 if k(egui::Key::J) {

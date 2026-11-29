@@ -27,6 +27,7 @@ pub struct Vault {
     /// Set by the indexing thread when the first build finishes.
     pub indexed: Arc<std::sync::atomic::AtomicBool>,
     changes: Receiver<Vec<String>>,
+    changed_file: mpsc::Sender<PathBuf>,
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -53,20 +54,10 @@ impl Vault {
         let tree = build_tree(&files);
         let index = Arc::new(RwLock::new(Index::empty(root)));
         let indexed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        {
-            let (ix, done, r, c) = (index.clone(), indexed.clone(), root.to_path_buf(), ctx.clone());
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let built = Index::build(&r);
-                eprintln!("[ateliet] indexed {} notes in {} ms", built.len(), started.elapsed().as_millis());
-                *ix.write().unwrap() = built;
-                done.store(true, std::sync::atomic::Ordering::SeqCst);
-                c.request_repaint();
-            });
-        }
         // watcher → batched vault-relative paths; the index is updated off the UI thread
         let (tx, rx) = mpsc::channel::<Vec<String>>();
         let (raw_tx, raw_rx) = mpsc::channel::<PathBuf>();
+        let changed_file = raw_tx.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(ev) = res {
                 if matches!(ev.kind, notify::EventKind::Access(_)) {
@@ -80,8 +71,16 @@ impl Vault {
         .ok()
         .and_then(|mut w| w.watch(root, notify::RecursiveMode::Recursive).ok().map(|_| w));
         {
-            let (r, ix, c) = (root.to_path_buf(), index.clone(), ctx);
+            let (r, ix, done, c) = (root.to_path_buf(), index.clone(), indexed.clone(), ctx);
             std::thread::spawn(move || {
+                // Subscribe first. Replay changes that arrive during the initial scan
+                // after publishing it, so it cannot overwrite a newer watcher update.
+                let started = Instant::now();
+                let built = Index::build(&r);
+                eprintln!("[ateliet] indexed {} notes in {} ms", built.len(), started.elapsed().as_millis());
+                *ix.write().unwrap() = built;
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                c.request_repaint();
                 while let Ok(first) = raw_rx.recv() {
                     let mut batch = vec![first];
                     let deadline = Instant::now() + Duration::from_millis(120);
@@ -107,7 +106,7 @@ impl Vault {
             });
         }
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string_lossy().into_owned());
-        Vault { root: root.to_path_buf(), name, files, tree, index, indexed, changes: rx, _watcher: watcher }
+        Vault { root: root.to_path_buf(), name, files, tree, index, indexed, changes: rx, changed_file, _watcher: watcher }
     }
 
     /// Paths changed on disk since the last call (the file list is refreshed when there are any).
@@ -117,9 +116,37 @@ impl Vault {
             all.extend(r);
         }
         if !all.is_empty() {
-            self.rescan();
+            all.sort();
+            all.dedup();
+            self.refresh_files(&all);
         }
         all
+    }
+
+    fn refresh_files(&mut self, changed: &[String]) {
+        // Overwriting a note changes only its metadata. Walking the entire vault
+        // here used to stall the UI after each autosave, even with the tree closed.
+        let mut stats: BTreeMap<_, _> = changed.iter()
+            .map(|path| (path.as_str(), corevault::stat(&self.abs(path))))
+            .collect();
+        let mut structural = false;
+        for entry in &mut self.files {
+            if let Some(stat) = stats.remove(entry.path.as_str()) {
+                match stat {
+                    Some(stat) if !entry.folder && stat.kind == "file" => {
+                        entry.size = stat.size;
+                        entry.mtime = stat.mtime;
+                        entry.ctime = stat.ctime;
+                    }
+                    _ => { structural = true; break; }
+                }
+            }
+            if stats.is_empty() { break; }
+        }
+        // A new entry, removal, directory move or type change can affect a subtree.
+        if structural || stats.values().any(Option::is_some) {
+            self.rescan();
+        }
     }
 
     pub fn rescan(&mut self) {
@@ -170,12 +197,10 @@ impl Vault {
     /// Write a note, creating folders; atomic (temp file + rename).
     pub fn write(&self, rel: &str, text: &str) -> std::io::Result<()> {
         let abs = self.abs(rel);
-        if let Some(d) = abs.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = abs.with_extension("ateliet-tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &abs)
+        corevault::write_atomic(&abs, text)?;
+        // Also works if the system watcher is unavailable or coalesces events.
+        let _ = self.changed_file.send(abs);
+        Ok(())
     }
 }
 

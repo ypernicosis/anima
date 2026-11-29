@@ -431,11 +431,11 @@ pub fn tables(md: &str) -> Vec<Table> {
 /// or the first volume.
 pub fn home(root: &Path, ix: &Index, b: &Book, author: &str) -> Book {
     let saga = super::enredo::saga_books(ix, b, author);
-    saga.iter().find(|x| root.join(format!("{}/Mundo/Mundo.md", x.folder)).exists()).or(saga.first()).cloned().unwrap_or_else(|| b.clone())
+    saga.iter().find(|x| root.join(path(x)).exists()).or(saga.first()).cloned().unwrap_or_else(|| b.clone())
 }
 
 pub fn path(home: &Book) -> String {
-    format!("{}/Mundo/Mundo.md", home.folder)
+    book::join(&home.folder, "Mundo/Mundo.md")
 }
 
 pub fn blank() -> Json {
