@@ -64,7 +64,10 @@
 
 // `frame` is the video, `viewport` the note's visible rectangle. Hiding
 // pauses so a video scrolled entirely away costs no decoder or speaker.
-- (void)placeIn:(NSView *)host frame:(NSRect)frame viewport:(NSRect)viewport visible:(BOOL)visible {
+- (void)placeIn:(NSView *)host frame:(NSRect)frame viewport:(NSRect)viewport radius:(CGFloat)radius visible:(BOOL)visible {
+    self.surface.layer.cornerRadius = radius;
+    self.view.layer.cornerRadius = radius;
+    self.view.layer.masksToBounds = YES;
     if (!visible || !host) {
         if (!self.clip.isHidden) [self.player pause];
         self.clip.hidden = YES;
@@ -126,15 +129,15 @@ static NSRect ateliet_rect_in_view(NSView *host, double sw, double sh,
 
 void ateliet_inline_place(void *handle, void *view, double sw, double sh,
                           double vx, double vy, double vw, double vh,
-                          double cx, double cy, double cw, double ch, int visible) {
+                          double cx, double cy, double cw, double ch, double radius, int visible) {
     ATInlineVideo *video = (__bridge ATInlineVideo *)handle;
     NSView *host = (__bridge NSView *)view;
     if (!video) return;
-    if (!host || sw <= 0 || sh <= 0) { [video placeIn:nil frame:NSZeroRect viewport:NSZeroRect visible:NO]; return; }
+    if (!host || sw <= 0 || sh <= 0) { [video placeIn:nil frame:NSZeroRect viewport:NSZeroRect radius:0 visible:NO]; return; }
     NSRect frame = ateliet_rect_in_view(host, sw, sh, vx, vy, vw, vh);
     NSRect viewport = ateliet_rect_in_view(host, sw, sh, cx, cy, cw, ch);
     BOOL shown = visible && host.window.isVisible && !host.window.isMiniaturized;
-    [video placeIn:host frame:frame viewport:viewport visible:shown];
+    [video placeIn:host frame:frame viewport:viewport radius:radius visible:shown];
 }
 
 // 0 while the item is unknown, 1 when ready, -1 when AVFoundation refused it.

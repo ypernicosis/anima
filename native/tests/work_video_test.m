@@ -95,6 +95,22 @@ static void layout(void *handle, NSWindow *host) {
     assert(NSEqualRects(video.surface.frame, NSMakeRect(750, 560, 320, 200)));
     ateliet_video_place(handle, view, 1100, 800, 0, 0, 0, 0, 2);
     assert(video.panel && video.surface == surface && surface.superview == video.panel.contentView);
+    // Detached: a borderless, floating, rounded PiP with a hover chrome; the
+    // video fills the whole window (no toolbar strip).
+    assert(!(video.panel.styleMask & NSWindowStyleMaskTitled));
+    assert(video.panel.styleMask & NSWindowStyleMaskClosable);
+    assert(!video.panel.isOpaque && video.panel.level == NSFloatingWindowLevel);
+    assert(video.panel.contentView.layer.cornerRadius == 12);
+    assert(video.chrome && video.chrome.superview == video.panel.contentView);
+    assert(NSEqualRects(surface.frame, video.panel.contentView.bounds));
+    // The compact chrome shows on hover and gets out of the way otherwise.
+    assert(!video.chrome.hidden && video.chrome.alphaValue > 0.99);
+    ATPipContentView *pip = (ATPipContentView *)video.panel.contentView;
+    [pip mouseExited:nil];
+    spin(0.35);
+    assert(video.chrome.hidden && video.chrome.alphaValue < 0.01);
+    [pip mouseEntered:nil];
+    assert(!video.chrome.hidden && video.chrome.alphaValue > 0.99);
     [video returnToApp:nil];
     assert(ateliet_video_has_event(handle));
     assert([snapshot(handle)[@"presentation"] isEqual:@"docked"]);

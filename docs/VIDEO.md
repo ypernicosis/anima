@@ -39,9 +39,12 @@ recolher ou destacar, sem sobrepor a área de criação.
    seletor no mesmo bloco; a fonte atual continua até a escolha seguinte.
 4. Recolher pausa, preserva a posição e devolve o espaço ao editor. A faixa
    inferior permite continuar e revelar o vídeo num único gesto.
-5. Destacar move a mesma superfície para uma janela auxiliar. “Voltar ao
-   Ateliet” encaixa o mesmo player. Nenhuma troca de modo ou de posição
-   recarrega a mídia. Fechar a janela destacada recolhe e pausa.
+5. Destacar move a mesma superfície para uma janela PiP: sem barra de título,
+   cantos arredondados, flutuando sobre o trabalho e arrastável pelo vídeo.
+   Uma faixa escura discreta aparece ao passar o mouse, com o título e três
+   ações (voltar ao Ateliet, abrir no app padrão e fechar). O botão de voltar
+   encaixa o mesmo player; nenhuma troca de modo ou de posição recarrega a
+   mídia. Fechar a janela destacada recolhe e pausa.
 6. Encerrar a sessão libera player e rede, preservando os recentes.
 
 A reprodução nunca começa ao iniciar o app. Arquivos locais são usados na
@@ -58,7 +61,7 @@ preferência de visibilidade dos painéis de notas e imagens.
 | `src/work_video.rs` | Estado de apresentação (fechado, encaixado, recolhido, destacado), seletor inline, faixa compacta, geometria, comandos e persistência. |
 | Painéis do app | Reservar um único retângulo no painel de apoio do modo atual. |
 | `src/work_video/native.rs` | Ponte proprietária, restrita à thread principal, usando o handle real da janela do eframe. |
-| `native/work_video.m` | Uma superfície nativa reaproveitada; AVPlayerView ou WKWebView; NSPanel criado somente ao destacar. |
+| `native/work_video.m` | Uma superfície nativa reaproveitada; AVPlayerView ou WKWebView; janela PiP sem barra criada somente ao destacar. |
 
 O app calcula a geometria em pontos egui; a ponte converte para as coordenadas
 da view AppKit, inclusive escala e orientação. A view é filha da janela

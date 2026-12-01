@@ -9,12 +9,74 @@
 #include <stdbool.h>
 
 @class ATWorkVideo;
+
+// A borderless PiP window still needs to become key so AVKit's controls and
+// keyboard shortcuts work.
+@interface ATPipPanel : NSPanel
+@end
+@implementation ATPipPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+// A borderless window has no close button, so AppKit's performClose: does
+// not consult the delegate; ask it and then take the window away.
+- (void)performClose:(id)sender {
+    id<NSWindowDelegate> delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(windowShouldClose:)] && ![delegate windowShouldClose:self]) return;
+    [self orderOut:nil];
+}
+@end
+
+// The rounded view of the detached player: it reveals a compact chrome when
+// the pointer is inside and hides it when the pointer leaves, like PiP.
+@interface ATPipContentView : NSView
+@property(nonatomic, weak) NSView *chrome;
+@property(nonatomic, strong) NSTrackingArea *tracking;
+- (void)revealChrome;
+- (void)concealChrome;
+@end
+@implementation ATPipContentView
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.tracking) [self removeTrackingArea:self.tracking];
+    self.tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:self.tracking];
+}
+- (void)mouseEntered:(NSEvent *)event {
+    [self revealChrome];
+}
+- (void)mouseMoved:(NSEvent *)event {
+    [self revealChrome];
+}
+- (void)mouseExited:(NSEvent *)event {
+    [self concealChrome];
+}
+- (void)revealChrome {
+    if (!self.chrome) return;
+    self.chrome.hidden = NO;
+    self.chrome.alphaValue = 1.0;
+}
+- (void)concealChrome {
+    if (!self.chrome) return;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) {
+        c.duration = 0.2;
+        self.chrome.animator.alphaValue = 0.0;
+    } completionHandler:^{
+        if (self.chrome.alphaValue < 0.01) self.chrome.hidden = YES;
+    }];
+}
+@end
+
 @interface ATVideoMessages : NSObject <WKScriptMessageHandler>
 @property(nonatomic, weak) ATWorkVideo *owner;
 @end
 
-@interface ATWorkVideo : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate>
-@property(nonatomic, strong) NSPanel *panel;
+@interface ATWorkVideo : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, NSGestureRecognizerDelegate>
+@property(nonatomic, strong) ATPipPanel *panel;
+@property(nonatomic, strong) NSView *chrome;
+@property(nonatomic, strong) NSTextField *chromeTitle;
+@property(nonatomic) NSPoint dragStart;
+@property(nonatomic) NSPoint dragOrigin;
+@property(nonatomic) BOOL didFitAspect;
 @property(nonatomic, strong) NSView *surface;
 @property(nonatomic, strong) AVPlayerView *localView;
 @property(nonatomic, strong) AVPlayer *player;
@@ -76,49 +138,159 @@
     [self.player play];
 
 }
+- (NSButton *)pipButton:(NSString *)symbol tip:(NSString *)tip action:(SEL)action {
+    NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+    NSButton *button = [NSButton buttonWithImage:image target:self action:action];
+    button.bordered = NO;
+    button.imagePosition = NSImageOnly;
+    button.contentTintColor = [NSColor colorWithWhite:1 alpha:0.92];
+    button.toolTip = tip;
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [button.widthAnchor constraintEqualToConstant:24],
+        [button.heightAnchor constraintEqualToConstant:24]
+    ]];
+    return button;
+}
+
+// The detached player is a PiP-style window: no title bar, rounded corners,
+// floating over the work, video under a slim chrome that appears on hover.
 - (void)makePanel {
     if (self.panel) return;
-    self.panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 480, 302)
-        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+    self.panel = [[ATPipPanel alloc] initWithContentRect:NSMakeRect(0, 0, 460, 259)
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    self.panel.title = [self.title stringByAppendingString:@" — Ateliet"];
+    self.panel.title = self.title;
+    self.panel.opaque = NO;
+    self.panel.backgroundColor = NSColor.clearColor;
+    self.panel.hasShadow = YES;
+    self.panel.movableByWindowBackground = YES;
+    self.panel.acceptsMouseMovedEvents = YES;
     self.panel.releasedWhenClosed = NO;
     self.panel.hidesOnDeactivate = NO;
     self.panel.becomesKeyOnlyIfNeeded = YES;
     self.panel.delegate = self;
-    self.panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary;
-    self.panel.contentMinSize = NSMakeSize(360, 232);
-    [self.panel setFrameAutosaveName:@"AtelietWorkVideo"];
+    self.panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllSpaces;
+    self.panel.contentMinSize = NSMakeSize(280, 158);
+    self.panel.level = NSFloatingWindowLevel;
+    self.pinned = YES;
+    // A new name: the old detached window had a toolbar, so its saved frame
+    // (short and wide) is not the shape of a PiP.
+    [self.panel setFrameAutosaveName:@"AtelietVideoPip"];
+
+    ATPipContentView *content = [[ATPipContentView alloc] initWithFrame:NSMakeRect(0, 0, 460, 259)];
+    content.wantsLayer = YES;
+    content.layer.backgroundColor = NSColor.blackColor.CGColor;
+    content.layer.cornerRadius = 12;
+    content.layer.masksToBounds = YES;
+    content.layer.borderWidth = 0.5;
+    content.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.18].CGColor;
+    self.panel.contentView = content;
+    // The window's frame view paints the shadow/background; round it too so
+    // the PiP is a rounded rectangle rather than a square black card.
+    NSView *frameView = content.superview;
+    frameView.wantsLayer = YES;
+    frameView.layer.cornerRadius = 12;
+    frameView.layer.masksToBounds = YES;
+
+    // A plain dark scrim: `behindWindow` materials draw under the video
+    // sibling, and white controls need contrast over a bright frame.
+    NSView *chrome = [[NSView alloc] initWithFrame:NSMakeRect(0, 227, 460, 32)];
+    chrome.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    chrome.wantsLayer = YES;
+    chrome.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.5].CGColor;
+    chrome.layer.masksToBounds = YES;
+    chrome.alphaValue = 0;
+    chrome.hidden = YES;
+    self.chrome = chrome;
+    content.chrome = chrome;
+
+    self.chromeTitle = [NSTextField labelWithString:self.title];
+    self.chromeTitle.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold];
+    self.chromeTitle.textColor = [NSColor colorWithWhite:1 alpha:0.94];
+    self.chromeTitle.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.chromeTitle.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSStackView *actions = [[NSStackView alloc] initWithFrame:NSZeroRect];
+    actions.translatesAutoresizingMaskIntoConstraints = NO;
+    actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    actions.spacing = 2;
+    [actions addArrangedSubview:[self pipButton:@"pip.exit" tip:@"Voltar ao Ateliet" action:@selector(returnToApp:)]];
+    [actions addArrangedSubview:[self pipButton:@"arrow.up.forward.app" tip:@"Abrir no app padrão" action:@selector(openExternal:)]];
+    [actions addArrangedSubview:[self pipButton:@"xmark" tip:@"Fechar" action:@selector(closePanel:)]];
+    [chrome addSubview:self.chromeTitle];
+    [chrome addSubview:actions];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.chromeTitle.leadingAnchor constraintEqualToAnchor:chrome.leadingAnchor constant:12],
+        [self.chromeTitle.centerYAnchor constraintEqualToAnchor:chrome.centerYAnchor],
+        [self.chromeTitle.trailingAnchor constraintLessThanOrEqualToAnchor:actions.leadingAnchor constant:-8],
+        [actions.trailingAnchor constraintEqualToAnchor:chrome.trailingAnchor constant:-8],
+        [actions.centerYAnchor constraintEqualToAnchor:chrome.centerYAnchor]
+    ]];
+    [content addSubview:chrome];
+
+    NSPanGestureRecognizer *pan = [[NSPanGestureRecognizer alloc] initWithTarget:self action:@selector(panWindow:)];
+    pan.delegate = self;
+    [content addGestureRecognizer:pan];
+
     NSRect screen = (self.host.window.screen ?: NSScreen.mainScreen).visibleFrame;
     NSRect frame = self.panel.frame;
+    frame.size = NSMakeSize(480, 270);
     frame.origin = NSMakePoint(NSMaxX(screen) - frame.size.width - 24, NSMinY(screen) + 40);
-    if (![self.panel setFrameUsingName:@"AtelietWorkVideo"]) [self.panel setFrame:frame display:NO];
-    NSStackView *tools = [[NSStackView alloc] initWithFrame:NSZeroRect];
-    tools.translatesAutoresizingMaskIntoConstraints = NO;
-    tools.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    tools.spacing = 8; tools.edgeInsets = NSEdgeInsetsMake(2, 8, 2, 8);
-    self.pin = [NSButton checkboxWithTitle:@"Sempre por cima" target:self action:@selector(togglePin:)];
-    self.pin.state = self.pinned ? NSControlStateValueOn : NSControlStateValueOff;
-    [tools addArrangedSubview:[NSButton buttonWithTitle:@"Voltar ao Ateliet" target:self action:@selector(returnToApp:)]];
-    [tools addArrangedSubview:self.pin];
-    [tools addArrangedSubview:[NSButton buttonWithTitle:@"Abrir fora" target:self action:@selector(openExternal:)]];
-    NSView *content = self.panel.contentView;
-    [content addSubview:tools];
-    [NSLayoutConstraint activateConstraints:@[
-        [tools.topAnchor constraintEqualToAnchor:content.topAnchor],
-        [tools.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [tools.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [tools.heightAnchor constraintEqualToConstant:32]
-    ]];
-    [self togglePin:nil];
+    if (![self.panel setFrameUsingName:@"AtelietVideoPip"]) [self.panel setFrame:frame display:NO];
+    [content revealChrome];
 }
+
+- (void)closePanel:(id)sender {
+    [self.panel performClose:nil];
+}
+
+- (void)panWindow:(NSPanGestureRecognizer *)gesture {
+    if (!self.panel) return;
+    NSPoint pointer = [NSEvent mouseLocation];
+    if (gesture.state == NSGestureRecognizerStateBegan) {
+        self.dragStart = pointer;
+        self.dragOrigin = self.panel.frame.origin;
+    } else if (gesture.state == NSGestureRecognizerStateChanged) {
+        [self.panel setFrameOrigin:NSMakePoint(self.dragOrigin.x + pointer.x - self.dragStart.x,
+                                               self.dragOrigin.y + pointer.y - self.dragStart.y)];
+    }
+}
+
+- (BOOL)gestureRecognizer:(NSGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(NSGestureRecognizer *)other {
+    // AVKit keeps its own click, scrub and fullscreen gestures.
+    return YES;
+}
+// A PiP keeps the video's shape: on the first ready item the window adopts
+// the presentation aspect (so a 2.4:1 film has no letterbox bars).
+- (void)fitAspect {
+    if (!self.panel || self.didFitAspect) return;
+    AVPlayerItem *item = self.player.currentItem;
+    if (!item || item.status != AVPlayerItemStatusReadyToPlay) return;
+    CGSize size = item.presentationSize;
+    if (size.width <= 0 || size.height <= 0) return;
+    self.didFitAspect = YES;
+    self.panel.contentAspectRatio = size;
+    NSRect screen = (self.panel.screen ?: NSScreen.mainScreen).visibleFrame;
+    NSRect frame = self.panel.frame;
+    CGFloat width = frame.size.width;
+    CGFloat height = width * size.height / size.width;
+    if (height < 158) { height = 158; width = height * size.width / size.height; }
+    if (height > screen.size.height * 0.7) { height = screen.size.height * 0.7; width = height * size.width / size.height; }
+    if (width > screen.size.width * 0.6) { width = screen.size.width * 0.6; height = width * size.height / size.width; }
+    CGFloat top = NSMaxY(frame);
+    frame.size = NSMakeSize(width, height);
+    frame.origin.y = top - height;
+    [self.panel setFrame:frame display:YES animate:YES];
+}
+
 - (void)setNotice:(NSString *)message {
     if (![self.error isEqualToString:message ?: @""]) self.stateChanged = YES;
     self.error = message ?: @"";
-    self.panel.subtitle = self.error;
+    if (self.panel.styleMask & NSWindowStyleMaskTitled) self.panel.subtitle = self.error;
 }
 - (void)togglePin:(id)sender {
-    self.pinned = self.pin.state == NSControlStateValueOn;
+    if (self.pin) self.pinned = self.pin.state == NSControlStateValueOn;
     self.panel.level = self.pinned ? NSFloatingWindowLevel : NSNormalWindowLevel;
 }
 - (void)returnToApp:(id)sender {
@@ -154,8 +326,7 @@
             [self setSurfaceHidden:YES];
             [self.surface removeFromSuperview];
             self.surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-            NSRect bounds = self.panel.contentView.bounds;
-            self.surface.frame = NSMakeRect(0, 0, bounds.size.width, MAX(0, bounds.size.height - 32));
+            self.surface.frame = self.panel.contentView.bounds;
             [self.panel.contentView addSubview:self.surface positioned:NSWindowBelow relativeTo:nil];
         }
         if (self.mode != 2) { [self.panel deminiaturize:nil]; [self.panel orderFront:nil]; }
@@ -200,6 +371,7 @@
         if (self.player.currentItem.status == AVPlayerItemStatusFailed) {
             [self setNotice:@"Não foi possível ler este vídeo. Tente outro formato ou abra no app padrão."];
         }
+        [self fitAspect];
     }
 }
 - (void)pause {
@@ -263,7 +435,8 @@
         NSString *title = data[@"title"];
         NSRange range = [title rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, MIN(200, title.length))];
         self.title = [title substringWithRange:range];
-        self.panel.title = [self.title stringByAppendingString:@" — Ateliet"];
+        self.panel.title = self.title;
+        if (self.chromeTitle) self.chromeTitle.stringValue = self.title;
     }
     if ([data[@"error"] isKindOfClass:NSString.class]) [self setNotice:data[@"error"]];
 }
@@ -277,11 +450,13 @@
     self.position = MAX(0, [source[@"position"] doubleValue]);
     [self setNotice:@""];
     self.title = source[@"title"] ?: @"Vídeo";
-    self.panel.title = [self.title stringByAppendingString:@" — Ateliet"];
+    self.panel.title = self.title;
+    if (self.chromeTitle) self.chromeTitle.stringValue = self.title;
     self.pinned = [source[@"pinned"] boolValue];
     if (self.pin) { self.pin.state = self.pinned ? NSControlStateValueOn : NSControlStateValueOff; [self togglePin:nil]; }
     self.wantsPlayback = YES; self.commandSerial++;
     self.stateChanged = YES;
+    self.didFitAspect = NO;
     NSDictionary *media = source[@"source"];
     if ([media[@"kind"] isEqual:@"local"]) {
         self.videoID = @"";
