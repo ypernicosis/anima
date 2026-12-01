@@ -2469,7 +2469,6 @@ impl App {
             let readable = self.readable;
             let active = self.active;
             let Some(vault) = self.vault.as_ref() else { return };
-            let pip_viewport = ui.max_rect();
             let tab = &mut self.tabs[active];
             if tab.find.bar(ui, &tab.path, &mut tab.text) {
                 tab.last_edit = Some(std::time::Instant::now());
@@ -2518,6 +2517,23 @@ impl App {
                         } else {
                             crate::writing::set_chapter(None);
                         }
+                        // While the note is text (source mode, or the editor
+                        // opened over Live Preview), the embed is not drawn;
+                        // the same video card follows the editor in its flow.
+                        let video_card = |ui: &mut egui::Ui, tab: &Tab| {
+                            let byte = editor::char_to_byte(&tab.text, tab.cursor.min(tab.text.chars().count()));
+                            let line = tab.text[..byte].matches('\n').count();
+                            if let Some((_, target)) = crate::media_ui::nearest_video_embed(&tab.text, line) {
+                                if let Some(rel) = vault.resolve(&target, &tab.path) {
+                                    let abs = vault.abs(&rel);
+                                    if abs.is_file() {
+                                        ui.add_space(18.0);
+                                        let name = target.rsplit('/').next().unwrap_or(&target);
+                                        crate::media_ui::video_block(ui, &abs, name, p);
+                                    }
+                                }
+                            }
+                        };
                         match tab.mode {
                             Mode::Edit if self.live_preview => {
                                 let st = editor::Styles::live(size, p);
@@ -2525,6 +2541,9 @@ impl App {
                                 let mut host = RenderHost { vault, palette: p, size, source: &path, caches: &mut self.caches, settings: &self.dv_settings };
                                 let mut acts = crate::live::show(ui, tab, &mut host, &st);
                                 actions.append(&mut acts);
+                                if tab.live.active.is_some() {
+                                    video_card(ui, tab);
+                                }
                             }
                             // the source, with Dataview results shown in place
                             Mode::Edit if !tab.find.open && !crate::live::query_blocks(&tab.text).is_empty() => {
@@ -2580,6 +2599,7 @@ impl App {
                                 if resp.changed() || before != tab.text.len() || before_hash != after_hash {
                                     tab.last_edit = Some(Instant::now());
                                 }
+                                video_card(ui, tab);
                             }
                             Mode::Read if tab.find.open => {
                                 // Source line ranges let a match in any paragraph (not only a
@@ -2650,31 +2670,6 @@ impl App {
                     });
                 });
             });
-            // While the note is text (source mode, or the editor opened over
-            // Live Preview), the embed is not drawn; a small player stays in
-            // the corner so the video does not vanish when typing starts.
-            let pip = egui::Id::new(("note-video-pip", tab.uid));
-            let closed_key = pip.with("closed");
-            let mut closed = ui.ctx().data(|d| d.get_temp::<bool>(closed_key).unwrap_or(false));
-            if !editing && closed {
-                ui.ctx().data_mut(|d| d.remove_temp::<bool>(closed_key));
-                closed = false;
-            }
-            if editing && !closed {
-                let byte = editor::char_to_byte(&tab.text, tab.cursor.min(tab.text.chars().count()));
-                let line = tab.text[..byte].matches('\n').count();
-                if let Some((_, target)) = crate::media_ui::nearest_video_embed(&tab.text, line) {
-                    if let Some(rel) = vault.resolve(&target, &tab.path) {
-                        let abs = vault.abs(&rel);
-                        if abs.is_file() {
-                            let name = target.rsplit('/').next().unwrap_or(&target);
-                            if crate::media_ui::pip(ui.ctx(), pip_viewport, &abs, name, pip, p) {
-                                ui.ctx().data_mut(|d| d.insert_temp(closed_key, true));
-                            }
-                        }
-                    }
-                }
-            }
             crate::find::clear_highlight();
             crate::align::set_current(crate::align::TextAlign::Left);
         }

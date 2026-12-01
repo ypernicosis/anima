@@ -101,9 +101,6 @@ mod platform {
         rect: egui::Rect,
         clip: egui::Rect,
         radius: f32,
-        /// The floating layer that lays this video out (the editing PiP):
-        /// it covers its own rectangle and must not count as an obstruction.
-        owner: Option<egui::Id>,
     }
 
     #[derive(Default)]
@@ -118,8 +115,8 @@ mod platform {
 
     /// A video the note is drawing this frame: where it sits, and the note's
     /// viewport (a video partly scrolled away is not placed).
-    pub fn request(path: &Path, rect: egui::Rect, clip: egui::Rect, radius: f32, owner: Option<egui::Id>) {
-        STATE.with(|s| s.borrow_mut().requests.push(Request { path: path.to_path_buf(), rect, clip, radius, owner }));
+    pub fn request(path: &Path, rect: egui::Rect, clip: egui::Rect, radius: f32) {
+        STATE.with(|s| s.borrow_mut().requests.push(Request { path: path.to_path_buf(), rect, clip, radius }));
     }
 
     /// What AVFoundation already knows of a video asked for in an earlier
@@ -136,17 +133,16 @@ mod platform {
             let requests = std::mem::take(&mut s.requests);
             let screen = ctx.screen_rect();
             // A visible floating layer (menu, dialog, tooltip) covers the note.
-            let layers: Vec<(egui::LayerId, egui::Rect)> = ctx.memory(|m| {
+            let layers: Vec<egui::Rect> = ctx.memory(|m| {
                 m.areas().visible_layer_ids().iter().filter_map(|layer| {
-                    if layer.order == egui::Order::Background { None } else { m.area_rect(layer.id).map(|r| (*layer, r)) }
+                    if layer.order == egui::Order::Background { None } else { m.area_rect(layer.id) }
                 }).collect()
             });
             let mut placed: Vec<&Path> = Vec::new();
             for r in &requests {
-                let owner = r.owner.map(|id| egui::LayerId::new(egui::Order::Foreground, id));
                 let visible = r.clip.intersects(r.rect)
                     && screen.intersects(r.rect)
-                    && !layers.iter().any(|(layer, area)| Some(*layer) != owner && area.intersects(r.rect));
+                    && !layers.iter().any(|area| area.intersects(r.rect));
                 if !visible || placed.contains(&r.path.as_path()) { continue; }
                 if !s.players.contains_key(&r.path) {
                     if let Some(player) = Player::new(&r.path) { s.players.insert(r.path.clone(), player); }
@@ -193,7 +189,7 @@ mod platform {
         pub seconds: f64,
     }
 
-    pub fn request(_: &Path, _: egui::Rect, _: egui::Rect, _: f32, _: Option<egui::Id>) {}
+    pub fn request(_: &Path, _: egui::Rect, _: egui::Rect, _: f32) {}
     pub fn probe(_: &Path) -> Option<Probe> { None }
     pub fn sync(_: &egui::Context, _: &eframe::Frame) {}
     pub fn shutdown() {}

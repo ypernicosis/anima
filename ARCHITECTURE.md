@@ -59,9 +59,10 @@ somente ao solicitar YouTube. Fechar o player libera mídia e preserva a posiç�
 ## Vídeo nas notas
 
 `![[clipe.mp4]]` é um embed como o de uma imagem: `media_ui.rs` reserva o
-retângulo e, quando o ffmpeg não existe, `media_ui/native.rs` coloca sobre ele
-uma superfície do AVKit (`native/inline_video.m`) recortada pela viewport da
-nota. A posição é sincronizada no fim do quadro, depois de menus e diálogos;
+retângulo na proporção real do arquivo (um vertical fica retrato) e, quando o
+ffmpeg não existe, `media_ui/native.rs` coloca sobre ele uma superfície do
+AVKit (`native/inline_video.m`) recortada pela viewport da nota. Enquanto a
+nota está em edição, o mesmo cartão é desenhado no fluxo, abaixo do texto. A posição é sincronizada no fim do quadro, depois de menus e diálogos;
 um vídeo fora da vista é pausado e escondido, e a posição se conserva. Nos
 outros sistemas o mesmo embed passa pelo `core/src/media.rs` com ffmpeg. O
 player tem vida própria por caminho (um por embed visível), separado da sessão
