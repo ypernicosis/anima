@@ -1510,6 +1510,16 @@ mod tests {
     }
 
     #[test]
+    fn videos_and_audio_are_embeds_too() {
+        let d = parse("antes\n\n![[Roteiro/clipe.mp4]]\n\n![[voz.m4a|20]]\n\ndepois");
+        let embeds: Vec<&str> = d.blocks.iter().filter_map(|b| match b {
+            Block::Embed { target, .. } => Some(target.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(embeds, vec!["Roteiro/clipe.mp4", "voz.m4a"]);
+    }
+
+    #[test]
     fn tight_list_items_keep_their_styles() {
         let d = parse("- um **forte** e ==realce==\n- dois");
         let Block::List { items, .. } = &d.blocks[0] else { panic!() };

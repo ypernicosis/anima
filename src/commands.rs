@@ -131,7 +131,7 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::Focus, "scriptorium-omena:modo-foco", "Scriptorium: Alternar modo foco"),
     (Cmd::Back, "app:go-back", "Voltar"),
     (Cmd::Forward, "app:go-forward", "Avançar"),
-    (Cmd::InsertPicture, "ateliet:insert-picture", "Inserir imagem…"),
+    (Cmd::InsertPicture, "ateliet:insert-picture", "Inserir imagem ou vídeo…"),
     (Cmd::Pinterest, "ateliet:pinterest", "Imagens: Trazer do Pinterest…"),
     (Cmd::SplitRight, "workspace:split-vertical", "Dividir à direita"),
     (Cmd::SplitDown, "workspace:split-horizontal", "Dividir abaixo"),
@@ -264,7 +264,9 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         }
         Cmd::InsertPicture => {
             let start = app.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
-            if let Some(files) = rfd::FileDialog::new().set_directory(start).add_filter("Imagens", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"]).pick_files() {
+            let mut media: Vec<&str> = vec!["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"];
+            media.extend_from_slice(crate::media_ui::VIDEO_EXTENSIONS);
+            if let Some(files) = rfd::FileDialog::new().set_directory(start).add_filter("Imagens e vídeos", &media).pick_files() {
                 let keys: Vec<String> = files.iter().map(|f| f.to_string_lossy().to_string()).collect();
                 app.insert_pictures(&keys);
                 if let Some(v) = app.vault.as_mut() {
