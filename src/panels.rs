@@ -2185,7 +2185,7 @@ mod video_panel_tests {
         std::fs::create_dir_all(root.join("Anexos")).unwrap();
         std::fs::write(root.join("Nota.md"), "# Nota\n\nPrimeiro parágrafo.\n").unwrap();
         // The list only reads the file's name and size; the player comes later.
-        std::fs::write(root.join("Anexos/clipe.mp4"), b"video").unwrap();
+        std::fs::write(root.join("clipe.mp4"), b"video").unwrap();
         app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
         app.sc = Some(crate::sc::Sc::load(&root.join(".obsidian")));
         app.open("Nota.md", true);
@@ -2200,11 +2200,46 @@ mod video_panel_tests {
         let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), time: Some(t), events, ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
     }
 
+    fn step(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) {
+        *t += 0.01;
+        frame(app, ctx, *t, events);
+    }
+
+    #[test]
+    fn a_video_dragged_from_the_explorer_lands_in_the_note() {
+        let (mut app, ctx, root) = window("drag");
+        let mut t = 1.0;
+        step(&mut app, &ctx, &mut t, vec![]);
+        let target = egui::pos2(560.0, 320.0);
+        let mut landed = false;
+        // The explorer's rows: try each, dragging to the note's text.
+        'rows: for y in (80..360).step_by(7) {
+            let from = egui::pos2(110.0, y as f32);
+            step(&mut app, &ctx, &mut t, vec![egui::Event::PointerMoved(from)]);
+            step(&mut app, &ctx, &mut t, vec![egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+            for i in 1..=8 {
+                let p = from + (target - from) * (i as f32 / 8.0);
+                step(&mut app, &ctx, &mut t, vec![egui::Event::PointerMoved(p)]);
+            }
+            step(&mut app, &ctx, &mut t, vec![egui::Event::PointerButton { pos: target, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+            step(&mut app, &ctx, &mut t, vec![]);
+            if app.tabs[0].text.contains("![[clipe.mp4]]") {
+                landed = true;
+                break 'rows;
+            }
+        }
+        let text = app.tabs[0].text.clone();
+        assert!(landed, "the video from the explorer goes into the note: {text}");
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_support_panel_lists_videos_and_a_click_puts_one_in_the_note() {
         let (mut app, ctx, root) = window("list");
         frame(&mut app, &ctx, 1.0, vec![]);
-        assert!(app.vault.as_ref().unwrap().files.iter().any(|e| e.path == "Anexos/clipe.mp4"));
+        assert!(app.vault.as_ref().unwrap().files.iter().any(|e| e.path == "clipe.mp4"));
         // The first row sits under the panel's header, inside the last 290 points.
         let row = egui::pos2(1100.0, 90.0);
         frame(&mut app, &ctx, 1.1, vec![egui::Event::PointerMoved(row)]);
