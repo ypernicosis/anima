@@ -99,6 +99,12 @@
 }
 @end
 
+// The surfaces must be created and placed from AppKit's main thread; a
+// headless test thread asks first and falls back to the card.
+bool ateliet_inline_is_main(void) {
+    return NSThread.isMainThread;
+}
+
 void *ateliet_inline_create(void) {
     NSCAssert(NSThread.isMainThread, @"inline video must run on the main thread");
     return (__bridge_retained void *)[[ATInlineVideo alloc] init];

@@ -168,6 +168,7 @@ pub enum RightTab {
     Calendar,
     Manuscript,
     Pictures,
+    Videos,
 }
 
 pub struct Toast {

@@ -65,7 +65,9 @@ nota. A posição é sincronizada no fim do quadro, depois de menus e diálogos;
 um vídeo fora da vista é pausado e escondido, e a posição se conserva. Nos
 outros sistemas o mesmo embed passa pelo `core/src/media.rs` com ffmpeg. O
 player tem vida própria por caminho (um por embed visível), separado da sessão
-global de vídeo do trabalho.
+global de vídeo do trabalho. A aba Vídeos do painel de apoio (`panels.rs`) lista
+os arquivos do cofre pela extensão e insere pelo mesmo `insert_pictures` das
+imagens, sem índice paralelo.
 
 ## Autoatualização (`src/update.rs`)
 

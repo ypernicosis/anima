@@ -15,6 +15,7 @@ mod platform {
     use std::time::{Duration, Instant};
 
     extern "C" {
+        fn ateliet_inline_is_main() -> bool;
         fn ateliet_inline_create() -> *mut c_void;
         fn ateliet_inline_open(handle: *mut c_void, path: *const c_char);
         fn ateliet_inline_place(handle: *mut c_void, view: *mut c_void, sw: f64, sh: f64,
@@ -166,6 +167,11 @@ mod platform {
     pub fn shutdown() {
         STATE.with(|s| s.borrow_mut().players.clear());
     }
+
+    /// Whether this is AppKit's main thread (headless tests are not).
+    pub fn on_main_thread() -> bool {
+        unsafe { ateliet_inline_is_main() }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -185,11 +191,13 @@ mod platform {
     pub fn probe(_: &Path) -> Option<Probe> { None }
     pub fn sync(_: &egui::Context, _: &eframe::Frame) {}
     pub fn shutdown() {}
+    pub fn on_main_thread() -> bool { false }
 }
 
-pub use platform::{probe, request, shutdown, sync};
+pub use platform::{on_main_thread, probe, request, shutdown, sync};
 
-/// Whether notes can play a video without ffmpeg (the native macOS surface).
+/// Whether notes can play a video without ffmpeg (the native macOS surface,
+/// only from AppKit's main thread; a headless test keeps the fallback card).
 pub fn available() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(target_os = "macos") && on_main_thread()
 }
