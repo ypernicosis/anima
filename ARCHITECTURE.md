@@ -7,6 +7,7 @@
 │ panes.rs    a árvore de painéis do centro: lado a lado ou empilhados, divisórias, encaixe ao arrastar      │
 │ editor.rs · live.rs · markdown.rs   editor com realce, Live Preview por bloco, árvore e desenho do Markdown│
 │ align.rs · typo.rs · media_ui.rs    alinhamento por nota, tipografia do tema, players e PDF nas notas      │
+│ media_ui/native.rs                vídeos das notas desenhados pelo AVKit, encaixados no retângulo do embed  │
 │ panels.rs · commands.rs · settings_pages.rs   barras laterais, paleta e atalhos, configurações             │
 │ images_ui.rs · vision.rs   modo imagens, coleções, visualizador, moodboards, busca por descrição (CLIP)    │
 │ board_ui.rs, board_ui/   storyboard: quadros, camadas, pincéis, ferramentas, referências, exportações      │
@@ -54,6 +55,19 @@ seletor na interface e acesso pela paleta. No macOS, `native/work_video.m`
 desenha uma janela auxiliar com AVKit para arquivos e WKWebView para o player
 oficial do YouTube. A janela principal continua em egui; a webview é criada
 somente ao solicitar YouTube. Fechar o player libera mídia e preserva a posição.
+
+## Vídeo nas notas
+
+`![[clipe.mp4]]` é um embed como o de uma imagem: `media_ui.rs` reserva o
+retângulo e, quando o ffmpeg não existe, `media_ui/native.rs` coloca sobre ele
+uma superfície do AVKit (`native/inline_video.m`) recortada pela viewport da
+nota. A posição é sincronizada no fim do quadro, depois de menus e diálogos;
+um vídeo fora da vista é pausado e escondido, e a posição se conserva. Nos
+outros sistemas o mesmo embed passa pelo `core/src/media.rs` com ffmpeg. O
+player tem vida própria por caminho (um por embed visível), separado da sessão
+global de vídeo do trabalho. A aba Vídeos do painel de apoio (`panels.rs`) lista
+os arquivos do cofre pela extensão e insere pelo mesmo `insert_pictures` das
+imagens, sem índice paralelo.
 
 ## Autoatualização (`src/update.rs`)
 

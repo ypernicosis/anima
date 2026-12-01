@@ -13,7 +13,19 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+mod native;
+
+/// Videos embedded in notes are native surfaces on macOS: placed after the
+/// frame is drawn, released on exit or when the note closes.
+pub fn sync(ctx: &egui::Context, frame: &eframe::Frame) {
+    native::sync(ctx, frame);
+}
+
+pub fn shutdown() {
+    native::shutdown();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Audio,
     Video,
@@ -29,6 +41,15 @@ pub fn kind(name: &str) -> Option<Kind> {
         _ => None,
     }
 }
+
+/// A video of the vault (or of a folder the file picker may reach).
+pub fn is_video(name: &str) -> bool {
+    kind(name) == Some(Kind::Video)
+}
+
+/// The name the file picker's "media" filter offers, shared by the command
+/// and the note's drag-and-drop so both accept the same formats.
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm", "ogv", "avi"];
 
 /// Sound out of the app, for the embedded players.
 #[cfg(feature = "audio")]
@@ -334,7 +355,58 @@ fn play_video(s: &mut State, at: f64, ctx: &egui::Context) {
     }
 }
 
+/// The embed of a video played by AVKit (macOS, no ffmpeg): a heading with
+/// the file's name and length, and the picture where the note placed it. The
+/// surface is a child view of the window, so this only reserves the room and
+/// asks for it; [`sync`] positions it after the frame is drawn.
+fn native_video(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) -> bool {
+    let ctx = ui.ctx().clone();
+    let probe = native::probe(abs);
+    let mut open = false;
+    let max_h = (ctx.screen_rect().height() * 0.62).max(180.0);
+    frame(ui, p, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(kit::icon(icons::FILM, 13.0).color(p.muted));
+            ui.label(egui::RichText::new(name).size(12.5).color(p.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::icon_button(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", false, p).clicked() {
+                    open = true;
+                }
+                if let Some(pr) = probe.filter(|p| p.status == 1 && p.seconds > 0.0) {
+                    ui.label(egui::RichText::new(clock(pr.seconds)).size(11.5).color(p.muted));
+                }
+            });
+        });
+        ui.add_space(4.0);
+        let width = ui.available_width();
+        let height = match probe.filter(|p| p.status == 1 && p.width > 0.0 && p.height > 0.0) {
+            // The real shape, once AVFoundation read the track.
+            Some(pr) => (width * (pr.height / pr.width) as f32).min(max_h),
+            None => (width * 9.0 / 16.0).min(max_h),
+        }
+        .max(120.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+        ui.painter().rect_filled(rect, 4.0, Color32::BLACK);
+        match probe {
+            Some(pr) if pr.status < 0 => {
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Não foi possível ler este vídeo", egui::FontId::proportional(12.0), Color32::from_gray(190));
+            }
+            _ => native::request(abs, rect, ui.clip_rect()),
+        }
+    });
+    // The surface is placed after the frame; keep drawing until it reports
+    // its shape (or gives up), then let the note rest.
+    if native::probe(abs).is_none_or(|p| p.status == 0) {
+        ctx.request_repaint_after(Duration::from_millis(120));
+    }
+    open
+}
+
 fn video(ui: &mut egui::Ui, s: &mut State, abs: &Path, name: &str, p: Palette) -> bool {
+    // On macOS the note plays through AVKit, with no ffmpeg to install.
+    if ateliet_core::board::export::ffmpeg_path().is_none() && native::available() {
+        return native_video(ui, abs, name, p);
+    }
     let ctx = ui.ctx().clone();
     // the poster and the info, read once in the background
     if !s.posters.contains_key(abs) {
@@ -576,4 +648,28 @@ fn pdf(ui: &mut egui::Ui, s: &mut State, abs: &Path, name: &str, page: Option<us
         }
     });
     open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn videos_and_audio_are_recognised_by_extension() {
+        for name in ["clip.mp4", "Anexos/Roteiro.MOV", "a.m4v", "b.webm", "c.mkv", "d.ogv", "e.avi"] {
+            assert_eq!(kind(name), Some(Kind::Video), "{name}");
+            assert!(is_video(name), "{name}");
+        }
+        assert_eq!(kind("voz.wav"), Some(Kind::Audio));
+        assert_eq!(kind("livro.pdf"), Some(Kind::Pdf));
+        assert_eq!(kind("foto.png"), None);
+        assert!(!is_video("foto.png"));
+    }
+
+    #[test]
+    fn the_insert_filter_offers_the_formats_the_embed_plays() {
+        for ext in VIDEO_EXTENSIONS {
+            assert!(is_video(&format!("clipe.{ext}")), "{ext}");
+        }
+    }
 }

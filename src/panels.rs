@@ -817,7 +817,7 @@ pub fn right(app: &mut App, ctx: &egui::Context) {
         if video_here { app.video.dock(ui, p); }
         if !app.right_open { return; }
         let mut tab = app.right_tab;
-        header_tabs(ui, &mut tab, &[(RightTab::Calendar, icons::CALENDAR, "Calendário"), (RightTab::Backlinks, icons::LINK, "Backlinks"), (RightTab::Outline, icons::LIST, "Estrutura"), (RightTab::Tags, icons::HASH, "Tags"), (RightTab::Manuscript, icons::BOOK_TEXT, "Manuscrito"), (RightTab::Pictures, icons::IMAGES, "Imagens")], p);
+        header_tabs(ui, &mut tab, &[(RightTab::Calendar, icons::CALENDAR, "Calendário"), (RightTab::Backlinks, icons::LINK, "Backlinks"), (RightTab::Outline, icons::LIST, "Estrutura"), (RightTab::Tags, icons::HASH, "Tags"), (RightTab::Manuscript, icons::BOOK_TEXT, "Manuscrito"), (RightTab::Pictures, icons::IMAGES, "Imagens"), (RightTab::Videos, icons::FILM, "Vídeos")], p);
         app.right_tab = tab;
         match app.right_tab {
             RightTab::Backlinks => backlinks(app, ui),
@@ -832,6 +832,7 @@ pub fn right(app: &mut App, ctx: &egui::Context) {
                     app.insert_pictures(&keys);
                 }
             }
+            RightTab::Videos => videos(app, ui),
             RightTab::Manuscript => {
                 let active = app.active_path();
                 let acts = {
@@ -845,6 +846,65 @@ pub fn right(app: &mut App, ctx: &egui::Context) {
             }
         }
     });
+}
+
+fn video_size(bytes: u64) -> String {
+    if bytes >= 1 << 30 { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) }
+    else if bytes >= 1 << 20 { format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64) }
+    else { format!("{:.0} KB", (bytes as f64 / 1024.0).max(1.0)) }
+}
+
+/// Videos of the vault in the support panel: newest first, a click puts the
+/// embed at the note's cursor (the same `insert_pictures` as the pictures).
+fn videos(app: &mut App, ui: &mut egui::Ui) {
+    let p = app.palette;
+    let mut files: Vec<(String, u64, u64)> = app.vault.as_ref().map(|v| {
+        v.files.iter()
+            .filter(|e| !e.folder && crate::media_ui::is_video(&e.path))
+            .map(|e| (e.path.clone(), e.size, e.mtime))
+            .collect()
+    }).unwrap_or_default();
+    files.sort_by(|a, b| b.2.cmp(&a.2));
+    ui.horizontal(|ui| {
+        ui.label(crate::kit::icon(icons::FILM, 13.0).color(p.muted));
+        ui.label(egui::RichText::new("Vídeos do cofre").size(12.5).color(p.muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(files.len().to_string()).size(11.5).color(p.faint));
+        });
+    });
+    ui.add_space(4.0);
+    if files.is_empty() {
+        ui.label(egui::RichText::new("Nenhum vídeo no cofre. Arraste um arquivo para uma nota ou use Inserir imagem ou vídeo…").size(12.0).color(p.faint));
+        return;
+    }
+    let mut insert: Option<String> = None;
+    egui::ScrollArea::vertical().id_salt("support-videos").auto_shrink([false, false]).show(ui, |ui| {
+        for (path, size, _) in files {
+            let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+            let folder = path.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
+            let trailing = if folder.is_empty() { video_size(size) } else { folder };
+            let r = kit::Row::new(&name).icon(icons::FILM).trailing(trailing).show(ui, p);
+            let r = r.on_hover_text(format!("{path}\nClique para pôr o vídeo na nota"));
+            if r.clicked() {
+                insert = Some(path.clone());
+            }
+            r.context_menu(|ui| {
+                if kit::menu_item(ui, icons::FILE_PLUS, "Pôr na nota", p) {
+                    insert = Some(path.clone());
+                    ui.close_menu();
+                }
+                if kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", p) {
+                    if let Some(v) = &app.vault {
+                        let _ = open::that(v.abs(&path));
+                    }
+                    ui.close_menu();
+                }
+            });
+        }
+    });
+    if let Some(path) = insert {
+        app.insert_pictures(&[path]);
+    }
 }
 
 fn backlinks(app: &mut App, ui: &mut egui::Ui) {
@@ -2108,5 +2168,87 @@ mod tests {
         assert_eq!(s.group("E").unwrap(), ["D", "E"]);
         s.click("B", egui::Modifiers::NONE, None);
         assert!(s.items.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod video_panel_tests {
+    use super::*;
+    use eframe::App as _;
+
+    /// A note open beside the support panel, and a video in the vault.
+    fn window(tag: &str) -> (crate::app::App, egui::Context, std::path::PathBuf) {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        let root = std::env::temp_dir().join(format!("ateliet-videos-panel-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Anexos")).unwrap();
+        std::fs::write(root.join("Nota.md"), "# Nota\n\nPrimeiro parágrafo.\n").unwrap();
+        // The list only reads the file's name and size; the player comes later.
+        std::fs::write(root.join("clipe.mp4"), b"video").unwrap();
+        app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
+        app.sc = Some(crate::sc::Sc::load(&root.join(".obsidian")));
+        app.open("Nota.md", true);
+        app.tabs[0].mode = crate::app::Mode::Edit;
+        app.right_open = true;
+        app.right_tab = crate::app::RightTab::Videos;
+        (app, ctx, root)
+    }
+
+    fn frame(app: &mut crate::app::App, ctx: &egui::Context, t: f64, events: Vec<egui::Event>) {
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+        let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), time: Some(t), events, ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
+    }
+
+    fn step(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) {
+        *t += 0.01;
+        frame(app, ctx, *t, events);
+    }
+
+    #[test]
+    fn a_video_dragged_from_the_explorer_lands_in_the_note() {
+        let (mut app, ctx, root) = window("drag");
+        let mut t = 1.0;
+        step(&mut app, &ctx, &mut t, vec![]);
+        let target = egui::pos2(560.0, 320.0);
+        let mut landed = false;
+        // The explorer's rows: try each, dragging to the note's text.
+        'rows: for y in (80..360).step_by(7) {
+            let from = egui::pos2(110.0, y as f32);
+            step(&mut app, &ctx, &mut t, vec![egui::Event::PointerMoved(from)]);
+            step(&mut app, &ctx, &mut t, vec![egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+            for i in 1..=8 {
+                let p = from + (target - from) * (i as f32 / 8.0);
+                step(&mut app, &ctx, &mut t, vec![egui::Event::PointerMoved(p)]);
+            }
+            step(&mut app, &ctx, &mut t, vec![egui::Event::PointerButton { pos: target, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+            step(&mut app, &ctx, &mut t, vec![]);
+            if app.tabs[0].text.contains("![[clipe.mp4]]") {
+                landed = true;
+                break 'rows;
+            }
+        }
+        let text = app.tabs[0].text.clone();
+        assert!(landed, "the video from the explorer goes into the note: {text}");
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_support_panel_lists_videos_and_a_click_puts_one_in_the_note() {
+        let (mut app, ctx, root) = window("list");
+        frame(&mut app, &ctx, 1.0, vec![]);
+        assert!(app.vault.as_ref().unwrap().files.iter().any(|e| e.path == "clipe.mp4"));
+        // The first row sits under the panel's header, inside the last 290 points.
+        let row = egui::pos2(1100.0, 90.0);
+        frame(&mut app, &ctx, 1.1, vec![egui::Event::PointerMoved(row)]);
+        frame(&mut app, &ctx, 1.2, vec![egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+        frame(&mut app, &ctx, 1.3, vec![egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        let text = app.tabs[0].text.clone();
+        assert!(text.contains("![[clipe.mp4]]"), "the click embeds the video: {text}");
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

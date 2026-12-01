@@ -168,6 +168,7 @@ pub enum RightTab {
     Calendar,
     Manuscript,
     Pictures,
+    Videos,
 }
 
 pub struct Toast {
@@ -1617,6 +1618,7 @@ impl eframe::App for App {
             self.video.rail(ctx, self.palette);
             panels::vault_picker(self, ctx);
             self.video.sync(ctx, frame);
+            crate::media_ui::sync(ctx, frame);
             return;
         }
         // changes on disk
@@ -1683,6 +1685,7 @@ impl eframe::App for App {
             self.form_ui(ctx);
             panels::toasts(self, ctx);
             self.video.sync(ctx, frame);
+            crate::media_ui::sync(ctx, frame);
             return;
         }
         let reading = !self.journal_mode && !self.images_mode && self.tabs.get(self.active).and_then(|t| t.reader.as_ref()).is_some_and(|r| r.immersive);
@@ -1741,10 +1744,12 @@ impl eframe::App for App {
         self.templater.show_prompt(ctx, self.palette);
         panels::toasts(self, ctx);
         self.video.sync(ctx, frame);
+        crate::media_ui::sync(ctx, frame);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.video.shutdown();
+        crate::media_ui::shutdown();
         if let (Some(v), Some(sc)) = (&self.vault, &self.sc) {
             let ix = v.index.read().unwrap();
             self.music.flush(&v.root, &ix, &sc.author());
@@ -1918,7 +1923,7 @@ impl App {
             return rel.to_string_lossy().replace('\\', "/");
         }
         let folder = self.attachment_folder();
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "imagem.png".into());
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "anexo".into());
         let (stem, ext) = name.rsplit_once('.').map(|(a, b)| (a.to_string(), format!(".{b}"))).unwrap_or((name.clone(), String::new()));
         let mut rel = if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") };
         let mut n = 1;
@@ -2030,7 +2035,13 @@ impl App {
         let keys: Vec<String> = keys.iter().map(|k| self.picture_into_vault(k)).collect();
         let embeds: String = keys.iter().map(|k| format!("![[{}]]\n", k.rsplit('/').next().unwrap_or(k))).collect();
         let Some(note) = self.embed_at(&embeds, line) else { return };
-        self.toast(if keys.len() == 1 { format!("Imagem posta em {note}") } else { format!("{} imagens postas em {note}", keys.len()) });
+        let what = match keys.as_slice() {
+            [one] if crate::media_ui::is_video(one) => "Vídeo posto em".to_string(),
+            [_] => "Imagem posta em".to_string(),
+            _ if keys.iter().any(|k| crate::media_ui::is_video(k)) => format!("{} mídias postas em", keys.len()),
+            _ => format!("{} imagens postas em", keys.len()),
+        };
+        self.toast(format!("{what} {note}"));
     }
 
     /// Embed lines at the cursor of the note in use, as a block of their own
@@ -2161,7 +2172,13 @@ impl App {
     /// (tab, picture keys, line).
     fn picture_drop(&mut self, ui: &egui::Ui, panes: &[(egui::Rect, usize)]) -> Option<(usize, Vec<String>, Option<usize>)> {
         let ctx = ui.ctx();
-        if !egui::DragAndDrop::has_payload_of_type::<Vec<usize>>(ctx) {
+        let pictures = egui::DragAndDrop::has_payload_of_type::<Vec<usize>>(ctx);
+        // A picture, video or PDF dragged from the file explorer.
+        let file = egui::DragAndDrop::payload::<String>(ctx).filter(|p| {
+            (crate::media_ui::kind(p).is_some() || ateliet_core::images::is_image(p))
+                && self.vault.as_ref().is_some_and(|v| v.abs(p).is_file())
+        });
+        if !pictures && file.is_none() {
             return None;
         }
         let pos = ctx.pointer_latest_pos()?;
@@ -2185,8 +2202,12 @@ impl App {
         if !ctx.input(|inp| inp.pointer.any_released()) {
             return None;
         }
-        let idx = egui::DragAndDrop::take_payload::<Vec<usize>>(ctx)?;
-        Some((i, self.images.keys_of(&idx), line))
+        if pictures {
+            let idx = egui::DragAndDrop::take_payload::<Vec<usize>>(ctx)?;
+            return Some((i, self.images.keys_of(&idx), line));
+        }
+        let key = egui::DragAndDrop::take_payload::<String>(ctx)?;
+        Some((i, vec![key.to_string()], line))
     }
 
     fn central(&mut self, ctx: &egui::Context) {
