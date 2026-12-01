@@ -2469,6 +2469,7 @@ impl App {
             let readable = self.readable;
             let active = self.active;
             let Some(vault) = self.vault.as_ref() else { return };
+            let pip_viewport = ui.max_rect();
             let tab = &mut self.tabs[active];
             if tab.find.bar(ui, &tab.path, &mut tab.text) {
                 tab.last_edit = Some(std::time::Instant::now());
@@ -2649,6 +2650,31 @@ impl App {
                     });
                 });
             });
+            // While the note is text (source mode, or the editor opened over
+            // Live Preview), the embed is not drawn; a small player stays in
+            // the corner so the video does not vanish when typing starts.
+            let pip = egui::Id::new(("note-video-pip", tab.uid));
+            let closed_key = pip.with("closed");
+            let mut closed = ui.ctx().data(|d| d.get_temp::<bool>(closed_key).unwrap_or(false));
+            if !editing && closed {
+                ui.ctx().data_mut(|d| d.remove_temp::<bool>(closed_key));
+                closed = false;
+            }
+            if editing && !closed {
+                let byte = editor::char_to_byte(&tab.text, tab.cursor.min(tab.text.chars().count()));
+                let line = tab.text[..byte].matches('\n').count();
+                if let Some((_, target)) = crate::media_ui::nearest_video_embed(&tab.text, line) {
+                    if let Some(rel) = vault.resolve(&target, &tab.path) {
+                        let abs = vault.abs(&rel);
+                        if abs.is_file() {
+                            let name = target.rsplit('/').next().unwrap_or(&target);
+                            if crate::media_ui::pip(ui.ctx(), pip_viewport, &abs, name, pip, p) {
+                                ui.ctx().data_mut(|d| d.insert_temp(closed_key, true));
+                            }
+                        }
+                    }
+                }
+            }
             crate::find::clear_highlight();
             crate::align::set_current(crate::align::TextAlign::Left);
         }

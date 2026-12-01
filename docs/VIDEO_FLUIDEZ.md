@@ -23,7 +23,9 @@ pessoa navega, escreve, usa dicas e redimensiona o painel. A reprodução só
 Uma pausa do usuário prevalece sobre qualquer retomada automática.
 
 O cabeçalho terá o título da fonte, reproduzir/pausar, menu e recolher.
-Trocar fonte, destacar, abrir fora e encerrar ficam no menu. O seletor
+Trocar fonte, destacar, abrir fora e encerrar ficam no menu. Destacado, o
+player vira um PiP sem barra de título: vídeo inteiro, cantos arredondados,
+controles só no hover. O seletor
 continua inline, abaixo da mídia, e não movimenta o vídeo ao abrir. O
 painel ganha um divisor vertical arrastável para escolher a altura do vídeo;
 a altura é preservada entre sessões. A faixa recolhida usa a mesma linguagem

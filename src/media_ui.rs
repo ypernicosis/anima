@@ -355,6 +355,106 @@ fn play_video(s: &mut State, at: f64, ctx: &egui::Context) {
     }
 }
 
+/// Videos embedded in a note (`![[clipe.mp4]]`), as (line, target) in reading
+/// order. Aliases (`|300`), headings (`#t=…`) and embeds inside fenced code
+/// are ignored; only the target remains.
+pub fn video_embeds(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut fence: Option<char> = None;
+    for (line_no, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let c = trimmed.chars().next().unwrap();
+            match fence {
+                Some(open) if open == c => fence = None,
+                None => fence = Some(c),
+                _ => {}
+            }
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find("![[") {
+            rest = &rest[at + 3..];
+            let Some(end) = rest.find("]]") else { break };
+            let raw = &rest[..end];
+            let target = raw.split('|').next().unwrap_or(raw).split('#').next().unwrap_or(raw).trim();
+            if is_video(target) {
+                out.push((line_no, target.to_string()));
+            }
+            rest = &rest[end + 2..];
+        }
+    }
+    out
+}
+
+/// The video embed closest to `line` (the cursor's line while writing).
+pub fn nearest_video_embed(text: &str, line: usize) -> Option<(usize, String)> {
+    video_embeds(text).into_iter().min_by_key(|(l, _)| (*l as isize - line as isize).abs())
+}
+
+/// The video of the note floating while it is edited: a small player in the
+/// corner of the note's viewport, with a drag handle and a close button. The
+/// in-place embed is not drawn while the note is text, so this keeps it in
+/// sight (and the same native player, so playback does not restart).
+///
+/// Returns true when the reader asked to close it.
+pub fn pip(ctx: &egui::Context, viewport: egui::Rect, abs: &Path, name: &str, id: egui::Id, p: Palette) -> bool {
+    if !native::available() {
+        return false;
+    }
+    let probe = native::probe(abs);
+    let width = (viewport.width() * 0.30).clamp(220.0, 380.0).min((viewport.width() - 16.0).max(140.0));
+    let ratio = match probe.filter(|p| p.status == 1 && p.width > 0.0 && p.height > 0.0) {
+        Some(pr) => (pr.height / pr.width) as f32,
+        None => 9.0 / 16.0,
+    };
+    let video_h = (width * ratio).clamp(120.0, viewport.height() * 0.52);
+    let header = 24.0;
+    let size = egui::vec2(width, header + video_h);
+    let shift_key = id.with("pip-shift");
+    let shift: egui::Vec2 = ctx.data(|d| d.get_temp(shift_key)).unwrap_or_default();
+    let corner = viewport.right_bottom() - egui::vec2(16.0, 16.0) - size + shift;
+    let pos = egui::pos2(
+        corner.x.clamp(viewport.left() + 8.0, (viewport.right() - size.x - 8.0).max(viewport.left() + 8.0)),
+        corner.y.clamp(viewport.top() + 8.0, (viewport.bottom() - size.y - 8.0).max(viewport.top() + 8.0)),
+    );
+    let mut close = false;
+    egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+        egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(10).inner_margin(0).show(ui, |ui| {
+            ui.set_width(width);
+            ui.allocate_ui_with_layout(egui::vec2(width, header), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(8.0);
+                ui.label(kit::icon(icons::FILM, 11.0).color(p.muted));
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(name).size(11.5).color(p.muted).family(egui::FontFamily::Proportional));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::icon_button_sized(ui, icons::X, "Fechar o vídeo durante a edição", false, p, 22.0, 12.0).clicked() {
+                        close = true;
+                    }
+                    ui.add_space(2.0);
+                });
+            });
+            // The header is the window's grip; the close button keeps its corner.
+            let head = egui::Rect::from_min_size(pos, egui::vec2(width - 30.0, header));
+            let grip = ui.interact(head, id.with("pip-grip"), Sense::drag());
+            if grip.dragged() {
+                let next = shift + grip.drag_delta();
+                ctx.data_mut(|d| d.insert_temp(shift_key, next));
+            }
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, video_h), Sense::hover());
+            ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+            native::request(abs, rect, ui.clip_rect(), 8.0, Some(id));
+        });
+    });
+    if probe.is_none_or(|p| p.status == 0) {
+        ctx.request_repaint_after(Duration::from_millis(120));
+    }
+    close
+}
+
 /// The embed of a video played by AVKit (macOS, no ffmpeg): a heading with
 /// the file's name and length, and the picture where the note placed it. The
 /// surface is a child view of the window, so this only reserves the room and
@@ -391,7 +491,7 @@ fn native_video(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) -> bool {
             Some(pr) if pr.status < 0 => {
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Não foi possível ler este vídeo", egui::FontId::proportional(12.0), Color32::from_gray(190));
             }
-            _ => native::request(abs, rect, ui.clip_rect()),
+            _ => native::request(abs, rect, ui.clip_rect(), 4.0, None),
         }
     });
     // The surface is placed after the frame; keep drawing until it reports
@@ -664,6 +764,19 @@ mod tests {
         assert_eq!(kind("livro.pdf"), Some(Kind::Pdf));
         assert_eq!(kind("foto.png"), None);
         assert!(!is_video("foto.png"));
+    }
+
+    #[test]
+    fn video_embeds_are_found_with_aliases_and_never_inside_code() {
+        let note = "a\n![[Anexos/clipe.mp4]]\n![[voz.wav]]\n\n```\n![[ignorado.mp4]]\n```\n[[!nao-e-embed.mp4]]\n![[Siri wide.mp4|300]]\n![[clipe.mp4#t=10]]\n";
+        assert_eq!(video_embeds(note), vec![
+            (1, "Anexos/clipe.mp4".to_string()),
+            (8, "Siri wide.mp4".to_string()),
+            (9, "clipe.mp4".to_string()),
+        ]);
+        assert_eq!(nearest_video_embed(note, 4), Some((1, "Anexos/clipe.mp4".to_string())));
+        assert_eq!(nearest_video_embed(note, 8), Some((8, "Siri wide.mp4".to_string())));
+        assert!(nearest_video_embed("só texto", 0).is_none());
     }
 
     #[test]

@@ -20,7 +20,7 @@ mod platform {
         fn ateliet_inline_open(handle: *mut c_void, path: *const c_char);
         fn ateliet_inline_place(handle: *mut c_void, view: *mut c_void, sw: f64, sh: f64,
             vx: f64, vy: f64, vw: f64, vh: f64,
-            cx: f64, cy: f64, cw: f64, ch: f64, visible: c_int);
+            cx: f64, cy: f64, cw: f64, ch: f64, radius: f64, visible: c_int);
         fn ateliet_inline_status(handle: *mut c_void) -> c_int;
         fn ateliet_inline_size(handle: *mut c_void, w: *mut c_double, h: *mut c_double, seconds: *mut c_double);
         fn ateliet_inline_pause(handle: *mut c_void);
@@ -56,7 +56,7 @@ mod platform {
             Some(Player { handle, last_seen: Instant::now() })
         }
 
-        fn place(&mut self, frame: &eframe::Frame, screen: egui::Rect, at: Option<(egui::Rect, egui::Rect)>) {
+        fn place(&mut self, frame: &eframe::Frame, screen: egui::Rect, at: Option<(egui::Rect, egui::Rect)>, radius: f32) {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             let Ok(window) = frame.window_handle() else { self.pause(); return };
             let RawWindowHandle::AppKit(host) = window.as_raw() else { self.pause(); return };
@@ -69,7 +69,8 @@ mod platform {
                     (r.min.x - screen.min.x) as f64, (r.min.y - screen.min.y) as f64,
                     r.width() as f64, r.height() as f64,
                     (clip.min.x - screen.min.x) as f64, (clip.min.y - screen.min.y) as f64,
-                    clip.width() as f64, clip.height() as f64, at.is_some() as c_int);
+                    clip.width() as f64, clip.height() as f64,
+                    if at.is_some() { radius as f64 } else { 0.0 }, at.is_some() as c_int);
             }
         }
 
@@ -99,6 +100,10 @@ mod platform {
         path: PathBuf,
         rect: egui::Rect,
         clip: egui::Rect,
+        radius: f32,
+        /// The floating layer that lays this video out (the editing PiP):
+        /// it covers its own rectangle and must not count as an obstruction.
+        owner: Option<egui::Id>,
     }
 
     #[derive(Default)]
@@ -113,8 +118,8 @@ mod platform {
 
     /// A video the note is drawing this frame: where it sits, and the note's
     /// viewport (a video partly scrolled away is not placed).
-    pub fn request(path: &Path, rect: egui::Rect, clip: egui::Rect) {
-        STATE.with(|s| s.borrow_mut().requests.push(Request { path: path.to_path_buf(), rect, clip }));
+    pub fn request(path: &Path, rect: egui::Rect, clip: egui::Rect, radius: f32, owner: Option<egui::Id>) {
+        STATE.with(|s| s.borrow_mut().requests.push(Request { path: path.to_path_buf(), rect, clip, radius, owner }));
     }
 
     /// What AVFoundation already knows of a video asked for in an earlier
@@ -131,28 +136,29 @@ mod platform {
             let requests = std::mem::take(&mut s.requests);
             let screen = ctx.screen_rect();
             // A visible floating layer (menu, dialog, tooltip) covers the note.
-            let layers: Vec<egui::Rect> = ctx.memory(|m| {
+            let layers: Vec<(egui::LayerId, egui::Rect)> = ctx.memory(|m| {
                 m.areas().visible_layer_ids().iter().filter_map(|layer| {
-                    if layer.order == egui::Order::Background { None } else { m.area_rect(layer.id) }
+                    if layer.order == egui::Order::Background { None } else { m.area_rect(layer.id).map(|r| (*layer, r)) }
                 }).collect()
             });
             let mut placed: Vec<&Path> = Vec::new();
             for r in &requests {
+                let owner = r.owner.map(|id| egui::LayerId::new(egui::Order::Foreground, id));
                 let visible = r.clip.intersects(r.rect)
                     && screen.intersects(r.rect)
-                    && !layers.iter().any(|area| area.intersects(r.rect));
+                    && !layers.iter().any(|(layer, area)| Some(*layer) != owner && area.intersects(r.rect));
                 if !visible || placed.contains(&r.path.as_path()) { continue; }
                 if !s.players.contains_key(&r.path) {
                     if let Some(player) = Player::new(&r.path) { s.players.insert(r.path.clone(), player); }
                 }
                 let Some(player) = s.players.get_mut(&r.path) else { continue };
                 player.last_seen = Instant::now();
-                player.place(frame, screen, Some((r.rect, r.clip)));
+                player.place(frame, screen, Some((r.rect, r.clip)), r.radius);
                 placed.push(&r.path);
             }
             for (path, player) in s.players.iter_mut() {
                 if placed.contains(&path.as_path()) { continue; }
-                player.place(frame, screen, None);
+                player.place(frame, screen, None, 0.0);
                 if player.last_seen.elapsed() > Duration::from_secs(8) { player.pause(); }
             }
             s.players.retain(|_, p| p.last_seen.elapsed() <= Duration::from_secs(8));
@@ -187,7 +193,7 @@ mod platform {
         pub seconds: f64,
     }
 
-    pub fn request(_: &Path, _: egui::Rect, _: egui::Rect) {}
+    pub fn request(_: &Path, _: egui::Rect, _: egui::Rect, _: f32, _: Option<egui::Id>) {}
     pub fn probe(_: &Path) -> Option<Probe> { None }
     pub fn sync(_: &egui::Context, _: &eframe::Frame) {}
     pub fn shutdown() {}
