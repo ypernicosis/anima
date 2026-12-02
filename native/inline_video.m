@@ -8,6 +8,8 @@
 #import <AVKit/AVKit.h>
 #include <stdlib.h>
 #include <math.h>
+#include <stdbool.h>
+#include <dispatch/dispatch.h>
 
 @interface ATInlineVideo : NSObject
 // The note's viewport: the surface lives inside it, so a video scrolled to
@@ -34,6 +36,12 @@
     return self;
 }
 
+- (void)toggle:(id)sender {
+    if (!self.player) return;
+    if (self.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) [self.player pause];
+    else [self.player play];
+}
+
 - (void)stop {
     [self.player pause];
     self.view.player = nil;
@@ -53,7 +61,11 @@
     // unlike the work-session player where the recent position matters.
     self.player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
     self.view = [[AVPlayerView alloc] initWithFrame:self.surface.bounds];
-    self.view.controlsStyle = AVPlayerViewControlsStyleFloating;
+    // No AVKit overlay: its timeline stays up too long. The note draws a
+    // compact play/seek row and a click on the picture toggles playback.
+    self.view.controlsStyle = AVPlayerViewControlsStyleNone;
+    NSClickGestureRecognizer *click = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(toggle:)];
+    [self.view addGestureRecognizer:click];
     self.view.videoGravity = AVLayerVideoGravityResizeAspect;
     self.view.allowsPictureInPicturePlayback = NO;
     self.view.player = self.player;
@@ -163,8 +175,93 @@ void ateliet_inline_pause(void *handle) {
     [video.player pause];
 }
 
+void ateliet_inline_toggle(void *handle) {
+    ATInlineVideo *video = (__bridge ATInlineVideo *)handle;
+    [video toggle:nil];
+}
+
+void ateliet_inline_seek(void *handle, double seconds) {
+    ATInlineVideo *video = (__bridge ATInlineVideo *)handle;
+    if (!video.player) return;
+    double duration = video.duration;
+    double at = MAX(0, duration > 0 ? MIN(seconds, duration - 0.05) : seconds);
+    [video.player seekToTime:CMTimeMakeWithSeconds(at, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+}
+
+// Position, length and whether it is playing, for the note's own control row.
+void ateliet_inline_state(void *handle, double *position, double *duration, int *playing) {
+    ATInlineVideo *video = (__bridge ATInlineVideo *)handle;
+    double p = 0;
+    if (video.player) {
+        double t = CMTimeGetSeconds(video.player.currentTime);
+        if (isfinite(t)) p = MAX(0, t);
+    }
+    if (position) *position = p;
+    if (duration) *duration = video ? video.duration : 0;
+    if (playing) *playing = video && video.player && video.player.timeControlStatus == AVPlayerTimeControlStatusPlaying;
+}
+
 void ateliet_inline_destroy(void *handle) {
     ATInlineVideo *video = (__bridge_transfer ATInlineVideo *)handle;
     [video stop];
     video = nil;
+}
+
+// ── trimming (AVFoundation, no ffmpeg) ────────────────────────────────────
+
+@interface ATTrimJob : NSObject
+// 0 running, 1 finished, -1 failed.
+@property(nonatomic) int state;
+@end
+@implementation ATTrimJob
+@end
+
+// Size (with rotation) and length of a video, read without a player.
+bool ateliet_video_info(const char *path, double *width, double *height, double *seconds) {
+    if (!path) return false;
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]] options:nil];
+    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (!track) return false;
+    CGSize natural = track.naturalSize;
+    CGAffineTransform t = track.preferredTransform;
+    CGSize display = CGSizeMake(fabs(natural.width * t.a + natural.height * t.c),
+                                fabs(natural.width * t.b + natural.height * t.d));
+    if (width) *width = display.width;
+    if (height) *height = display.height;
+    if (seconds) *seconds = CMTimeGetSeconds(asset.duration);
+    return display.width > 0 && display.height > 0;
+}
+
+// Exports [start, end) to `dst` with a new file, passthrough (no re-encode).
+// The job is polled from the UI; the source is never touched.
+void *ateliet_trim_start(const char *path, double start, double end, const char *dst) {
+    ATTrimJob *job = [[ATTrimJob alloc] init];
+    job.state = 0;
+    if (!path || !dst || end <= start) { job.state = -1; return (__bridge_retained void *)job; }
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    NSURL *out = [NSURL fileURLWithPath:[NSString stringWithUTF8String:dst]];
+    [NSFileManager.defaultManager removeItemAtURL:out error:nil];
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAssetExportSession *export = [[AVAssetExportSession alloc] initWithAsset:asset presetName:AVAssetExportPresetPassthrough];
+    if (!export) { job.state = -1; return (__bridge_retained void *)job; }
+    export.outputURL = out;
+    export.outputFileType = AVFileTypeMPEG4;
+    export.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(MAX(0, start), 600), CMTimeMakeWithSeconds(MAX(0.01, end - start), 600));
+    export.shouldOptimizeForNetworkUse = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [export exportAsynchronouslyWithCompletionHandler:^{
+            job.state = export.status == AVAssetExportSessionStatusCompleted ? 1 : -1;
+        }];
+    });
+    return (__bridge_retained void *)job;
+}
+
+int ateliet_trim_status(void *handle) {
+    ATTrimJob *job = (__bridge ATTrimJob *)handle;
+    return job ? job.state : -1;
+}
+
+void ateliet_trim_free(void *handle) {
+    ATTrimJob *job = (__bridge_transfer ATTrimJob *)handle;
+    (void)job;
 }
