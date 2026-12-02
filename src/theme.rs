@@ -35,6 +35,12 @@ pub struct Palette {
     pub dark: bool,
     /// The main surfaces are frosted glass over the wallpaper instead of paper.
     pub glass: bool,
+    /// The colour a glass pane is tinted with (warm on a pastoral scene).
+    pub glass_tint: Color32,
+    /// The panels float as separate islands of glass with a margin and a radius.
+    pub glass_islands: bool,
+    /// The centre dissolves into the scene at its left and right edges, in points.
+    pub glass_feather: f32,
     /// How opaque that glass is (0..1); set from the wallpaper settings.
     pub veil: f32,
 }
@@ -145,6 +151,9 @@ impl Palette {
                 error: Color32::from_rgb(0xf2, 0x6d, 0x6d),
                 dark: true,
                 glass: false,
+                glass_tint: bg,
+                glass_islands: false,
+                glass_feather: 0.0,
                 veil: 0.78,
             }
         } else {
@@ -169,6 +178,9 @@ impl Palette {
                 error: Color32::from_rgb(0xd9, 0x3f, 0x3f),
                 dark: false,
                 glass: false,
+                glass_tint: bg,
+                glass_islands: false,
+                glass_feather: 0.0,
                 veil: 0.78,
             }
         }

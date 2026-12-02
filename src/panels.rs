@@ -300,7 +300,8 @@ fn header_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, tabs: &[
 
 pub fn left(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
-    egui::SidePanel::left("left").resizable(true).show_separator_line(false).default_width(264.0).width_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 8 })).show(ctx, |ui| {
+    let margin = if p.glass_islands { 16 } else { 10 };
+    egui::SidePanel::left("left").resizable(true).show_separator_line(false).default_width(264.0).width_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ctx, |ui| {
         app.glass_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -822,7 +823,8 @@ pub fn right(app: &mut App, ctx: &egui::Context) {
     let video_here = app.video.docked() && app.side_reader.is_none();
     let min = if video_here { 260.0 } else { 220.0 };
     let max = (ctx.available_rect().width() - 320.0).clamp(min, 520.0);
-    egui::SidePanel::right("right").resizable(true).show_separator_line(false).default_width(if video_here { 340.0 } else { 290.0 }).width_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 8 })).show(ctx, |ui| {
+    let margin = if p.glass_islands { 16 } else { 10 };
+    egui::SidePanel::right("right").resizable(true).show_separator_line(false).default_width(if video_here { 340.0 } else { 290.0 }).width_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ctx, |ui| {
         app.glass_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -1700,15 +1702,27 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     let mut page: usize = ctx.data(|d| d.get_temp(page_id)).unwrap_or(0);
     kit::scrim(ctx, p);
     let pages = [(icons::PALETTE, "Aparência"), (icons::PEN_LINE, "Editor"), (icons::CALENDAR_DAYS, "Notas diárias"), (icons::LAYOUT_TEMPLATE, "Templater"), (icons::TABLE, "Dataview"), (icons::CALENDAR, "Calendário"), (icons::IMAGES, "Imagens"), (icons::FOLDER, "Arquivos e links"), (icons::COMMAND, "Atalhos"), (icons::INFO, "Sobre")];
-    let win = egui::Window::new("settings").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0)).show(ctx, |ui| {
+    let frame = if p.glass {
+        egui::Frame::window(&ctx.style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
+    } else {
+        egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
+    };
+    let win = egui::Window::new("settings").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(frame).show(ctx, |ui| {
         let Some(cfg) = app.cfg.clone() else { return };
         ui.set_width(760.0);
         ui.set_height(520.0);
+        if p.glass {
+            let card = ui.max_rect();
+            let shadow = egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 120 } else { 40 }) };
+            ui.painter().add(shadow.as_shape(card, 16.0));
+            app.glass_card(ui, card, p.bg, 0.04, 14.0);
+        }
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
         ui.horizontal_top(|ui| {
             // categories
             let (side, _) = ui.allocate_exact_size(egui::vec2(200.0, 520.0), Sense::hover());
-            ui.painter().rect_filled(side, egui::CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, p.bg_secondary);
+            let side_fill = if p.glass { crate::theme::veil(p.bg_secondary, 0.55) } else { p.bg_secondary };
+            ui.painter().rect_filled(side, egui::CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, side_fill);
             ui.painter().vline(side.right() - 0.5, side.y_range(), egui::Stroke::new(1.0_f32, p.border));
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(10.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;

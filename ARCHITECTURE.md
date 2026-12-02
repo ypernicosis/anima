@@ -48,6 +48,17 @@ O repositório é um workspace com dois crates, mais um terceiro vazio:
 2. **Escrita mínima e cirúrgica nos arquivos compartilhados.** As configurações de `.obsidian/` são gravadas com *merge* das chaves alteradas, preservando as desconhecidas. O que é só do Ateliet fica em `.obsidian/ateliet/`.
 3. **Nada de trabalho pesado na thread da janela.** Índices, imagens, composição de páginas, scripts e a atualização rodam em threads e entregam o resultado por canais; a janela redesenha quando ele chega.
 
+## Fundo e vidro
+
+O projeto e o estudo estão em [docs/WALLPAPER.md](docs/WALLPAPER.md).
+`src/wallpaper.rs` pinta a cena, imagem, GIF ou vídeo na camada de fundo do
+egui; `src/wallpaper/effects.rs` imprime dither, ASCII, retícula ou scanlines
+no quadro antes da textura; `src/wallpaper/glass.rs` desenha o material Liquid
+Glass (lente, bisel, dispersão, sombra e rim) em um `PaintCallback` GLSL;
+`src/wallpaper/scene.rs` tem as cenas desenhadas à mão; `src/wallpaper/video.rs`
+e `native/wallpaper_video.m` decodificam vídeo no macOS, com ffmpeg nos outros
+sistemas. O layout `column` dissolve o centro no fundo com `glass_veil`.
+
 ## Vídeo durante o trabalho
 
 O projeto e os critérios de UX estão em [docs/VIDEO.md](docs/VIDEO.md).

@@ -15,7 +15,6 @@ use eframe::egui::{self, Color32, Rect, TextureId, Vec2};
 use eframe::glow::HasContext;
 use eframe::{egui_glow, glow};
 use std::sync::Arc;
-
 /// Optical parameters of one pane, in points. Values follow the CLEAR/REGULAR
 /// presets of rust-glass, tuned for a full-window wallpaper.
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +34,16 @@ pub struct Material {
     pub light_spill: f32,
     pub inner_glow: f32,
     pub inner_shadow: f32,
+    /// Outward bend in a wide zone further in, like the raised shoulder of a
+    /// drop of liquid, and its width.
+    pub pinch: f32,
+    pub pinch_width: f32,
+    /// 0 bends equally in all directions; 1 only sideways.
+    pub sideways: f32,
+    /// Extra separation of colours in the corners.
+    pub corner_dispersion: f32,
+    /// Magnification of the backdrop (1 shows it at its real size).
+    pub magnify: f32,
 }
 
 impl Material {
@@ -56,6 +65,11 @@ impl Material {
         light_spill: 0.20,
         inner_glow: 0.14,
         inner_shadow: 0.06,
+        pinch: 0.0,
+        pinch_width: 24.0,
+        sideways: 0.0,
+        corner_dispersion: 0.0,
+        magnify: 1.0,
     };
 
     /// Bars and the ribbon: thinner glass, closer to rust-glass's REGULAR.
@@ -75,6 +89,11 @@ impl Material {
         light_spill: 0.16,
         inner_glow: 0.16,
         inner_shadow: 0.05,
+        pinch: 0.0,
+        pinch_width: 18.0,
+        sideways: 0.0,
+        corner_dispersion: 0.0,
+        magnify: 1.0,
     };
 
     pub fn scaled(self, k: f32) -> Self {
@@ -85,6 +104,8 @@ impl Material {
             outer: self.outer * k,
             outer_depth: self.outer_depth * k,
             rim_width: self.rim_width * k.max(1.0).sqrt(),
+            pinch: self.pinch * k,
+            pinch_width: self.pinch_width * k,
             ..self
         }
     }
@@ -113,6 +134,8 @@ pub struct Args {
     pub dark: bool,
     pub pointer: Vec2,
     pub time: f32,
+    /// How far the left and right edges dissolve into the backdrop, in points.
+    pub feather: f32,
 }
 
 pub struct Glass {
@@ -145,6 +168,12 @@ struct Uniforms {
     light_spill: Option<glow::UniformLocation>,
     inner_glow: Option<glow::UniformLocation>,
     inner_shadow: Option<glow::UniformLocation>,
+    pinch: Option<glow::UniformLocation>,
+    pinch_width: Option<glow::UniformLocation>,
+    sideways: Option<glow::UniformLocation>,
+    corner_dispersion: Option<glow::UniformLocation>,
+    magnify: Option<glow::UniformLocation>,
+    feather: Option<glow::UniformLocation>,
     tint: Option<glow::UniformLocation>,
     veil: Option<glow::UniformLocation>,
     detail: Option<glow::UniformLocation>,
@@ -196,6 +225,12 @@ uniform float u_dim;
 uniform float u_dark;
 uniform vec2 u_pointer;
 uniform float u_time;
+uniform float u_feather;
+uniform float u_pinch;
+uniform float u_pinch_width;
+uniform float u_sideways;
+uniform float u_corner_disp;
+uniform float u_magnify;
 
 // Signed distance and outward normal of a squircle (a superellipse corner;
 // Apple's continuous corners are 2.83, a plain circle is 2.0). From
@@ -225,10 +260,15 @@ float bevel(float t) {
 
 // Displacement in backdrop points at `depth` inside the outline. The outer
 // ring pulls in light near the rim; the inner bend compresses the backdrop
-// towards the middle. This is rust-glass's `lens`.
-float lensShift(float depth) {
-    return u_outer * bevel(depth / max(u_outer_depth, 0.5))
-         - u_refract * bevel(depth / max(u_depth, 0.5));
+// towards the middle. This is rust-glass's `lens`, with its `pinch` zone.
+float lensShift(float depth, float side) {
+    float d = u_outer * bevel(depth / max(u_outer_depth, 0.5))
+         - u_refract * mix(1.0, side, u_sideways) * bevel(depth / max(u_depth, 0.5));
+    if (u_pinch > 0.0) {
+        float h = sin(3.14159265 * clamp(depth / max(u_pinch_width, 1.0), 0.0, 1.0));
+        d += u_pinch * mix(1.0, 1.0 - side, u_sideways) * h * h;
+    }
+    return d;
 }
 
 float hash(vec2 p) {
@@ -257,7 +297,15 @@ void main() {
     float mask = 1.0 - smoothstep(-aa, aa, d);
     float depth = max(-d, 0.0);
 
-    vec2 baseUV = u_uv.xy + v_uv * u_uv.zw;
+    // A reading veil dissolves into the scene at its left and right edges
+    // instead of ending on a line.
+    if (u_feather > 0.1) {
+        mask *= smoothstep(0.0, u_feather, p.x + halfSize.x) * smoothstep(0.0, u_feather, halfSize.x - p.x);
+    }
+
+    vec2 center = u_uv.xy + 0.5 * u_uv.zw;
+    vec2 raw = u_uv.xy + v_uv * u_uv.zw;
+    vec2 baseUV = center + (raw - center) / max(u_magnify, 1.0);
 
     // The light sits at the top-left and follows the pointer.
     vec2 light = normalize(vec2(-0.55 + u_pointer.x * 0.25, -0.84 + u_pointer.y * 0.15));
@@ -266,13 +314,15 @@ void main() {
     float far = max(-facing, 0.0);
 
     // Inwards displacement, with the dispersion flipping on the far side.
-    float shift = lensShift(depth);
+    float side = n.x * n.x * n.x * n.x;
+    float shift = lensShift(depth, side);
     float even = mix(1.0, -0.55, smoothstep(0.0, 0.5, far));
-    float disp = u_dispersion * even;
+    float corner = u_corner_disp * 2.0 * n.x * n.y;
+    float disp = u_dispersion * even + corner;
 
     // Supersample the rim when the lens stretches the backdrop quickly.
-    float s0 = lensShift(max(depth - 0.6, 0.0));
-    float s1 = lensShift(depth + 0.6);
+    float s0 = lensShift(max(depth - 0.6, 0.0), side);
+    float s1 = lensShift(depth + 0.6, side);
     float foot = abs(1.0 - s1 + s0);
     vec3 lens = sampleLens(baseUV, n, shift, u_display, disp);
     if (foot > 1.3) {
@@ -296,6 +346,10 @@ void main() {
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
     vec3 toned = u_tint * (0.86 + 0.26 * lum) + vec3(0.05 * lum);
     c = mix(c, toned, clamp(u_veil, 0.0, 1.0));
+
+    // A broad sheen from the top, so a large pane has light in it.
+    float top = pow(clamp(1.0 - v_uv.y, 0.0, 1.0), 2.2);
+    c = mix(c, vec3(1.0), top * 0.035 * (1.0 - u_dark) * mask);
 
     // Directional body: shade the near side, pass light through the far side.
     float body = max(min(min(halfSize.x, halfSize.y) * 0.95, 34.0), 1.0);
@@ -392,6 +446,12 @@ impl Glass {
                     light_spill: u("u_light_spill"),
                     inner_glow: u("u_inner_glow"),
                     inner_shadow: u("u_inner_shadow"),
+                    pinch: u("u_pinch"),
+                    pinch_width: u("u_pinch_width"),
+                    sideways: u("u_sideways"),
+                    corner_dispersion: u("u_corner_disp"),
+                    magnify: u("u_magnify"),
+                    feather: u("u_feather"),
                     tint: u("u_tint"),
                     veil: u("u_veil"),
                     detail: u("u_detail"),
@@ -440,6 +500,12 @@ impl Glass {
             gl.uniform_1_f32(self.u.light_spill.as_ref(), a.material.light_spill);
             gl.uniform_1_f32(self.u.inner_glow.as_ref(), a.material.inner_glow);
             gl.uniform_1_f32(self.u.inner_shadow.as_ref(), a.material.inner_shadow);
+            gl.uniform_1_f32(self.u.pinch.as_ref(), a.material.pinch);
+            gl.uniform_1_f32(self.u.pinch_width.as_ref(), a.material.pinch_width);
+            gl.uniform_1_f32(self.u.sideways.as_ref(), a.material.sideways);
+            gl.uniform_1_f32(self.u.corner_dispersion.as_ref(), a.material.corner_dispersion);
+            gl.uniform_1_f32(self.u.magnify.as_ref(), a.material.magnify.max(1.0));
+            gl.uniform_1_f32(self.u.feather.as_ref(), a.feather.max(0.0));
             gl.uniform_3_f32(self.u.tint.as_ref(), a.tint.r() as f32 / 255.0, a.tint.g() as f32 / 255.0, a.tint.b() as f32 / 255.0);
             gl.uniform_1_f32(self.u.veil.as_ref(), a.veil);
             gl.uniform_1_f32(self.u.detail.as_ref(), a.detail);
