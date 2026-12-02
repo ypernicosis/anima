@@ -2357,17 +2357,18 @@ impl App {
         } else {
             egui::Frame::new().inner_margin(egui::Margin::ZERO)
         };
+        let column_ok = self.panes.is_none() && self.tabs.get(self.active).is_some_and(|t| t.view.is_none() && t.board.is_none() && t.quadro.is_none() && t.reader.is_none());
         let mut actions: Vec<Action> = Vec::new();
         let mut sc_actions = Vec::new();
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             let mut column = None;
-            if p.glass && p.glass_feather > 0.1 {
+            if p.glass && p.glass_feather > 0.1 && column_ok {
                 // A floating reading pane, narrower than the window, so the
                 // scene keeps its margins and the glass shows its edges.
                 let full = ui.max_rect();
-                let w = (full.width() * 0.62).clamp(420.0, 900.0).min(full.width() - 24.0);
+                let w = (full.width() * 0.62).clamp(420.0, 900.0).min((full.width() - 24.0).max(120.0));
                 let card = egui::Rect::from_center_size(full.center(), egui::vec2(w, (full.height() - 6.0).max(120.0)));
                 let shadow = egui::Shadow { offset: [0, 16], blur: 52, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 80 }) };
                 ui.painter().add(shadow.as_shape(card, 24.0));
