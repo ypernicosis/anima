@@ -150,11 +150,8 @@ pub struct Glass {
     liquid: Option<Mutex<liquid::Liquid>>,
     /// Uploads the liquid-rust output back to OpenGL.
     blit: Option<Blit>,
-    out: Mutex<Option<(glow::Texture, i32, i32)>>,
-    /// Content hash of the last liquid-rust composite.
-    liquid_hash: Mutex<Option<u64>>,
-    /// When the last liquid-rust composite was made.
-    liquid_at: Mutex<Option<std::time::Instant>>,
+    /// When each pane was last composited by liquid-rust, by pane key.
+    liquid_at: Mutex<std::collections::HashMap<u64, std::time::Instant>>,
 }
 
 struct CaptureTex {
@@ -463,9 +460,7 @@ impl Glass {
                 capture: Mutex::new(None),
                 liquid,
                 blit,
-                out: Mutex::new(None),
-                liquid_hash: Mutex::new(None),
-                liquid_at: Mutex::new(None),
+                liquid_at: Mutex::new(std::collections::HashMap::new()),
                 u: Uniforms {
                     size: u("u_size"),
                     radius: u("u_radius"),
@@ -556,12 +551,10 @@ impl Glass {
     pub fn paint(&self, info: egui::PaintCallbackInfo, painter: &egui_glow::Painter, a: Args) {
         let gl = painter.gl();
         let use_liquid = a.capture && self.liquid.is_some() && self.blit.is_some();
+        let pane_key = pane_key(&a);
         if use_liquid {
-            // The wallpaper animates at 12 fps; cap the wgpu round trip so a
-            // fast window redraw can reuse the last composite.
             if let (Ok(at), Some(blit)) = (self.liquid_at.lock(), &self.blit) {
-                if at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(80)) && blit.has_texture() {
-                    blit.draw_cached(gl);
+                if at.get(&pane_key).is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(110)) && blit.draw_cached(gl, pane_key) {
                     return;
                 }
             }
@@ -635,18 +628,6 @@ impl Glass {
             let src = (h as usize - 1 - y) * stride;
             top[y * stride..y * stride + stride].copy_from_slice(&bottom[src..src + stride]);
         }
-        // The wallpaper animates at 12 fps and typing comes in bursts; skip
-        // the wgpu round trip when the captured pane is pixel-identical.
-        let mut hash: u64 = 0xcbf29ce484222325 ^ (w as u64) << 32 ^ h as u64;
-        for i in (0..top.len()).step_by(97) {
-            hash = (hash ^ top[i] as u64).wrapping_mul(0x100000001b3);
-        }
-        if let Ok(last) = self.liquid_hash.lock() {
-            if *last == Some(hash) {
-                blit.draw_cached(gl);
-                return;
-            }
-        }
         let radius = if a.radius > 0.0 { a.radius / 1.35 } else { 18.0 };
         let pane = liquid::Pane { x: a.pane[0], y: a.pane[1], w: a.pane[2], h: a.pane[3], radius };
         // Half resolution is plenty under frosted glass and quarters the wgpu
@@ -665,14 +646,21 @@ impl Glass {
         let mut guard = match liquid.lock() { Ok(g) => g, Err(_) => return };
         let tint = [a.tint.r() as f32 / 255.0, a.tint.g() as f32 / 255.0, a.tint.b() as f32 / 255.0, a.veil.clamp(0.15, 0.55)];
         let Some(out) = guard.render(&small, lw as u32, lh as u32, pane, ppp * 0.5, a.dark, a.frost, tint) else { return };
-        if let Ok(mut last) = self.liquid_hash.lock() {
-            *last = Some(hash);
-        }
+        let key = pane_key(a);
         if let Ok(mut at) = self.liquid_at.lock() {
-            *at = Some(std::time::Instant::now());
+            at.insert(key, std::time::Instant::now());
         }
-        blit.draw(gl, &out, lw, lh);
+        blit.draw(gl, key, &out, lw, lh);
     }
+}
+
+fn pane_key(a: &Args) -> u64 {
+    let q = |v: f32| (v * 4.0).round() as i64 as u64;
+    let mut h: u64 = 0xcbf29ce484222325;
+    for v in [q(a.pane[0]), q(a.pane[1]), q(a.pane[2]), q(a.pane[3]), q(a.radius)] {
+        h = (h ^ v).wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 /// A texture-quad blit for liquid-rust's composite.
@@ -681,7 +669,7 @@ struct Blit {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     u_tex: Option<glow::UniformLocation>,
-    tex: Mutex<Option<(glow::Texture, i32, i32)>>,
+    tex: Mutex<std::collections::HashMap<u64, (glow::Texture, i32, i32)>>,
 }
 
 impl Blit {
@@ -701,18 +689,14 @@ impl Blit {
             gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
             gl.bind_vertex_array(None);
             let u_tex = gl.get_uniform_location(program, "u_tex");
-            Some(Self { program, vao, vbo, u_tex, tex: Mutex::new(None) })
+            Some(Self { program, vao, vbo, u_tex, tex: Mutex::new(std::collections::HashMap::new()) })
         }
     }
 
-    fn has_texture(&self) -> bool {
-        self.tex.lock().map(|t| t.is_some()).unwrap_or(false)
-    }
-
-    fn draw_cached(&self, gl: &glow::Context) {
+    fn draw_cached(&self, gl: &glow::Context, key: u64) -> bool {
         unsafe {
-            let Ok(guard) = self.tex.lock() else { return };
-            let Some((tex, _, _)) = guard.as_ref() else { return };
+            let Ok(guard) = self.tex.lock() else { return false };
+            let Some((tex, _, _)) = guard.get(&key) else { return false };
             gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
@@ -721,14 +705,16 @@ impl Blit {
             gl.uniform_1_i32(self.u_tex.as_ref(), 0);
             gl.disable(glow::BLEND);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            true
         }
     }
 
-    fn draw(&self, gl: &glow::Context, pixels: &[u8], w: i32, h: i32) {
+    fn draw(&self, gl: &glow::Context, key: u64, pixels: &[u8], w: i32, h: i32) {
         unsafe {
-            let mut guard = match self.tex.lock() { Ok(g) => g, Err(_) => return };
-            if guard.as_ref().is_none_or(|t| t.1 != w || t.2 != h) {
-                if let Some((old, _, _)) = guard.take() {
+            let Ok(mut guard) = self.tex.lock() else { return };
+            let needs = guard.get(&key).is_none_or(|t| t.1 != w || t.2 != h);
+            if needs {
+                if let Some((old, _, _)) = guard.remove(&key) {
                     gl.delete_texture(old);
                 }
                 if let Ok(tex) = gl.create_texture() {
@@ -737,10 +723,10 @@ impl Blit {
                     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
                     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
                     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
-                    *guard = Some((tex, w, h));
+                    guard.insert(key, (tex, w, h));
                 }
             }
-            let Some((tex, _, _)) = guard.as_ref() else { return };
+            let Some((tex, _, _)) = guard.get(&key) else { return };
             gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
             gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(pixels)));
             gl.use_program(Some(self.program));

@@ -7,7 +7,7 @@
 //! actual library renderer (Snell/Fresnel bevel, frost pyramid, kit tone
 //! mapping, rim and shadow), not a reimplementation of its shader.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
 
 /// One glass pane inside a captured backdrop.
 #[derive(Clone, Copy, Debug)]
@@ -22,10 +22,17 @@ pub struct Pane {
 pub struct Liquid {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    renderer: liquid_rust::Renderer,
-    content: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
-    target: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
-    read: Option<(u32, u32, wgpu::Buffer, u32)>,
+    renderers: HashMap<(u32, u32), liquid_rust::Renderer>,
+    surfaces: HashMap<(u32, u32), Surface>,
+}
+
+struct Surface {
+    content: wgpu::Texture,
+    content_view: wgpu::TextureView,
+    target: wgpu::Texture,
+    target_view: wgpu::TextureView,
+    read: wgpu::Buffer,
+    stride: u32,
 }
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -39,40 +46,36 @@ impl Liquid {
         }))
         .ok()?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
-        let renderer = liquid_rust::Renderer::new(&device, FORMAT);
-        Some(Self { device, queue, renderer, content: None, target: None, read: None })
+        Some(Self { device, queue, renderers: HashMap::new(), surfaces: HashMap::new() })
     }
 
-    fn ensure(&mut self, w: u32, h: u32) {
-        if self.content.as_ref().is_some_and(|c| c.0 == w && c.1 == h) {
-            return;
+    fn make_surface(device: &wgpu::Device, w: u32, h: u32) -> Surface {
+        {
+            let tex = |label: &str| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+            };
+            let content = tex("liquid-content");
+            let target = tex("liquid-target");
+            let content_view = content.create_view(&Default::default());
+            let target_view = target.create_view(&Default::default());
+            let stride = (w * 4).div_ceil(256) * 256;
+            let read = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("liquid-read"),
+                size: (stride * h) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            Surface { content, content_view, target, target_view, read, stride }
         }
-        let tex = |label: &str| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-        };
-        let content = tex("liquid-content");
-        let target = tex("liquid-target");
-        let cv = content.create_view(&Default::default());
-        let tv = target.create_view(&Default::default());
-        self.content = Some((w, h, content, cv));
-        self.target = Some((w, h, target, tv));
-        let stride = (w * 4).div_ceil(256) * 256;
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("liquid-read"),
-            size: (stride * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        self.read = Some((w, h, buffer, stride));
     }
 
     /// Renders one pane of glass over `content` (RGBA, top-down) and returns
@@ -81,12 +84,11 @@ impl Liquid {
         if w == 0 || h == 0 || content.len() < (w * h * 4) as usize {
             return None;
         }
-        self.ensure(w, h);
-        let (_, _, content_tex, cv) = self.content.as_ref()?;
-        let (_, _, _, tv) = self.target.as_ref()?;
-        let (_, _, read, stride) = self.read.as_ref()?;
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: content_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        let Liquid { device, queue, renderers, surfaces } = self;
+        let surface = surfaces.entry((w, h)).or_insert_with(|| Self::make_surface(device, w, h));
+        let renderer = renderers.entry((w, h)).or_insert_with(|| liquid_rust::Renderer::new(device, FORMAT));
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &surface.content, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             content,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -105,21 +107,21 @@ impl Liquid {
         let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h)).shape(liquid_rust::Shape::Rounded(pane.radius)).material(material);
         scene.add(glass);
         scene.update(1.0 / 60.0);
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("liquid-encoder") });
-        let frame = liquid_rust::Frame { content: cv, target: tv, size: (w, h), scale, content_changed: true };
-        self.renderer.render(&self.device, &self.queue, &mut encoder, &frame, &scene);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("liquid-encoder") });
+        let frame = liquid_rust::Frame { content: &surface.content_view, target: &surface.target_view, size: (w, h), scale, content_changed: true };
+        renderer.render(device, queue, &mut encoder, &frame, &scene);
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &self.target.as_ref()?.2, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo { buffer: read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*stride), rows_per_image: Some(h) } },
+            wgpu::TexelCopyTextureInfo { texture: &surface.target, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &surface.read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(surface.stride), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([encoder.finish()]);
-        let slice = read.slice(..);
+        queue.submit([encoder.finish()]);
+        let slice = surface.read.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        let polled = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let polled = device.poll(wgpu::PollType::wait_indefinitely());
         let mapped = rx.recv().map_err(|_| "callback").ok()?;
         if mapped.is_err() || polled.is_err() {
             eprintln!("[ateliet] liquid map failed: poll={polled:?} map={mapped:?}");
@@ -134,11 +136,11 @@ impl Liquid {
         };
         let mut out = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h as usize {
-            let start = y * *stride as usize;
+            let start = y * surface.stride as usize;
             out.extend_from_slice(&data[start..start + (w * 4) as usize]);
         }
         drop(data);
-        read.unmap();
+        surface.read.unmap();
         Some(out)
     }
 }
