@@ -99,7 +99,8 @@ impl Liquid {
         let material = liquid_rust::Material {
             frost,
             tint: Some(liquid_rust::Color { r: tint[0], g: tint[1], b: tint[2], a: tint[3] }),
-            ..liquid_rust::Material::regular()
+            dim: 0.08,
+            ..liquid_rust::Material::clear()
         };
         let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h)).shape(liquid_rust::Shape::Rounded(pane.radius)).material(material);
         scene.add(glass);
