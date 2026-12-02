@@ -173,3 +173,23 @@ impl Scene {
         ColorImage { size: [w, h], pixels: out }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeron_scenes_decode_and_compose() {
+        assert_eq!(SCENES.len(), 14);
+        for (id, _, layers) in SCENES {
+            let scene = Scene::new(id).unwrap_or_else(|| panic!("{id} did not decode"));
+            assert_eq!(scene.layers.len(), layers.len());
+        }
+        let scene = Scene::new("z-violet-dusk").unwrap();
+        let a = scene.render(48, 32, 0.0, [0.0, 0.0]);
+        let b = scene.render(48, 32, 0.0, [1.0, 0.0]);
+        assert_eq!(a.size, [48, 32]);
+        assert!(a.pixels.iter().any(|p| *p != Color32::BLACK));
+        assert!(a.pixels != b.pixels, "the pointer parallax moves the layers");
+    }
+}
