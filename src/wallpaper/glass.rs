@@ -14,6 +14,7 @@
 use eframe::egui::{self, Color32, Rect, Vec2};
 use eframe::glow::HasContext;
 use eframe::{egui_glow, glow};
+use super::liquid;
 use std::sync::{Arc, Mutex};
 /// Optical parameters of one pane, in points. Values follow the CLEAR/REGULAR
 /// presets of rust-glass, tuned for a full-window wallpaper.
@@ -130,6 +131,11 @@ pub struct Args {
     pub feather: f32,
     /// The frost radius of the material, in points.
     pub frost: f32,
+    /// The pane inside the captured callback rectangle, in points from its
+    /// top-left (used by the liquid-rust path).
+    pub pane: [f32; 4],
+    /// Whether to render through liquid-rust.
+    pub capture: bool,
 }
 
 pub struct Glass {
@@ -140,6 +146,15 @@ pub struct Glass {
     /// The pane's backdrop, copied from the framebuffer and blurred by its
     /// mip chain. Reused between panes (callbacks paint one at a time).
     capture: Mutex<Option<CaptureTex>>,
+    /// The real liquid-rust renderer, when wgpu is available.
+    liquid: Option<Mutex<liquid::Liquid>>,
+    /// Uploads the liquid-rust output back to OpenGL.
+    blit: Option<Blit>,
+    out: Mutex<Option<(glow::Texture, i32, i32)>>,
+    /// Content hash of the last liquid-rust composite.
+    liquid_hash: Mutex<Option<u64>>,
+    /// When the last liquid-rust composite was made.
+    liquid_at: Mutex<Option<std::time::Instant>>,
 }
 
 struct CaptureTex {
@@ -439,11 +454,18 @@ impl Glass {
             gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
             gl.bind_vertex_array(None);
             let u = |name: &str| gl.get_uniform_location(program, name);
+            let liquid = liquid::Liquid::new().map(Mutex::new);
+            let blit = if liquid.is_some() { Blit::new(gl) } else { None };
             Some(Self {
                 program,
                 vao,
                 vbo,
                 capture: Mutex::new(None),
+                liquid,
+                blit,
+                out: Mutex::new(None),
+                liquid_hash: Mutex::new(None),
+                liquid_at: Mutex::new(None),
                 u: Uniforms {
                     size: u("u_size"),
                     radius: u("u_radius"),
@@ -488,11 +510,11 @@ impl Glass {
     /// Copies the framebuffer behind this pane into the capture texture and
     /// builds its mip chain. Returns the capture's place and size in the
     /// pane's own points.
-    fn capture(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo) -> Option<([f32; 2], [f32; 2], glow::Texture)> {
+    fn capture(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo, margin_points: f32) -> Option<([f32; 2], [f32; 2], glow::Texture)> {
         let ppp = info.pixels_per_point.max(0.1);
         let vp = info.viewport_in_pixels();
         let screen = info.screen_size_px;
-        let margin = (48.0 * ppp) as i32;
+        let margin = (margin_points * ppp) as i32;
         let x0 = (vp.left_px - margin).max(0);
         let y0 = (vp.top_px - margin).max(0);
         let x1 = (vp.left_px + vp.width_px + margin).min(screen[0] as i32);
@@ -527,9 +549,28 @@ impl Glass {
         }
     }
 
+    pub fn has_liquid(&self) -> bool {
+        self.liquid.is_some() && self.blit.is_some()
+    }
+
     pub fn paint(&self, info: egui::PaintCallbackInfo, painter: &egui_glow::Painter, a: Args) {
         let gl = painter.gl();
-        let Some((cap_min, cap_size, cap_tex)) = self.capture(gl, &info) else { return };
+        let use_liquid = a.capture && self.liquid.is_some() && self.blit.is_some();
+        if use_liquid {
+            // The wallpaper animates at 12 fps; cap the wgpu round trip so a
+            // fast window redraw can reuse the last composite.
+            if let (Ok(at), Some(blit)) = (self.liquid_at.lock(), &self.blit) {
+                if at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(80)) && blit.has_texture() {
+                    blit.draw_cached(gl);
+                    return;
+                }
+            }
+        }
+        let Some((cap_min, cap_size, cap_tex)) = self.capture(gl, &info, if use_liquid { 0.0 } else { 48.0 }) else { eprintln!("[ateliet] capture failed"); return };
+        if use_liquid {
+            self.paint_liquid(gl, &a, cap_tex, cap_size, info.pixels_per_point);
+            return;
+        }
         let (lo, hi) = if a.dark { a.material.dark_range } else { a.material.light_range };
         unsafe {
             gl.use_program(Some(self.program));
@@ -575,18 +616,158 @@ impl Glass {
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
         }
     }
+
+    /// Hands the captured backdrop to the real liquid-rust renderer and
+    /// uploads its composite back to OpenGL, over the captured rectangle.
+    fn paint_liquid(&self, gl: &glow::Context, a: &Args, cap_tex: glow::Texture, cap_size: [f32; 2], ppp: f32) {
+        let (Some(blit), Some(liquid)) = (&self.blit, &self.liquid) else { return };
+        let w = (cap_size[0] * ppp).round().max(1.0) as i32;
+        let h = (cap_size[1] * ppp).round().max(1.0) as i32;
+        let mut bottom = vec![0u8; (w * h * 4) as usize];
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, Some(cap_tex));
+            gl.get_tex_image(glow::TEXTURE_2D, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut bottom)));
+        }
+        // GL rows are bottom-up; wgpu wants top-down.
+        let stride = (w * 4) as usize;
+        let mut top = vec![0u8; bottom.len()];
+        for y in 0..h as usize {
+            let src = (h as usize - 1 - y) * stride;
+            top[y * stride..y * stride + stride].copy_from_slice(&bottom[src..src + stride]);
+        }
+        // The wallpaper animates at 12 fps and typing comes in bursts; skip
+        // the wgpu round trip when the captured pane is pixel-identical.
+        let mut hash: u64 = 0xcbf29ce484222325 ^ (w as u64) << 32 ^ h as u64;
+        for i in (0..top.len()).step_by(97) {
+            hash = (hash ^ top[i] as u64).wrapping_mul(0x100000001b3);
+        }
+        if let Ok(last) = self.liquid_hash.lock() {
+            if *last == Some(hash) {
+                blit.draw_cached(gl);
+                return;
+            }
+        }
+        let radius = if a.radius > 0.0 { a.radius / 1.35 } else { 18.0 };
+        let pane = liquid::Pane { x: a.pane[0], y: a.pane[1], w: a.pane[2], h: a.pane[3], radius };
+        // Half resolution is plenty under frosted glass and quarters the wgpu
+        // work and the readback.
+        let lw = (w / 2).max(1);
+        let lh = (h / 2).max(1);
+        let lstride = (lw * 4) as usize;
+        let mut small = vec![0u8; (lw * lh * 4) as usize];
+        for y in 0..lh as usize {
+            for x in 0..lw as usize {
+                let si = (y * 2) * stride + (x * 2) * 4;
+                let di = y * lstride + x * 4;
+                small[di..di + 4].copy_from_slice(&top[si..si + 4]);
+            }
+        }
+        let mut guard = match liquid.lock() { Ok(g) => g, Err(_) => return };
+        let tint = [a.tint.r() as f32 / 255.0, a.tint.g() as f32 / 255.0, a.tint.b() as f32 / 255.0, a.veil.clamp(0.15, 0.55)];
+        let Some(out) = guard.render(&small, lw as u32, lh as u32, pane, ppp * 0.5, a.dark, a.frost, tint) else { return };
+        if let Ok(mut last) = self.liquid_hash.lock() {
+            *last = Some(hash);
+        }
+        if let Ok(mut at) = self.liquid_at.lock() {
+            *at = Some(std::time::Instant::now());
+        }
+        blit.draw(gl, &out, lw, lh);
+    }
+}
+
+/// A texture-quad blit for liquid-rust's composite.
+struct Blit {
+    program: glow::Program,
+    vao: glow::VertexArray,
+    vbo: glow::Buffer,
+    u_tex: Option<glow::UniformLocation>,
+    tex: Mutex<Option<(glow::Texture, i32, i32)>>,
+}
+
+impl Blit {
+    fn new(gl: &glow::Context) -> Option<Self> {
+        unsafe {
+            const VS: &str = "#version 150\nin vec2 a_pos; out vec2 v_uv; void main(){ v_uv = vec2(a_pos.x*0.5+0.5, 0.5-a_pos.y*0.5); gl_Position = vec4(a_pos,0.0,1.0); }";
+            const FS: &str = "#version 150\nin vec2 v_uv; out vec4 out_color; uniform sampler2D u_tex; void main(){ out_color = texture(u_tex, v_uv); }";
+            let program = match compile_src(gl, VS, FS) { Ok(p) => p, Err(e) => { eprintln!("[ateliet] liquid blit: {e}"); return None; } };
+            let vao = gl.create_vertex_array().ok()?;
+            let vbo = gl.create_buffer().ok()?;
+            gl.bind_vertex_array(Some(vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+            let verts: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+            let bytes = std::slice::from_raw_parts(verts.as_ptr() as *const u8, verts.len() * 4);
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+            gl.bind_vertex_array(None);
+            let u_tex = gl.get_uniform_location(program, "u_tex");
+            Some(Self { program, vao, vbo, u_tex, tex: Mutex::new(None) })
+        }
+    }
+
+    fn has_texture(&self) -> bool {
+        self.tex.lock().map(|t| t.is_some()).unwrap_or(false)
+    }
+
+    fn draw_cached(&self, gl: &glow::Context) {
+        unsafe {
+            let Ok(guard) = self.tex.lock() else { return };
+            let Some((tex, _, _)) = guard.as_ref() else { return };
+            gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
+            gl.use_program(Some(self.program));
+            gl.bind_vertex_array(Some(self.vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+            gl.active_texture(glow::TEXTURE0);
+            gl.uniform_1_i32(self.u_tex.as_ref(), 0);
+            gl.disable(glow::BLEND);
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+        }
+    }
+
+    fn draw(&self, gl: &glow::Context, pixels: &[u8], w: i32, h: i32) {
+        unsafe {
+            let mut guard = match self.tex.lock() { Ok(g) => g, Err(_) => return };
+            if guard.as_ref().is_none_or(|t| t.1 != w || t.2 != h) {
+                if let Some((old, _, _)) = guard.take() {
+                    gl.delete_texture(old);
+                }
+                if let Ok(tex) = gl.create_texture() {
+                    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                    *guard = Some((tex, w, h));
+                }
+            }
+            let Some((tex, _, _)) = guard.as_ref() else { return };
+            gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(pixels)));
+            gl.use_program(Some(self.program));
+            gl.bind_vertex_array(Some(self.vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+            gl.active_texture(glow::TEXTURE0);
+            gl.uniform_1_i32(self.u_tex.as_ref(), 0);
+            gl.disable(glow::BLEND);
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+        }
+    }
 }
 
 fn compile(gl: &glow::Context) -> Result<glow::Program, String> {
+    compile_src(gl, VERTEX, FRAGMENT)
+}
+
+fn compile_src(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<glow::Program, String> {
     unsafe {
         let vs = gl.create_shader(glow::VERTEX_SHADER)?;
-        gl.shader_source(vs, VERTEX);
+        gl.shader_source(vs, vertex);
         gl.compile_shader(vs);
         if !gl.get_shader_compile_status(vs) {
             return Err(gl.get_shader_info_log(vs));
         }
         let fs = gl.create_shader(glow::FRAGMENT_SHADER)?;
-        gl.shader_source(fs, FRAGMENT);
+        gl.shader_source(fs, fragment);
         gl.compile_shader(fs);
         if !gl.get_shader_compile_status(fs) {
             return Err(gl.get_shader_info_log(fs));
