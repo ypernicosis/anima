@@ -11,10 +11,10 @@
 //! lens texture. The light follows the pointer, so the rim responds as the
 //! glass is crossed.
 
-use eframe::egui::{self, Color32, Rect, TextureId, Vec2};
+use eframe::egui::{self, Color32, Rect, Vec2};
 use eframe::glow::HasContext;
 use eframe::{egui_glow, glow};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 /// Optical parameters of one pane, in points. Values follow the CLEAR/REGULAR
 /// presets of rust-glass, tuned for a full-window wallpaper.
 #[derive(Clone, Copy, Debug)]
@@ -58,13 +58,13 @@ impl Material {
         saturation: 1.35,
         light_range: (0.45, 1.0),
         dark_range: (0.04, 0.86),
-        rim: 0.85,
-        rim_width: 0.9,
-        rim_base: 0.34,
-        dark_edge: 0.22,
+        rim: 1.05,
+        rim_width: 1.0,
+        rim_base: 0.42,
+        dark_edge: 0.34,
         light_spill: 0.20,
-        inner_glow: 0.14,
-        inner_shadow: 0.06,
+        inner_glow: 0.18,
+        inner_shadow: 0.07,
         pinch: 0.0,
         pinch_width: 24.0,
         sideways: 0.0,
@@ -113,14 +113,6 @@ impl Material {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Args {
-    pub blur: TextureId,
-    /// The sharper frost used by the lens rim.
-    pub lens: TextureId,
-    pub sharp: TextureId,
-    pub uv: Rect,
-    /// Size of the wallpaper's displayed rectangle, in points. The lens shift
-    /// is in backdrop pixels, so it is divided by this to become UV.
-    pub display: Vec2,
     /// Pane size in points.
     pub size: Vec2,
     /// Squircle corner radius (already expanded by 1.35) and exponent.
@@ -136,6 +128,8 @@ pub struct Args {
     pub time: f32,
     /// How far the left and right edges dissolve into the backdrop, in points.
     pub feather: f32,
+    /// The frost radius of the material, in points.
+    pub frost: f32,
 }
 
 pub struct Glass {
@@ -143,14 +137,18 @@ pub struct Glass {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     u: Uniforms,
+    /// The pane's backdrop, copied from the framebuffer and blurred by its
+    /// mip chain. Reused between panes (callbacks paint one at a time).
+    capture: Mutex<Option<CaptureTex>>,
+}
+
+struct CaptureTex {
+    tex: glow::Texture,
+    w: i32,
+    h: i32,
 }
 
 struct Uniforms {
-    blur: Option<glow::UniformLocation>,
-    lens: Option<glow::UniformLocation>,
-    sharp: Option<glow::UniformLocation>,
-    uv: Option<glow::UniformLocation>,
-    display: Option<glow::UniformLocation>,
     size: Option<glow::UniformLocation>,
     radius: Option<glow::UniformLocation>,
     power: Option<glow::UniformLocation>,
@@ -174,6 +172,11 @@ struct Uniforms {
     corner_dispersion: Option<glow::UniformLocation>,
     magnify: Option<glow::UniformLocation>,
     feather: Option<glow::UniformLocation>,
+    capture: Option<glow::UniformLocation>,
+    cap_min: Option<glow::UniformLocation>,
+    cap_size: Option<glow::UniformLocation>,
+    ppp: Option<glow::UniformLocation>,
+    blur_px: Option<glow::UniformLocation>,
     tint: Option<glow::UniformLocation>,
     veil: Option<glow::UniformLocation>,
     detail: Option<glow::UniformLocation>,
@@ -231,6 +234,11 @@ uniform float u_pinch_width;
 uniform float u_sideways;
 uniform float u_corner_disp;
 uniform float u_magnify;
+uniform sampler2D u_capture;
+uniform vec2 u_cap_min;
+uniform vec2 u_cap_size;
+uniform float u_ppp;
+uniform float u_blur_px;
 
 // Signed distance and outward normal of a squircle (a superellipse corner;
 // Apple's continuous corners are 2.83, a plain circle is 2.0). From
@@ -275,14 +283,26 @@ float hash(vec2 p) {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-vec3 sampleLens(vec2 uv, vec2 n, float shift, vec2 display, float disp) {
-    vec2 base = n * shift / max(display, vec2(1.0));
-    vec2 d = n * (shift * disp) / max(display, vec2(1.0));
-    return vec3(
-        texture(u_lens, uv + base + d).r,
-        texture(u_lens, uv + base).g,
-        texture(u_lens, uv + base - d).b
-    );
+// The backdrop just drawn behind this pane, captured from the framebuffer
+// and blurred by its mip chain. This is what makes the glass refract the app
+// itself (text, panels, other glass), not only the wallpaper.
+vec2 capUV(vec2 lp) {
+    vec2 q = (lp - u_cap_min) / max(u_cap_size, vec2(1.0));
+    q.y = 1.0 - q.y;
+    return clamp(q, vec2(0.0), vec2(1.0));
+}
+vec3 capAt(vec2 lp, float lod) {
+    return textureLod(u_capture, capUV(lp), clamp(lod, 0.0, 6.0)).rgb;
+}
+float faceLod() {
+    return clamp(log2(1.0 + u_blur_px * 0.6), 0.0, 6.0);
+}
+vec3 sampleLens(vec2 lp, vec2 n, float shift, float disp) {
+    float lod = faceLod();
+    vec3 r = capAt(lp + n * (shift * (1.0 + disp)), lod);
+    vec3 g = capAt(lp + n * shift, lod);
+    vec3 b = capAt(lp + n * (shift * (1.0 - disp)), lod);
+    return vec3(r.r, g.g, b.b);
 }
 
 void main() {
@@ -303,9 +323,9 @@ void main() {
         mask *= smoothstep(0.0, u_feather, p.x + halfSize.x) * smoothstep(0.0, u_feather, halfSize.x - p.x);
     }
 
-    vec2 center = u_uv.xy + 0.5 * u_uv.zw;
-    vec2 raw = u_uv.xy + v_uv * u_uv.zw;
-    vec2 baseUV = center + (raw - center) / max(u_magnify, 1.0);
+    // Pane-local point, after the material's slight magnification.
+    vec2 lp = v_uv * u_size;
+    vec2 lpz = mix(u_size * 0.5, lp, 1.0 / max(u_magnify, 1.0));
 
     // The light sits at the top-left and follows the pointer.
     vec2 light = normalize(vec2(-0.55 + u_pointer.x * 0.25, -0.84 + u_pointer.y * 0.15));
@@ -324,15 +344,16 @@ void main() {
     float s0 = lensShift(max(depth - 0.6, 0.0), side);
     float s1 = lensShift(depth + 0.6, side);
     float foot = abs(1.0 - s1 + s0);
-    vec3 lens = sampleLens(baseUV, n, shift, u_display, disp);
+    vec3 lens = sampleLens(lpz, n, shift, disp);
     if (foot > 1.3) {
-        lens = (lens + sampleLens(baseUV, n, s0, u_display, disp) + sampleLens(baseUV, n, s1, u_display, disp)) / 3.0;
+        lens = (lens + sampleLens(lpz, n, s0, disp) + sampleLens(lpz, n, s1, disp)) / 3.0;
     }
 
-    // The face is the pre-blurred wallpaper; the rim uses more of the sharp
-    // scene, exactly where the lens turns it.
-    vec3 blur = texture(u_blur, baseUV + n * shift * 0.35 / max(u_display, vec2(1.0))).rgb;
-    vec3 detail = texture(u_sharp, baseUV).rgb;
+    // The face is the frosted backdrop; the rim keeps more of the sharp
+    // app behind it, exactly where the lens turns it.
+    float lod = faceLod();
+    vec3 blur = capAt(lpz + n * shift * 0.35, lod);
+    vec3 detail = capAt(lpz, 0.0);
     float rimMix = (1.0 - smoothstep(0.0, max(u_depth, 0.1), depth)) * 0.52;
     vec3 c = mix(blur, detail, u_detail);
     c = mix(c, lens, rimMix);
@@ -382,8 +403,7 @@ void main() {
     // Light from the wider surroundings spills onto the edge.
     float spill = u_light_spill * exp(-depth / max(u_depth * 0.8, 1.0));
     if (spill > 0.008) {
-        vec2 q = baseUV + n * (u_depth * 0.8 + 6.0) / max(u_display, vec2(1.0));
-        vec3 bg = texture(u_blur, q).rgb;
+        vec3 bg = capAt(lpz + n * (u_depth * 0.8 + 6.0), lod + 1.0);
         bg = mix(vec3(dot(bg, vec3(0.299, 0.587, 0.114))), bg, 1.5);
         c = mix(c, bg, spill);
     }
@@ -423,12 +443,8 @@ impl Glass {
                 program,
                 vao,
                 vbo,
+                capture: Mutex::new(None),
                 u: Uniforms {
-                    blur: u("u_blur"),
-                    lens: u("u_lens"),
-                    sharp: u("u_sharp"),
-                    uv: u("u_uv"),
-                    display: u("u_display"),
                     size: u("u_size"),
                     radius: u("u_radius"),
                     power: u("u_power"),
@@ -452,6 +468,11 @@ impl Glass {
                     corner_dispersion: u("u_corner_disp"),
                     magnify: u("u_magnify"),
                     feather: u("u_feather"),
+                    capture: u("u_capture"),
+                    cap_min: u("u_cap_min"),
+                    cap_size: u("u_cap_size"),
+                    ppp: u("u_ppp"),
+                    blur_px: u("u_blur_px"),
                     tint: u("u_tint"),
                     veil: u("u_veil"),
                     detail: u("u_detail"),
@@ -464,25 +485,63 @@ impl Glass {
         }
     }
 
-    pub fn paint(&self, _info: egui::PaintCallbackInfo, painter: &egui_glow::Painter, a: Args) {
+    /// Copies the framebuffer behind this pane into the capture texture and
+    /// builds its mip chain. Returns the capture's place and size in the
+    /// pane's own points.
+    fn capture(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo) -> Option<([f32; 2], [f32; 2], glow::Texture)> {
+        let ppp = info.pixels_per_point.max(0.1);
+        let vp = info.viewport_in_pixels();
+        let screen = info.screen_size_px;
+        let margin = (48.0 * ppp) as i32;
+        let x0 = (vp.left_px - margin).max(0);
+        let y0 = (vp.top_px - margin).max(0);
+        let x1 = (vp.left_px + vp.width_px + margin).min(screen[0] as i32);
+        let y1 = (vp.top_px + vp.height_px + margin).min(screen[1] as i32);
+        let w = (x1 - x0).max(1);
+        let h = (y1 - y0).max(1);
+        let y_gl = screen[1] as i32 - y1;
+        unsafe {
+            let mut guard = self.capture.lock().ok()?;
+            if guard.as_ref().is_none_or(|c| c.w != w || c.h != h) {
+                if let Some(old) = guard.take() {
+                    gl.delete_texture(old.tex);
+                }
+                let tex = gl.create_texture().ok()?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                *guard = Some(CaptureTex { tex, w, h });
+            }
+            let c = guard.as_ref()?;
+            gl.active_texture(glow::TEXTURE3);
+            gl.bind_texture(glow::TEXTURE_2D, Some(c.tex));
+            gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, x0, y_gl, w, h);
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            // The texture is copied bottom-up; the shader flips it.
+            let min = ((x0 - vp.left_px) as f32 / ppp, (y0 - vp.top_px) as f32 / ppp);
+            let size = (w as f32 / ppp, h as f32 / ppp);
+            Some(([min.0, min.1], [size.0, size.1], c.tex))
+        }
+    }
+
+    pub fn paint(&self, info: egui::PaintCallbackInfo, painter: &egui_glow::Painter, a: Args) {
         let gl = painter.gl();
-        let (Some(blur), Some(sharp)) = (painter.texture(a.blur), painter.texture(a.sharp)) else { return };
+        let Some((cap_min, cap_size, cap_tex)) = self.capture(gl, &info) else { return };
         let (lo, hi) = if a.dark { a.material.dark_range } else { a.material.light_range };
         unsafe {
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(blur));
-            gl.active_texture(glow::TEXTURE1);
-            gl.bind_texture(glow::TEXTURE_2D, Some(painter.texture(a.lens).unwrap_or(sharp)));
-            gl.active_texture(glow::TEXTURE2);
-            gl.bind_texture(glow::TEXTURE_2D, Some(sharp));
-            gl.uniform_1_i32(self.u.blur.as_ref(), 0);
-            gl.uniform_1_i32(self.u.lens.as_ref(), 1);
-            gl.uniform_1_i32(self.u.sharp.as_ref(), 2);
-            gl.uniform_4_f32(self.u.uv.as_ref(), a.uv.min.x, a.uv.min.y, a.uv.width(), a.uv.height());
-            gl.uniform_2_f32(self.u.display.as_ref(), a.display.x.max(1.0), a.display.y.max(1.0));
+            gl.active_texture(glow::TEXTURE3);
+            gl.bind_texture(glow::TEXTURE_2D, Some(cap_tex));
+            gl.uniform_1_i32(self.u.capture.as_ref(), 3);
+            gl.uniform_2_f32(self.u.cap_min.as_ref(), cap_min[0], cap_min[1]);
+            gl.uniform_2_f32(self.u.cap_size.as_ref(), cap_size[0].max(1.0), cap_size[1].max(1.0));
+            gl.uniform_1_f32(self.u.ppp.as_ref(), info.pixels_per_point.max(0.1));
+            gl.uniform_1_f32(self.u.blur_px.as_ref(), (a.frost * info.pixels_per_point).max(0.0));
             gl.uniform_2_f32(self.u.size.as_ref(), a.size.x, a.size.y);
             gl.uniform_1_f32(self.u.radius.as_ref(), a.radius);
             gl.uniform_1_f32(self.u.power.as_ref(), a.power);

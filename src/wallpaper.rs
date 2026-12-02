@@ -14,6 +14,7 @@
 mod blur;
 pub mod effects;
 mod glass;
+mod parallax;
 mod scene;
 mod video;
 
@@ -774,8 +775,6 @@ impl Wallpaper {
         let alpha = alpha.clamp(0.0, 0.85);
 
         if let Some(shader) = &self.glass {
-            let (Some(blur), Some(sharp)) = (&self.blur, &self.sharp) else { return };
-            let lens = self.rim_blur.as_ref().unwrap_or(sharp);
             let pointer = ui.ctx().input(|i| i.pointer.hover_pos()).map(|q| {
                 Vec2::new(((q.x - rect.center().x) / rect.width().max(1.0) * 2.0).clamp(-1.0, 1.0), ((q.y - rect.center().y) / rect.height().max(1.0) * 2.0).clamp(-1.0, 1.0))
             }).unwrap_or(Vec2::ZERO);
@@ -787,11 +786,6 @@ impl Wallpaper {
             let material = material.scaled(self.settings.bend / 0.6);
             let (r, power) = if radius > 0.0 { (radius * 1.35, 2.83) } else { (0.0, 2.0) };
             let args = glass::Args {
-                blur: blur.id(),
-                lens: lens.id(),
-                sharp: sharp.id(),
-                uv: self.mapping.uv(rect),
-                display: self.mapping.rect.size(),
                 size: rect.size(),
                 radius: r,
                 power,
@@ -804,8 +798,14 @@ impl Wallpaper {
                 pointer,
                 time: self.started.elapsed().as_secs_f32(),
                 feather,
+                frost: self.settings.blur,
             };
             ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), rect, args)));
+            // The lit outer line and the darkened hairline just inside it:
+            // the edge that reads as glass even over a flat backdrop.
+            let r = if radius > 0.0 { radius } else { 0.0 };
+            ui.painter().rect_stroke(rect.shrink(0.5), r, egui::Stroke::new(1.0_f32, crate::theme::veil(egui::Color32::WHITE, if p.dark { 0.22 } else { 0.38 })), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect.shrink(1.6), (r - 1.0).max(0.0), egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(if p.dark { 38 } else { 16 })), egui::StrokeKind::Inside);
             return;
         }
 
@@ -943,15 +943,17 @@ fn glass_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: Re
 
 /// The presets offered in Aparência. They set both the theme and the backdrop;
 /// the settings page applies the appearance part.
-pub const PRESETS: [(&str, &str, bool, &str, &str); 8] = [
+pub const PRESETS: [(&str, &str, bool, &str, &str); 10] = [
     ("papel", "Papel", false, "", "O Ateliet como ele nasceu: papel claro, sem fundo."),
     ("shire", "Condado", false, "shire", "A toca na colina e a árvore do balanço, sob um véu de leitura."),
     ("shire-noite", "Condado, noite", true, "shire", "O Condado à noite: estrelas, vaga-lumes e janelas acesas."),
     ("koi", "Lago de carpas", false, "koi", "Um lago visto de cima, com ondulações e carpas."),
     ("dunas", "Dunas", false, "dunes", "Dunas em dither sob um sol terracota."),
-    ("vidro", "Vidro claro", false, "colina", "Vidro fosco sobre a Colina, no claro."),
-    ("noite", "Vidro escuro", true, "vale", "Vidro escuro sobre o Vale, à noite."),
-    ("aurora", "Aurora", true, "aurora", "Vidro escuro sob a aurora."),
+    ("vidro", "Vidro claro", false, "z-violet-dusk", "Vidro fosco sobre o crepúsculo do Zeron."),
+    ("noite", "Vidro escuro", true, "z-lighthouse", "Vidro escuro sobre o farol do Zeron."),
+    ("aurora", "Aurora", true, "z-aurora", "Vidro escuro sob a aurora do Zeron."),
+    ("zeron-violeta", "Crepúsculo", false, "z-violet-dusk", "As camadas do Zeron sob um céu violeta."),
+    ("zeron-farol", "Farol", true, "z-lighthouse", "O farol do Zeron em camadas, à noite."),
 ];
 
 pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
@@ -963,6 +965,8 @@ pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
         "koi" => Some([0x2f, 0x7a, 0x72]),
         "dunas" => Some([0xb5, 0x5b, 0x3c]),
         "aurora" => Some([0x8d, 0x9c, 0xf2]),
+        "zeron-violeta" => Some([0x8a, 0x6f, 0xd6]),
+        "zeron-farol" => Some([0x4f, 0x8f, 0xa8]),
         _ => None,
     };
     if scene.is_empty() {
@@ -978,16 +982,16 @@ pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
         s.dim = if *dark { 0.14 } else { 0.03 };
         s.bend = 0.42;
         s.layout = match *scene {
-            "shire" | "koi" | "dunes" => "column".to_string(),
+            "shire" | "koi" | "dunes" | "z-violet-dusk" | "z-lighthouse" => "column".to_string(),
             _ => "continuous".to_string(),
         };
         if *scene == "shire" {
             s.effect = "dither".to_string();
             s.intensity = "subtle".to_string();
             s.fade = false;
-            s.veil = if *dark { 0.30 } else { 0.34 };
+            s.veil = if *dark { 0.26 } else { 0.24 };
             s.blur = 13.0;
-            s.detail = 0.16;
+            s.detail = 0.24;
         }
     }
     Some((*dark, scene.to_string(), s, accent))

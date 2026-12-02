@@ -99,7 +99,9 @@ The study of [Zeron](https://github.com/zeronsh/zeron) (MIT), especially its
 `ds/effects.luau` and `ds/wallpaper.luau`, informed the print effects (ordered
 dither, ASCII, halftone, scanlines), the window-anchored picture and the
 framing dialog; the Rust code here is an independent implementation of those
-ideas. Anthropic's `theme-examples` plugin informed the kinds of scenes (a
+ideas. Zeron's 14 parallax scenes and their 45 WebP layers are included
+unchanged under `assets/zeron/parallax/` (see `third_party/zeron`), and are
+composed with per-depth pointer parallax in `src/wallpaper/parallax.rs`. Anthropic's `theme-examples` plugin informed the kinds of scenes (a
 pastoral scene with a feathered reading column, printed dunes, a koi pond);
 no scene code is copied.
 
