@@ -433,20 +433,34 @@ impl Wallpaper {
         let w = screen.width().round().clamp(320.0, 1600.0) as usize;
         let h = (w as f32 / (screen.width() / screen.height().max(1.0)).max(0.2)).round().clamp(200.0, 1600.0) as usize;
         let map = Mapping::cover(frame.size(), screen, 1.0, self.settings.zoom, Vec2::new(self.settings.pan_x, self.settings.pan_y));
+        let (fw, fh) = (frame.size()[0], frame.size()[1]);
+        let pixels = frame.pixels();
         let mut out = vec![255u8; w * h * 4];
         for y in 0..h {
             for x in 0..w {
                 let px = screen.min.x + (x as f32 + 0.5) / w as f32 * screen.width();
                 let py = screen.min.y + (y as f32 + 0.5) / h as f32 * screen.height();
-                let u = ((px - map.rect.min.x) / map.rect.width().max(1.0)).clamp(0.0, 0.999);
-                let v = ((py - map.rect.min.y) / map.rect.height().max(1.0)).clamp(0.0, 0.999);
-                let sx = (u * frame.size()[0] as f32) as usize;
-                let sy = (v * frame.size()[1] as f32) as usize;
-                let c = frame.pixels()[sy.min(frame.size()[1] - 1) * frame.size()[0] + sx.min(frame.size()[0] - 1)];
+                let u = ((px - map.rect.min.x) / map.rect.width().max(1.0)).clamp(0.0, 1.0);
+                let v = ((py - map.rect.min.y) / map.rect.height().max(1.0)).clamp(0.0, 1.0);
+                // Bilinear, like the wallpaper's own texture filter: the
+                // parallax scenes are small and a nearest upscale would show
+                // as blocks under the glass.
+                let sx = (u * (fw - 1) as f32).clamp(0.0, (fw - 1) as f32);
+                let sy = (v * (fh - 1) as f32).clamp(0.0, (fh - 1) as f32);
+                let (x0, y0) = (sx as usize, sy as usize);
+                let (x1, y1) = ((x0 + 1).min(fw - 1), (y0 + 1).min(fh - 1));
+                let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+                let at = |x: usize, y: usize| pixels[y * fw + x];
+                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+                let mix = |p: u8, q: u8, r: u8, s: u8| {
+                    let top = p as f32 + (q as f32 - p as f32) * fx;
+                    let bottom = r as f32 + (s as f32 - r as f32) * fx;
+                    (top + (bottom - top) * fy).round().clamp(0.0, 255.0) as u8
+                };
                 let i = (y * w + x) * 4;
-                out[i] = c.r();
-                out[i + 1] = c.g();
-                out[i + 2] = c.b();
+                out[i] = mix(a.r(), b.r(), c.r(), d.r());
+                out[i + 1] = mix(a.g(), b.g(), c.g(), d.g());
+                out[i + 2] = mix(a.b(), b.b(), c.b(), d.b());
                 out[i + 3] = 255;
             }
         }

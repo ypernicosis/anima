@@ -112,7 +112,9 @@ impl Liquid {
         scene.appearance.transparency = 0.5;
         scene.appearance.reduce_motion = true;
         scene.physics = false;
-        let container = scene.add_container(16.0, 0);
+        // Each panel is its own piece of glass. A shared container would
+        // fuse neighboring panels (their 7 px gap is below the 16 px
+        // spacing) and distort the shapes away from the panel rectangles.
         for (pane, tint) in panes {
             let material = liquid_rust::Material {
                 frost,
@@ -122,8 +124,7 @@ impl Liquid {
             };
             let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h))
                 .shape(liquid_rust::Shape::Rounded(pane.radius))
-                .material(material)
-                .container(container);
+                .material(material);
             scene.add(glass);
         }
         scene.update(1.0 / 60.0);

@@ -10,6 +10,7 @@
 use super::liquid::{Liquid, Pane};
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// The wallpaper as RGBA, top-down, at the content resolution.
@@ -56,14 +57,20 @@ struct Gpu {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     sampler: wgpu::Sampler,
-    bind: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    uniform: wgpu::Buffer,
+    /// One uniform (the panel's UV rect) and bind group per panel: the
+    /// texture is shared, the UV rect is not.
+    panes: HashMap<u64, PaneGpu>,
     w: u32,
     h: u32,
     rendered: u64,
     scene: u64,
+}
+
+struct PaneGpu {
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
 }
 
 pub struct Shared {
@@ -129,6 +136,15 @@ struct Callback {
     rect: egui::Rect,
 }
 
+fn pane_key(rect: egui::Rect) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = ahash::AHasher::default();
+    for v in [rect.min.x, rect.min.y, rect.max.x, rect.max.y] {
+        v.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
 impl egui_wgpu::CallbackTrait for Callback {
     fn prepare(
         &self,
@@ -160,6 +176,41 @@ impl egui_wgpu::CallbackTrait for Callback {
             *gpu = Some(create_gpu(device, self.shared.target, w, h));
         }
         let g = gpu.as_mut().unwrap();
+        // The callback's viewport is the panel; sample that panel's place in
+        // the full-screen glass texture (the fragment position is relative to
+        // the viewport in wgpu, not to the framebuffer).
+        let ppp = screen.pixels_per_point;
+        let sw = screen.size_in_pixels[0] as f32;
+        let sh = screen.size_in_pixels[1] as f32;
+        let pane = [
+            self.rect.min.x * ppp / sw,
+            self.rect.min.y * ppp / sh,
+            self.rect.width() * ppp / sw,
+            self.rect.height() * ppp / sh,
+        ];
+        let pane_bytes: Vec<u8> = pane.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let key = pane_key(self.rect);
+        if let std::collections::hash_map::Entry::Vacant(slot) = g.panes.entry(key) {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("ateliet-wgpu-glass-pane"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ateliet-wgpu-glass-pane-bind"),
+                layout: &g.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&g.view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&g.sampler) },
+                ],
+            });
+            slot.insert(PaneGpu { buffer, bind });
+        }
+        if let Some(pane_gpu) = g.panes.get(&key) {
+            queue.write_buffer(&pane_gpu.buffer, 0, &pane_bytes);
+        }
         if g.rendered == version && g.scene == scene {
             return Vec::new();
         }
@@ -180,20 +231,6 @@ impl egui_wgpu::CallbackTrait for Callback {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        // The callback's viewport is the panel; sample that panel's place in
-        // the full-screen glass texture (the fragment position is relative to
-        // the viewport in wgpu, not to the framebuffer).
-        let ppp = screen.pixels_per_point;
-        let sw = screen.size_in_pixels[0] as f32;
-        let sh = screen.size_in_pixels[1] as f32;
-        let pane = [
-            self.rect.min.x * ppp / sw,
-            self.rect.min.y * ppp / sh,
-            self.rect.width() * ppp / sw,
-            self.rect.height() * ppp / sh,
-        ];
-        let pane_bytes: Vec<u8> = pane.iter().flat_map(|v| v.to_le_bytes()).collect();
-        queue.write_buffer(&g.uniform, 0, &pane_bytes);
         g.rendered = version;
         g.scene = scene;
         // Keep the lifetime of `encoder` explicit: the writes above are
@@ -206,8 +243,9 @@ impl egui_wgpu::CallbackTrait for Callback {
     fn paint(&self, _info: egui::PaintCallbackInfo, render_pass: &mut wgpu::RenderPass<'static>, _resources: &egui_wgpu::CallbackResources) {
         let Ok(gpu) = self.shared.gpu.lock() else { return };
         let Some(g) = gpu.as_ref() else { return };
+        let Some(pane) = g.panes.get(&pane_key(self.rect)) else { return };
         render_pass.set_pipeline(&g.pipeline);
-        render_pass.set_bind_group(0, &g.bind, &[]);
+        render_pass.set_bind_group(0, &pane.bind, &[]);
         render_pass.draw(0..3, 0..1);
     }
 }
@@ -225,27 +263,12 @@ fn create_gpu(device: &wgpu::Device, target: wgpu::TextureFormat, w: u32, h: u32
     });
     let view = texture.create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("ateliet-wgpu-glass-uniform"),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("ateliet-wgpu-glass-bind-layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
             wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
-        ],
-    });
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("ateliet-wgpu-glass-bind"),
-        layout: &layout,
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
         ],
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -263,7 +286,7 @@ fn create_gpu(device: &wgpu::Device, target: wgpu::TextureFormat, w: u32, h: u32
         multiview_mask: None,
         cache: None,
     });
-    Gpu { texture, view, sampler, bind, layout, pipeline, uniform, w, h, rendered: u64::MAX, scene: 0 }
+    Gpu { texture, view, sampler, layout, pipeline, panes: HashMap::new(), w, h, rendered: u64::MAX, scene: 0 }
 }
 
 const BLIT: &str = r#"
