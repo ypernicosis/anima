@@ -43,11 +43,12 @@ Esta implementação parte dos repositórios estudados, não de uma imitação s
   `PaintCallback` do egui. O vidro agora **captura o framebuffer atrás de cada
   painel** e gera a cadeia de mipmaps na GPU, então refrata e desfoca o
   próprio texto e os painéis do app, como os passes do rust-glass.
-- **`al1h3n/liquid-rust` (MIT/Apache-2.0)**: os shaders de referência
-  (`glass.wgsl`, `pyramid.wgsl`) e as licenças ficam em
-  `third_party/liquid-rust`. Ele exige wgpu 30, enquanto o eframe 0.31 deste
-  app desenha com glow; por isso a óptica (Snell/Fresnel, pirâmide de frost,
-  tone mapping) foi portada em vez de ligada como crate.
+- **`al1h3n/liquid-rust` (MIT/Apache-2.0)**: o crate é uma dependência real
+  (`liquid-rust 0.2.6` + `wgpu 30`), com a fonte em
+  `third_party/liquid-rust`. `src/wallpaper/liquid.rs` captura o framebuffer
+  de trás de cada painel grande, entrega ao `liquid_rust::Renderer`/`Scene`,
+  lê o composto de volta e o blita no OpenGL. Barras e controles pequenos
+  continuam no porto GLSL; os painéis grandes usam a biblioteca de verdade.
 - **Claude Desktop `theme-examples`**: a composição do Condado (arte nas
   margens, coluna de leitura em véu e pílulas flutuantes) e as cenas impressas
   informaram o desenho; as cenas são desenhadas nativamente.
@@ -314,8 +315,13 @@ conhece (`VaultConfig::merge`), preservando o resto.
   vidro).
 - Os modos de tela cheia (Journal, Imagens, Scriptorium, Leitor) ainda têm
   superfícies de papel próprias em grande parte; o modo Imagens já usa vidro
-  nos painéis. O restante pode ser levado ao mesmo material sem mudar o
-  documento.
+  nos painéis. O Storyboard e as vistas do Scriptorium usam a largura toda
+  (a coluna estreita é só para notas). O restante pode ser levado ao mesmo
+  material sem mudar o documento.
+- O caminho do liquid-rust faz ida e volta GPU→CPU→GPU para atravessar
+  OpenGL e wgpu; ele roda em meia resolução, com cache por hash e no máximo
+  a cada 80 ms. Se o adaptador wgpu não existir, o shader GLSL continua
+  valendo.
 
 ## Referências
 

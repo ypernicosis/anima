@@ -95,6 +95,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+[liquid-rust](https://github.com/al1h3n/liquid-rust) (MIT OR Apache-2.0) is
+linked through wgpu 30: its `Renderer`/`Scene` draws the large glass panes in
+`src/wallpaper/liquid.rs`, with the OpenGL framebuffer as content. The source
+and licenses are kept under `third_party/liquid-rust`.
+
 The study of [Zeron](https://github.com/zeronsh/zeron) (MIT), especially its
 `ds/effects.luau` and `ds/wallpaper.luau`, informed the print effects (ordered
 dither, ASCII, halftone, scanlines), the window-anchored picture and the

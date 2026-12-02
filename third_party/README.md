@@ -31,10 +31,12 @@ effect recipes in `src/wallpaper/effects.rs` are direct ports of them.
 
 ## liquid-rust (`al1h3n/liquid-rust`, MIT OR Apache-2.0)
 
-- `third_party/liquid-rust/` keeps the licenses and the reference for the
-  Snell/Fresnel, frost pyramid, tone mapping and liquid fusion of shapes. It
-  needs wgpu 30 and a wgpu target; this app draws with glow, so the material
-  was ported rather than linked. `docs/WALLPAPER.md` records the differences.
+- `third_party/liquid-rust/` holds the upstream source and shaders.
+- **It is linked and used at runtime**: `Cargo.toml` depends on
+  `liquid-rust 0.2.6` and `wgpu 30`. `src/wallpaper/liquid.rs` captures the
+  OpenGL framebuffer behind each large pane, hands it to
+  `liquid_rust::Renderer::render` with a one-element `Scene`, reads the
+  composite back and blits it to OpenGL. Small bars keep the GLSL port.
 - License: `third_party/liquid-rust/LICENSE-MIT` / `LICENSE-APACHE`.
 
 ## Anthropic `theme-examples`
