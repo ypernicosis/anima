@@ -27,6 +27,31 @@ o texto e os widgets que o egui desenha. Por isso o Ateliet **estuda a
 semântica** desse material (regular/clear, raio, tint, acessibilidade) e o
 implementa no próprio renderer, em GLSL, dentro de um `PaintCallback`.
 
+## Os repositórios usados
+
+Esta implementação parte dos repositórios estudados, não de uma imitação solta:
+
+- **`zeronsh/zeron` (MIT)**: as 14 cenas parallax e suas 45 camadas WebP estão
+  em `assets/zeron/parallax/`, com o código de referência em `third_party/zeron`.
+  O seletor de fundo lista as cenas (`Crepúsculo violeta`, `Aurora do Zeron`,
+  `Farol`, `Cânion`, `Surf`…) e `src/wallpaper/parallax.rs` compõe as camadas
+  com profundidade e parallax. Os efeitos de impressão seguem o
+  `ds/effects.luau` (dither, ASCII, retícula, scanlines).
+- **`MasterKPG/rust-glass` (Apache-2.0/MIT)**: os shaders `glass.wgsl` e
+  `common.wgsl` e os presets de `material.rs` estão em
+  `third_party/rust-glass`; `src/wallpaper/glass.rs` é o porto GLSL 150 para o
+  `PaintCallback` do egui. O vidro agora **captura o framebuffer atrás de cada
+  painel** e gera a cadeia de mipmaps na GPU, então refrata e desfoca o
+  próprio texto e os painéis do app, como os passes do rust-glass.
+- **`al1h3n/liquid-rust` (MIT/Apache-2.0)**: os shaders de referência
+  (`glass.wgsl`, `pyramid.wgsl`) e as licenças ficam em
+  `third_party/liquid-rust`. Ele exige wgpu 30, enquanto o eframe 0.31 deste
+  app desenha com glow; por isso a óptica (Snell/Fresnel, pirâmide de frost,
+  tone mapping) foi portada em vez de ligada como crate.
+- **Claude Desktop `theme-examples`**: a composição do Condado (arte nas
+  margens, coluna de leitura em véu e pílulas flutuantes) e as cenas impressas
+  informaram o desenho; as cenas são desenhadas nativamente.
+
 ## O que foi lido nos fontes
 
 ### rust-glass — a base do material

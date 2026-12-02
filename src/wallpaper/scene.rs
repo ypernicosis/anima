@@ -6,14 +6,29 @@
 //! Everything here is original: no image files, no network, deterministic
 //! shapes. A scene is a `ColorImage` regenerated only when it is due.
 
+use super::parallax;
 use eframe::egui::{Color32, ColorImage};
 use std::time::Instant;
 
-pub const SCENES: [(&str, &str, &str); 6] = [
-    ("colina", "Colina", "Um vale pastoril que amanhece, anoitece e acende as janelas."),
+pub const SCENES: [(&str, &str, &str); 20] = [
     ("shire", "Condado", "A toca na colina, a árvore do balanço e o céu em retícula do Condado."),
+    ("z-violet-dusk", "Crepúsculo violeta", "Camadas do Zeron sob um céu violeta."),
+    ("z-aurora", "Aurora do Zeron", "A aurora em camadas do Zeron."),
+    ("z-blossom", "Florescimento", "Um jardim em camadas do Zeron."),
+    ("z-lighthouse", "Farol", "O farol e o mar em camadas do Zeron."),
+    ("z-canyon", "Cânion", "O cânion em quatro camadas do Zeron."),
+    ("z-lotus", "Lótus", "Lótus e água parada, do Zeron."),
+    ("z-icebergs", "Icebergs", "Icebergs ao crepúsculo, do Zeron."),
+    ("z-wheat", "Trigo", "Um campo de trigo ao vento, do Zeron."),
+    ("z-volcano", "Vulcão", "Um vulcão em camadas, do Zeron."),
+    ("z-terraces", "Terraços", "Terraços de arroz, do Zeron."),
+    ("z-surf", "Surf", "A onda e a praia, do Zeron."),
+    ("z-saturnine", "Saturnino", "Um planeta e suas camadas, do Zeron."),
+    ("z-rooftops", "Telhados", "Telhados ao entardecer, do Zeron."),
+    ("z-station", "Estação", "A estação e a via, do Zeron."),
     ("koi", "Lago de carpas", "Um lago visto de cima: carpas, vitórias-régias e ondulações."),
     ("dunes", "Dunas", "Dunas em dither sob um sol terracota, impressas em papel de areia."),
+    ("colina", "Colina", "Um vale pastoril que amanhece, anoitece e acende as janelas."),
     ("aurora", "Aurora", "Montanhas nevadas sob uma aurora que respira."),
     ("vale", "Vale", "Um lago quieto, névoa e vagalumes sob a lua."),
 ];
@@ -34,12 +49,14 @@ pub struct Renderer {
     image: ColorImage,
     size: [usize; 2],
     last: Option<Instant>,
+    parallax: Option<parallax::Scene>,
 }
 
 impl Renderer {
     pub fn new(id: &str) -> Self {
         let id = if known(id) { id } else { SCENES[0].0 };
-        Self { id: id.to_string(), image: ColorImage::new([2, 2], Color32::BLACK), size: [0, 0], last: None }
+        let parallax = parallax::Scene::new(id);
+        Self { id: id.to_string(), image: ColorImage::new([2, 2], Color32::BLACK), size: [0, 0], last: None, parallax }
     }
 
     pub fn due(&self) -> bool {
@@ -51,6 +68,12 @@ impl Renderer {
     pub fn render(&mut self, aspect: f32, time: f32, hour: f32, parallax: [f32; 2]) -> &ColorImage {
         let w = if self.id == "shire" { 512usize } else { 384usize };
         let h = ((w as f32 / aspect.max(0.35)).round() as usize).clamp(200, if w > 400 { 560 } else { 460 });
+        if let Some(p) = &self.parallax {
+            self.image = p.render(w, h, time, parallax);
+            self.size = [w, h];
+            self.last = Some(Instant::now());
+            return &self.image;
+        }
         if self.size != [w, h] {
             self.image = ColorImage::new([w, h], Color32::BLACK);
             self.size = [w, h];

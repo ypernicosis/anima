@@ -181,7 +181,12 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
 pub fn ribbon(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     egui::SidePanel::left("ribbon").exact_width(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ctx, |ui| {
-        app.glass_at(ui, p.bg_secondary, 0.12);
+        if p.glass {
+            let card = ui.clip_rect().shrink2(egui::vec2(4.0, 6.0));
+            app.glass_card(ui, card, p.bg_secondary, 0.12, 20.0);
+        } else {
+            app.glass_at(ui, p.bg_secondary, 0.12);
+        }
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.vertical_centered(|ui| {
             if icon_button(ui, icons::FOLDER_CLOSED, "Arquivos", app.left_open && app.left_tab == LeftTab::Files, p).clicked() {
@@ -1139,7 +1144,12 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
 pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     egui::TopBottomPanel::top("tabs").show_separator_line(false).exact_height(42.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ctx, |ui| {
-        app.glass_at(ui, p.bg_secondary, 0.06);
+        if p.glass {
+            let card = ui.clip_rect().shrink2(egui::vec2(8.0, 2.0));
+            app.glass_card(ui, card, p.bg_secondary, 0.06, 14.0);
+        } else {
+            app.glass_at(ui, p.bg_secondary, 0.06);
+        }
         let clip = ui.clip_rect();
         ui.painter().hline(clip.x_range(), clip.bottom() - 0.5, egui::Stroke::new(1.0_f32, p.border));
         let mut close = None;

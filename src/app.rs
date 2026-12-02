@@ -1094,7 +1094,7 @@ impl App {
         self.palette.glass = self.wallpaper.glass_on();
         self.palette.veil = self.wallpaper.settings.veil;
         self.palette.glass_islands = self.palette.glass && self.wallpaper.settings.layout == "islands";
-        self.palette.glass_feather = if self.palette.glass && self.wallpaper.settings.layout == "column" { 80.0 } else { 0.0 };
+        self.palette.glass_feather = if self.palette.glass && self.wallpaper.settings.layout == "column" { 8.0 } else { 0.0 };
         self.palette.glass_tint = if self.palette.glass {
             let warm = match self.wallpaper.settings.scene.as_str() {
                 "shire" => true,
@@ -2340,8 +2340,7 @@ impl App {
     fn central(&mut self, ctx: &egui::Context) {
         let p = self.palette;
         let frame = if p.glass {
-            let side = if p.glass_feather > 0.1 { (ctx.available_rect().width() * 0.16).clamp(30.0, 300.0) as i8 } else { 7 };
-            egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 7, bottom: 7 })
+            egui::Frame::new().inner_margin(egui::Margin::same(7))
         } else {
             egui::Frame::new().inner_margin(egui::Margin::ZERO)
         };
@@ -2350,18 +2349,29 @@ impl App {
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-            if p.glass {
-                let card = if p.glass_feather > 0.1 { ui.max_rect().expand2(egui::vec2(30.0, 12.0)) } else { ui.max_rect() };
-                let shadow = egui::Shadow { offset: [0, 8], blur: 26, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 110 } else { 32 }) };
-                ui.painter().add(shadow.as_shape(card, 20.0));
-                if p.glass_feather > 0.1 {
-                    self.glass_veil(ui, card, p.bg, -0.03, 18.0);
-                } else {
-                    self.glass_card(ui, card, p.bg, -0.03, 18.0);
-                }
+            let mut column = None;
+            if p.glass && p.glass_feather > 0.1 {
+                // A floating reading pane, narrower than the window, so the
+                // scene keeps its margins and the glass shows its edges.
+                let full = ui.max_rect();
+                let w = (full.width() * 0.62).clamp(420.0, 900.0).min(full.width() - 24.0);
+                let card = egui::Rect::from_center_size(full.center(), egui::vec2(w, (full.height() - 6.0).max(120.0)));
+                let shadow = egui::Shadow { offset: [0, 16], blur: 52, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 80 }) };
+                ui.painter().add(shadow.as_shape(card, 24.0));
+                self.glass_veil(ui, card, p.bg, -0.03, 24.0);
+                let inner = card.shrink2(egui::vec2(34.0, 14.0));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+                child.set_clip_rect(inner.intersect(ui.clip_rect()));
+                column = Some(child);
+            } else if p.glass {
+                let card = ui.max_rect();
+                let shadow = egui::Shadow { offset: [0, 14], blur: 48, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 70 }) };
+                ui.painter().add(shadow.as_shape(card, 18.0));
+                self.glass_card(ui, card, p.bg, -0.03, 18.0);
             } else {
                 ui.painter().rect_filled(ui.clip_rect(), 0.0, p.bg);
             }
+            let ui = match column { Some(ref mut c) => c, None => ui };
             if self.tabs.is_empty() {
                 panels::empty_state(self, ui);
                 return;
