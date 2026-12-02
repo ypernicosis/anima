@@ -767,7 +767,7 @@ impl Wallpaper {
         self.glass_rect(ui, rect, fill, p, delta, radius, feather);
     }
 
-    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, radius: f32, feather: f32) {
+    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, radius: f32, _feather: f32) {
         if !p.glass || self.blur.is_none() || self.frame.is_none() {
             ui.painter().rect_filled(rect, 0.0, fill);
             return;
@@ -781,36 +781,14 @@ impl Wallpaper {
         let alpha = alpha.clamp(0.0, 0.85);
 
         if let Some(shader) = &self.glass {
-            let pointer = ui.ctx().input(|i| i.pointer.hover_pos()).map(|q| {
-                Vec2::new(((q.x - rect.center().x) / rect.width().max(1.0) * 2.0).clamp(-1.0, 1.0), ((q.y - rect.center().y) / rect.height().max(1.0) * 2.0).clamp(-1.0, 1.0))
-            }).unwrap_or(Vec2::ZERO);
-            let material = if radius > 0.0 || (rect.height() > 160.0 && rect.width() > 80.0) {
-                glass::Material::PANEL
-            } else {
-                glass::Material::BAR
-            };
-            let material = material.scaled(self.settings.bend / 0.6);
-            let (r, power) = if radius > 0.0 { (radius * 1.35, 2.83) } else { (0.0, 2.0) };
-            // The real library path is for the large panes where the material
-            // shows; bars and small controls use the GLSL port.
-            let use_liquid = shader.has_liquid();
-            let cap = if use_liquid { rect.expand(48.0).intersect(ui.ctx().screen_rect()) } else { rect };
+            let cap = rect.expand(48.0).intersect(ui.ctx().screen_rect());
             let args = glass::Args {
-                size: rect.size(),
-                radius: r,
-                power,
-                material,
+                radius: radius.max(0.0),
                 tint: fill,
                 veil: alpha,
-                detail: self.settings.detail,
-                dim: self.settings.dim,
                 dark: p.dark,
-                pointer,
-                time: self.started.elapsed().as_secs_f32(),
-                feather,
                 frost: self.settings.blur,
                 pane: [rect.min.x - cap.min.x, rect.min.y - cap.min.y, rect.width(), rect.height()],
-                capture: use_liquid,
             };
             ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), cap, args)));
             // The lit outer line and the darkened hairline just inside it:
