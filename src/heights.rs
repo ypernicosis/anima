@@ -141,8 +141,8 @@ mod tests {
         let mut heights = Heights::default();
         let mut first_in_view = Vec::new();
         for frame in 0..4 {
-            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0))), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let mut area = keep_view(ui, egui::ScrollArea::vertical().id_salt("note"), "note", &mut heights, 0.0);
                     if frame == 0 {
                         area = area.vertical_scroll_offset(1000.0);

@@ -593,16 +593,17 @@ mod editing_tests {
 
     fn frame(ctx: &egui::Context, tab: &mut Tab, events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
         let busy = !events.is_empty();
-        ctx.run_pass(egui::RawInput {
+        ctx.run_ui(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(700.0, 1000.0))),
-            events, modifiers, ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+            events, ..Default::default()
+        }, |ui| {
+            let ctx = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 tab.live.spots.clear();
                 let st = editor::Styles::live(16.0, TestHost.palette());
                 // as the app does before the note's scroll area
                 if tab.highlight.incomplete() {
-                    let reveal = editor::reveal_of(ctx, tab.editor_id(), &tab.text);
+                    let reveal = editor::reveal_of(&ctx, tab.editor_id(), &tab.text);
                     let ppp = ctx.pixels_per_point();
                     ctx.fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, busy));
                 }
@@ -619,7 +620,7 @@ mod editing_tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::definitions());
         // a blinking caret asks for frames by the clock, which a test cannot count on
-        ctx.style_mut(|s| s.visuals.text_cursor.blink = false);
+        ctx.all_styles_mut(|s| s.visuals.text_cursor.blink = false);
         ctx
     }
 
@@ -638,8 +639,8 @@ mod editing_tests {
         assert_eq!(tab.text, original);
         // A click on a rendered cell must enter the source table without losing text.
         let (g, origin) = tab.highlight.rendered.as_ref().unwrap();
-        let row = g.rows.iter().find(|r| r.rect.height() > 20.0 && r.min_y() > 40.0).unwrap();
-        let at = *origin + egui::vec2(120.0, row.rect.center().y);
+        let row = g.rows.iter().find(|r| r.rect().height() > 20.0 && r.min_y() > 40.0).unwrap();
+        let at = *origin + egui::vec2(120.0, row.rect().center().y);
         let _ = frame(&ctx, &mut tab, vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], Modifiers::NONE);
         let _ = frame(&ctx, &mut tab, vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
         assert_eq!(tab.text, original);
@@ -733,7 +734,7 @@ mod editing_tests {
         let reveal = editor::selection(ctx, tab.editor_id()).map(|(a, b)| (editor::char_to_byte(&tab.text, a), editor::char_to_byte(&tab.text, b)));
         let st = editor::Styles::live(16.0, TestHost.palette());
         // the context's fonts: their atlas places the glyphs the editor's galley uses
-        let (fresh, _) = ctx.fonts(|f| editor::HighlightCache::default().live(f, 1.0, &tab.text, &st, editor::Reveal(reveal), g.rect.width()));
+        let (fresh, _) = ctx.fonts_mut(|f| editor::HighlightCache::default().live(f, 1.0, &tab.text, &st, editor::Reveal(reveal), g.rect.width()));
         editor::assert_same_layout(g, &fresh, what);
     }
 
@@ -744,16 +745,16 @@ mod editing_tests {
         let mut cache = editor::HighlightCache::default();
         let st = editor::Styles::source(16.0, TestHost.palette());
         let mut frame = |offset| {
-            ctx.run_pass(egui::RawInput {
+            ctx.run_ui(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 300.0))),
                 ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().vertical_scroll_offset(offset).show(ui, |ui| {
                         ui.add(editor::editor_widget(&mut text, egui::Id::new("piece"), &mut cache, &st, 1));
                         let (g, origin) = cache.rendered.as_ref().unwrap();
                         let clip = ui.clip_rect();
-                        let visible: Vec<_> = g.rows.iter().filter(|r| r.rect.translate(origin.to_vec2()).intersects(clip)).collect();
+                        let visible: Vec<_> = g.rows.iter().filter(|r| r.rect().translate(origin.to_vec2()).intersects(clip)).collect();
                         assert!(!visible.is_empty());
                         assert!(visible.iter().all(|r| editor::drawn(r)));
                     });
@@ -801,7 +802,7 @@ mod editing_tests {
         let _ = frame(&ctx, &mut tab, vec![key(Key::Backspace, Modifiers::NONE)], Modifiers::NONE);
         assert!(tab.text.starts_with("Linha 250"));
         let (g, origin) = tab.highlight.rendered.as_ref().unwrap();
-        assert!(g.rows.iter().take_while(|r| origin.y + r.max_y() < 990.0).all(editor::drawn));
+        assert!(g.rows.iter().take_while(|r| origin.y + r.max_y() < 990.0).all(|r| editor::drawn(r)));
     }
 
     #[test]
@@ -895,12 +896,13 @@ mod editing_tests {
         tab.live.open_document(&tab.text, 0);
         let run = |tab: &mut Tab, offset: Option<f32>| {
             let mut clip = egui::Rect::NOTHING;
-            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() }, |ui| {
+                let ctx = ui.ctx().clone();
+                egui::CentralPanel::default().show(ui, |ui| {
                     let st = editor::Styles::live(16.0, TestHost.palette());
                     // busy: nothing is laid out for later in these frames
                     if tab.highlight.incomplete() {
-                        let reveal = editor::reveal_of(ctx, tab.editor_id(), &tab.text);
+                        let reveal = editor::reveal_of(&ctx, tab.editor_id(), &tab.text);
                         let ppp = ctx.pixels_per_point();
                         ctx.fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, true));
                     }
@@ -922,7 +924,7 @@ mod editing_tests {
         let total = tab.highlight.rendered.as_ref().unwrap().0.rect.height();
         let clip = run(&mut tab, Some(total * 0.6));
         let (g, origin) = tab.highlight.rendered.as_ref().unwrap();
-        let in_view: Vec<_> = g.rows.iter().filter(|r| r.rect.translate(origin.to_vec2()).intersects(clip)).collect();
+        let in_view: Vec<_> = g.rows.iter().filter(|r| r.rect().translate(origin.to_vec2()).intersects(clip)).collect();
         assert!(!in_view.is_empty());
         assert!(in_view.iter().all(|r| editor::drawn(r)), "every row in view is laid out and drawn");
     }
@@ -943,12 +945,13 @@ mod editing_tests {
         // `busy`: the window is being dragged (the app lays nothing out for later then)
         let run = |tab: &mut Tab, width: f32, busy: bool| {
             let t = std::time::Instant::now();
-            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() }, |ui| {
+                let ctx = ui.ctx().clone();
+                egui::CentralPanel::default().show(ui, |ui| {
                     tab.live.spots.clear();
                     let st = editor::Styles::live(16.0, TestHost.palette());
                     if tab.highlight.incomplete() {
-                        let reveal = editor::reveal_of(ctx, tab.editor_id(), &tab.text);
+                        let reveal = editor::reveal_of(&ctx, tab.editor_id(), &tab.text);
                         let ppp = ctx.pixels_per_point();
                     ctx.fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, busy));
                     }
@@ -1009,7 +1012,8 @@ mod editing_tests {
         let _ = editor::highlight_lines(&text, &st, editor::Reveal(None));
         eprintln!("styling every line, no layout: {:?}", t.elapsed());
         let t = std::time::Instant::now();
-        let _ = editor::HighlightCache::default().live(&fonts, 1.0, &text, &st, editor::Reveal(None), 640.0);
+        let mut fonts = fonts;
+        let _ = editor::HighlightCache::default().live(&mut fonts.with_pixels_per_point(1.0), 1.0, &text, &st, editor::Reveal(None), 640.0);
         eprintln!("styling and laying out every line: {:?}", t.elapsed());
         let t = std::time::Instant::now();
         let _ = query_blocks(&text);

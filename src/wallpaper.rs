@@ -19,6 +19,7 @@ mod liquid;
 mod parallax;
 mod scene;
 mod video;
+mod wgpu_glass;
 
 use crate::config::VaultConfig;
 use crate::kit;
@@ -333,6 +334,9 @@ pub struct Wallpaper {
     /// The GLSL Liquid Glass material; `None` falls back to the CPU frost.
     #[cfg(feature = "glow-glass")]
     glass: Option<Arc<glass::Glass>>,
+    /// Native wgpu glass (eframe 0.38): the liquid-rust callback state.
+    pub native: Option<Arc<wgpu_glass::Shared>>,
+    pub wgpu_format: eframe::egui_wgpu::wgpu::TextureFormat,
     /// The GL context, so a vault opened later can attach the material to
     /// the new wallpaper (opening a vault replaces the whole Wallpaper).
     #[cfg(feature = "glow-glass")]
@@ -374,6 +378,8 @@ impl Default for Wallpaper {
             rim_blur: None,
             #[cfg(feature = "glow-glass")]
             glass: None,
+            native: None,
+            wgpu_format: eframe::egui_wgpu::wgpu::TextureFormat::Bgra8UnormSrgb,
             #[cfg(feature = "glow-glass")]
             gl: None,
             raw: None,
@@ -407,6 +413,40 @@ impl Wallpaper {
     pub fn attach_gl(&mut self, gl: Arc<eframe::glow::Context>) {
         self.glass = glass::Glass::new(&gl).map(Arc::new);
         self.gl = Some(gl);
+    }
+
+    /// Native eframe 0.38 path: liquid-rust via `egui_wgpu` callbacks.
+    pub fn attach_wgpu(&mut self, state: &eframe::egui_wgpu::RenderState) {
+        self.wgpu_format = state.target_format;
+        self.native = wgpu_glass::Shared::new().map(Arc::new);
+        self.update_native_content();
+    }
+
+    /// The wallpaper as a screen-shaped RGBA image, top-down.
+    fn update_native_content(&mut self) {
+        let Some(native) = &self.native else { return };
+        let Some(frame) = &self.frame else { return };
+        let screen = self.screen;
+        let (w, h) = (640usize, (640.0 / (screen.width() / screen.height().max(1.0)).max(0.2)).round().clamp(200.0, 480.0) as usize);
+        let map = Mapping::cover(frame.size(), screen, 1.0, self.settings.zoom, Vec2::new(self.settings.pan_x, self.settings.pan_y));
+        let mut out = vec![255u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let px = screen.min.x + (x as f32 + 0.5) / w as f32 * screen.width();
+                let py = screen.min.y + (y as f32 + 0.5) / h as f32 * screen.height();
+                let u = ((px - map.rect.min.x) / map.rect.width().max(1.0)).clamp(0.0, 0.999);
+                let v = ((py - map.rect.min.y) / map.rect.height().max(1.0)).clamp(0.0, 0.999);
+                let sx = (u * frame.size()[0] as f32) as usize;
+                let sy = (v * frame.size()[1] as f32) as usize;
+                let c = frame.pixels()[sy.min(frame.size()[1] - 1) * frame.size()[0] + sx.min(frame.size()[0] - 1)];
+                let i = (y * w + x) * 4;
+                out[i] = c.r();
+                out[i + 1] = c.g();
+                out[i + 2] = c.b();
+                out[i + 3] = 255;
+            }
+        }
+        native.set_content(w as u32, h as u32, out);
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -679,6 +719,7 @@ impl Wallpaper {
         }
         self.frame = Some(img);
         self.blur_pending = true;
+        self.update_native_content();
     }
 
     fn make_blur(&mut self, ctx: &egui::Context) {
@@ -773,7 +814,7 @@ impl Wallpaper {
         self.glass_rect(ui, rect, fill, p, delta, radius, feather);
     }
 
-    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, _radius: f32, _feather: f32) {
+    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, radius: f32, _feather: f32) {
         if !p.glass || self.blur.is_none() || self.frame.is_none() {
             ui.painter().rect_filled(rect, 0.0, fill);
             return;
@@ -786,9 +827,23 @@ impl Wallpaper {
         }
         let alpha = alpha.clamp(0.0, 0.85);
 
+        if let Some(native) = &self.native {
+            let screen = ui.ctx().content_rect();
+            let (cw, ch) = native.size();
+            if cw > 0 && ch > 0 {
+                let scale = cw as f32 / screen.width().max(1.0);
+                let pane = liquid::Pane { x: (rect.min.x - screen.min.x) * scale, y: (rect.min.y - screen.min.y) * scale, w: rect.width() * scale, h: rect.height() * scale, radius: radius.max(0.0) * scale };
+                let args = wgpu_glass::Args { pane, dark: p.dark, frost: self.settings.blur, tint: [fill.r() as f32 / 255.0, fill.g() as f32 / 255.0, fill.b() as f32 / 255.0, alpha], scale };
+                ui.painter().add(wgpu_glass::callback(native.clone(), rect, args, self.wgpu_format));
+                let r = radius.max(0.0);
+                ui.painter().rect_stroke(rect.shrink(0.5), r, egui::Stroke::new(1.0_f32, crate::theme::veil(egui::Color32::WHITE, if p.dark { 0.22 } else { 0.38 })), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(rect.shrink(1.6), (r - 1.0).max(0.0), egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(if p.dark { 38 } else { 16 })), egui::StrokeKind::Inside);
+                return;
+            }
+        }
         #[cfg(feature = "glow-glass")]
         if let Some(shader) = &self.glass {
-            let cap = rect.expand(48.0).intersect(ui.ctx().screen_rect());
+            let cap = rect.expand(48.0).intersect(ui.ctx().content_rect());
             let args = glass::Args {
                 radius: radius.max(0.0),
                 tint: fill,

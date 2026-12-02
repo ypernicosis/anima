@@ -1864,8 +1864,8 @@ mod pista_model_tests {
                 let p = Palette::new(&crate::config::Appearance::default());
                 let mut view = fixture(model);
                 for _ in 0..3 {
-                    let out = ctx.run_pass(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 800.0))), ..Default::default() }, |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| view.pistas(ui, p, &sources()));
+                    let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 800.0))), ..Default::default() }, |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| view.pistas(ui, p, &sources()));
                     });
                     let (input, button) = ctx.data(|d| d.get_temp::<(Rect, Rect)>(egui::Id::new("pista-capture-geometry"))).unwrap();
                     assert!((input.center().y - button.center().y).abs() < 3.0, "{width}: {input:?} {button:?}");
@@ -1887,8 +1887,8 @@ mod pista_model_tests {
         view.data["pistas"] = json!([motif]);
         let mut output = String::new();
         for _ in 0..3 {
-            let frame = ctx.run_pass(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 1200.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { view.draw_pista(ui, p, &id, &[]); });
+            let frame = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 1200.0))), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| { view.draw_pista(ui, p, &id, &[]); });
             });
             output = texts(&frame.shapes);
         }
@@ -1911,18 +1911,18 @@ mod polish_previews {
         let mut shapes = Vec::new();
         let mut pixels_per_point = 1.0;
         for output in outputs {
-            for (id, delta) in output.textures_delta.set {
-                let patch = match delta.image {
-                    ImageData::Color(image) => (*image).clone(),
-                    ImageData::Font(image) => egui::ColorImage::new(image.size, image.srgba_pixels(None).collect()),
-                };
-                if let Some([x, y]) = delta.pos {
-                    let image = textures.get_mut(&id).unwrap();
-                    for row in 0..patch.size[1] {
-                        let start = (y + row) * image.size[0] + x;
-                        image.pixels[start..start + patch.size[0]].copy_from_slice(&patch.pixels[row * patch.size[0]..(row + 1) * patch.size[0]]);
-                    }
-                } else { textures.insert(id, patch); }
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    let ImageData::Color(image) = &delta.image;
+                    let patch = (**image).clone();
+                    if let Some([x, y]) = delta.pos {
+                        let image = textures.get_mut(id).unwrap();
+                        for row in 0..patch.resolution()[1] {
+                            let start = (y + row) * image.resolution()[0] + x;
+                            image.pixels_mut()[start..start + patch.resolution()[0]].copy_from_slice(&patch.pixels()[row * patch.resolution()[0]..(row + 1) * patch.resolution()[0]]);
+                        }
+                    } else { textures.insert(*id, patch); }
+                }
             }
             shapes = output.shapes; pixels_per_point = output.pixels_per_point;
         }
@@ -1949,9 +1949,9 @@ mod polish_previews {
                     let c = 1.0-a-b;
                     if a < 0.0 || b < 0.0 || c < 0.0 { continue; }
                     let uv = v[0].uv.to_vec2()*a+v[1].uv.to_vec2()*b+v[2].uv.to_vec2()*c;
-                    let tx = ((uv.x*texture.size[0] as f32) as usize).min(texture.size[0]-1);
-                    let ty = ((uv.y*texture.size[1] as f32) as usize).min(texture.size[1]-1);
-                    let texel = texture.pixels[ty*texture.size[0]+tx].to_array();
+                    let tx = ((uv.x*texture.resolution()[0] as f32) as usize).min(texture.resolution()[0]-1);
+                    let ty = ((uv.y*texture.resolution()[1] as f32) as usize).min(texture.resolution()[1]-1);
+                    let texel = texture.pixels()[ty*texture.resolution()[0]+tx].to_array();
                     let mut color = [0.0; 4];
                     for k in 0..4 { color[k] = (v[0].color[k] as f32*a+v[1].color[k] as f32*b+v[2].color[k] as f32*c)*texel[k] as f32/255.0; }
                     let dest = canvas.get_pixel_mut(x, y);
@@ -1974,8 +1974,8 @@ mod polish_previews {
             let mut view = super::pista_model_tests::fixture(model);
             if !populated { view.data["pistas"] = json!([]); }
             let size = [width, 680.0];
-            let outputs = (0..4).map(|_| ctx.run_pass(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], size[1]))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| view.pistas(ui, p, &super::pista_model_tests::sources()));
+            let outputs = (0..4).map(|_| ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], size[1]))), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| view.pistas(ui, p, &super::pista_model_tests::sources()));
             })).collect();
             render(&ctx, outputs, size, &out.join(format!("{name}.png")));
         }

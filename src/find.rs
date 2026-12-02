@@ -348,11 +348,10 @@ mod tests {
         let mut frame = |find: &mut Find, key: Option<(Key, Modifiers)>| {
             let mut input = egui::RawInput::default();
             if let Some((key, modifiers)) = key {
-                input.modifiers = modifiers;
                 input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             }
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { find.bar(ui, "Nota.md", &mut text); });
+            let _ = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| { find.bar(ui, "Nota.md", &mut text); });
             });
         };
         frame(&mut find, None);
@@ -370,8 +369,8 @@ mod tests {
 
     #[test]
     fn wrapped_highlights_follow_glyph_geometry() {
-        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, egui::FontDefinitions::default());
-        let galley = fonts.layout("one two three four five".into(), egui::FontId::proportional(16.0), Color32::WHITE, 70.0);
+        let mut fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, egui::FontDefinitions::default());
+        let galley = fonts.with_pixels_per_point(1.0).layout("one two three four five".into(), egui::FontId::proportional(16.0), Color32::WHITE, 70.0);
         let rects = range_rects(&galley, 0..23);
         assert!(rects.len() > 1);
         for rect in rects { assert!(rect.width() > 0.0 && rect.height() > 0.0); }

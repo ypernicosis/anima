@@ -334,33 +334,33 @@ mod tests {
 
     #[test]
     fn justified_rows_reach_the_margin_through_their_spaces() {
-        let f = fonts();
+        let mut f = fonts();
         let text = "uma frase razoavelmente longa para quebrar em várias linhas dentro de uma coluna estreita\nfim";
-        let g = layout(&f, job(text, egui::FontFamily::Proportional), 200.0, TextAlign::Justify);
+        let g = layout(&mut f.with_pixels_per_point(1.0), job(text, egui::FontFamily::Proportional), 200.0, TextAlign::Justify);
         assert!(g.rows.len() > 2);
         let first = &g.rows[0];
         let ink = first.glyphs.iter().rev().find(|gl| !gl.chr.is_whitespace()).unwrap();
         assert!((ink.max_x() - 200.0).abs() < 1.0, "the row ends at the margin: {}", ink.max_x());
         // letters of one word keep their spacing
-        let plain = f.layout_job(job(text, egui::FontFamily::Proportional).tap_wrap(200.0));
+        let plain = f.with_pixels_per_point(1.0).layout_job(job(text, egui::FontFamily::Proportional).tap_wrap(200.0));
         let (a, b) = (&first.glyphs[0], &first.glyphs[1]);
         let (pa, pb) = (&plain.rows[0].glyphs[0], &plain.rows[0].glyphs[1]);
         assert!(((b.pos.x - a.pos.x) - (pb.pos.x - pa.pos.x)).abs() < 0.01);
         // the paragraph's last row is not stretched
         let last = g.rows.iter().find(|r| r.ends_with_newline).unwrap();
         assert!(last.glyphs.last().unwrap().max_x() < 199.0);
-        assert_eq!(g.rows.iter().map(|r| r.char_count_including_newline()).sum::<usize>(), text.chars().count());
+        assert_eq!(g.rows.iter().map(|r| r.char_count_including_newline().0).sum::<usize>(), text.chars().count());
     }
 
     #[test]
     fn centred_and_right_rows_but_code_stays_left() {
-        let f = fonts();
-        let g = layout(&f, job("abc", egui::FontFamily::Proportional), 300.0, TextAlign::Center);
+        let mut f = fonts();
+        let g = layout(&mut f.with_pixels_per_point(1.0), job("abc", egui::FontFamily::Proportional), 300.0, TextAlign::Center);
         let w = g.rows[0].glyphs.last().unwrap().max_x() - g.rows[0].glyphs[0].pos.x;
         assert!((g.rows[0].glyphs[0].pos.x - (300.0 - w) / 2.0).abs() <= 1.0);
-        let g = layout(&f, job("abc ", egui::FontFamily::Proportional), 300.0, TextAlign::Right);
+        let g = layout(&mut f.with_pixels_per_point(1.0), job("abc ", egui::FontFamily::Proportional), 300.0, TextAlign::Right);
         assert!(g.rows[0].glyphs.last().unwrap().max_x() <= 300.5, "the trailing space stays in the column");
-        let g = layout(&f, job("let x = 1;", egui::FontFamily::Monospace), 300.0, TextAlign::Right);
+        let g = layout(&mut f.with_pixels_per_point(1.0), job("let x = 1;", egui::FontFamily::Monospace), 300.0, TextAlign::Right);
         assert_eq!(g.rows[0].glyphs[0].pos.x, 0.0);
     }
 

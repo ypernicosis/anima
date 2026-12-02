@@ -215,6 +215,9 @@ pub struct App {
     pub theme_browser: crate::settings_pages::ThemeBrowser,
     /// The animated or still backdrop and the glass material.
     pub wallpaper: crate::wallpaper::Wallpaper,
+    /// eframe 0.38's wgpu state, kept so a vault opened later can rebuild
+    /// the native glass on the same device.
+    pub wgpu_state: Option<eframe::egui_wgpu::RenderState>,
     /// The centre divided in panes (`None`: one pane, the active tab).
     pub panes: Option<crate::panes::Node>,
     /// The tab of the pane in use last frame.
@@ -297,6 +300,7 @@ impl App {
             copy_job: None,
             theme_browser: crate::settings_pages::ThemeBrowser::new(),
             wallpaper: Default::default(),
+            wgpu_state: cc.wgpu_render_state.clone(),
             panes: None,
             pane_focus: 0,
             pane_drag: None,
@@ -340,7 +344,9 @@ impl App {
             themed: false,
             last_generation: 0,
         };
-        #[cfg(feature = "glow-glass")]
+        if let Some(state) = &cc.wgpu_render_state {
+            app.wallpaper.attach_wgpu(state);
+        }
         #[cfg(feature = "glow-glass")]
         if let Some(gl) = &cc.gl {
             app.wallpaper.attach_gl(gl.clone());
@@ -364,6 +370,9 @@ impl App {
         #[cfg(feature = "glow-glass")]
         let gl = self.wallpaper.gl.clone();
         self.wallpaper = crate::wallpaper::Wallpaper::load(&cfg);
+        if let Some(state) = &self.wgpu_state {
+            self.wallpaper.attach_wgpu(state);
+        }
         #[cfg(feature = "glow-glass")]
         if let Some(gl) = gl {
             self.wallpaper.attach_gl(gl);
@@ -1667,6 +1676,14 @@ impl App {
 thread_local! {
     /// An editor cursor to set on the next frame (after a template is inserted).
     static PENDING_CURSOR: std::cell::RefCell<Option<(egui::Id, usize)>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+impl App {
+    /// The old 0.31 test entry point: one UI pass on the root `Ui`.
+    pub fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        ctx.root_ui(|ui| eframe::App::ui(self, ui, frame));
+    }
 }
 
 impl eframe::App for App {

@@ -836,7 +836,7 @@ mod tests {
         let ctx = egui::Context::default();
         let palette = crate::theme::Palette::new(&Default::default());
         for _ in 0..8 {
-            let _ = ctx.run(Default::default(), |ctx| j.settle_shown(ctx, &mut b, &[], palette));
+            let _ = ctx.run_ui(Default::default(), |ui| j.settle_shown(ui, &mut b, &[], palette));
             if b.unsettled.is_empty() { break; }
         }
         assert!(b.unsettled.is_empty());

@@ -26,7 +26,7 @@ fn workspace(name: &str) -> (crate::app::App, egui::Context, PathBuf) {
 
 fn frames(app: &mut crate::app::App, ctx: &egui::Context, size: [f32; 2]) -> Vec<egui::FullOutput> {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]));
-    (0..4).map(|n| ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), time: Some(n as f64 + 1.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()))).collect()
+    (0..4).map(|n| ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), time: Some(n as f64 + 1.0), ..Default::default() }, |ui| app.update(ui.ctx(), &mut eframe::Frame::_new_kittest()))).collect()
 }
 
 #[test]
@@ -92,9 +92,9 @@ fn inline_selector_fits_small_workspace_with_long_recent_titles() {
     video.reveal();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
     for _ in 0..3 {
-        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
-            video.rail(ctx, Palette::new(&Default::default()));
-            egui::CentralPanel::default().show(ctx, |ui| { ui.label("Editor"); });
+        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
+            video.rail(ui, Palette::new(&Default::default()));
+            egui::CentralPanel::default().show(ui, |ui| { ui.label("Editor"); });
         });
     }
     assert!(bounds.contains_rect(video.rect.unwrap()));
@@ -112,10 +112,11 @@ fn overlapping_dialog_hides_native_surface_and_nonoverlapping_dialog_does_not() 
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     for x in [720.0, 20.0] {
         for _ in 0..3 {
-            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
-                video.rail(ctx, Palette::new(&Default::default()));
-                egui::CentralPanel::default().show(ctx, |_| {});
-                egui::Window::new("Test dialog").fixed_pos([x, 70.0]).fixed_size([210.0, 220.0]).show(ctx, |ui| { ui.label("Configurações"); });
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
+                let ctx = ui.ctx().clone();
+                video.rail(ui, Palette::new(&Default::default()));
+                egui::CentralPanel::default().show(ui, |_| {});
+                egui::Window::new("Test dialog").fixed_pos([x, 70.0]).fixed_size([210.0, 220.0]).show(&ctx, |ui| { ui.label("Configurações"); });
             });
         }
         assert_eq!(video.presentation_rect(&ctx).is_none(), x > 700.0);
@@ -146,18 +147,18 @@ fn render_layout_preview() {
         let mut shapes = Vec::new();
         let mut pixels_per_point = 1.0;
         for output in outputs {
-            for (id, delta) in output.textures_delta.set {
-                let patch = match delta.image {
-                    ImageData::Color(image) => (*image).clone(),
-                    ImageData::Font(image) => egui::ColorImage::new(image.size, image.srgba_pixels(None).collect()),
-                };
-                if let Some([x, y]) = delta.pos {
-                    let image = textures.get_mut(&id).unwrap();
-                    for row in 0..patch.size[1] {
-                        let start = (y + row) * image.size[0] + x;
-                        image.pixels[start..start + patch.size[0]].copy_from_slice(&patch.pixels[row * patch.size[0]..(row + 1) * patch.size[0]]);
-                    }
-                } else { textures.insert(id, patch); }
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    let ImageData::Color(image) = &delta.image;
+                    let patch = (**image).clone();
+                    if let Some([x, y]) = delta.pos {
+                        let image = textures.get_mut(id).unwrap();
+                        for row in 0..patch.resolution()[1] {
+                            let start = (y + row) * image.resolution()[0] + x;
+                            image.pixels_mut()[start..start + patch.resolution()[0]].copy_from_slice(&patch.pixels()[row * patch.resolution()[0]..(row + 1) * patch.resolution()[0]]);
+                        }
+                    } else { textures.insert(*id, patch); }
+                }
             }
             shapes = output.shapes; pixels_per_point = output.pixels_per_point;
         }
@@ -184,9 +185,9 @@ fn render_layout_preview() {
                     let c = 1.0-a-b;
                     if a < 0.0 || b < 0.0 || c < 0.0 { continue; }
                     let uv = v[0].uv.to_vec2()*a+v[1].uv.to_vec2()*b+v[2].uv.to_vec2()*c;
-                    let tx = ((uv.x*texture.size[0] as f32) as usize).min(texture.size[0]-1);
-                    let ty = ((uv.y*texture.size[1] as f32) as usize).min(texture.size[1]-1);
-                    let texel = texture.pixels[ty*texture.size[0]+tx].to_array();
+                    let tx = ((uv.x*texture.resolution()[0] as f32) as usize).min(texture.resolution()[0]-1);
+                    let ty = ((uv.y*texture.resolution()[1] as f32) as usize).min(texture.resolution()[1]-1);
+                    let texel = texture.pixels()[ty*texture.resolution()[0]+tx].to_array();
                     let mut color = [0.0; 4];
                     for k in 0..4 { color[k] = (v[0].color[k] as f32*a+v[1].color[k] as f32*b+v[2].color[k] as f32*c)*texel[k] as f32/255.0; }
                     let dest = canvas.get_pixel_mut(x, y);
@@ -231,16 +232,17 @@ fn a_tooltip_never_suspends_a_ready_video() {
     let mut video = seeded();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     for _ in 0..4 {
-        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
-            video.rail(ctx, Palette::new(&Default::default()));
-            egui::CentralPanel::default().show(ctx, |_| {});
+        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
+            let ctx = ui.ctx().clone();
+            video.rail(ui, Palette::new(&Default::default()));
+            egui::CentralPanel::default().show(ui, |_| {});
             let rect = video.player_rect.unwrap();
             let tip = egui::Area::new(egui::Id::new("video-test-tip")).order(egui::Order::Tooltip)
-                .fixed_pos(rect.min + egui::vec2(8.0, 16.0)).show(ctx, |ui| { ui.label("Reproduzir / pausar"); }).response.rect;
+                .fixed_pos(rect.min + egui::vec2(8.0, 16.0)).show(&ctx, |ui| { ui.label("Reproduzir / pausar"); }).response.rect;
             let outside = tooltip_position(bounds, rect, tip);
             assert!(!outside.intersects(rect), "{tip:?} -> {outside:?}");
             assert!(bounds.contains_rect(outside));
-            assert_eq!(video.presentation_rect(ctx), Some(rect));
+            assert_eq!(video.presentation_rect(&ctx), Some(rect));
         });
     }
     assert!(video.snapshot.ready);
@@ -289,21 +291,22 @@ fn video_options_open_beside_the_player_and_keep_it_visible() {
             egui::Event::PointerButton { pos, button:egui::PointerButton::Primary, pressed:true, modifiers:Default::default() },
             egui::Event::PointerButton { pos, button:egui::PointerButton::Primary, pressed:false, modifiers:Default::default() },
         ] } else { vec![] };
-        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() }, |ctx| {
-            video.rail(ctx, Palette::new(&Default::default()));
-            egui::CentralPanel::default().show(ctx, |_| {});
+        let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() }, |ui| {
+            let ctx = ui.ctx().clone();
+            video.rail(ui, Palette::new(&Default::default()));
+            egui::CentralPanel::default().show(ui, |_| {});
             let rect = video.player_rect.unwrap();
             menu = egui::pos2(rect.right() - 46.0, rect.top() - 24.0);
             if n == 3 || n == 4 {
                 assert!(ctx.any_popup_open(), "options menu should open");
-                assert_eq!(video.presentation_rect(ctx), Some(rect));
+                assert_eq!(video.presentation_rect(&ctx), Some(rect));
                 let menu_rect = ctx.memory(|m| m.areas().visible_layer_ids().iter().find_map(|l| (l.order == egui::Order::Foreground).then(|| m.area_rect(l.id)).flatten())).unwrap();
                 select = menu_rect.min + egui::vec2(40.0, 18.0);
             }
             if n == 6 {
                 assert!(!ctx.any_popup_open(), "selection must dismiss the options menu");
                 assert!(video.switcher, "the selected source drawer should open");
-                assert_eq!(video.presentation_rect(ctx), Some(rect));
+                assert_eq!(video.presentation_rect(&ctx), Some(rect));
             }
         });
     }
@@ -316,7 +319,7 @@ fn revealing_video_in_images_does_not_wait_for_sidebar_animation() {
     frames(&mut app, &ctx, [1280.0, 820.0]);
     app.video.reveal();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
-    let _ = ctx.run_pass(egui::RawInput { screen_rect:Some(bounds), time:Some(5.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
+    let _ = ctx.run_ui(egui::RawInput { screen_rect:Some(bounds), time:Some(5.0), ..Default::default() }, |ui| app.update(ui.ctx(), &mut eframe::Frame::_new_kittest()));
     assert!(app.video.player_rect.is_some(), "a live media view must appear on the first displayed frame");
     assert!(!app.images.panels[1], "opening video must preserve the notes-panel preference");
     drop(app); let _ = std::fs::remove_dir_all(root);
@@ -332,9 +335,9 @@ fn opening_source_picker_selects_the_previous_link_for_immediate_paste() {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     for n in 0..4 {
         let events = if n == 3 { vec![egui::Event::Paste("https://youtu.be/aqz-KE-bpKQ".into())] } else { vec![] };
-        let _ = ctx.run_pass(egui::RawInput { screen_rect:Some(bounds), events, ..Default::default() }, |ctx| {
-            video.rail(ctx, Palette::new(&Default::default()));
-            egui::CentralPanel::default().show(ctx, |_| {});
+        let _ = ctx.run_ui(egui::RawInput { screen_rect:Some(bounds), events, ..Default::default() }, |ui| {
+            video.rail(ui, Palette::new(&Default::default()));
+            egui::CentralPanel::default().show(ui, |_| {});
         });
     }
     assert_eq!(video.url, "https://youtu.be/aqz-KE-bpKQ", "paste must replace the old link, not append to it");
