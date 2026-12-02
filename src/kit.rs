@@ -192,7 +192,7 @@ impl<'a> Row<'a> {
         if let Some(t) = &self.trailing {
             let mut job = egui::text::LayoutJob::single_section(t.clone(), egui::TextFormat { font_id: FontId::proportional(UI_SMALL), color: p.faint, ..Default::default() });
             job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() * 0.5);
-            let g = ui.fonts(|f| f.layout_job(job));
+            let g = ui.fonts_mut(|f| f.layout_job(job));
             let gw = g.size().x;
             painter.galley(egui::pos2(right - gw, cy - g.size().y / 2.0), g, p.faint);
             right -= gw.max(24.0) + 10.0;
@@ -204,7 +204,7 @@ impl<'a> Row<'a> {
         let g = if galley.size().x > max {
             let mut job = egui::text::LayoutJob::single_section(self.label.to_string(), egui::TextFormat { font_id: if self.selected { medium(UI) } else { FontId::proportional(UI) }, color, ..Default::default() });
             job.wrap = egui::text::TextWrapping::truncate_at_width(max);
-            ui.fonts(|f| f.layout_job(job))
+            ui.fonts_mut(|f| f.layout_job(job))
         } else {
             galley
         };
@@ -218,7 +218,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, p: Palette) -> R
     let r = egui::Frame::new().fill(if p.dark { Color32::from_rgb(0x15, 0x15, 0x15) } else { p.bg }).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(7.0).inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 4 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(icon(icons::SEARCH, 13.0).color(p.faint));
-            ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(p.faint)).frame(false).desired_width(f32::INFINITY))
+            ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(p.faint)).frame(egui::Frame::NONE).desired_width(f32::INFINITY))
         })
         .inner
     });
@@ -263,7 +263,7 @@ pub fn setting<R>(ui: &mut Ui, label: &str, desc: &str, p: Palette, control: imp
 
 /// A veil over the app behind a modal (drawn, not clickable).
 pub fn scrim(ctx: &egui::Context, p: Palette) {
-    let screen = ctx.screen_rect();
+    let screen = ctx.input(|i| i.viewport_rect());
     egui::Area::new(egui::Id::new("modal-scrim")).order(egui::Order::Middle).interactable(false).fixed_pos(screen.min).show(ctx, |ui| {
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(if p.dark { 110 } else { 46 }));
     });
@@ -285,7 +285,7 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palett
                 if !label.is_empty() {
                     job.append(label, if glyph.is_empty() { 0.0 } else { 6.0 }, egui::TextFormat { font_id: if on { medium(12.5) } else { FontId::proportional(12.5) }, color: if on { p.text } else { p.muted }, valign: egui::Align::Center, ..Default::default() });
                 }
-                let g = ui.fonts(|f| f.layout_job(job));
+                let g = ui.fonts_mut(|f| f.layout_job(job));
                 let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, 26.0), Sense::click());
                 if on {
                     ui.painter().rect(rect, 7.0, p.bg, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
@@ -306,7 +306,7 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palett
 pub fn segmented_width(ui: &Ui, items: &[(&str, &str)]) -> f32 {
     let mut w = 6.0 + 2.0 * items.len().saturating_sub(1) as f32;
     for (glyph, label) in items {
-        w += 20.0 + ui.fonts(|f| {
+        w += 20.0 + ui.fonts_mut(|f| {
             let g = if glyph.is_empty() { 0.0 } else { f.layout_no_wrap(glyph.to_string(), icon_font(13.0), Color32::WHITE).size().x };
             let l = if label.is_empty() { 0.0 } else { f.layout_no_wrap(label.to_string(), medium(12.5), Color32::WHITE).size().x };
             g + l + if glyph.is_empty() || label.is_empty() { 0.0 } else { 6.0 }
@@ -317,7 +317,7 @@ pub fn segmented_width(ui: &Ui, items: &[(&str, &str)]) -> f32 {
 
 /// The width `chip` takes.
 pub fn chip_width(ui: &Ui, glyph: Option<&str>, label: &str) -> f32 {
-    let inner = ui.fonts(|f| {
+    let inner = ui.fonts_mut(|f| {
         let g = glyph.map(|g| f.layout_no_wrap(g.to_string(), icon_font(12.5), Color32::WHITE).size().x).unwrap_or(0.0);
         let l = if label.is_empty() { 0.0 } else { f.layout_no_wrap(label.to_string(), FontId::proportional(12.5), Color32::WHITE).size().x };
         g + l + if glyph.is_some() && !label.is_empty() { 6.0 } else { 0.0 }
@@ -327,7 +327,7 @@ pub fn chip_width(ui: &Ui, glyph: Option<&str>, label: &str) -> f32 {
 
 /// The width `primary_icon` takes.
 pub fn primary_icon_width(ui: &Ui, glyph: &str, label: &str) -> f32 {
-    let inner = ui.fonts(|f| f.layout_no_wrap(glyph.to_string(), icon_font(14.0), Color32::WHITE).size().x + 8.0 + f.layout_no_wrap(label.to_string(), medium(UI), Color32::WHITE).size().x);
+    let inner = ui.fonts_mut(|f| f.layout_no_wrap(glyph.to_string(), icon_font(14.0), Color32::WHITE).size().x + 8.0 + f.layout_no_wrap(label.to_string(), medium(UI), Color32::WHITE).size().x);
     inner + 2.0 * ui.spacing().button_padding.x
 }
 
@@ -342,7 +342,7 @@ pub fn chip(ui: &mut Ui, glyph: Option<&str>, label: &str, active: bool, p: Pale
         job.append(label, if glyph.is_some() { 6.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(12.5), color: if active { p.accent_strong } else { p.text }, valign: egui::Align::Center, ..Default::default() });
     }
     job.wrap = egui::text::TextWrapping::truncate_at_width(260.0);
-    let g = ui.fonts(|f| f.layout_job(job));
+    let g = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, 26.0), Sense::click());
     let fill = if active { p.accent_soft } else if r.hovered() { p.bg_hover } else { Color32::TRANSPARENT };
     ui.painter().rect(rect, 13.0, fill, Stroke::new(1.0_f32, if active { p.accent_soft } else { p.border_strong }), egui::StrokeKind::Inside);
@@ -365,7 +365,7 @@ pub fn menu_danger(ui: &mut Ui, glyph: &str, label: &str, p: Palette) -> bool {
 }
 
 pub fn menu_entry(ui: &mut Ui, glyph: &str, label: &str, keys: &str, enabled: bool, danger: bool, p: Palette) -> bool {
-    let need = ui.fonts(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(UI), p.text).size().x + if keys.is_empty() { 0.0 } else { f.layout_no_wrap(keys.to_string(), FontId::proportional(UI_SMALL), p.faint).size().x + 24.0 }) + 52.0;
+    let need = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(UI), p.text).size().x + if keys.is_empty() { 0.0 } else { f.layout_no_wrap(keys.to_string(), FontId::proportional(UI_SMALL), p.faint).size().x + 24.0 }) + 52.0;
     let w = need.max(220.0).max(ui.min_rect().width());
     let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     let rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right().max(ui.min_rect().right()), rect.bottom()));
@@ -383,7 +383,7 @@ pub fn menu_entry(ui: &mut Ui, glyph: &str, label: &str, keys: &str, enabled: bo
     }
     let clicked = enabled && r.clicked();
     if clicked {
-        ui.close_menu();
+        ui.close();
     }
     clicked
 }

@@ -191,7 +191,7 @@ pub fn clear_highlight() {
 }
 
 pub fn plain(ui: &mut egui::Ui, text: &str, font: egui::FontId, color: Color32) {
-    let galley = ui.fonts(|f| f.layout(text.to_owned(), font, color, ui.available_width()));
+    let galley = ui.fonts_mut(|f| f.layout(text.to_owned(), font, color, ui.available_width()));
     let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
     paint(ui, &galley, rect.min);
     ui.painter().galley(rect.min, galley, color);
@@ -236,15 +236,15 @@ fn range_rects(galley: &egui::Galley, range: Range<usize>) -> Vec<egui::Rect> {
     let mut rects = Vec::new();
     for row in &galley.rows {
         if offset >= range.end { break; }
-        let end = offset + row.char_count_excluding_newline();
+        let end = offset + row.char_count_excluding_newline().0;
         let a = range.start.max(offset);
         let b = range.end.min(end);
         if a < b {
-            let x = row.x_offset(a - offset);
-            let right = row.x_offset(b - offset);
+            let x = row.x_offset((a - offset).into());
+            let right = row.x_offset((b - offset).into());
             rects.push(egui::Rect::from_min_max(egui::pos2(x, row.min_y()), egui::pos2(right, row.max_y())));
         }
-        offset += row.char_count_including_newline();
+        offset += row.char_count_including_newline().0;
     }
     rects
 }
@@ -356,10 +356,10 @@ mod tests {
             });
         };
         frame(&mut find, None);
-        assert!(ctx.wants_keyboard_input());
+        assert!(ctx.egui_wants_keyboard_input());
         frame(&mut find, Some((Key::Enter, Modifiers::NONE)));
         assert_eq!(find.current, 1);
-        assert!(ctx.wants_keyboard_input());
+        assert!(ctx.egui_wants_keyboard_input());
         frame(&mut find, Some((Key::Enter, Modifiers::SHIFT)));
         assert_eq!(find.current, 0);
         frame(&mut find, Some((Key::Escape, Modifiers::NONE)));

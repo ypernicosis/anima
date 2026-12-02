@@ -490,11 +490,11 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     }
     // typing in the Journal: its keys are the text's (the app's shortcuts
     // would act on the note behind it)
-    if app.journal_mode && ctx.wants_keyboard_input() {
+    if app.journal_mode && ctx.egui_wants_keyboard_input() {
         return;
     }
     // the tracker's own text fields take the keys too
-    if app.tracker_mode && ctx.wants_keyboard_input() {
+    if app.tracker_mode && ctx.egui_wants_keyboard_input() {
         return;
     }
     if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.find.open) {
@@ -668,9 +668,9 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     kit::scrim(ctx, p);
     let frame = if p.glass {
-        egui::Frame::window(&ctx.style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
+        egui::Frame::window(&ctx.global_style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
     } else {
-        egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(12.0)
+        egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(12.0)
     };
     egui::Window::new("palette")
         .title_bar(false)
@@ -690,7 +690,7 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     ui.label(kit::icon(icons::SEARCH, 16.0).color(p.faint));
                     ui.add_space(10.0);
-                    let r = ui.add(egui::TextEdit::singleline(&mut pal.query).hint_text(RichText::new(placeholder).color(p.faint)).frame(false).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)));
+                    let r = ui.add(egui::TextEdit::singleline(&mut pal.query).hint_text(RichText::new(placeholder).color(p.faint)).frame(egui::Frame::NONE).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)));
                     r.request_focus();
                     if r.changed() {
                         pal.selected = 0;
@@ -741,13 +741,13 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
                                 let max = (rect.width() * 0.4).min(g.size().x);
                                 let mut nj = egui::text::LayoutJob::single_section(note.clone(), egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: p.faint, ..Default::default() });
                                 nj.wrap = egui::text::TextWrapping::truncate_at_width(max);
-                                let g = ui.fonts(|f| f.layout_job(nj));
+                                let g = ui.fonts_mut(|f| f.layout_job(nj));
                                 ui.painter().galley(egui::pos2(right - g.size().x, cy - g.size().y / 2.0), g, p.faint);
                                 right -= max + 12.0;
                             }
                         }
                         job.wrap = egui::text::TextWrapping::truncate_at_width((right - rect.left() - 44.0).max(40.0));
-                        let g = ui.fonts(|f| f.layout_job(job));
+                        let g = ui.fonts_mut(|f| f.layout_job(job));
                         ui.painter().galley(egui::pos2(rect.left() + 40.0, cy - g.size().y / 2.0), g, p.text);
                         if sel {
                             resp.scroll_to_me(None);

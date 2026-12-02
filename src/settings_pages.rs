@@ -149,8 +149,8 @@ pub fn hotkeys_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pale
         app.hotkeys = commands::load_hotkeys(cfg);
     }
     ui.data_mut(|d| match capturing {
-        Some(c) => d.insert_temp(cap_id, c),
-        None => d.remove::<String>(cap_id),
+        Some(c) => { d.insert_temp(cap_id, c); }
+        None => { d.remove::<String>(cap_id); }
     });
 }
 

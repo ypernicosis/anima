@@ -354,7 +354,7 @@ impl Journal {
         self.draw_selection(ui, &mut b, &views, p);
         self.crop_overlay(ui, &mut b, cx, &views);
         self.typing_overlay(ui, &mut b, &views, p);
-        if !ctx.wants_keyboard_input() && b.editing.is_none() {
+        if !ctx.egui_wants_keyboard_input() && b.editing.is_none() {
             self.keys(ui, &mut b, &views);
         }
         self.chrome(ui, &mut b, cx, canvas, &views);

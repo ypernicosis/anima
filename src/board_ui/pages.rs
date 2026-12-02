@@ -519,7 +519,7 @@ impl BoardEditor {
             let mut done = false;
             egui::Area::new(egui::Id::new(("balloon-edit", &id))).fixed_pos(rr.center() - size / 2.0).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
                 egui::Frame::new().fill(Color32::from_white_alpha(245)).stroke(egui::Stroke::new(1.0_f32, blue)).corner_radius(6.0).inner_margin(6.0).show(ui, |ui| {
-                    let te = egui::TextEdit::multiline(&mut text).desired_width(size.x - 12.0).desired_rows(3).hint_text("Digite a fala…  (Esc: pronto)").text_color(Color32::from_gray(20)).frame(false);
+                    let te = egui::TextEdit::multiline(&mut text).desired_width(size.x - 12.0).desired_rows(3).hint_text("Digite a fala…  (Esc: pronto)").text_color(Color32::from_gray(20)).frame(egui::Frame::NONE);
                     let r = ui.add_sized(size - egui::vec2(12.0, 12.0), te);
                     if !r.has_focus() && !r.lost_focus() {
                         r.request_focus();

@@ -170,7 +170,7 @@ impl Scene {
                 }
             }
         }
-        ColorImage { size: [w, h], pixels: out }
+        ColorImage::new([w, h], out)
     }
 }
 
@@ -188,8 +188,8 @@ mod tests {
         let scene = Scene::new("z-violet-dusk").unwrap();
         let a = scene.render(48, 32, 0.0, [0.0, 0.0]);
         let b = scene.render(48, 32, 0.0, [1.0, 0.0]);
-        assert_eq!(a.size, [48, 32]);
-        assert!(a.pixels.iter().any(|p| *p != Color32::BLACK));
-        assert!(a.pixels != b.pixels, "the pointer parallax moves the layers");
+        assert_eq!(a.size(), [48, 32]);
+        assert!(a.pixels().iter().any(|p| *p != Color32::BLACK));
+        assert!(a.pixels() != b.pixels(), "the pointer parallax moves the layers");
     }
 }

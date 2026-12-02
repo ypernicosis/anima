@@ -244,15 +244,15 @@ fn task_row(ui: &mut egui::Ui, t: &Task, _vault: &Vault, p: Palette, today: Naiv
     mid.response.context_menu(|ui| {
         if ui.button("Abrir a nota").clicked() {
             out.push(Out::OpenTask(t.path.clone(), t.line));
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(if t.done { "Marcar como pendente" } else { "Marcar como feita" }).clicked() {
             out.push(Out::ToggleTask(t.path.clone(), t.line, t.status));
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("Copiar o texto").clicked() {
             ui.ctx().copy_text(t.text.clone());
-            ui.close_menu();
+            ui.close();
         }
     });
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -343,7 +343,7 @@ impl Journal {
                 let st = super::typeset::styled(&inner, &text, &pv.lay, pv.k, ink_color(p), p.accent_strong, None, None);
                 let mut job = st.job;
                 job.wrap.max_width = (inner.w as f32 * pv.k).max(4.0);
-                let g = ctx.fonts(|f| f.layout_job(job));
+                let g = ctx.fonts_mut(|f| f.layout_job(job));
                 let at = pv.s((inner.x, inner.y));
                 let clip = painter.with_clip_rect(painter.clip_rect().intersect(Rect::from_min_max(r.min + vec2(0.0, head_h), r.max)));
                 clip.galley(at, g, ink_color(p));

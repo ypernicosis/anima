@@ -123,7 +123,7 @@ pub fn cover_front(ctx: &egui::Context, vault: &Vault, caches: &mut Caches, b: &
     if let Composed::Pending(rx) = slot {
         match rx.try_recv() {
             Ok(Some(img)) => {
-                let size = egui::vec2(img.size[0] as f32, img.size[1] as f32);
+                let size = egui::vec2(img.size()[0] as f32, img.size()[1] as f32);
                 *slot = Composed::Ready(ctx.load_texture(format!("capa-{k}"), img, egui::TextureOptions::LINEAR), size);
             }
             Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => *slot = Composed::Failed,
@@ -220,7 +220,7 @@ impl Host for RenderHost<'_> {
         if let Composed::Pending(rx) = slot {
             match rx.try_recv() {
                 Ok(Some(img)) => {
-                    let size = egui::vec2(img.size[0] as f32, img.size[1] as f32);
+                    let size = egui::vec2(img.size()[0] as f32, img.size()[1] as f32);
                     *slot = Composed::Ready(ctx.load_texture(format!("pagina-{k}"), img, egui::TextureOptions::LINEAR), size);
                 }
                 Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => *slot = Composed::Failed,

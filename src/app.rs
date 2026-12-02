@@ -338,6 +338,7 @@ impl App {
             themed: false,
             last_generation: 0,
         };
+        #[cfg(feature = "glow-glass")]
         if let Some(gl) = &cc.gl {
             app.wallpaper.attach_gl(gl.clone());
         }
@@ -1661,7 +1662,7 @@ impl eframe::App for App {
     /// Tab in a storyboard toggles its focus mode (Shift+Tab hides the
     /// timeline) instead of walking egui's focus through the buttons.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if ctx.wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
         // the same for a moodboard (studio and focus looks)
@@ -1689,7 +1690,9 @@ impl eframe::App for App {
         });
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
@@ -1721,9 +1724,9 @@ impl eframe::App for App {
         }
         if self.vault.is_none() {
             self.video.tick(ctx);
-            self.video.compact_bar(ctx, self.palette);
-            self.video.rail(ctx, self.palette);
-            panels::vault_picker(self, ctx);
+            self.video.compact_bar(ui, self.palette);
+            self.video.rail(ui, self.palette);
+            panels::vault_picker(self, ui);
             self.video.sync(ctx, frame);
             crate::media_ui::sync(ctx, frame);
             return;
@@ -1781,12 +1784,12 @@ impl eframe::App for App {
         self.music_tick(ctx);
         commands::shortcuts(self, ctx);
         self.video.tick(ctx);
-        self.video.compact_bar(ctx, self.palette);
+        self.video.compact_bar(ui, self.palette);
 
         self.sprint_tick();
         if self.focus.is_some() && !self.images_mode && !self.journal_mode && !self.tracker_mode {
-            self.video.rail(ctx, self.palette);
-            self.central(ctx);
+            self.video.rail(ui, self.palette);
+            self.central(ui);
             self.focus_hud(ctx);
             commands::show_palette(self, ctx);
             self.form_ui(ctx);
@@ -1797,31 +1800,31 @@ impl eframe::App for App {
         }
         let reading = !self.journal_mode && !self.images_mode && !self.tracker_mode && self.tabs.get(self.active).and_then(|t| t.reader.as_ref()).is_some_and(|r| r.immersive);
         if !(self.journal_mode && self.journal.immersive) && !reading {
-            panels::ribbon(self, ctx);
+            panels::ribbon(self, ui);
         }
         if self.journal_mode {
-            self.journal_mode_ui(ctx);
+            self.journal_mode_ui(ui);
         } else if self.images_mode {
-            self.image_mode(ctx);
+            self.image_mode(ui);
         } else if self.tracker_mode {
-            self.tracker_mode_ui(ctx);
+            self.tracker_mode_ui(ui);
         } else if reading {
-            self.video.rail(ctx, self.palette);
-            self.central(ctx);
+            self.video.rail(ui, self.palette);
+            self.central(ui);
         } else {
             // Preserve a writing column on small windows without changing the
             // user's sidebar preference; it returns when video is collapsed.
-            if self.left_open && !(self.video.docked() && ctx.screen_rect().width() < 960.0) {
-                panels::left(self, ctx);
+            if self.left_open && !(self.video.docked() && ctx.input(|i| i.viewport_rect()).width() < 960.0) {
+                panels::left(self, ui);
             }
             if self.right_open || (self.video.docked() && self.side_reader.is_none()) {
-                panels::right(self, ctx);
+                panels::right(self, ui);
             }
             // the reader beside the notes, as beside the Journal
-            self.side_reader_ui(ctx);
-            panels::status_bar(self, ctx);
-            panels::tab_bar(self, ctx);
-            self.central(ctx);
+            self.side_reader_ui(ui);
+            panels::status_bar(self, ui);
+            panels::tab_bar(self, ui);
+            self.central(ui);
         }
 
         self.updater.tick(ctx);
@@ -1857,7 +1860,7 @@ impl eframe::App for App {
         crate::media_ui::sync(ctx, frame);
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         if let Some(cfg) = &self.cfg {
             self.wallpaper.save(cfg);
         }
@@ -1889,7 +1892,9 @@ impl App {
         self.toast(format!("{n} {} para {}", if n == 1 { "imagem movida" } else { "imagens movidas" }, if folder.is_empty() { "a raiz" } else { folder }));
     }
 
-    fn image_mode(&mut self, ctx: &egui::Context) {
+    fn image_mode(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let p = self.palette;
         let mut moves: Option<(Vec<String>, String)> = None;
         let mut dropped: Vec<String> = Vec::new();
@@ -1901,7 +1906,9 @@ impl App {
             let root = v.root.clone();
             self.images.open(&root, ctx);
         }
-        egui::SidePanel::left("collections").resizable(true).show_separator_line(false).default_width(248.0).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_animated(ctx, self.images.panels[0] && !(self.video.docked() && ctx.screen_rect().width() < 960.0), |ui| {
+        let mut collections_shown = self.images.panels[0] && !(self.video.docked() && ctx.input(|i| i.viewport_rect()).width() < 960.0);
+        let collections_wanted = collections_shown;
+        egui::Panel::left("collections").resizable(true).show_separator_line(false).default_size(248.0).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut collections_shown, |ui| {
             if p.glass {
                 self.glass_at(ui, p.bg_secondary, 0.09);
             }
@@ -1911,14 +1918,19 @@ impl App {
                 moves = Some((keys, folder));
             }
         });
+        if collections_shown != collections_wanted {
+            self.images.panels[0] = collections_shown;
+        }
         if let Some((keys, folder)) = moves {
             self.move_pictures(keys, &folder);
         }
         if self.video.docked() {
             ctx.animate_bool_with_time(egui::Id::new("image-notes").with("animation"), true, 0.0);
         }
-        let notes_max = if self.video.docked() { (ctx.available_rect().width() - 320.0).clamp(260.0, 900.0) } else { 900.0 };
-        egui::SidePanel::right("image-notes").resizable(true).show_separator_line(false).default_width(420.0).width_range(260.0..=notes_max).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(egui::Margin::ZERO)).show_animated(ctx, self.images.panels[1] || self.video.docked(), |ui| {
+        let notes_max = if self.video.docked() { (ui.available_rect_before_wrap().width() - 320.0).clamp(260.0, 900.0) } else { 900.0 };
+        let mut notes_shown = self.images.panels[1] || self.video.docked();
+        let notes_wanted = notes_shown;
+        egui::Panel::right("image-notes").resizable(true).show_separator_line(false).default_size(420.0).size_range(260.0..=notes_max).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(egui::Margin::ZERO)).show_collapsible(ui, &mut notes_shown, |ui| {
             if p.glass {
                 self.glass_at(ui, p.bg, 0.0);
             }
@@ -1969,6 +1981,9 @@ impl App {
                 }
             }
         });
+        if notes_shown != notes_wanted && !self.video.docked() {
+            self.images.panels[1] = notes_shown;
+        }
         if !dropped.is_empty() {
             if self.tabs.is_empty() {
                 let folder = self.images.folder.clone().filter(|f| !std::path::Path::new(f).is_absolute()).unwrap_or_default();
@@ -1980,7 +1995,7 @@ impl App {
         let mut act = None;
         // a moodboard runs to the edges; the mosaic has a margin
         let margin = if self.images.mb.open && self.images.mb.board_open() { egui::Margin::ZERO } else { egui::Margin { left: 18, right: 18, top: 14, bottom: 10 } };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ui, |ui| {
             if p.glass {
                 let card = ui.max_rect();
                 if p.glass_feather > 0.1 {
@@ -2091,7 +2106,7 @@ impl App {
 
     /// Files dropped on the window, and an image pasted into a note.
     fn drops_and_paste(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() && self.video.captures_drop(ctx) { return; }
         let board = self.tabs.get(self.active).is_some_and(|t| t.board.is_some());
         // in the Journal, the note behind it is not where things go
@@ -2337,7 +2352,9 @@ impl App {
         Some((i, vec![key.to_string()], line))
     }
 
-    fn central(&mut self, ctx: &egui::Context) {
+    fn central(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let p = self.palette;
         let frame = if p.glass {
             egui::Frame::new().inner_margin(egui::Margin::same(7))
@@ -2348,7 +2365,7 @@ impl App {
         let mut sc_actions = Vec::new();
         let mut open_board: Option<String> = None;
         let mut dropped = None;
-        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let mut column = None;
             if p.glass && p.glass_feather > 0.1 {
                 // A floating reading pane, narrower than the window, so the
@@ -2414,7 +2431,7 @@ impl App {
                     close = Some(uid);
                 }
                 self.active = i;
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(body).id_salt(("pane", uid)), |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body).id_salt(("pane", uid)), |ui| {
                     ui.set_clip_rect(body);
                     self.pane_ui(ui, &mut actions, &mut sc_actions, &mut open_board, true);
                 });
@@ -2515,7 +2532,7 @@ impl App {
         let mut job = egui::text::LayoutJob::single_section(title, egui::TextFormat { font_id: if focused { crate::kit::medium(12.0) } else { egui::FontId::proportional(12.0) }, color: if focused { p.text } else { p.muted }, ..Default::default() });
         // Reserve the close target even while hidden so titles never jump.
         job.wrap = egui::text::TextWrapping::truncate_at_width((xr.left() - rect.left() - 22.0).max(0.0));
-        let galley = ui.fonts(|f| f.layout_job(job));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
         painter.galley(egui::pos2(rect.left() + 16.0, cy - galley.size().y / 2.0), galley, ink);
         if twin {
             r.clone().on_hover_text("A mesma nota em outro painel: o que escrever num aparece no outro. Arraste para mudar de lugar.");
@@ -2645,7 +2662,10 @@ impl App {
                 let st = if self.live_preview { editor::Styles::live(size, p) } else { editor::Styles::source(size, p) };
                 let reveal = editor::reveal_of(ui.ctx(), tab.editor_id(), &tab.text);
                 let busy = ui.input(|i| !i.events.is_empty() || i.pointer.any_down() || i.smooth_scroll_delta != egui::Vec2::ZERO);
-                ui.ctx().fonts(|f| tab.highlight.advance(f, &tab.text, &st, reveal, busy))
+                {
+                    let ppp = ui.ctx().pixels_per_point();
+                    ui.ctx().fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, busy))
+                }
             } else {
                 0.0
             };
@@ -2745,7 +2765,7 @@ impl App {
                                 tab.highlight.schedule_advance(ui.ctx());
                                 if let Some(state) = egui::TextEdit::load_state(ui.ctx(), id) {
                                     if let Some(r) = state.cursor.char_range() {
-                                        tab.cursor = r.primary.index;
+                                        tab.cursor = r.primary.index.0;
                                     }
                                 }
                                 let after_hash = {

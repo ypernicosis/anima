@@ -201,15 +201,11 @@ impl BoardEditor {
     /// The export button and its menu.
     pub(super) fn export_menu(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) {
         let r = kit::icon_button(ui, icons::DOWNLOAD, "Exportar imagens", false, p);
-        let id = ui.make_persistent_id("board-export");
-        if r.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(id));
-        }
         self.poll_video();
         let pages = self.is_pages();
         let timeline = self.has_timeline();
         let mut act: Option<u8> = None;
-        egui::popup_below_widget(ui, id, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(250.0);
             if kit::menu_item(ui, icons::IMAGE, if pages { "Esta página (PNG)" } else { "Este quadro (PNG)" }, p) {
                 act = Some(0);
@@ -258,7 +254,7 @@ impl BoardEditor {
             });
         });
         if let Some(a) = act {
-            ui.memory_mut(|m| m.close_popup());
+            egui::Popup::close_all(ui.ctx());
             match a {
                 0 if pages => self.export_page_png(),
                 0 => self.export_frame_png(),

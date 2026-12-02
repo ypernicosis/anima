@@ -106,7 +106,7 @@ fn attribute_value(ui: &mut egui::Ui, sheet: &mut Sheet, key: &str, p: Palette) 
     let list = sheet.fm.get(key).is_some_and(Json::is_array);
     let focused = list && ui.memory(|m| m.has_focus(id));
     let mut text = focused.then(|| ui.data(|d| d.get_temp::<String>(id))).flatten().unwrap_or_else(|| sheet.str(key));
-    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).frame(false).desired_width((ui.available_width() - 34.0).max(40.0)).hint_text(RichText::new("—").color(p.faint)));
+    let response = ui.add(egui::TextEdit::singleline(&mut text).id(id).frame(egui::Frame::NONE).desired_width((ui.available_width() - 34.0).max(40.0)).hint_text(RichText::new("—").color(p.faint)));
     if response.changed() {
         let value = if list {
             Json::Array(text.split(',').map(str::trim).filter(|part| !part.is_empty()).map(|part| json!(part)).collect())
@@ -321,11 +321,11 @@ impl SheetView {
                 r.context_menu(|ui| {
                     if kit::menu_item(ui, icons::CONTACT, "Usar como retrato", p) {
                         make_portrait = Some(link.clone());
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::X, "Remover da galeria", p) {
                         remove = Some(i);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -390,11 +390,7 @@ impl SheetView {
                         self.changed();
                     }
                     let mr = kit::icon_button_sized(ui, icons::ELLIPSIS_VERTICAL, "", false, p, 20.0, 12.0);
-                    let popup = ui.make_persistent_id(("attr-menu", k));
-                    if mr.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(popup));
-                    }
-                    egui::popup_below_widget(ui, popup, &mr, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    egui::Popup::from_toggle_button_response(&mr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                         ui.set_min_width(150.0);
                         if kit::menu_item(ui, icons::PENCIL, "Renomear", p) {
                             self.rename_attr = Some((k.clone(), attr_label(k)));
@@ -493,7 +489,7 @@ impl SheetView {
             }
             ui.vertical(|ui| {
             ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.name).frame(false).font(kit::bold(30.0)).desired_width(ui.available_width() - 110.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.name).frame(egui::Frame::NONE).font(kit::bold(30.0)).desired_width(ui.available_width() - 110.0));
             if r.lost_focus() {
                 let nn = ateliet_core::scriptorium::safe_name(&self.name);
                 if nn != self.title() && !nn.is_empty() {
@@ -530,7 +526,7 @@ impl SheetView {
             });
             });
             let mut role = self.sheet.str("papel");
-            if ui.add(egui::TextEdit::singleline(&mut role).frame(false).desired_width(f32::INFINITY).font(egui::FontId::proportional(15.0)).text_color(p.muted).hint_text(RichText::new("Papel na história…").color(p.faint))).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut role).frame(egui::Frame::NONE).desired_width(f32::INFINITY).font(egui::FontId::proportional(15.0)).text_color(p.muted).hint_text(RichText::new("Papel na história…").color(p.faint))).changed() {
                 self.sheet.fm.insert("papel".into(), json!(role));
                 self.changed();
             }
@@ -617,16 +613,12 @@ impl SheetView {
                         }
                         let mut bond = self.sheet.bond(&name);
                         let hint = if key == "inimigos" { "por quê?".to_string() } else { format!("o que é para {}?", self.title().split(' ').next().unwrap_or("")) };
-                        if ui.add(egui::TextEdit::singleline(&mut bond).frame(false).desired_width(ui.available_width() - 26.0).text_color(p.muted).hint_text(RichText::new(hint).color(p.faint))).changed() {
+                        if ui.add(egui::TextEdit::singleline(&mut bond).frame(egui::Frame::NONE).desired_width(ui.available_width() - 26.0).text_color(p.muted).hint_text(RichText::new(hint).color(p.faint))).changed() {
                             self.sheet.set_bond(&name, &bond);
                             self.changed();
                         }
                         let mr = kit::icon_button_sized(ui, icons::ELLIPSIS_VERTICAL, "", false, p, 20.0, 12.0);
-                        let popup = ui.make_persistent_id(("rel-menu", key, idx));
-                        if mr.clicked() {
-                            ui.memory_mut(|m| m.toggle_popup(popup));
-                        }
-                        egui::popup_below_widget(ui, popup, &mr, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                        egui::Popup::from_toggle_button_response(&mr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                             ui.set_min_width(180.0);
                             if target.is_none() && kit::menu_item(ui, icons::FILE_PLUS, &format!("Criar ficha para {name}"), p) {
                                 acts.push(Action::CreateSheetFor { sheet: self.path.clone(), list: key.clone(), idx, name: name.clone() });
@@ -743,11 +735,7 @@ impl SheetView {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let mr = kit::icon_button_sized(ui, icons::ELLIPSIS_VERTICAL, "Opções", false, p, 22.0, 12.0);
-                    let popup = ui.make_persistent_id(("sec-menu", j));
-                    if mr.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(popup));
-                    }
-                    egui::popup_below_widget(ui, popup, &mr, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    egui::Popup::from_toggle_button_response(&mr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                         ui.set_min_width(150.0);
                         if kit::menu_item(ui, icons::ARROW_UP, "Mover para cima", p) {
                             op = Some("up");

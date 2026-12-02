@@ -113,7 +113,7 @@ impl Journal {
     pub fn rows_of(&self, ctx: &egui::Context, it: &Item, pv: &PageView, source: &str, p: crate::theme::Palette) -> Vec<Placed> {
         if let Some(sh) = self.shown.get(&pv.n).filter(|s| s.path == source) {
             if let (Some(set), Some(st)) = (sh.set.get(&it.id), sh.styled.get(&it.id)) {
-                return ctx.fonts(|f| typeset::place_all(f, it, st, set, pv));
+                return ctx.fonts_mut(|f| typeset::place_all(f, it, st, set, pv));
             }
         }
         let set = typeset::set_alone(ctx, it, &pv.lay);
@@ -121,7 +121,7 @@ impl Journal {
         let color = it.style.color.as_deref().and_then(draw::hex).unwrap_or(ink);
         let foot = typeset::foot_of(it);
         let st = typeset::styled(it, &super::flow_text(it), &pv.lay, pv.k, color, p.accent_strong, None, Some((&foot, ink.gamma_multiply(0.55))));
-        ctx.fonts(|f| typeset::place_all(f, it, &st, &set, pv))
+        ctx.fonts_mut(|f| typeset::place_all(f, it, &st, &set, pv))
     }
 
     /// A text of a shown page: its setting, how it shows, its rows on the screen.
@@ -130,7 +130,7 @@ impl Journal {
         let set = sh.set.get(id)?.clone();
         let st = sh.styled.get(id)?.clone();
         let it = b.page(pv.n)?.item(id)?.clone();
-        let rows = ctx.fonts(|f| typeset::place_all(f, &it, &st, &set, pv));
+        let rows = ctx.fonts_mut(|f| typeset::place_all(f, &it, &st, &set, pv));
         Some((set, st, rows))
     }
 
@@ -430,7 +430,7 @@ impl Journal {
     fn ime(&mut self, b: &mut Book, ev: egui::ImeEvent) {
         let Some(e) = b.editing.as_ref() else { return };
         match ev {
-            egui::ImeEvent::Preedit(t) if t != "\n" && t != "\r" => {
+            egui::ImeEvent::Preedit { text: t, .. } if t != "\n" && t != "\r" => {
                 let (a, z) = e.ime.unwrap_or(e.range());
                 self.change(b, a, z, &t);
                 if let Some(e) = b.editing.as_mut() {
@@ -665,7 +665,7 @@ impl Journal {
         }
         let Some(sh) = self.shown.get(&pv.n) else { return };
         let (Some(set), Some(st)) = (sh.set.get(&it.id), sh.styled.get(&it.id)) else { return };
-        let rows = ui.ctx().fonts(|f| typeset::place_all(f, it, st, set, pv));
+        let rows = ui.ctx().fonts_mut(|f| typeset::place_all(f, it, st, set, pv));
         let (da, dz) = (st.disp_of(a), st.disp_of(z));
         let lh = set.row_h as f32 * pv.k;
         for (r, row) in set.rows.iter().enumerate() {
@@ -714,7 +714,7 @@ impl Journal {
         let text_rect = set.ink().iter().map(|r| Rect::from_min_max(pv.s((r.x, r.y)), pv.s((r.x + r.w, r.y + r.h)))).reduce(|a, c| a.union(c)).unwrap_or(caret_rect);
         // the keyboard's focus lives here (egui drops a focus no widget holds)
         ui.interact(caret_rect, typing_id(), egui::Sense::focusable_noninteractive());
-        ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: text_rect, cursor_rect: caret_rect }));
+        ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Normal, rect: text_rect, cursor_rect: caret_rect, should_interrupt_composition: false }));
         // what the input method is composing, underlined
         if let Some((a, z)) = ime {
             let (da, dz) = (st.disp_of(a), st.disp_of(z));

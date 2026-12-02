@@ -306,7 +306,7 @@ impl MundoView {
         // narrow, with a person open: the tree gets the room the list of trees had
         let squeeze = self.person.is_some() && ui.available_width() < 820.0;
         if !squeeze {
-        egui::SidePanel::left(ui.id().with("mu-trees")).resizable(false).exact_width(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.id().with("mu-trees")).resizable(false).exact_size(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
             ui.label(RichText::new("ÁRVORES").font(kit::medium(10.5)).color(p.faint).extra_letter_spacing(1.0));
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -364,7 +364,7 @@ impl MundoView {
             self.data["arvores"][ti]["pessoas"] = json!([]);
         }
         if self.person.is_some() {
-            egui::SidePanel::right(ui.id().with("mu-person")).resizable(false).exact_width(300.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 18, right: 14, top: 14, bottom: 10 })).show_inside(ui, |ui| {
+            egui::Panel::right(ui.id().with("mu-person")).resizable(false).exact_size(300.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 18, right: 14, top: 14, bottom: 10 })).show_inside(ui, |ui| {
                 self.person_drawer(ui, p, ti, &w, acts);
             });
         }
@@ -684,7 +684,7 @@ impl MundoView {
         if self.lang != "tudo" && !langs.iter().any(|l| l.0 == self.lang) {
             self.lang = "tudo".into();
         }
-        egui::SidePanel::left(ui.id().with("mu-langs")).resizable(false).exact_width(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.id().with("mu-langs")).resizable(false).exact_size(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             if kit::Row::new("Todas").icon(icons::LANGUAGES).selected(self.lang == "tudo").trailing(lex.len().to_string()).show(ui, p).clicked() {
                 self.lang = "tudo".into();
@@ -1126,7 +1126,7 @@ impl MundoView {
         let res = Self::window(ctx, "mu-cal", 560.0, |ui| {
             ui.label(RichText::new("Calendário").font(kit::medium(16.0)).color(p.text));
             ui.add_space(8.0);
-            egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 300.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(ctx.input(|i| i.viewport_rect()).height() - 300.0).show(ui, |ui| {
                 let field = |ui: &mut egui::Ui, l: &str, d: &str, v: &mut String, rows: usize| {
                     ui.label(RichText::new(l).font(kit::medium(12.5)).color(p.text));
                     if !d.is_empty() {
@@ -1389,12 +1389,8 @@ fn rich_cell(c: &str, q: &str, p: Palette) -> egui::text::LayoutJob {
 /// A chip that opens a list.
 pub(super) fn pick(ui: &mut egui::Ui, p: Palette, id: &str, text: &str, items: &[(String, bool)]) -> Option<usize> {
     let r = kit::chip(ui, None, text, false, p);
-    let popup = ui.make_persistent_id(("mu-pick", id));
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(popup));
-    }
     let mut out = None;
-    egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(220.0);
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
             for (i, (l, on)) in items.iter().enumerate() {

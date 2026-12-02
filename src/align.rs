@@ -111,7 +111,7 @@ pub fn apply(ctx: &egui::Context, tab: &mut crate::app::Tab, a: TextAlign) {
     let id = tab.editor_id();
     if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
         if let Some(r) = state.cursor.char_range() {
-            let mv = |c: egui::text::CCursor| if c.index >= fm_end { egui::text::CCursor::new((c.index as isize + chars).max(0) as usize) } else { c };
+            let mv = |c: egui::text::CCursor| if c.index.0 >= fm_end { egui::text::CCursor::new((c.index.0 as isize + chars).max(0) as usize) } else { c };
             state.cursor.set_char_range(Some(egui::text::CCursorRange::two(mv(r.secondary), mv(r.primary))));
             state.store(ctx, id);
         }
@@ -154,7 +154,7 @@ pub fn for_lists(a: TextAlign) -> TextAlign {
 /// it between letters), the last row of a paragraph keeps its trailing
 /// spaces in view (so the caret stays inside the column while typing), and
 /// rows set entirely in monospace (code, frontmatter) stay flush left.
-pub fn layout(fonts: &egui::text::Fonts, job: LayoutJob, width: f32, a: TextAlign) -> Arc<Galley> {
+pub fn layout(fonts: &mut egui::epaint::FontsView<'_>, job: LayoutJob, width: f32, a: TextAlign) -> Arc<Galley> {
     if a == TextAlign::Left || !width.is_finite() {
         return fonts.layout_job(job);
     }
@@ -167,13 +167,13 @@ pub fn layout(fonts: &egui::text::Fonts, job: LayoutJob, width: f32, a: TextAlig
 /// As [`layout`], but laid out apart from egui's cache of galleys and owned:
 /// for the editor, which keeps its own layout of every line and would
 /// otherwise hold each one twice (and copy it once more).
-pub fn layout_owned(fonts: &egui::text::Fonts, job: LayoutJob, width: f32, a: TextAlign) -> Galley {
-    let plain = |mut job: LayoutJob| {
+pub fn layout_owned(fonts: &mut egui::epaint::FontsView<'_>, job: LayoutJob, width: f32, a: TextAlign) -> Galley {
+    let mut plain = |mut job: LayoutJob| {
         // as egui's cache does, so both lay a text out alike
         if job.wrap.max_width.is_finite() {
             job.wrap.max_width = job.wrap.max_width.round();
         }
-        egui::epaint::text::layout(&mut fonts.lock().fonts, Arc::new(job))
+        (*fonts.layout_job(job)).clone()
     };
     if a == TextAlign::Left || !width.is_finite() {
         return plain(job);
@@ -191,22 +191,33 @@ fn flush(mut job: LayoutJob, width: f32) -> LayoutJob {
     job
 }
 
+/// The section holding the character at `char_index` of the job's text.
+fn section_at_char(job: &LayoutJob, char_index: usize) -> usize {
+    let byte = job.text.char_indices().nth(char_index).map_or(job.text.len(), |(b, _)| b);
+    job.sections
+        .iter()
+        .position(|s| s.byte_range.start.0 <= byte && byte < s.byte_range.end.0)
+        .unwrap_or_else(|| job.sections.len().saturating_sub(1))
+}
+
 /// Moves the flush-left rows of `g` to the alignment, paragraph by paragraph.
 fn place(g: &mut Galley, width: f32, a: TextAlign) {
     let n_rows = g.rows.len();
     let mut bounds = egui::Rect::NOTHING;
     let mut para_align = a;
     let mut para_start = true;
+    let mut char_start = 0usize;
     let job = g.job.clone();
     for (i, row) in g.rows.iter_mut().enumerate() {
         if para_start {
-            let first = row.glyphs.first().map(|gl| gl.section_index).unwrap_or(row.section_index_at_start);
-            let flush = job.sections.get(first as usize).is_some_and(|s| s.format.extra_letter_spacing == FLUSH_LEFT);
+            let first = section_at_char(&job, char_start);
+            let flush = job.sections.get(first).is_some_and(|s| s.format.extra_letter_spacing == FLUSH_LEFT);
             para_align = if flush { for_lists(a) } else { a };
         }
+        char_start += row.char_count_including_newline().0;
         let para_end = row.ends_with_newline || i + 1 == n_rows;
         para_start = row.ends_with_newline;
-        align_row(row, &job, width, para_align, para_end);
+        align_row(row, &job, char_start - row.char_count_including_newline().0, width, para_align, para_end);
         bounds = bounds.union(row.visuals.mesh_bounds);
     }
     g.mesh_bounds = bounds;
@@ -216,13 +227,18 @@ fn place(g: &mut Galley, width: f32, a: TextAlign) {
 
 /// Moves one flush-left row into place: an offset per glyph, applied to the
 /// glyphs and to the vertices of the row's mesh.
-fn align_row(row: &mut egui::epaint::text::Row, job: &LayoutJob, width: f32, a: TextAlign, para_end: bool) {
+fn align_row(row: &mut egui::epaint::text::PlacedRow, job: &LayoutJob, start_char: usize, width: f32, a: TextAlign, para_end: bool) {
     if a == TextAlign::Left {
         return;
     }
-    let mono = |gl: &egui::epaint::text::Glyph| job.sections.get(gl.section_index as usize).is_some_and(|s| s.format.font_id.family == egui::FontFamily::Monospace);
+    let egui::epaint::text::PlacedRow { pos, row: row_arc, .. } = row;
+    let row = std::sync::Arc::make_mut(row_arc);
+    let mono = |k: usize| {
+        let section = section_at_char(job, start_char + k);
+        job.sections.get(section).is_some_and(|s| s.format.font_id.family == egui::FontFamily::Monospace)
+    };
     let content: Vec<usize> = (0..row.glyphs.len()).filter(|&k| !row.glyphs[k].chr.is_whitespace()).collect();
-    if !content.is_empty() && content.iter().all(|&k| mono(&row.glyphs[k])) {
+    if !content.is_empty() && content.iter().all(|&k| mono(k)) {
         return;
     }
     let left = row.glyphs.first().map(|gl| gl.pos.x).unwrap_or(0.0);
@@ -294,8 +310,8 @@ fn align_row(row: &mut egui::epaint::text::Row, job: &LayoutJob, width: f32, a: 
         gl.pos.x += o;
     }
     match uniform {
-        Some(dx) => row.rect = row.rect.translate(egui::vec2(dx, 0.0)),
-        None => row.rect.max.x = row.rect.max.x.max(width),
+        Some(dx) => pos.x += dx,
+        None => row.size.x = row.size.x.max(width - pos.x),
     }
     if !row.visuals.mesh.vertices.is_empty() {
         row.visuals.mesh_bounds = row.visuals.mesh.calc_bounds();

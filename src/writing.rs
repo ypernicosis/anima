@@ -180,14 +180,14 @@ pub fn after(ui: &mut egui::Ui, id: egui::Id, text: &mut String, out: &egui::tex
     let focused = out.response.has_focus();
     let open: Option<Slash> = ui.data(|d| d.get_temp::<Slash>(id.with("slash")));
     let (a, b) = match out.cursor_range {
-        Some(r) => (r.primary.ccursor.index.min(r.secondary.ccursor.index), r.primary.ccursor.index.max(r.secondary.ccursor.index)),
+        Some(r) => (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0)),
         None => match &open {
             Some(st) => (st.start, st.start),
             None => return false,
         },
     };
     let galley_pos = out.galley_pos;
-    let rect_at = |ci: usize| out.galley.pos_from_cursor(&out.galley.from_ccursor(egui::text::CCursor::new(ci))).translate(galley_pos.to_vec2());
+    let rect_at = |ci: usize| out.galley.pos_from_cursor(egui::text::CCursor::new(ci)).translate(galley_pos.to_vec2());
     let key = ui.data_mut(|d| {
         let k = d.get_temp::<egui::Key>(id.with("slash-key"));
         d.remove::<egui::Key>(id.with("slash-key"));
@@ -393,11 +393,7 @@ pub fn after(ui: &mut egui::Ui, id: egui::Id, text: &mut String, out: &egui::tex
                 }
                 ui.add_space(4.0);
                 let st = kit::quiet(ui, Some(icons::WAND_SPARKLES), "Estilo", p);
-                let pop = ui.make_persistent_id(id.with("selbar-style"));
-                if st.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(pop));
-                }
-                egui::popup_below_widget(ui, pop, &st, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&st).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(230.0);
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for (k, v) in TEXT_STYLES {
@@ -416,11 +412,7 @@ pub fn after(ui: &mut egui::Ui, id: egui::Id, text: &mut String, out: &egui::tex
                 });
                 ui.add_space(6.0);
                 let bl = kit::quiet(ui, Some(icons::SCROLL), "Bloco", p);
-                let pop = ui.make_persistent_id(id.with("selbar-block"));
-                if bl.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(pop));
-                }
-                egui::popup_below_widget(ui, pop, &bl, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&bl).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(240.0);
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for (k, v) in CALLOUT_STYLES.iter().filter(|x| !x.0.starts_with("pagina")) {
@@ -433,11 +425,7 @@ pub fn after(ui: &mut egui::Ui, id: egui::Id, text: &mut String, out: &egui::tex
                 });
                 ui.add_space(4.0);
                 let pc = kit::icon_button_sized(ui, icons::USER, "Ligar a um personagem", false, p, 28.0, 14.0);
-                let pop = ui.make_persistent_id(id.with("selbar-char"));
-                if pc.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(pop));
-                }
-                egui::popup_below_widget(ui, pop, &pc, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&pc).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(200.0);
                     if chars.is_empty() {
                         ui.label(RichText::new("Este livro ainda não tem personagens.").color(p.faint));

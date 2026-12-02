@@ -680,8 +680,9 @@ fn inline(job: &mut LayoutJob, text: &str, offset: usize, base: TextFormat, st: 
 /// and the selection is taken out of it before it is used again.
 #[derive(Default)]
 pub struct HighlightCache {
-    // Glyph meshes carry UVs into this atlas; neither layout survives its replacement.
-    atlas: std::sync::Weak<egui::epaint::mutex::Mutex<egui::epaint::TextureAtlas>>,
+    // Glyph meshes carry UVs into the font atlas; neither layout survives its
+    // replacement (a new atlas comes with new font definitions or scale).
+    atlas: Option<(usize, u32)>,
     pub(crate) rendered: Option<(Arc<egui::Galley>, egui::Pos2)>,
     cur: Option<Layout>,
     spare: Option<Layout>,
@@ -762,7 +763,7 @@ struct Placed {
 /// One line laid out at the top of its own room: rows set across, from y = 0,
 /// their sections counted from the line's first.
 struct LineLayout {
-    rows: Vec<egui::epaint::text::Row>,
+    rows: Vec<egui::epaint::text::PlacedRow>,
     height: f32,
     first: egui::Rect,
     table: Option<(f32, bool, usize)>,
@@ -770,7 +771,7 @@ struct LineLayout {
 }
 
 fn ahash_of(v: impl Hash) -> u64 {
-    egui::ahash::RandomState::with_seeds(0x41, 0x74, 0x65, 0x6c).hash_one(v)
+    ahash::RandomState::with_seeds(0x41, 0x74, 0x65, 0x6c).hash_one(v)
 }
 
 /// The bytes `a` and `b` share at their start and, after those, at their end.
@@ -838,6 +839,7 @@ impl Layout {
         }
         let g = Arc::make_mut(g);
         for (row, &n) in g.rows.iter_mut().zip(&self.verts) {
+            let row = std::sync::Arc::make_mut(&mut row.row);
             let mesh = &mut row.visuals.mesh;
             let n = n as usize;
             if mesh.vertices.len() > n {
@@ -853,10 +855,10 @@ impl Layout {
 }
 
 impl HighlightCache {
-    fn sync_atlas(&mut self, fonts: &egui::text::Fonts) {
-        let atlas = Arc::downgrade(&fonts.texture_atlas());
-        if !self.atlas.ptr_eq(&atlas) {
-            self.atlas = atlas;
+    fn sync_atlas(&mut self, fonts: &egui::epaint::FontsView<'_>, ppp: f32) {
+        let atlas = (fonts.definitions() as *const egui::FontDefinitions as usize, ppp.to_bits());
+        if self.atlas != Some(atlas) {
+            self.atlas = Some(atlas);
             self.cur = None;
             self.spare = None;
             self.copying = None;
@@ -866,16 +868,16 @@ impl HighlightCache {
 
     /// The note laid out at `width`, and what to draw with it (all of it at once).
     #[cfg(test)]
-    pub fn live(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, width: f32) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
-        self.layout(fonts, text, st, reveal, width, None)
+    pub fn live(&mut self, fonts: &mut egui::epaint::FontsView<'_>, ppp: f32, text: &str, st: &Styles, reveal: Reveal, width: f32) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
+        self.layout(fonts, ppp, text, st, reveal, width, None)
     }
 
     /// As [`Self::live`], knowing which part of the note is in view (from
     /// its top): only that part has to be laid out exactly at once; the
     /// lines below it, and the lines out of view when the width changes, are
     /// laid out by [`Self::advance`] over the next frames.
-    pub(crate) fn layout(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, width: f32, view: Option<(f32, f32)>) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
-        self.sync_atlas(fonts);
+    pub(crate) fn layout(&mut self, fonts: &mut egui::epaint::FontsView<'_>, ppp: f32, text: &str, st: &Styles, reveal: Reveal, width: f32, view: Option<(f32, f32)>) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
+        self.sync_atlas(fonts, ppp);
         let note = crate::align::current();
         let style = ahash_of((st.size.to_bits(), st.p.dark, st.p.accent, st.live, st.typo_key));
         let geo = ahash_of((width.to_bits(), note as u8)) | 1;
@@ -922,7 +924,7 @@ impl HighlightCache {
         let whole = work.galley.is_none();
         work.clean();
         self.update_tables(text, hash, st);
-        work.update(fonts, text, st, reveal, width, note, &self.tables.1, geo, view, None);
+        work.update(fonts, ppp, text, st, reveal, width, note, &self.tables.1, geo, view, None);
         work.key = key;
         self.cur = Some(work);
         if whole && self.lend {
@@ -969,7 +971,7 @@ impl HighlightCache {
     /// while nothing else happens. Call before the note's scroll area: what
     /// the lines above the view grew or shrank is returned, to move the view
     /// by it.
-    pub(crate) fn advance(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, busy: bool) -> f32 {
+    pub(crate) fn advance(&mut self, fonts: &mut egui::epaint::FontsView<'_>, ppp: f32, text: &str, st: &Styles, reveal: Reveal, busy: bool) -> f32 {
         const BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
         if !self.incomplete() {
             return 0.0;
@@ -981,7 +983,7 @@ impl HighlightCache {
         if self.busy_at.is_some_and(|t| now - t < Self::EDIT_PAUSE) {
             return 0.0;
         }
-        self.sync_atlas(fonts);
+        self.sync_atlas(fonts, ppp);
         self.rendered = None;
         let Some(cur) = self.cur.as_mut() else { return 0.0 };
         if !cur.unique() {
@@ -998,7 +1000,7 @@ impl HighlightCache {
         }
         cur.clean();
         let tables = std::mem::take(&mut self.tables);
-        let shift = cur.update(fonts, text, st, reveal, self.width, note, &tables.1, geo, self.view, Some(std::time::Instant::now() + BUDGET));
+        let shift = cur.update(fonts, ppp, text, st, reveal, self.width, note, &tables.1, geo, self.view, Some(std::time::Instant::now() + BUDGET));
         self.tables = tables;
         if let Some(v) = self.view.as_mut() {
             *v = (v.0 + shift, v.1 + shift);
@@ -1118,21 +1120,10 @@ impl Layout {
     /// meshes) unless they are in view: both are laid out properly later,
     /// while `deadline` lasts, by `HighlightCache::advance`. Returns what the
     /// lines laid out again above the view grew (or shrank).
-    fn update(&mut self, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal, width: f32, note: crate::align::TextAlign, tables: &[std::ops::Range<usize>], geo: u64, view: Option<(f32, f32)>, deadline: Option<std::time::Instant>) -> f32 {
+    fn update(&mut self, fonts: &mut egui::epaint::FontsView<'_>, ppp: f32, text: &str, st: &Styles, reveal: Reveal, width: f32, note: crate::align::TextAlign, tables: &[std::ops::Range<usize>], geo: u64, view: Option<(f32, f32)>, deadline: Option<std::time::Instant>) -> f32 {
         let Layout { galley, lines: old_lines, verts, decos, geo: old_geo, incomplete, .. } = self;
         *old_geo = geo;
-        let galley = galley.get_or_insert_with(|| {
-            Arc::new(egui::Galley {
-                job: Arc::new(LayoutJob::default()),
-                rows: Vec::new(),
-                elided: false,
-                rect: egui::Rect::ZERO,
-                mesh_bounds: egui::Rect::NOTHING,
-                num_vertices: 0,
-                num_indices: 0,
-                pixels_per_point: fonts.pixels_per_point(),
-            })
-        });
+        let galley = galley.get_or_insert_with(|| fonts.layout_job(LayoutJob::default()));
         let g = Arc::get_mut(galley).expect("the layout being reworked is the cache's alone");
         let job = Arc::make_mut(&mut g.job);
         let old_text = std::mem::take(&mut job.text);
@@ -1263,8 +1254,10 @@ impl Layout {
                     (&text[r.clone()], &*cells, at - r.start)
                 });
                 // below the view, a stand-in for now
-                let rough = below(y + info.gap);
-                let laid = if rough { stand_in(&line[..end - at], &sections, &info, width, st) } else { layout_line(fonts, &line[..end - at], &sections, &info, table_src, width, note, st) };
+                // Out-of-view lines are laid out exactly too: egui 0.38 no
+                // longer lets us build a stand-in `Row` (its fields are
+                // private), so the rough stand-in is a full layout.
+                let laid = layout_line(fonts, &line[..end - at], &sections, &info, table_src, width, note, st);
                 y += info.gap;
                 tops.push(y);
                 y += laid.height;
@@ -1284,7 +1277,7 @@ impl Layout {
                     fence: matches!(line.trim_start().get(..3), Some("```") | Some("~~~")),
                     table: laid.table,
                     cells: laid.cells.clone(),
-                    laid: if rough { 0 } else { geo },
+                    laid: geo,
                     info: info.clone(),
                 };
                 fates.push(Fate::Fresh(Box::new((laid, placed))));
@@ -1293,18 +1286,11 @@ impl Layout {
             at += len;
         }
 
-        // a fresh line's rows, moved to its place in the note
-        let place = |row: &mut egui::epaint::text::Row, top: f32| {
-            let d = egui::vec2(0.0, top.round());
-            // (a stand-in's glyphs keep their height, see `drawn`)
-            if drawn(row) {
-                for gl in &mut row.glyphs {
-                    gl.pos += d;
-                }
-            }
-            row.rect = row.rect.translate(d);
-            row.visuals.mesh.translate(d);
-            row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(d);
+        // a fresh line's rows, moved to its place in the note: egui 0.38's
+        // rows carry row-local glyphs and meshes, so their position is the
+        // only thing to move.
+        let place = |row: &mut egui::epaint::text::PlacedRow, top: f32| {
+            row.pos.y += top.round();
         };
         // the rows of lines kept that move: gathered in runs, moved together at the end
         let mut runs = Runs::default();
@@ -1416,6 +1402,7 @@ impl Layout {
             if line.laid != geo {
                 *incomplete = true;
                 for (row, v) in g.rows[r..r + line.rows].iter_mut().zip(&mut verts[r..r + line.rows]) {
+                    let row = std::sync::Arc::make_mut(&mut row.row);
                     if *v != 0 || !row.visuals.mesh.indices.is_empty() {
                         row.visuals.mesh.clear();
                         row.visuals.mesh_bounds = egui::Rect::NOTHING;
@@ -1428,7 +1415,7 @@ impl Layout {
             r += line.rows;
         }
         job.text = text.to_owned();
-        job.sections = vec![egui::text::LayoutSection { leading_space: 0.0, byte_range: 0..text.len(), format: st.fmt(st.size, st.p.text) }];
+        job.sections = vec![egui::text::LayoutSection { leading_space: 0.0, wrap_indent: 0.0, byte_range: 0.into()..text.len().into(), format: st.fmt(st.size, st.p.text) }];
         let mut bounds = egui::Rect::NOTHING;
         let (mut nv, mut ni) = (0, 0);
         for row in &g.rows {
@@ -1441,67 +1428,16 @@ impl Layout {
         g.num_vertices = nv;
         g.num_indices = ni;
         g.elided = false;
-        g.pixels_per_point = fonts.pixels_per_point();
+        g.pixels_per_point = ppp;
         *decos = Arc::new(if st.live { decos_of(old_lines, width, st) } else { Vec::new() });
         shift
     }
 }
 
-/// A line laid out roughly, to stand in out of view until it is laid out
-/// properly: one row with a glyph per character at an average advance, as
-/// tall as its wrapped rows would be, and no mesh (nothing of it is drawn).
-fn stand_in(body: &str, sections: &[egui::text::LayoutSection], line: &LineInfo, width: f32, st: &Styles) -> LineLayout {
-    let format = sections.first().map(|s| &s.format);
-    let size = format.map_or(st.size, |f| f.font_id.size).max(1.0);
-    let row_h = format.and_then(|f| f.line_height).unwrap_or(size * 1.3).max(1.0);
-    let advance = size * 0.5;
-    let x0 = line.content_x;
-    let mut glyphs = Vec::with_capacity(body.len());
-    let mut sec = 0;
-    let mut x = x0;
-    for (b, c) in body.char_indices() {
-        while sec + 1 < sections.len() && sections[sec].byte_range.end <= b {
-            sec += 1;
-        }
-        glyphs.push(egui::epaint::text::Glyph {
-            chr: c,
-            pos: egui::pos2(x, size * 0.8),
-            advance_width: advance,
-            line_height: row_h,
-            font_ascent: size * 0.8,
-            font_height: size,
-            font_impl_ascent: size * 0.8,
-            font_impl_height: size,
-            uv_rect: Default::default(),
-            section_index: sec as u32,
-        });
-        x += advance;
-    }
-    let wrap = (width - x0).max(40.0);
-    let height = ((x - x0) / wrap).ceil().max(1.0) * row_h;
-    let rect = egui::Rect::from_min_size(egui::pos2(x0, 0.0), egui::vec2(x - x0, height));
-    let row = egui::epaint::text::Row { section_index_at_start: 0, glyphs, rect, visuals: Default::default(), ends_with_newline: line.newline };
-    LineLayout { rows: vec![row], height, first: rect, table: None, cells: Vec::new() }
-}
-
-/// A copy of a galley, its rows copied on all cores: while a copy is made, the
-/// layout it copies cannot be reworked in place.
+/// A copy of a galley. egui 0.38's `Galley` has a private field, so it can
+/// no longer be built field by field; the rows are copied by `Clone`.
 fn copy_galley(g: &egui::Galley) -> egui::Galley {
-    const ALONE: usize = 4096;
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
-    if g.rows.len() <= ALONE || cores == 1 {
-        return g.clone();
-    }
-    let per = g.rows.len().div_ceil(cores);
-    let parts: Vec<Vec<egui::epaint::text::Row>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = g.rows.chunks(per).map(|chunk| scope.spawn(move || chunk.to_vec())).collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    let mut rows = Vec::with_capacity(g.rows.len());
-    for part in parts {
-        rows.extend(part);
-    }
-    egui::Galley { job: g.job.clone(), rows, elided: g.elided, rect: g.rect, mesh_bounds: g.mesh_bounds, num_vertices: g.num_vertices, num_indices: g.num_indices, pixels_per_point: g.pixels_per_point }
+    g.clone()
 }
 
 /// Rows that move down or up, gathered in runs of the same move.
@@ -1521,7 +1457,7 @@ impl Runs {
 
     /// Moves the rows; a long run is split between the processor's cores,
     /// since a long note below an edit is millions of glyphs and vertices.
-    fn apply(self, rows: &mut [egui::epaint::text::Row]) {
+    fn apply(self, rows: &mut [egui::epaint::text::PlacedRow]) {
         const ALONE: usize = 2048;
         for (range, dy) in self.0 {
             let part = &mut rows[range];
@@ -1548,24 +1484,16 @@ pub(crate) fn drawn(row: &egui::epaint::text::Row) -> bool {
     !row.visuals.mesh.vertices.is_empty() || row.glyphs.iter().all(|g| g.chr.is_whitespace())
 }
 
-fn move_rows(rows: &mut [egui::epaint::text::Row], dy: f32) {
-    let d = egui::vec2(0.0, dy);
+fn move_rows(rows: &mut [egui::epaint::text::PlacedRow], dy: f32) {
     for row in rows {
-        if drawn(row) {
-            for gl in &mut row.glyphs {
-                gl.pos += d;
-            }
-        }
-        row.rect = row.rect.translate(d);
-        row.visuals.mesh.translate(d);
-        row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(d);
+        row.pos.y += dy;
     }
 }
 
 /// One line laid out on its own, at the top of its room.
 #[allow(clippy::too_many_arguments)]
 fn layout_line(
-    fonts: &egui::text::Fonts,
+    fonts: &mut egui::epaint::FontsView<'_>,
     body: &str,
     sections: &[egui::text::LayoutSection],
     line: &LineInfo,
@@ -1577,9 +1505,9 @@ fn layout_line(
     let sub = |range: std::ops::Range<usize>, len: usize| -> LayoutJob {
         let mut j = LayoutJob { text: body[..len].to_string(), ..Default::default() };
         for sec in &sections[range] {
-            let a = sec.byte_range.start.min(len);
-            let b = sec.byte_range.end.min(len);
-            j.sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: a..b, format: sec.format.clone() });
+            let a = sec.byte_range.start.0.min(len);
+            let b = sec.byte_range.end.0.min(len);
+            j.sections.push(egui::text::LayoutSection { leading_space: 0.0, wrap_indent: 0.0, byte_range: a.into()..b.into(), format: sec.format.clone() });
         }
         j
     };
@@ -1625,7 +1553,7 @@ fn layout_line(
     };
     // the hanging mark: its width, from the line's start to the text
     let lead_w = if line.lead > 0 {
-        let end = sections[line.lead - 1].byte_range.end.min(body.len());
+        let end = sections[line.lead - 1].byte_range.end.0.min(body.len());
         let mut j = sub(0..line.lead, end);
         j.wrap.max_width = f32::INFINITY;
         crate::align::layout_owned(fonts, j, f32::INFINITY, crate::align::TextAlign::Left).rect.width()
@@ -1649,20 +1577,12 @@ fn layout_line(
     let mut rows = g.rows;
     for (ri, row) in rows.iter_mut().enumerate() {
         // whole pixels, or the text blurs
-        let d = egui::vec2(if ri == 0 { x0 } else { x0 + lead_w }, 0.0).round();
-        if d.x != 0.0 {
-            for gl in &mut row.glyphs {
-                gl.pos += d;
-            }
-            row.rect = row.rect.translate(d);
-            row.visuals.mesh.translate(d);
-            row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(d);
-        }
+        row.pos.x += if ri == 0 { x0 } else { x0 + lead_w }.round();
         if ri + 1 == n {
             row.ends_with_newline = line.newline;
         }
     }
-    let first = rows.first().map(|r| r.rect).unwrap_or(egui::Rect::ZERO);
+    let first = rows.first().map(|r| r.rect()).unwrap_or(egui::Rect::ZERO);
     LineLayout { height: height.max(first.height()), first, table: table_row, cells, rows }
 }
 
@@ -1785,7 +1705,7 @@ fn deco_shapes(clip: egui::Rect, at: egui::Pos2, decos: &[DecoShape], size: f32,
 /// A fast hash of a note's text, for the caches that must notice when it
 /// changes: they ask every frame, and a long note is megabytes.
 pub fn text_hash(text: &str) -> u64 {
-    egui::ahash::RandomState::with_seeds(0x41, 0x74, 0x65, 0x6c).hash_one(text)
+    ahash::RandomState::with_seeds(0x41, 0x74, 0x65, 0x6c).hash_one(text)
 }
 
 /// Character index ↔ byte offset helpers for the editor's cursor.
@@ -1829,7 +1749,7 @@ pub fn utf16_to_byte(s: &str, u: usize) -> usize {
 /// The selection of an editor, as sorted char indices.
 pub(crate) fn selection(ctx: &egui::Context, id: egui::Id) -> Option<(usize, usize)> {
     let r = egui::TextEdit::load_state(ctx, id)?.cursor.char_range()?;
-    let (a, b) = (r.primary.index, r.secondary.index);
+    let (a, b) = (r.primary.index.0, r.secondary.index.0);
     Some((a.min(b), a.max(b)))
 }
 
@@ -1989,7 +1909,8 @@ pub(crate) fn reveal_of(ctx: &egui::Context, id: egui::Id, text: &str) -> Reveal
 pub fn galley(ui: &egui::Ui, text: &str, cache: &mut HighlightCache, st: &Styles, reveal: Reveal, width: f32, top: f32) -> std::sync::Arc<egui::Galley> {
     let clip = ui.clip_rect();
     let view = (clip.top() - top, clip.bottom() - top);
-    ui.fonts(|f| cache.layout(f, text, st, reveal, width, Some(view)).0)
+    let ppp = ui.ctx().pixels_per_point();
+    ui.fonts_mut(|f| cache.layout(f, ppp, text, st, reveal, width, Some(view)).0)
 }
 
 /// The cursor of an editor, as tall as the font of the letter beside it (the
@@ -1998,7 +1919,7 @@ pub fn galley(ui: &egui::Ui, text: &str, cache: &mut HighlightCache, st: &Styles
 /// Where the caret goes in `galley`: its x and how high it reaches, as tall
 /// as the letter beside it rather than the whole row. On a row with no letter
 /// (an empty line), as a letter of `format` (the line's) would sit there.
-fn caret_span(galley: &egui::Galley, cursor: &egui::epaint::text::cursor::Cursor, fonts: &egui::text::Fonts, format: impl FnOnce() -> Option<TextFormat>) -> (f32, f32, f32) {
+fn caret_span(galley: &egui::Galley, cursor: egui::text::CCursor, fonts: &mut egui::epaint::FontsView<'_>, format: impl FnOnce() -> Option<TextFormat>) -> (f32, f32, f32) {
     let at = galley.pos_from_cursor(cursor);
     let (x, mid) = (at.center().x, at.center().y);
     let seen = |g: &&egui::epaint::text::Glyph| g.font_height >= 2.0;
@@ -2016,7 +1937,7 @@ fn caret_span(galley: &egui::Galley, cursor: &egui::epaint::text::cursor::Cursor
             let p = fonts.layout_job(probe);
             match p.rows.first().and_then(|r| r.glyphs.first().map(|g| (r, g))) {
                 Some((r, g)) => {
-                    let top = at.min.y + (g.pos.y - g.font_ascent - r.rect.min.y);
+                    let top = at.min.y + (g.pos.y - g.font_ascent - r.rect().min.y);
                     (top, top + g.font_height)
                 }
                 None => (at.min.y, at.max.y),
@@ -2033,10 +1954,10 @@ fn paint_caret(ui: &egui::Ui, id: egui::Id, out: &egui::text_edit::TextEditOutpu
         return;
     }
     let galley = &out.galley;
-    let row = range.primary.rcursor.row;
-    let (x, top, bottom) = ui.fonts(|f| caret_span(galley, &range.primary, f, || cache.format_of_row(row)));
+    let row = galley.layout_from_cursor(range.primary).row;
+    let (x, top, bottom) = ui.fonts_mut(|f| caret_span(galley, range.primary, f, || cache.format_of_row(row)));
     let ctx = ui.ctx();
-    let (now, key) = (ctx.input(|i| i.time), (range.primary.ccursor.index, galley.job.text.len()));
+    let (now, key) = (ctx.input(|i| i.time), (range.primary.index.0, galley.job.text.len()));
     let slot = id.with("caret-since");
     let (last, mut since): ((usize, usize), f64) = ctx.data(|d| d.get_temp(slot)).unwrap_or((key, now));
     if last != key {
@@ -2073,13 +1994,13 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         // TextEdit lays out again after each edit, once allocate_space has moved
         // the UI cursor past the whole document. All layouts share the same top.
         let top = ui.cursor().min.y;
-        let mut layouter = |ui: &egui::Ui, s: &str, wrap: f32| galley(ui, s, cache, st, reveal, wrap, top);
+        let mut layouter = |ui: &egui::Ui, s: &dyn egui::TextBuffer, wrap: f32| galley(ui, s.as_str(), cache, st, reveal, wrap, top);
         // a right click must not move the caret: the menu acts on the selection
         let prev = selection(ui.ctx(), id);
         crate::writing::before(ui, id);
         let mut edit = egui::TextEdit::multiline(text)
             .id(id)
-            .frame(false)
+            .frame(egui::Frame::NONE)
             .desired_width(f32::INFINITY)
             .desired_rows(min_rows)
             .lock_focus(true)
@@ -2108,7 +2029,7 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         crate::find::scroll_editor(ui, id, &out);
         ui.visuals_mut().text_cursor.stroke = cursor_stroke;
         paint_caret(ui, id, &out, cursor_stroke, cache);
-        let resp = out.response.clone();
+        let resp = out.response.response.clone();
         let wrote = crate::writing::after(ui, id, text, &out, st.p);
         if resp.hovered() && ui.input(|i| i.pointer.secondary_pressed()) {
             if let Some((a, b)) = prev {
@@ -2342,7 +2263,7 @@ mod tests {
         // the view in the middle of the note, and a letter at its top
         let (g, _) = cache.layout(&fonts, &text, &st, Reveal(None), 500.0, None);
         let mid = g.rect.height() / 2.0;
-        let letter = g.cursor_from_pos(egui::vec2(10.0, mid + 5.0)).ccursor;
+        let letter = g.cursor_from_pos(egui::vec2(10.0, mid + 5.0));
         drop(g);
         let view = |g: &egui::Galley| g.pos_from_cursor(&g.from_ccursor(letter)).top();
         let (g, _) = cache.layout(&fonts, &text, &st, Reveal(None), 380.0, Some((mid, mid + 700.0)));

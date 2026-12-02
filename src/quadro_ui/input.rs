@@ -1144,7 +1144,7 @@ impl QuadroEditor {
                 .horizontal_align(align)
                 .desired_width(rect.width())
                 .desired_rows(1)
-                .frame(false)
+                .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .background_color(egui::Color32::TRANSPARENT);
             let r = egui::Frame::new().fill(if multiline_enter { egui::Color32::TRANSPARENT } else { draw::lane_colors(p).1 }).show(ui, |ui| ui.add(te)).inner;

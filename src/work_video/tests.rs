@@ -46,7 +46,7 @@ fn one_session_follows_every_workspace_without_covering_the_editor() {
         frames(&mut app, &ctx, [1280.0, 820.0]);
         let rect = app.video.player_rect.unwrap_or_else(|| panic!("missing player in {mode}"));
         assert!(rect.width() >= 200.0 && rect.height() >= 200.0, "{mode}: {rect:?}");
-        assert!(ctx.screen_rect().contains_rect(rect), "{mode}: {rect:?}");
+        assert!(ctx.input(|i| i.viewport_rect()).contains_rect(rect), "{mode}: {rect:?}");
         assert!(!ctx.available_rect().intersects(rect), "video must reserve layout space in {mode}");
         assert_eq!(app.video.presentation_rect(&ctx), Some(rect), "{mode}: unexpected occlusion");
         assert_eq!(app.video.current.as_ref().unwrap().source, source);
@@ -149,7 +149,7 @@ fn render_layout_preview() {
             for (id, delta) in output.textures_delta.set {
                 let patch = match delta.image {
                     ImageData::Color(image) => (*image).clone(),
-                    ImageData::Font(image) => egui::ColorImage { size: image.size, pixels: image.srgba_pixels(None).collect() },
+                    ImageData::Font(image) => egui::ColorImage::new(image.size, image.srgba_pixels(None).collect()),
                 };
                 if let Some([x, y]) = delta.pos {
                     let image = textures.get_mut(&id).unwrap();
@@ -270,7 +270,7 @@ fn custom_video_height_survives_source_drawer_without_consuming_the_editor() {
     assert_eq!(app.video.player_rect.unwrap(), initial);
     assert!(ctx.available_rect().width() > 500.0);
     frames(&mut app, &ctx, [640.0, 400.0]);
-    assert!(ctx.screen_rect().contains_rect(app.video.player_rect.unwrap()));
+    assert!(ctx.input(|i| i.viewport_rect()).contains_rect(app.video.player_rect.unwrap()));
     drop(app); let _ = std::fs::remove_dir_all(root);
 }
 
@@ -295,13 +295,13 @@ fn video_options_open_beside_the_player_and_keep_it_visible() {
             let rect = video.player_rect.unwrap();
             menu = egui::pos2(rect.right() - 46.0, rect.top() - 24.0);
             if n == 3 || n == 4 {
-                assert!(ctx.memory(|m| m.any_popup_open()), "options menu should open");
+                assert!(ctx.any_popup_open(), "options menu should open");
                 assert_eq!(video.presentation_rect(ctx), Some(rect));
                 let menu_rect = ctx.memory(|m| m.areas().visible_layer_ids().iter().find_map(|l| (l.order == egui::Order::Foreground).then(|| m.area_rect(l.id)).flatten())).unwrap();
                 select = menu_rect.min + egui::vec2(40.0, 18.0);
             }
             if n == 6 {
-                assert!(!ctx.memory(|m| m.any_popup_open()), "selection must dismiss the options menu");
+                assert!(!ctx.any_popup_open(), "selection must dismiss the options menu");
                 assert!(video.switcher, "the selected source drawer should open");
                 assert_eq!(video.presentation_rect(ctx), Some(rect));
             }

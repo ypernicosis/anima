@@ -421,7 +421,7 @@ fn native_video(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) -> bool {
         None => 9.0 / 16.0,
     };
     let margin = 10.0;
-    let max_video_h = (ctx.screen_rect().height() * 0.62).max(180.0);
+    let max_video_h = (ctx.input(|i| i.viewport_rect()).height() * 0.62).max(180.0);
     let inner_max = (avail - 2.0 * margin).max(120.0);
     let video_h = (inner_max * ratio).min(max_video_h).max(90.0);
     let video_w = (video_h / ratio).min(inner_max).max(80.0);

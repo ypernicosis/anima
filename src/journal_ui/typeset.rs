@@ -11,7 +11,7 @@
 use super::draw::{self, PageView};
 use ateliet_core::journal::wrap::{self, Fit, Measure, PageSet, Set};
 use ateliet_core::journal::{Item, Kind, Layout};
-use eframe::egui::{self, epaint::Fonts, text::LayoutJob, Color32, Pos2, Stroke};
+use eframe::egui::{self, text::LayoutJob, epaint::FontsView, Color32, Pos2, Stroke};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -55,13 +55,13 @@ impl Styled {
         let mut job = LayoutJob { text: self.job.text[ba..bb].to_string(), ..Default::default() };
         job.wrap = egui::text::TextWrapping { max_width: f32::INFINITY, max_rows: usize::MAX, break_anywhere: false, overflow_character: None };
         for s in &self.job.sections {
-            let (s0, s1) = (s.byte_range.start.max(ba), s.byte_range.end.min(bb));
+            let (s0, s1) = (s.byte_range.start.0.max(ba), s.byte_range.end.0.min(bb));
             if s0 < s1 {
-                job.sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: s0 - ba..s1 - ba, format: s.format.clone() });
+                job.sections.push(egui::text::LayoutSection { leading_space: 0.0, wrap_indent: 0.0, byte_range: (s0 - ba).into()..(s1 - ba).into(), format: s.format.clone() });
             }
         }
         if job.sections.is_empty() {
-            job.sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: 0..0, format: self.base.clone() });
+            job.sections.push(egui::text::LayoutSection { leading_space: 0.0, wrap_indent: 0.0, byte_range: 0.into()..0.into(), format: self.base.clone() });
         }
         job
     }
@@ -300,14 +300,14 @@ pub fn styled_page(items: &[Item], lay: &Layout, k: f32, typing: Typing, ink: Co
 type Memo = (String, u64, Vec<(usize, Fit)>);
 
 /// Lays rows out in the texts' fonts, at `K_REF`.
-pub struct Meter<'a> {
-    fonts: &'a Fonts,
+pub struct Meter<'a, 'f> {
+    fonts: &'a mut FontsView<'f>,
     texts: &'a HashMap<String, Styled>,
     memo: Option<Memo>,
 }
 
-impl<'a> Meter<'a> {
-    pub fn new(fonts: &'a Fonts, texts: &'a HashMap<String, Styled>) -> Meter<'a> {
+impl<'a, 'f> Meter<'a, 'f> {
+    pub fn new(fonts: &'a mut FontsView<'f>, texts: &'a HashMap<String, Styled>) -> Meter<'a, 'f> {
         Meter { fonts, texts, memo: None }
     }
 }
@@ -317,7 +317,7 @@ pub fn ink_width(row: &egui::epaint::text::Row) -> f32 {
     row.glyphs.iter().rev().find(|g| !g.chr.is_whitespace()).map(|g| g.max_x()).unwrap_or(0.0)
 }
 
-impl Measure for Meter<'_> {
+impl Measure for Meter<'_, '_> {
     fn len(&mut self, id: &str) -> usize {
         self.texts.get(id).map(|t| t.len()).unwrap_or(0)
     }
@@ -360,7 +360,7 @@ impl Measure for Meter<'_> {
 
 /// Set a page's texts (`texts`: as they show at `K_REF`).
 pub fn set_page(ctx: &egui::Context, items: &[Item], lay: &Layout, texts: &HashMap<String, Styled>, prev: Option<&PageSet>, skip: &[String]) -> PageSet {
-    ctx.fonts(|f| wrap::set_page(items, lay, prev, &mut Meter::new(f, texts), skip))
+    ctx.fonts_mut(|f| wrap::set_page(items, lay, prev, &mut Meter::new(f, texts), skip))
 }
 
 /// One text set alone (a cover on the shelf, a page's thumbnail).
@@ -409,7 +409,7 @@ impl Placed {
 }
 
 /// Where the letters of a row sit (from the galley's top to the line), px.
-pub fn baseline_off(fonts: &Fonts, st: &Styled) -> f32 {
+pub fn baseline_off(fonts: &mut FontsView<'_>, st: &Styled) -> f32 {
     let mut job = LayoutJob::default();
     job.append("Ag", 0.0, st.base.clone());
     let g = fonts.layout_job(job);
@@ -420,7 +420,7 @@ pub fn baseline_off(fonts: &Fonts, st: &Styled) -> f32 {
 /// shared among its spaces, when the row is not a paragraph's last and the
 /// spaces would not open wider than three), centred or to the right in its
 /// room, on its line.
-pub fn place_row(fonts: &Fonts, it: &Item, st: &Styled, set: &Set, r: usize, pv: &PageView, base_off: f32) -> Placed {
+pub fn place_row(fonts: &mut FontsView<'_>, it: &Item, st: &Styled, set: &Set, r: usize, pv: &PageView, base_off: f32) -> Placed {
     let row = &set.rows[r];
     let k = pv.k;
     let room = row.room as f32 * k;
@@ -430,7 +430,7 @@ pub fn place_row(fonts: &Fonts, it: &Item, st: &Styled, set: &Set, r: usize, pv:
     // the type is set in whole pixels: at this scale a row comes out a hair
     // wider or narrower than where it was broken; the letters are spaced so
     // that it is exactly as wide (what is drawn is what was set)
-    let ink = |g: &egui::Galley| g.rows.first().map(ink_width).unwrap_or(0.0);
+    let ink = |g: &egui::Galley| g.rows.first().map(|r| ink_width(r)).unwrap_or(0.0);
     let target = row.width as f32 * k;
     let gaps = plain.rows.first().and_then(|r| r.glyphs.iter().rposition(|g| !g.chr.is_whitespace())).unwrap_or(0);
     if gaps > 0 && (ink(&plain) - target).abs() > 0.3 {
@@ -452,18 +452,18 @@ pub fn place_row(fonts: &Fonts, it: &Item, st: &Styled, set: &Set, r: usize, pv:
             let mut wide = job.clone();
             wide.sections.clear();
             for s in &job.sections {
-                let mut from = s.byte_range.start;
+                let mut from = s.byte_range.start.0;
                 let mut lead = 0.0;
-                for &b in starts.iter().filter(|b| **b >= s.byte_range.start && **b < s.byte_range.end) {
+                for &b in starts.iter().filter(|b| **b >= s.byte_range.start.0 && **b < s.byte_range.end.0) {
                     if b == from {
                         lead += per;
                         continue;
                     }
-                    wide.sections.push(egui::text::LayoutSection { leading_space: lead, byte_range: from..b, format: s.format.clone() });
+                    wide.sections.push(egui::text::LayoutSection { leading_space: lead, wrap_indent: 0.0, byte_range: from.into()..b.into(), format: s.format.clone() });
                     from = b;
                     lead = per;
                 }
-                wide.sections.push(egui::text::LayoutSection { leading_space: lead, byte_range: from..s.byte_range.end, format: s.format.clone() });
+                wide.sections.push(egui::text::LayoutSection { leading_space: lead, wrap_indent: 0.0, byte_range: from.into()..s.byte_range.end, format: s.format.clone() });
             }
             job = wide;
             width = room;
@@ -492,7 +492,7 @@ impl Styled {
 }
 
 /// All rows of a text laid out on the screen.
-pub fn place_all(fonts: &Fonts, it: &Item, st: &Styled, set: &Set, pv: &PageView) -> Vec<Placed> {
+pub fn place_all(fonts: &mut FontsView<'_>, it: &Item, st: &Styled, set: &Set, pv: &PageView) -> Vec<Placed> {
     let off = baseline_off(fonts, st);
     (0..set.rows.len()).map(|r| place_row(fonts, it, st, set, r, pv, off)).collect()
 }

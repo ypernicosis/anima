@@ -551,7 +551,7 @@ impl EnredoView {
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut t)
                             .id(id)
-                            .frame(false)
+                            .frame(egui::Frame::NONE)
                             .margin(egui::Margin::ZERO)
                             .desired_width(f32::INFINITY)
                             .font(kit::medium(13.5))
@@ -589,7 +589,7 @@ impl EnredoView {
                     let r = ui.add(
                         egui::TextEdit::multiline(&mut t)
                             .id(id)
-                            .frame(false)
+                            .frame(egui::Frame::NONE)
                             .margin(egui::Margin::ZERO)
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
@@ -618,7 +618,7 @@ impl EnredoView {
                     let color = if title.is_empty() { p.text } else { p.muted };
                     let mut job = egui::text::LayoutJob::single_section(resumo.clone(), egui::TextFormat { font_id: egui::FontId::proportional(if title.is_empty() { 13.0 } else { 12.5 }), color, ..Default::default() });
                     job.wrap = egui::text::TextWrapping { max_width: main_w, max_rows: rows, break_anywhere: false, overflow_character: Some('…') };
-                    let g = ui.fonts(|f| f.layout_job(job));
+                    let g = ui.fonts_mut(|f| f.layout_job(job));
                     let (r, _) = ui.allocate_exact_size(vec2(main_w, g.size().y), Sense::hover());
                     ui.painter().galley(r.min, g, color);
                     body_rect = Some(r);
@@ -688,12 +688,11 @@ impl EnredoView {
                 let query_id = popup.with("query");
                 let opened = h.clicked();
                 if opened {
-                    ui.memory_mut(|m| m.toggle_popup(popup));
                     ui.data_mut(|d| d.insert_temp(query_id, String::new()));
                 }
                 let mut destination = None;
                 let mut create = false;
-                egui::popup_below_widget(ui, popup, &h, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                egui::Popup::from_toggle_button_response(&h).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     ui.set_min_width(280.0);
                     ui.label(RichText::new("Enviar para capítulo").font(kit::medium(13.0)).color(p.text));
                     ui.label(RichText::new("Buscar por número ou título").size(11.5).color(p.muted));
@@ -723,10 +722,10 @@ impl EnredoView {
                     create = kit::quiet(ui, Some(icons::PLUS), "Criar capítulo a partir desta cena", p).clicked();
                 });
                 if let Some(path) = destination {
-                    ui.memory_mut(|m| m.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                     evs.push(Ev::MoveToChapter(sid.clone(), path));
                 } else if create {
-                    ui.memory_mut(|m| m.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                     evs.push(Ev::ToChapter(sid.clone()));
                 }
             }
@@ -833,7 +832,7 @@ impl EnredoView {
                 let r = ui.add(
                     egui::TextEdit::multiline(&mut text)
                         .id(id)
-                        .frame(false)
+                        .frame(egui::Frame::NONE)
                         .margin(egui::Margin::ZERO)
                         .desired_rows(1)
                         .desired_width(f32::INFINITY)

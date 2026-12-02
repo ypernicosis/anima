@@ -170,7 +170,7 @@ impl Shelf {
         let stem = name.rsplit_once('.').map(|x| x.0).unwrap_or(name);
         let ext = name.rsplit_once('.').map(|x| x.1.to_uppercase()).unwrap_or_default();
         let g = painter.layout(stem.to_string(), egui::FontId::proportional(12.0), p.text, w);
-        let first_line = g.rows.first().map(|r| r.rect.height()).unwrap_or(14.0);
+        let first_line = g.rows.first().map(|r| r.rect().height()).unwrap_or(14.0);
         painter.with_clip_rect(egui::Rect::from_min_size(egui::pos2(rect.left(), cover.bottom() + 6.0), vec2(w, first_line * 2.0 + 1.0))).galley(egui::pos2(rect.left(), cover.bottom() + 6.0), g, p.text);
         let foot = egui::pos2(rect.left(), rect.bottom() - 6.0);
         match progress.filter(|x| *x > 0.0) {

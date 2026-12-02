@@ -213,7 +213,7 @@ impl EnredoView {
                 h += w * 0.62;
             }
             for (t, f, _) in &lines {
-                let g = ui.fonts(|fo| fo.layout(t.clone(), f.clone(), Color32::WHITE, inner));
+                let g = ui.fonts_mut(|fo| fo.layout(t.clone(), f.clone(), Color32::WHITE, inner));
                 h += g.size().y.min(160.0) + 4.0;
             }
             if tag.is_some() {
@@ -354,8 +354,8 @@ impl EnredoView {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let t = hit_link(pos, view).map(|l| (l, true)).or_else(|| hit_card(pos, view).map(|c| (c, false)));
                 ui.ctx().memory_mut(|m| match &t {
-                    Some(t) => m.data.insert_temp(egui::Id::new(("board-menu", which)), t.clone()),
-                    None => m.data.remove::<(String, bool)>(egui::Id::new(("board-menu", which))),
+                    Some(t) => { m.data.insert_temp(egui::Id::new(("board-menu", which)), t.clone()); }
+                    None => { m.data.remove::<(String, bool)>(egui::Id::new(("board-menu", which))); }
                 });
                 if let Some((id, is_link)) = t {
                     if is_link {
@@ -546,7 +546,7 @@ impl EnredoView {
                 let font = egui::FontId::new(f.size * z, f.family.clone());
                 let mut job = egui::text::LayoutJob::single_section(t.clone(), egui::TextFormat { font_id: font, color: *col, ..Default::default() });
                 job.wrap = egui::text::TextWrapping { max_width: inner_w - if k == 0 && c.icon.is_some() { 20.0 * z } else { 0.0 }, max_rows: 8, break_anywhere: false, overflow_character: Some('…') };
-                let g = ui.fonts(|fo| fo.layout_job(job));
+                let g = ui.fonts_mut(|fo| fo.layout_job(job));
                 let mut x = r.left() + pad;
                 if k == 0 {
                     if let Some(ic) = c.icon {

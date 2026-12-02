@@ -272,7 +272,7 @@ pub fn render(r: &mut Renderer, ui: &mut egui::Ui, res: &Value) {
                     for s in sub.job.sections.iter() {
                         let mut f = s.format.clone();
                         f.font_id = bold.font_id.clone();
-                        let text = &sub.job.text[s.byte_range.clone()];
+                        let text = &sub.job.text[s.byte_range.start.0..s.byte_range.end.0];
                         if let Some((_, a)) = sub.links.first() {
                             runs.link(text, f, a.clone());
                         } else {

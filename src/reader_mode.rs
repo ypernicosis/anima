@@ -164,20 +164,22 @@ impl App {
     }
 
     /// The reader beside the Journal or the notes, on the right of the window.
-    pub fn side_reader_ui(&mut self, ctx: &egui::Context) {
+    pub fn side_reader_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let Some(mut r) = self.side_reader.take() else { return };
         let p = self.palette;
-        let width = ctx.screen_rect().width();
+        let width = ctx.input(|i| i.viewport_rect()).width();
         // beside the notes, the space the sidebars leave; the notes keep a column
         let (id, default, range) = if self.journal_mode {
             ("leitor-ao-lado", (width * 0.46).max(360.0), (width * 0.36).max(320.0)..=(width * 0.7).max(400.0))
         } else {
-            let avail = ctx.available_rect().width();
+            let avail = ui.available_rect_before_wrap().width();
             let max = (avail - 380.0).max(320.0);
             ("leitor-ao-lado-notas", (avail * 0.5).clamp(320.0, max), 320.0_f32.min(max)..=max)
         };
         let mut outs = Vec::new();
-        egui::SidePanel::right(id).resizable(true).show_separator_line(false).default_width(default).width_range(range).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO)).show(ctx, |ui| {
+        egui::Panel::right(id).resizable(true).show_separator_line(false).default_size(default).size_range(range).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO)).show(ui, |ui| {
             let clip = ui.clip_rect();
             ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
             if self.video.docked() {

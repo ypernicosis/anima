@@ -342,7 +342,7 @@ impl MundoView {
         ui.ctx().request_repaint_after(Duration::from_secs(4));
         self.keys(ui);
 
-        egui::TopBottomPanel::top(ui.id().with("mu-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_inside(ui, |ui| {
+        egui::Panel::top(ui.id().with("mu-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_inside(ui, |ui| {
             self.bar(ui, p, &b);
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show_inside(ui, |ui| {
@@ -367,7 +367,7 @@ impl MundoView {
     }
 
     fn keys(&mut self, ui: &egui::Ui) {
-        if ui.ctx().memory(|m| m.focused().is_some() || m.any_popup_open()) || self.any_dialog() {
+        if ui.ctx().memory(|m| m.focused().is_some()) || ui.ctx().any_popup_open() || self.any_dialog() {
             return;
         }
         let k = ui.input(|i| [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5].iter().position(|k| i.key_pressed(*k) && !i.modifiers.command));
@@ -529,7 +529,7 @@ impl MundoView {
         let list_w = if narrow { (avail - cats_w).max(240.0) } else { 330.0 };
         // categories
         if !reading {
-        egui::SidePanel::left(ui.id().with("mu-cats")).resizable(false).exact_width(cats_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.id().with("mu-cats")).resizable(false).exact_size(cats_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("mu-cats-s").show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 let mut row = |ui: &mut egui::Ui, k: &str, label: &str, n: usize| {
@@ -590,7 +590,7 @@ impl MundoView {
             }).collect()
         };
         if !reading {
-        egui::SidePanel::left(ui.id().with("mu-list")).resizable(false).exact_width(list_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 6, top: 12, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.id().with("mu-list")).resizable(false).exact_size(list_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 6, top: 12, bottom: 8 })).show_inside(ui, |ui| {
             if self.cat == "imagens" && q.is_empty() {
                 self.images(ui, p, cx, &codex, acts);
                 return;
@@ -759,11 +759,7 @@ impl MundoView {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let more = kit::icon_button_sized(ui, icons::ELLIPSIS, "Mais", false, p, 26.0, 14.0);
-                let popup = ui.make_persistent_id("mu-more");
-                if more.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(popup));
-                }
-                egui::popup_below_widget(ui, popup, &more, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     if kit::menu_item(ui, icons::TAGS, "Mudar categoria…", p) {
                         self.recat = Some(e.key.clone());
                     }

@@ -50,16 +50,16 @@ pub fn apply(img: &mut ColorImage, effect: &str, intensity: &str, density: &str,
     let strength = strength(intensity).clamp(0.0, 1.5);
     let threshold = threshold(density);
     let paper = if light { Color32::from_rgb(0xf6, 0xf1, 0xe2) } else { Color32::from_rgb(0x14, 0x14, 0x1b) };
-    let w = img.size[0];
-    let h = img.size[1];
+    let w = img.size()[0];
+    let h = img.size()[1];
     if w == 0 || h == 0 {
         return;
     }
-    let raw = img.pixels.clone();
+    let raw = img.pixels().to_vec();
     let at = |x: usize, y: usize| raw[y.min(h - 1) * w + x.min(w - 1)];
     let set = |img: &mut ColorImage, x: usize, y: usize, c: Color32| {
         if x < w && y < h {
-            img.pixels[y * w + x] = c;
+            img.pixels_mut()[y * w + x] = c;
         }
     };
     match effect {
@@ -188,8 +188,8 @@ pub fn apply(img: &mut ColorImage, effect: &str, intensity: &str, density: &str,
             let t = 1.0 - y as f32 / h as f32;
             let f = smooth(0.0, 0.35, t);
             for x in 0..w {
-                let c = img.pixels[y * w + x];
-                img.pixels[y * w + x] = mix(paper, c, f);
+                let c = img.pixels()[y * w + x];
+                img.pixels_mut()[y * w + x] = mix(paper, c, f);
             }
         }
     }
@@ -226,9 +226,9 @@ mod tests {
 
     #[test]
     fn dither_keeps_the_picture_size_and_papers_the_foot() {
-        let mut img = ColorImage::new([32, 24], Color32::from_rgb(80, 140, 200));
+        let mut img = ColorImage::filled([32, 24], Color32::from_rgb(80, 140, 200));
         apply(&mut img, "dither", "medium", "medium", true, true);
-        assert_eq!(img.size, [32, 24]);
-        assert!(img.pixels.iter().any(|c| *c != Color32::from_rgb(80, 140, 200)));
+        assert_eq!(img.size(), [32, 24]);
+        assert!(img.pixels().iter().any(|c| *c != Color32::from_rgb(80, 140, 200)));
     }
 }

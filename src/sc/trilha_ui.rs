@@ -128,12 +128,12 @@ impl TrilhaView {
         if self.dirty {
             ui.ctx().request_repaint_after(Duration::from_millis(300));
         }
-        egui::TopBottomPanel::top(ui.id().with("tr-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show_inside(ui, |ui| {
+        egui::Panel::top(ui.id().with("tr-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show_inside(ui, |ui| {
             self.bar(ui, p, &b, cx, &mut acts);
         });
         let sel = self.sel.clone().and_then(|k| tr::find(&self.data, &k).map(|i| self.data["faixas"][i].clone()));
         if let Some(t) = sel {
-            let r = egui::SidePanel::right(ui.id().with("tr-drawer")).resizable(false).exact_width(340.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 12 })).show_inside(ui, |ui| {
+            let r = egui::Panel::right(ui.id().with("tr-drawer")).resizable(false).exact_size(340.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 12 })).show_inside(ui, |ui| {
                 self.drawer(ui, p, cx, &b, &ix, &t, &mut acts);
             });
             let rr = r.response.rect;
@@ -214,50 +214,50 @@ impl TrilhaView {
         if music::mac() {
             if pl.is_object() && kit::menu_item(ui, icons::REFRESH_CW, &format!("Atualizar do app Música (\"{}\")", pl["nome"].as_str().unwrap_or("")), p) {
                 acts.push(Action::Music(Cmd::Refresh(b.path.clone())));
-                ui.close_menu();
+                ui.close();
             }
             if kit::menu_item(ui, icons::PLUG, if pl.is_object() { "Trocar a playlist…" } else { "Conectar uma playlist do app Música…" }, p) {
                 acts.push(Action::Music(Cmd::Connect(b.path.clone())));
-                ui.close_menu();
+                ui.close();
             }
         }
         if kit::menu_item(ui, icons::PLUS, "Adicionar faixa (link ou áudio)…", p) {
             self.add = Some(AddTrack { nome: String::new(), artista: String::new(), link: String::new(), arquivo: String::new() });
-            ui.close_menu();
+            ui.close();
         }
         if kit::menu_item(ui, icons::COPY, "Copiar faixas de outro livro…", p) {
             self.copy_from = true;
-            ui.close_menu();
+            ui.close();
         }
         kit::menu_sep(ui, p);
         if !self.faixas().is_empty() && kit::menu_item(ui, icons::SQUARE_CHECK, "Selecionar faixas…", p) {
             self.tab = Tab::Faixas;
             self.sel = None;
             self.picking = Some(HashSet::new());
-            ui.close_menu();
+            ui.close();
         }
         let dups = tr::duplicates(&self.data).len();
         if dups > 0 && kit::menu_item(ui, icons::COPY, &format!("Remover repetidas ({dups})"), p) {
             self.confirm = Some(Confirm::Dedupe);
-            ui.close_menu();
+            ui.close();
         }
         let gone = self.data["removidas"].as_array().map(|a| a.len()).unwrap_or(0);
         if gone > 0 && kit::menu_item(ui, icons::UNDO_2, &format!("Trazer de volta as removidas ({gone})"), p) {
             self.data["removidas"] = json!([]);
             self.changed();
             self.toast = Some(if pl.is_object() { "Pronto. Elas voltam na próxima atualização do app Música.".into() } else { "Pronto.".into() });
-            ui.close_menu();
+            ui.close();
         }
         if pl.is_object() && kit::menu_item(ui, icons::UNLINK, "Desligar da playlist (mantém as faixas)", p) {
             self.data["fonte"] = Json::Null;
             self.changed();
-            ui.close_menu();
+            ui.close();
         }
         let _ = cx;
         kit::menu_sep(ui, p);
         if kit::menu_danger(ui, icons::TRASH_2, "Apagar esta trilha…", p) {
             self.confirm = Some(Confirm::Delete);
-            ui.close_menu();
+            ui.close();
         }
     }
 
@@ -613,11 +613,7 @@ impl TrilhaView {
                     }
                 }
                 let add = kit::chip(ui, Some(icons::PLUS), "tema", false, p);
-                let popup = ui.make_persistent_id(("tr-theme", &k));
-                if add.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(popup));
-                }
-                egui::popup_below_widget(ui, popup, &add, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&add).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(200.0);
                     for (kind, glyph, lab) in [("personagem", icons::USER, "Personagem…"), ("capitulo", icons::BOOK, "Capítulo…"), ("cena", icons::CLAPPERBOARD, "Cena…"), ("trama", icons::GIT_FORK, "Trama…"), ("batida", icons::MILESTONE, "Ato / batida da estrutura…"), ("lugar", icons::MAP_PIN, "Lugar…")] {
                         if kit::menu_item(ui, glyph, lab, p) {

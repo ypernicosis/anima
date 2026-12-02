@@ -7,19 +7,21 @@ use crate::journal_ui::{Cx, Out};
 use eframe::egui;
 
 impl App {
-    pub fn journal_mode_ui(&mut self, ctx: &egui::Context) {
+    pub fn journal_mode_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let attach = self.attachment_folder();
         let Some(v) = self.vault.as_ref() else { return };
         let root = v.root.clone();
         self.images.open(&root, ctx);
         // the reader beside takes the right of the window
         self.journal.reading_beside = self.side_reader.is_some();
-        if self.side_reader.is_none() { self.video.rail(ctx, self.palette); }
-        self.side_reader_ui(ctx);
+        if self.side_reader.is_none() { self.video.rail(ui, self.palette); }
+        self.side_reader_ui(ui);
         let Some(v) = self.vault.as_ref() else { return };
         let outs = {
             let mut cx = Cx { vault: v, caches: &mut self.caches, palette: self.palette, images: &mut self.images, config_dir: self.cfg.as_ref().map(|c| c.dir.clone()), attach };
-            self.journal.ui(ctx, &mut cx)
+            self.journal.ui(ui, &mut cx)
         };
         for o in outs {
             match o {

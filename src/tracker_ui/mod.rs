@@ -641,21 +641,23 @@ impl Tracker {
 
     // ── the screen ─────────────────────────────────────────────────────────
 
-    pub fn ui(&mut self, ctx: &egui::Context, vault: &Vault, p: Palette, locale: &str) -> Vec<Out> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, vault: &Vault, p: Palette, locale: &str) -> Vec<Out> {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let loc = datefmt::locale(if locale.to_ascii_lowercase().starts_with("pt") { locale } else { "pt" });
         let mut out = Vec::new();
         if !self.loaded {
             self.reload(vault);
         }
         let today = datefmt::today().date();
-        let wide = ctx.screen_rect().width() >= 1040.0;
-        let very_wide = ctx.screen_rect().width() >= 1240.0;
+        let wide = ctx.input(|i| i.viewport_rect()).width() >= 1040.0;
+        let very_wide = ctx.input(|i| i.viewport_rect()).width() >= 1240.0;
 
         // mode bar
         let mut close = false;
         let mut toggle_side = false;
         let mut toggle_inspector = false;
-        egui::TopBottomPanel::top("tracker-head").exact_height(54.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ctx, |ui| {
+        egui::Panel::top("tracker-head").exact_size(54.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ui, |ui| {
             let clip = ui.clip_rect();
             ui.painter().hline(clip.x_range(), clip.bottom() - 0.5, Stroke::new(1.0_f32, p.border));
             ui.horizontal_centered(|ui| {
@@ -730,7 +732,7 @@ impl Tracker {
         }
 
         if self.show_side && wide {
-            egui::SidePanel::left("tracker-side").exact_width(238.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 10 })).show(ctx, |ui| {
+            egui::Panel::left("tracker-side").exact_size(238.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.right() - 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
                 self.side_ui(ui, vault, p, today, &mut out);
@@ -738,14 +740,14 @@ impl Tracker {
         }
 
         if self.tab == Tab::Today && self.show_inspector && very_wide {
-            egui::SidePanel::right("tracker-inspector").exact_width(288.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ctx, |ui| {
+            egui::Panel::right("tracker-inspector").exact_size(288.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.left() + 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
                 self.inspector_ui(ui, vault, p, loc, &mut out);
             });
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
                 let avail = ui.available_width();
@@ -783,7 +785,7 @@ impl Tracker {
     }
 
     fn keys(&mut self, ctx: &egui::Context, vault: &Vault, today: NaiveDate, out: &mut Vec<Out>) {
-        if self.editor.is_some() || self.entry_editor.is_some() || ctx.wants_keyboard_input() {
+        if self.editor.is_some() || self.entry_editor.is_some() || ctx.egui_wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.editor = None;
                 self.entry_editor = None;

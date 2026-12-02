@@ -215,7 +215,7 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     v.menu_corner_radius = CornerRadius::same(8);
     v.extreme_bg_color = if a.dark { Color32::from_rgb(0x15, 0x15, 0x15) } else { p.bg };
     v.faint_bg_color = p.bg_secondary;
-    v.code_bg_color = p.code_bg;
+    v.code.bg_color = p.code_bg;
     v.hyperlink_color = p.link();
     v.selection.bg_fill = p.accent_soft;
     v.selection.stroke = Stroke::new(1.0_f32, p.accent_strong);
@@ -258,7 +258,7 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     }
     ctx.set_visuals(v);
 
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     style.text_styles = [
         (TextStyle::Small, FontId::new(UI_SMALL, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(UI, FontFamily::Proportional)),
@@ -297,6 +297,6 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.35;
     style.visuals.menu_corner_radius = CornerRadius::same(8);
-    ctx.set_style(style);
+    ctx.set_style_of(if a.dark { egui::Theme::Dark } else { egui::Theme::Light }, style);
     p
 }

@@ -39,7 +39,7 @@ fn kicker(ui: &mut egui::Ui, p: Palette, text: &str) -> bool {
 }
 
 fn title_edit(ui: &mut egui::Ui, p: Palette, obj: &mut Json, key: &str, hint: &str, focus: &mut bool) -> bool {
-    let (ch, r) = str_field(ui, obj, key, |ui, t| ui.add(egui::TextEdit::multiline(t).frame(false).desired_rows(1).desired_width(f32::INFINITY).font(kit::bold(20.0)).hint_text(RichText::new(hint).color(p.faint))));
+    let (ch, r) = str_field(ui, obj, key, |ui, t| ui.add(egui::TextEdit::multiline(t).frame(egui::Frame::NONE).desired_rows(1).desired_width(f32::INFINITY).font(kit::bold(20.0)).hint_text(RichText::new(hint).color(p.faint))));
     if std::mem::take(focus) {
         r.request_focus();
     }
@@ -67,7 +67,7 @@ fn plain_area(ui: &mut egui::Ui, p: Palette, obj: &mut Json, key: &str, hint: &s
         ui.data_mut(|d| d.remove_temp::<u64>(flag));
         ui.memory_mut(|m| m.request_focus(id));
     }
-    str_field(ui, obj, key, |ui, t| ui.add(egui::TextEdit::multiline(t).id(id).frame(false).desired_rows(rows).desired_width(f32::INFINITY).font(egui::FontId::proportional(14.0)).text_color(p.muted).hint_text(RichText::new(hint).color(p.faint)))).0
+    str_field(ui, obj, key, |ui, t| ui.add(egui::TextEdit::multiline(t).id(id).frame(egui::Frame::NONE).desired_rows(rows).desired_width(f32::INFINITY).font(egui::FontId::proportional(14.0)).text_color(p.muted).hint_text(RichText::new(hint).color(p.faint)))).0
 }
 
 fn line(ui: &mut egui::Ui, p: Palette, label: &str, obj: &mut Json, key: &str, hint: &str) -> bool {
@@ -106,12 +106,8 @@ fn sec(ui: &mut egui::Ui, p: Palette, title: &str, glyph: &str, default_open: bo
 /// A chip that opens a list; returns the index picked.
 fn pick(ui: &mut egui::Ui, p: Palette, id: &str, glyph: &str, text: &str, active: bool, items: &[(String, bool)]) -> Option<usize> {
     let r = kit::chip(ui, Some(glyph), text, active, p);
-    let popup = ui.make_persistent_id(("en-pick", id));
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(popup));
-    }
     let mut out = None;
-    egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(220.0);
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
             for (i, (l, on)) in items.iter().enumerate() {
@@ -131,11 +127,10 @@ fn scene_pick(ui: &mut egui::Ui, p: Palette, id: &str, items: &[(String, String)
     let search_id = popup.with("query");
     let opened = r.clicked();
     if opened {
-        ui.memory_mut(|m| m.toggle_popup(popup));
         ui.data_mut(|d| d.insert_temp(search_id, String::new()));
     }
     let mut out = None;
-    egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_min_width(260.0);
         let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
         ui.label(RichText::new("Buscar cena").size(11.5).color(p.muted));
@@ -160,7 +155,7 @@ fn scene_pick(ui: &mut egui::Ui, p: Palette, id: &str, items: &[(String, String)
             if let Some((sid, _)) = matches.first() { out = Some(sid.to_string()); }
         }
     });
-    if out.is_some() { ui.memory_mut(|m| m.close_popup()); }
+    if out.is_some() { egui::Popup::close_all(ui.ctx()); }
     out
 }
 
@@ -736,7 +731,7 @@ impl EnredoView {
                 e.part = c.part.clone();
             }
         }
-        let r = ui.add(egui::TextEdit::singleline(&mut e.title).id(tid).frame(false).desired_width(f32::INFINITY).font(kit::bold(20.0)).hint_text(RichText::new("Título do capítulo").color(p.faint)));
+        let r = ui.add(egui::TextEdit::singleline(&mut e.title).id(tid).frame(egui::Frame::NONE).desired_width(f32::INFINITY).font(kit::bold(20.0)).hint_text(RichText::new("Título do capítulo").color(p.faint)));
         if r.lost_focus() {
             let t = e.title.trim().to_string();
             if t.is_empty() {
@@ -1782,7 +1777,7 @@ impl EnredoView {
                         job.append("  →  ", 0.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: p.faint, ..Default::default() });
                         job.append(if v.is_empty() { "—" } else { v }, 0.0, egui::TextFormat { font_id: kit::medium(12.0), color: p.text, ..Default::default() });
                         job.wrap = egui::text::TextWrapping::truncate_at_width(card_w - 40.0);
-                        let g = ui.fonts(|f| f.layout_job(job));
+                        let g = ui.fonts_mut(|f| f.layout_job(job));
                         painter.galley(pos2(rect.left() + 20.0, rect.top() + 62.0), g, p.text);
                     }
                     let chart = Rect::from_min_max(pos2(rect.left() + 20.0, rect.top() + 88.0), pos2(rect.right() - 20.0, rect.bottom() - 18.0));
@@ -1919,7 +1914,7 @@ mod polish_previews {
             for (id, delta) in output.textures_delta.set {
                 let patch = match delta.image {
                     ImageData::Color(image) => (*image).clone(),
-                    ImageData::Font(image) => egui::ColorImage { size: image.size, pixels: image.srgba_pixels(None).collect() },
+                    ImageData::Font(image) => egui::ColorImage::new(image.size, image.srgba_pixels(None).collect()),
                 };
                 if let Some([x, y]) = delta.pos {
                     let image = textures.get_mut(&id).unwrap();

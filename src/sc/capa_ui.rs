@@ -160,7 +160,7 @@ impl CapaView {
                 self.tex = Some(ui.ctx().load_texture("capa", img, egui::TextureOptions::LINEAR));
             }
         }
-        egui::TopBottomPanel::top(ui.id().with("capa-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 14, top: 10, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::top(ui.id().with("capa-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 14, top: 10, bottom: 8 })).show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 let room = (ui.available_width() - 420.0).max(160.0);
                 ui.allocate_ui_with_layout(vec2(room, 40.0), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -200,7 +200,7 @@ impl CapaView {
             });
         });
         if self.sim.on {
-            egui::TopBottomPanel::top(ui.id().with("capa-sim")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 14, top: 2, bottom: 10 })).show_inside(ui, |ui| self.sim_panel(ui, p, &b, &cfg, &m0, real));
+            egui::Panel::top(ui.id().with("capa-sim")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 14, top: 2, bottom: 10 })).show_inside(ui, |ui| self.sim_panel(ui, p, &b, &cfg, &m0, real));
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show_inside(ui, |ui| {
             let avail = ui.available_rect_before_wrap();

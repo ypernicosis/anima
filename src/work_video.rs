@@ -55,7 +55,7 @@ impl Video {
     pub fn captures_drop(&self, ctx: &egui::Context) -> bool {
         self.docked() && self.rect.is_some_and(|r| ctx.input(|i| {
             i.pointer.latest_pos().is_some_and(|pos| r.contains(pos)) &&
-                i.raw.dropped_files.iter().any(|f| f.path.as_ref().is_some_and(|p| model::is_video(p)))
+                i.raw.dropped_files.iter().any(|f| model::is_video(f.path()))
         }))
     }
 
@@ -178,7 +178,7 @@ impl Video {
     pub fn tick(&mut self, ctx: &egui::Context) {
         // The previous frame's card is also the drop target used by App.
         if self.captures_drop(ctx) {
-            let path = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).find(|p| model::is_video(p)));
+            let path = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| model::is_video(p)));
             if let Some(path) = path { self.play_local(path); }
         }
         self.rect = None; self.player_rect = None;
@@ -217,43 +217,42 @@ impl Video {
     pub fn shutdown(&mut self) { self.collect(); self.save(); self.backend = None; }
 
     /// A temporary rail is needed only when the workspace has no support panel.
-    pub fn rail(&mut self, ctx: &egui::Context, p: Palette) {
+    pub fn rail(&mut self, ui: &mut egui::Ui, p: Palette) {
         if !self.docked() { return; }
-        let max = (ctx.available_rect().width() - 320.0).clamp(240.0, 520.0);
-        egui::SidePanel::right("work-video-rail").resizable(true)
-            .default_width(340.0_f32.min(max)).width_range(240.0..=max)
+        let max = (ui.available_rect_before_wrap().width() - 320.0).clamp(240.0, 520.0);
+        egui::Panel::right("work-video-rail").resizable(true)
+            .default_size(340.0_f32.min(max)).size_range(240.0..=max)
             .frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(10))
-            .show(ctx, |ui| self.dock(ui, p));
+            .show(ui, |ui| self.dock(ui, p));
     }
 
     fn action_menu(&mut self, ui: &mut egui::Ui, p: Palette, panel_left: Option<f32>) {
-        let id = ui.make_persistent_id("video-actions");
         let response = kit::icon_button(ui, icons::ELLIPSIS, "Opções do vídeo", false, p);
-        if response.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
-        let mut anchor = response.clone();
-        let placement = if let Some(left) = panel_left {
-            // Open beside the support column, leaving the official player
-            // unobscured and playing while its options are being used.
-            anchor.rect = egui::Rect::from_min_size(egui::pos2((left - 240.0).max(ui.ctx().screen_rect().left()), response.rect.top()), egui::vec2(232.0, 0.0));
-            egui::AboveOrBelow::Below
-        } else { egui::AboveOrBelow::Above };
-        egui::popup::popup_above_or_below_widget(ui, id, &anchor, placement, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        // Open beside the support column, leaving the official player
+        // unobscured and playing while its options are being used.
+        let (anchor, align) = if let Some(left) = panel_left {
+            let rect = egui::Rect::from_min_size(egui::pos2((left - 240.0).max(ui.ctx().input(|i| i.viewport_rect()).left()), response.rect.top()), egui::vec2(232.0, 0.0));
+            (egui::PopupAnchor::ParentRect(rect), egui::RectAlign::BOTTOM_START)
+        } else {
+            (egui::PopupAnchor::from(&response), egui::RectAlign::TOP_START)
+        };
+        egui::Popup::from_toggle_button_response(&response).anchor(anchor).align(align).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(180.0);
             if ui.button("Trocar vídeo…").clicked() {
-                self.choose_source(); ui.memory_mut(|m| m.close_popup());
+                self.choose_source(); ui.close();
             }
             if self.current.is_some() {
                 if ui.button(if self.presentation == Presentation::Detached { "Encaixar no painel" } else { "Destacar vídeo" }).clicked() {
                     self.presentation = if self.presentation == Presentation::Detached { Presentation::Docked } else { Presentation::Detached };
-                    ui.memory_mut(|m| m.close_popup());
+                    ui.close();
                 }
                 if ui.button("Abrir no aplicativo padrão").clicked() {
                     if let Some(backend) = &mut self.backend { backend.pause(); }
-                    let _ = open::that(self.current.as_ref().unwrap().source.external()); ui.memory_mut(|m| m.close_popup());
+                    let _ = open::that(self.current.as_ref().unwrap().source.external()); ui.close();
                 }
                 ui.separator();
             }
-            if ui.button("Encerrar vídeo").clicked() { self.close(); ui.memory_mut(|m| m.close_popup()); }
+            if ui.button("Encerrar vídeo").clicked() { self.close(); ui.close(); }
         });
     }
 
@@ -281,11 +280,11 @@ impl Video {
     }
 
     /// One quiet strip; restoring never creates a second player.
-    pub fn compact_bar(&mut self, ctx: &egui::Context, p: Palette) {
+    pub fn compact_bar(&mut self, ui: &mut egui::Ui, p: Palette) {
         if !matches!(self.presentation, Presentation::Collapsed | Presentation::Detached) { return; }
-        egui::TopBottomPanel::bottom("work-video-compact").exact_height(36.0)
+        egui::Panel::bottom("work-video-compact").exact_size(36.0)
             .frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin::symmetric(10, 3)))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if kit::icon_button(ui, if self.snapshot.playing || self.snapshot.intent { icons::PAUSE } else { icons::PLAY }, "Reproduzir / pausar", false, p).clicked() { self.toggle(); }
@@ -417,7 +416,7 @@ impl Video {
     /// this pass, so no persistent hit-test transform or stale position leaks.
     fn presentation_rect(&self, ctx: &egui::Context) -> Option<egui::Rect> {
         let rect = self.player_rect?;
-        if !self.docked() || !ctx.screen_rect().contains_rect(rect) { return None; }
+        if !self.docked() || !ctx.input(|i| i.viewport_rect()).contains_rect(rect) { return None; }
         let layers = ctx.memory(|m| m.areas().visible_layer_ids().iter().filter_map(|layer| {
             if layer.order == egui::Order::Background { None } else { m.area_rect(layer.id).map(|r| (*layer, r)) }
         }).collect::<Vec<_>>());
@@ -425,7 +424,7 @@ impl Video {
         for (layer, area) in layers {
             if !area.intersects(rect) { continue; }
             if layer.order == egui::Order::Tooltip {
-                let target = tooltip_position(ctx.screen_rect(), rect, area);
+                let target = tooltip_position(ctx.input(|i| i.viewport_rect()), rect, area);
                 ctx.transform_layer_shapes(layer, egui::emath::TSTransform::from_translation(target.min - area.min));
             } else { obscured = true; }
         }
@@ -438,7 +437,7 @@ impl Video {
         let rect = self.presentation_rect(ctx);
         let mode = if self.presentation == Presentation::Detached { 2 } else if rect.is_some() { 1 } else { 0 };
         // Supply stable geometry even while a modal suspends presentation.
-        if let Some(backend) = &mut self.backend { backend.place(frame, ctx.screen_rect(), self.player_rect, mode); }
+        if let Some(backend) = &mut self.backend { backend.place(frame, ctx.input(|i| i.viewport_rect()), self.player_rect, mode); }
     }
 }
 

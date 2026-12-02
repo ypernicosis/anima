@@ -154,7 +154,7 @@ impl BoardEditor {
             };
             (c, Some(r), Some((dv, total, fit_share)))
         };
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(canvas), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(canvas), |ui| {
             if let Some(t) = self.canvas_ui(ui, p) {
                 toast = Some(t);
             }
@@ -203,7 +203,7 @@ impl BoardEditor {
             let s = egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - strip_h), full.max);
             ui.painter().rect_filled(s, 0.0, p.bg);
             ui.painter().hline(s.x_range(), s.top() + 0.5, egui::Stroke::new(1.0_f32, p.border));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(s.shrink2(egui::vec2(10.0, 6.0))), |ui| self.timeline_ui(ui, p));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(s.shrink2(egui::vec2(10.0, 6.0))), |ui| self.timeline_ui(ui, p));
         }
         // the slim bar, out of the way while drawing
         if self.active.is_none() {
@@ -290,7 +290,7 @@ impl BoardEditor {
     fn focus_bar(&mut self, ui: &mut egui::Ui, canvas: egui::Rect, p: crate::theme::Palette) {
         let w = 520.0_f32.min(canvas.width() - 16.0);
         let rect = egui::Rect::from_min_size(egui::pos2(canvas.center().x - w / 2.0, canvas.top() + 8.0), egui::vec2(w, 36.0));
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::Frame::new().fill(p.bg).corner_radius(10.0).stroke(egui::Stroke::new(1.0_f32, p.border)).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -345,12 +345,8 @@ impl BoardEditor {
                     }
                     ui.add_space(4.0);
                     let pr = kit::icon_button(ui, icons::PANELS_TOP_LEFT, "Onde fica a referência", false, p);
-                    let pid = ui.make_persistent_id("focus-place");
-                    if pr.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(pid));
-                    }
                     let cur = self.ref_place();
-                    egui::popup_below_widget(ui, pid, &pr, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    egui::Popup::from_toggle_button_response(&pr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                         ui.set_min_width(170.0);
                         for (k, l) in PLACES {
                             if ui.selectable_label(cur == k, l).clicked() {

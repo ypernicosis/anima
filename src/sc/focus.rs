@@ -139,10 +139,10 @@ pub fn hud(ctx: &egui::Context, p: Palette, session: i64, chapter: Option<i64>, 
     if typing {
         ctx.request_repaint_after(Duration::from_millis(500));
     }
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.memory(|m| m.focused().is_some() || m.any_popup_open()) {
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !(ctx.memory(|m| m.focused().is_some()) || ctx.any_popup_open()) {
         act = Some(HudAction::Exit);
     }
-    let work = ctx.available_rect();
+    let work = ctx.content_rect();
     egui::Area::new(egui::Id::new("focus-hud")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(work.center().x, work.bottom() - 22.0)).order(egui::Order::Foreground).show(ctx, |ui| {
         ui.set_opacity(0.25 + 0.75 * alpha);
         egui::Frame::new().fill(p.bg).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(22.0).inner_margin(egui::Margin { left: 14, right: 8, top: 6, bottom: 6 }).shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if p.dark { 80 } else { 22 }) }).show(ui, |ui| {
@@ -173,11 +173,11 @@ pub fn hud(ctx: &egui::Context, p: Palette, session: i64, chapter: Option<i64>, 
                     r.context_menu(|ui| {
                         if kit::menu_item(ui, if s.paused() { icons::PLAY } else { icons::PAUSE }, if s.paused() { "Retomar" } else { "Pausar" }, p) {
                             act = Some(HudAction::PauseSprint);
-                            ui.close_menu();
+                            ui.close();
                         }
                         if kit::menu_item(ui, icons::CIRCLE_STOP, "Encerrar agora", p) {
                             act = Some(HudAction::StopSprint);
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                     if r.clicked() {
@@ -193,11 +193,7 @@ pub fn hud(ctx: &egui::Context, p: Palette, session: i64, chapter: Option<i64>, 
                     act = Some(HudAction::ToggleTypewriter);
                 }
                 let tr = kit::icon_button(ui, icons::TIMER, "Sprint", false, p);
-                let popup = ui.make_persistent_id("sprint-menu");
-                if tr.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(popup));
-                }
-                egui::popup_above_or_below_widget(ui, popup, &tr, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&tr).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(170.0);
                     for m in [10, 15, 25, 45, 60] {
                         if kit::Row::new(&format!("{m} minutos")).icon(icons::TIMER).show(ui, p).clicked() {

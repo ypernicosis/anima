@@ -419,12 +419,12 @@ impl QuadroEditor {
         if self.dirty {
             ui.ctx().request_repaint_after(Duration::from_millis(600));
         }
-        if !ui.ctx().wants_keyboard_input() && self.editing.is_none() {
+        if !ui.ctx().egui_wants_keyboard_input() && self.editing.is_none() {
             self.keys(ui, cx);
         }
         let p = cx.palette;
         let full = ui.available_rect_before_wrap();
-        let bar = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(full), |ui| {
+        let bar = ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
             egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 }).show(ui, |ui| {
                 ui.set_width(full.width() - 24.0);
                 self.toolbar(ui, cx);
@@ -432,7 +432,7 @@ impl QuadroEditor {
         });
         let canvas = egui::Rect::from_min_max(egui::pos2(full.min.x, bar.response.rect.max.y), full.max);
         ui.painter().hline(canvas.x_range(), canvas.top() - 0.5, egui::Stroke::new(1.0_f32, p.border));
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(canvas), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(canvas), |ui| {
             ui.set_clip_rect(canvas);
             self.canvas(ui, cx, canvas);
         });

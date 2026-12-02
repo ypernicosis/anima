@@ -231,7 +231,7 @@ impl Library {
                     ui.painter().text(egui::pos2(x + 17.0, r.top() + 82.0), egui::Align2::CENTER_CENTER, &day[8..], egui::FontId::proportional(11.0), p.faint);
                     if pointer.is_some_and(|pt| bar.expand2(egui::vec2(4.0, 70.0)).contains(pt)) {
                         let d: Vec<&str> = day.split('-').rev().collect();
-                        egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new(("day", i)), |ui| {
+                        egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::new(("day", i)), egui::PopupAnchor::Pointer).show(|ui| {
                             ui.label(format!("{}: {} palavras", d.join("/"), fmt_n(*w)));
                         });
                     }

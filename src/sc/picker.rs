@@ -55,14 +55,14 @@ impl Picker {
         let mut chosen = None;
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
         kit::scrim(ctx, p);
-        egui::Window::new("picker").title_bar(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(12.0)).show(ctx, |ui| {
+        egui::Window::new("picker").title_bar(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 90.0]).frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(12.0)).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 14 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(kit::icon(icons::SEARCH, 16.0).color(p.faint));
                     ui.add_space(10.0);
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(RichText::new(&self.title).color(p.faint)).frame(false).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)));
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(RichText::new(&self.title).color(p.faint)).frame(egui::Frame::NONE).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)));
                     r.request_focus();
                     if r.changed() {
                         self.selected = 0;

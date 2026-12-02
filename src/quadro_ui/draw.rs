@@ -39,7 +39,7 @@ struct EguiMeasure<'a> {
 
 impl Measure for EguiMeasure<'_> {
     fn text(&mut self, text: &str, size: f32, wrap: f32) -> (f32, f32) {
-        let g = self.ctx.fonts(|f| f.layout(text.to_string(), FontId::proportional(size), Color32::WHITE, wrap));
+        let g = self.ctx.fonts_mut(|f| f.layout(text.to_string(), FontId::proportional(size), Color32::WHITE, wrap));
         (g.size().x, g.size().y)
     }
     fn picture(&mut self, target: &str) -> Option<(f32, f32)> {
@@ -131,7 +131,7 @@ pub fn text_galley(ctx: &egui::Context, text: &str, px: f32, mono: bool, color: 
         "right" => egui::Align::RIGHT,
         _ => egui::Align::LEFT,
     };
-    ctx.fonts(|f| f.layout_job(job))
+    ctx.fonts_mut(|f| f.layout_job(job))
 }
 
 pub fn element(painter: &egui::Painter, ctx: &egui::Context, e: &Element, geo: &Geo, v: &View, p: Palette, pics: &mut dyn Pics, editing: bool) {
@@ -259,7 +259,7 @@ pub fn lane(painter: &egui::Painter, l: &Lane, lb: &LaneBox, v: &View, p: Palett
         let g = if g.size().x > maxw {
             let mut job = egui::text::LayoutJob::single_section(l.title.clone(), egui::TextFormat { font_id: kit::bold(px), color: p.text, ..Default::default() });
             job.wrap = egui::text::TextWrapping::truncate_at_width(maxw);
-            painter.ctx().fonts(|f| f.layout_job(job))
+            painter.ctx().fonts_mut(|f| f.layout_job(job))
         } else {
             g
         };
@@ -296,7 +296,7 @@ pub fn lane(painter: &egui::Painter, l: &Lane, lb: &LaneBox, v: &View, p: Palett
         let (glyph, text) = label.split_once("  ").unwrap();
         job.append(glyph, 0.0, egui::TextFormat { font_id: kit::icon_font(px * 0.9), color: if hov { p.text } else { p.faint }, valign: egui::Align::Center, ..Default::default() });
         job.append(text, 6.0 * v.zoom, egui::TextFormat { font_id: FontId::proportional(px * 0.9), color: if hov { p.text } else { p.faint }, valign: egui::Align::Center, ..Default::default() });
-        let g = painter.ctx().fonts(|f| f.layout_job(job));
+        let g = painter.ctx().fonts_mut(|f| f.layout_job(job));
         painter.galley(pos2(fr.left() + 6.0 * v.zoom, fr.center().y - g.size().y / 2.0), g, p.faint);
     }
 }
@@ -360,7 +360,7 @@ pub fn card(painter: &egui::Painter, ctx: &egui::Context, b: &Board, c: &Card, c
             job.append(&text, 0.0, fmt);
         }
         job.wrap.max_width = cb.title_rect.2 * v.zoom + 1.0;
-        let g = ctx.fonts(|f| f.layout_job(job));
+        let g = ctx.fonts_mut(|f| f.layout_job(job));
         let tr = wr(rr(cb.title_rect), v);
         painter.galley(tr.min, g, base);
     }

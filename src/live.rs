@@ -345,7 +345,7 @@ fn properties(ui: &mut egui::Ui, text: &str, host: &dyn Host) -> Option<PropEdit
                             }
                             // a new item: typed, then Enter
                             let mut draft: String = ui.data(|d| d.get_temp(id.with("draft"))).unwrap_or_default();
-                            let r = ui.add(egui::TextEdit::singleline(&mut draft).hint_text("+").desired_width(70.0).frame(false).font(egui::FontId::proportional(12.5)));
+                            let r = ui.add(egui::TextEdit::singleline(&mut draft).hint_text("+").desired_width(70.0).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.5)));
                             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !draft.trim().is_empty() {
                                 let mut na = a.clone();
                                 na.push(J::String(draft.trim().to_string()));
@@ -362,7 +362,7 @@ fn properties(ui: &mut egui::Ui, text: &str, host: &dyn Host) -> Option<PropEdit
                             J::Null => String::new(),
                             o => o.to_string(),
                         };
-                        let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY).frame(false).hint_text("vazio").font(egui::FontId::proportional(fs)));
+                        let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY).frame(egui::Frame::NONE).hint_text("vazio").font(egui::FontId::proportional(fs)));
                         if r.changed() {
                             edit = Some((k.clone(), Some(J::String(s))));
                         }
@@ -377,7 +377,7 @@ fn properties(ui: &mut egui::Ui, text: &str, host: &dyn Host) -> Option<PropEdit
         // a new property: its name, Enter
         let nid = egui::Id::new(("prop-new", text.len() / 1_000_000));
         let mut name: String = ui.data(|d| d.get_temp(nid)).unwrap_or_default();
-        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("+ Adicionar propriedade").desired_width(200.0).frame(false).font(egui::FontId::proportional(12.5)));
+        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("+ Adicionar propriedade").desired_width(200.0).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.5)));
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !name.trim().is_empty() && !o.contains_key(name.trim()) {
             edit = Some((name.trim().to_string(), Some(J::String(String::new()))));
             name.clear();
@@ -394,12 +394,12 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, host: &mut dyn Host, st: &editor::
     let press = ui.input(|i| i.pointer.primary_pressed() && !i.modifiers.command);
     let at = ui.input(|i| i.pointer.interact_pos());
     let target = at.and_then(|at| tab.live.edit_targets.iter().find(|(rect, _)| rect.contains(at))).copied();
-    if tab.live.active.is_none() && press && !ui.memory(|m| m.any_popup_open()) {
+    if tab.live.active.is_none() && press && !ui.ctx().any_popup_open() {
         if let Some((rect, line)) = target {
             let cursor = if let Some(seg) = tab.live.segs.iter().find(|s| s.start == line) {
                 let offset: usize = tab.text.split_inclusive('\n').take(line).map(|l| l.chars().count()).sum();
                 let galley = editor::galley(ui, &seg.text, &mut tab.highlight, st, editor::Reveal(None), rect.width(), rect.top());
-                offset + galley.cursor_from_pos(at.unwrap() - rect.min).ccursor.index
+                offset + galley.cursor_from_pos(at.unwrap() - rect.min).index.0
             } else { tab.text.chars().count() };
             tab.live.open_document(&tab.text, cursor);
             tab.live.drag_anchor = Some(cursor);
@@ -514,15 +514,15 @@ fn document_editor(ui: &mut egui::Ui, tab: &mut Tab, st: &editor::Styles) {
     tab.highlight.schedule_advance(ui.ctx());
     let range = egui::TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range());
     if let Some(range) = range {
-        tab.cursor = range.primary.index;
+        tab.cursor = range.primary.index.0;
     }
     if response.changed() {
         tab.last_edit = Some(std::time::Instant::now());
         ui.ctx().request_repaint();
         if crate::sc::focus::TYPEWRITER.with(|t| t.get()) {
             let (galley, origin) = tab.highlight.rendered.as_ref().unwrap();
-            let cursor = galley.from_ccursor(egui::text::CCursor::new(tab.cursor));
-            ui.scroll_to_rect(galley.pos_from_cursor(&cursor).translate(origin.to_vec2()), Some(egui::Align::Center));
+            let cursor = egui::text::CCursor::new(tab.cursor);
+            ui.scroll_to_rect(galley.pos_from_cursor(cursor).translate(origin.to_vec2()), Some(egui::Align::Center));
         }
     }
     // Keep integrations in note coordinates; never splice an old block back into it.
@@ -535,7 +535,7 @@ fn document_editor(ui: &mut egui::Ui, tab: &mut Tab, st: &editor::Styles) {
     let (galley, origin) = tab.highlight.rendered.as_ref().unwrap();
     if let Some(anchor) = tab.live.drag_anchor {
         if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-            let cursor = galley.cursor_from_pos(pos - *origin).ccursor;
+            let cursor = galley.cursor_from_pos(pos - *origin);
             let primary = if ui.input(|i| i.pointer.primary_pressed()) { egui::text::CCursor::new(anchor) } else { cursor };
             let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             let next = egui::text::CCursorRange::two(egui::text::CCursor::new(anchor), primary);
@@ -543,10 +543,10 @@ fn document_editor(ui: &mut egui::Ui, tab: &mut Tab, st: &editor::Styles) {
             state.cursor.set_char_range(Some(next));
             state.store(ui.ctx(), id);
             ui.ctx().memory_mut(|m| m.request_focus(id));
-            tab.cursor = primary.index;
+            tab.cursor = primary.index.0;
             if moved { ui.ctx().request_repaint(); }
             if pos.y < ui.clip_rect().top() || pos.y > ui.clip_rect().bottom() {
-                ui.scroll_to_rect(galley.pos_from_cursor(&galley.from_ccursor(primary)).translate(origin.to_vec2()), None);
+                ui.scroll_to_rect(galley.pos_from_cursor(primary).translate(origin.to_vec2()), None);
             }
         }
         if !ui.input(|i| i.pointer.primary_down()) { tab.live.drag_anchor = None; }
@@ -603,7 +603,8 @@ mod editing_tests {
                 // as the app does before the note's scroll area
                 if tab.highlight.incomplete() {
                     let reveal = editor::reveal_of(ctx, tab.editor_id(), &tab.text);
-                    ctx.fonts(|f| tab.highlight.advance(f, &tab.text, &st, reveal, busy));
+                    let ppp = ctx.pixels_per_point();
+                    ctx.fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, busy));
                 }
                 show(ui, tab, &mut TestHost, &st);
             });
@@ -900,7 +901,8 @@ mod editing_tests {
                     // busy: nothing is laid out for later in these frames
                     if tab.highlight.incomplete() {
                         let reveal = editor::reveal_of(ctx, tab.editor_id(), &tab.text);
-                        ctx.fonts(|f| tab.highlight.advance(f, &tab.text, &st, reveal, true));
+                        let ppp = ctx.pixels_per_point();
+                        ctx.fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, true));
                     }
                     let mut area = egui::ScrollArea::vertical();
                     if let Some(y) = offset {
@@ -947,7 +949,8 @@ mod editing_tests {
                     let st = editor::Styles::live(16.0, TestHost.palette());
                     if tab.highlight.incomplete() {
                         let reveal = editor::reveal_of(ctx, tab.editor_id(), &tab.text);
-                        ctx.fonts(|f| tab.highlight.advance(f, &tab.text, &st, reveal, busy));
+                        let ppp = ctx.pixels_per_point();
+                    ctx.fonts_mut(|f| tab.highlight.advance(f, ppp, &tab.text, &st, reveal, busy));
                     }
                     egui::ScrollArea::vertical().show(ui, |ui| { show(ui, tab, &mut TestHost, &st); });
                 });

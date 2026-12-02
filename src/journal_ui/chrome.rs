@@ -161,11 +161,7 @@ impl Journal {
                         b.new_page_here(&mut self.out);
                     }
                     let r = kit::icon_button_sized(ui, icons::CHEVRON_UP, "Mais opções de página", false, p, 18.0, 12.0);
-                    let id = ui.make_persistent_id("journal-page-menu");
-                    if r.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(id));
-                    }
-                    egui::popup::popup_above_or_below_widget(ui, id, &r, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    egui::Popup::from_toggle_button_response(&r).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                         ui.set_min_width(230.0);
                         if kit::menu_item(ui, icons::FILE_PLUS, "Página nova no fim", p) {
                             b.commit_edit();
@@ -361,11 +357,7 @@ impl Journal {
                     self.start_crop(b, n, &id);
                 }
                 let r = kit::icon_button(ui, icons::SHAPES, "Forma do recorte", it.mask.is_some(), p);
-                let mid = ui.make_persistent_id(("journal-shape", &id));
-                if r.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(mid));
-                }
-                egui::popup::popup_below_widget(ui, mid, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(180.0);
                     if kit::menu_check(ui, it.mask.is_none(), "Retângulo", p) {
                         edit_item(b, n, &id, |i| super::input::set_mask(i, None));
@@ -397,11 +389,7 @@ impl Journal {
                     });
                 }
                 let r = kit::icon_button(ui, icons::SLIDERS_HORIZONTAL, "Filtro", it.look.filter.is_some(), p);
-                let fid = ui.make_persistent_id(("journal-filter", &id));
-                if r.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(fid));
-                }
-                egui::popup::popup_below_widget(ui, fid, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(190.0);
                     for (key, label) in ateliet_core::typeset::compose::FILTERS.iter().filter(|(k, _)| *k != "noite") {
                         let on = it.look.filter.as_deref().unwrap_or("") == *key;
@@ -804,13 +792,9 @@ pub const SIZES: &[(f64, &str)] = &[(0.8, "Pequena"), (1.0, "Normal"), (1.2, "M�
 pub fn size_menu(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: f64, above: bool, p: crate::theme::Palette) -> Option<f64> {
     let name = SIZES.iter().find(|s| (s.0 - current).abs() < 0.01).map(|s| s.1.to_string()).unwrap_or_else(|| format!("{:.0}%", current * 100.0));
     let r = kit::chip(ui, Some(icons::HEADING), &name, false, p).on_hover_text("Tamanho da letra (Ctrl/Cmd+= e Ctrl/Cmd+- ao escrever)");
-    let id = ui.make_persistent_id(salt);
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
     let mut out = None;
-    let side = if above { egui::AboveOrBelow::Above } else { egui::AboveOrBelow::Below };
-    egui::popup::popup_above_or_below_widget(ui, id, &r, side, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+    let align = if above { egui::RectAlign::TOP_START } else { egui::RectAlign::BOTTOM_START };
+    egui::Popup::from_toggle_button_response(&r).align(align).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(150.0);
         for (v, label) in SIZES {
             let on = (v - current).abs() < 0.01;
@@ -829,13 +813,9 @@ pub fn font_menu(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: &str, a
     let name = crate::fonts::JOURNAL_FONTS.iter().find(|f| f.0 == current).map(|f| f.1).unwrap_or("Fonte do tema");
     let short: String = name.split(" (").next().unwrap_or(name).to_string();
     let r = kit::chip(ui, Some(icons::TYPE), &short, false, p);
-    let id = ui.make_persistent_id(salt);
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
     let mut out = None;
-    let side = if above { egui::AboveOrBelow::Above } else { egui::AboveOrBelow::Below };
-    egui::popup::popup_above_or_below_widget(ui, id, &r, side, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+    let align = if above { egui::RectAlign::TOP_START } else { egui::RectAlign::BOTTOM_START };
+    egui::Popup::from_toggle_button_response(&r).align(align).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(230.0);
         for (key, label, k) in crate::fonts::JOURNAL_FONTS {
             let probe = Item { style: ateliet_core::journal::TextStyle { font: key.to_string(), ..Default::default() }, ..Item::new(Kind::Text, 0.0, 0.0, 1.0, 1.0) };
@@ -878,11 +858,7 @@ impl Journal {
                     let cur = b.nb.cover_texture.clone().unwrap_or_default();
                     let name = ateliet_core::journal::texture::TEXTURES.iter().find(|t| t.0 == cur).map(|t| t.1).unwrap_or("Lisa");
                     let r = kit::chip(ui, Some(icons::LAYERS), name, false, p);
-                    let id = ui.make_persistent_id("journal-cover-texture");
-                    if r.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(id));
-                    }
-                    egui::popup::popup_below_widget(ui, id, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                         ui.set_min_width(170.0);
                         for (key, label) in ateliet_core::journal::texture::TEXTURES {
                             if kit::menu_check(ui, cur == *key, label, p) {

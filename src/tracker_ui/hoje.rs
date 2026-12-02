@@ -336,28 +336,28 @@ fn check_button(ui: &mut egui::Ui, size: f32, frac: f32, done: bool, skip: bool,
 fn habit_menu(t: &mut Tracker, ui: &mut egui::Ui, h: &Habit, day: NaiveDate, vault: &Vault, out: &mut Vec<Out>) {
     if ui.button("Registrar valor…").clicked() {
         t.entry_editor = Some(super::editor::EntryEditor::from_habit(h, day));
-        ui.close_menu();
+        ui.close();
     }
     let skip_label = if h.skipped(day) { "Desfazer o pulo" } else { "Pular este dia" };
     if ui.button(skip_label).clicked() {
         t.skip(vault, &h.id, day);
-        ui.close_menu();
+        ui.close();
     }
     if h.entries.contains_key(&day) && ui.button("Limpar o dia").clicked() {
         t.clear_day(vault, &h.id, day);
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     if ui.button("Editar hábito").clicked() {
         t.edit_habit(&h.id);
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("Abrir a nota").clicked() {
         out.push(Out::Open(h.path.clone()));
-        ui.close_menu();
+        ui.close();
     }
     if ui.button(if h.archived { "Desarquivar" } else { "Arquivar" }).clicked() {
         t.archive(vault, &h.id);
-        ui.close_menu();
+        ui.close();
     }
 }

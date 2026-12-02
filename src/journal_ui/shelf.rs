@@ -100,16 +100,16 @@ impl Journal {
                         resp.context_menu(|ui| {
                             if kit::menu_item(ui, icons::BOOK_OPEN, "Abrir", p) {
                                 open = Some(nb.path.clone());
-                                ui.close_menu();
+                                ui.close();
                             }
                             if kit::menu_item(ui, icons::FILE_TEXT, "Abrir a nota-índice", p) {
                                 self.out.push(Out::Open(nb.path.clone()));
-                                ui.close_menu();
+                                ui.close();
                             }
                             kit::menu_sep(ui, p);
                             if kit::menu_danger(ui, icons::TRASH_2, "Apagar o caderno…", p) {
                                 self.delete_dlg = Some(nb.clone());
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                     }
@@ -131,7 +131,7 @@ impl Journal {
         let mut keep = true;
         let mut go = false;
         kit::scrim(ctx, p);
-        egui::Window::new("journal-delete").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).fixed_size(vec2(400.0, 0.0)).frame(egui::Frame::window(&ctx.style()).fill(p.bg).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
+        egui::Window::new("journal-delete").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).fixed_size(vec2(400.0, 0.0)).frame(egui::Frame::window(&ctx.global_style()).fill(p.bg).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
             ui.label(RichText::new(format!("Apagar o caderno “{}”?", nb.name)).font(kit::bold(16.0)).color(p.text));
             ui.add_space(8.0);
             let mut full = nb.clone();
@@ -205,7 +205,7 @@ impl Journal {
         let mut keep = true;
         let mut create = false;
         kit::scrim(ctx, p);
-        egui::Window::new("Novo caderno").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).fixed_size(vec2(440.0, 0.0)).frame(egui::Frame::window(&ctx.style()).fill(p.bg).inner_margin(egui::Margin::same(18))).title_bar(false).show(ctx, |ui| {
+        egui::Window::new("Novo caderno").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).fixed_size(vec2(440.0, 0.0)).frame(egui::Frame::window(&ctx.global_style()).fill(p.bg).inner_margin(egui::Margin::same(18))).title_bar(false).show(ctx, |ui| {
             ui.label(RichText::new("Novo caderno").font(kit::bold(17.0)).color(p.text));
             ui.add_space(12.0);
             ui.label(RichText::new("Nome").size(12.5).color(p.muted));
@@ -309,7 +309,7 @@ impl Journal {
         let mut go: Option<usize> = None;
         let drag_id = egui::Id::new(("journal-thumb-drag", &b.nb.path));
         let dragging: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_id));
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(canvas), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(canvas), |ui| {
             egui::ScrollArea::vertical().id_salt("journal-thumbs").auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(egui::Margin { left: 40, right: 40, top: 30, bottom: 90 }).show(ui, |ui| {
                     ui.horizontal(|ui| {

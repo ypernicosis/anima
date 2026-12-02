@@ -141,44 +141,44 @@ impl Binder {
                 r.context_menu(|ui| {
                     if kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir em nova aba", p) {
                         acts.push(Action::Open(info.path.clone(), true));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::PENCIL, "Renomear…", p) {
                         acts.push(Action::RenameChapter(info.path.clone(), info.title.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     kit::menu_sep(ui, p);
                     for (k, label, _) in STATUS {
                         if kit::menu_check(ui, info.status == k, &format!("Status: {label}"), p) {
                             acts.push(Action::SetFm(info.path.clone(), "status".into(), Some(json!(k))));
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                     kit::menu_sep(ui, p);
                     if kit::menu_item(ui, icons::BOOKMARK, "Definir parte / arco…", p) {
                         acts.push(Action::ChapterPart(info.path.clone(), info.part.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, if info.include { icons::EYE_OFF } else { icons::EYE }, if info.include { "Excluir da exportação" } else { "Incluir na exportação" }, p) {
                         acts.push(Action::SetFm(info.path.clone(), "incluir".into(), if info.include { Some(Json::Bool(false)) } else { None }));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_entry(ui, icons::ARROW_UP, "Subir", "", idx > 0, false, p) {
                         let mut a = files.clone();
                         a.swap(idx - 1, idx);
                         acts.push(Action::Reorder(a));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_entry(ui, icons::ARROW_DOWN, "Descer", "", idx + 1 < files.len(), false, p) {
                         let mut a = files.clone();
                         a.swap(idx + 1, idx);
                         acts.push(Action::Reorder(a));
-                        ui.close_menu();
+                        ui.close();
                     }
                     kit::menu_sep(ui, p);
                     if kit::menu_danger(ui, icons::TRASH_2, "Mover para a lixeira", p) {
                         acts.push(Action::Trash(info.path.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }

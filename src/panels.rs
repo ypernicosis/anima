@@ -178,9 +178,9 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
     kit::icon_button(ui, glyph, tip, active, p)
 }
 
-pub fn ribbon(app: &mut App, ctx: &egui::Context) {
+pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::SidePanel::left("ribbon").exact_width(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ctx, |ui| {
+    egui::Panel::left("ribbon").exact_size(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ui, |ui| {
         if p.glass {
             let card = ui.clip_rect().shrink2(egui::vec2(4.0, 6.0));
             app.glass_card(ui, card, p.bg_secondary, 0.12, 20.0);
@@ -303,10 +303,10 @@ fn header_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, tabs: &[
     ui.add_space(6.0);
 }
 
-pub fn left(app: &mut App, ctx: &egui::Context) {
+pub fn left(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let margin = if p.glass_islands { 16 } else { 10 };
-    egui::SidePanel::left("left").resizable(true).show_separator_line(false).default_width(264.0).width_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ctx, |ui| {
+    egui::Panel::left("left").resizable(true).show_separator_line(false).default_size(264.0).size_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.glass_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -336,12 +336,8 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                 app.new_note("");
             }
             let sr = kit::icon_button_sized(ui, icons::ARROW_UP_DOWN, "Ordem", false, p, 24.0, 14.0);
-            let sid = ui.make_persistent_id("file-sort");
-            if sr.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(sid));
-            }
             let cur = app.cfg.as_ref().map(|c| c.read("app.json")["fileSortOrder"].as_str().unwrap_or("alphabetical").to_string()).unwrap_or_default();
-            egui::popup_below_widget(ui, sid, &sr, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            egui::Popup::from_toggle_button_response(&sr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                 ui.set_min_width(190.0);
                 for (k, l) in SORTS {
                     if ui.selectable_label(cur == k, l).clicked() {
@@ -385,7 +381,7 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
             sel.items.clear();
         }
     });
-    if !sel.items.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().wants_keyboard_input() {
+    if !sel.items.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
         sel.items.clear();
     }
     sel.order = drawn;
@@ -563,21 +559,21 @@ fn group_menu(ui: &mut egui::Ui, items: &[String], fx: &mut FolderCx) {
     let files: Vec<String> = items.iter().filter(|x| x.contains('.')).cloned().collect();
     if !files.is_empty() && kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir em abas", p) {
         *fx.cmd = Some((String::new(), FileCmd::OpenMany(files.clone())));
-        ui.close_menu();
+        ui.close();
     }
     if kit::menu_item(ui, icons::LINK, "Copiar links", p) {
         let links: Vec<String> = items.iter().map(|x| format!("[[{}]]", vault::basename(x).trim_end_matches(".md"))).collect();
         ui.ctx().copy_text(links.join("\n"));
-        ui.close_menu();
+        ui.close();
     }
     if kit::menu_item(ui, icons::FOLDER_OPEN, "Mover para…", p) {
         *fx.ask = Some(Ask { title: format!("Mover {} itens para a pasta", items.len()), value: String::new(), kind: AskKind::MoveMany(items.to_vec()) });
-        ui.close_menu();
+        ui.close();
     }
     kit::menu_sep(ui, p);
     if kit::menu_danger(ui, icons::TRASH_2, &format!("Excluir {} itens", items.len()), p) {
         *fx.ask = Some(Ask { title: format!("Excluir {} itens?", items.len()), value: String::new(), kind: AskKind::ConfirmDeleteMany(items.to_vec()) });
-        ui.close_menu();
+        ui.close();
     }
 }
 
@@ -618,19 +614,19 @@ fn folder_menu(r: &egui::Response, name: &str, full: &str, fx: &mut FolderCx) {
         r.context_menu(|ui| {
             if kit::menu_item(ui, icons::FILE_PLUS, "Nova nota", p) {
                 *new_in = Some(full.clone());
-                ui.close_menu();
+                ui.close();
             }
             if kit::menu_item(ui, icons::SQUARE_KANBAN, "Novo quadro", p) {
                 *cmd = Some((full.clone(), FileCmd::NewQuadro));
-                ui.close_menu();
+                ui.close();
             }
             if kit::menu_item(ui, icons::PEN_TOOL, "Novo desenho (Excalidraw)", p) {
                 *cmd = Some((full.clone(), FileCmd::NewDrawing));
-                ui.close_menu();
+                ui.close();
             }
             if kit::menu_item(ui, icons::FOLDER_PLUS, "Nova pasta", p) {
                 *ask = Some(Ask { title: "Nova pasta".into(), value: String::new(), kind: AskKind::NewFolder(full.clone()) });
-                ui.close_menu();
+                ui.close();
             }
             if kit::menu_item(ui, icons::FOLDER_OPEN, "Mostrar na pasta", p) {
                 *cmd = Some((format!("{full}/."), FileCmd::Reveal));
@@ -638,11 +634,11 @@ fn folder_menu(r: &egui::Response, name: &str, full: &str, fx: &mut FolderCx) {
             kit::menu_sep(ui, p);
             if kit::menu_item(ui, icons::PENCIL, "Renomear", p) {
                 *ask = Some(Ask { title: "Renomear pasta".into(), value: name.to_string(), kind: AskKind::Rename(full.clone()) });
-                ui.close_menu();
+                ui.close();
             }
             if kit::menu_danger(ui, icons::TRASH_2, "Excluir", p) {
                 *ask = Some(Ask { title: format!("Excluir a pasta “{name}” e tudo dentro dela?"), value: String::new(), kind: AskKind::ConfirmDelete(full.clone()) });
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -714,7 +710,7 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
             }
             if kit::menu_danger(ui, icons::TRASH_2, "Excluir", p) {
                 *ask = Some(Ask { title: format!("Excluir “{label}”?"), value: String::new(), kind: AskKind::ConfirmDelete(full.clone()) });
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -823,13 +819,13 @@ fn bookmarks(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-pub fn right(app: &mut App, ctx: &egui::Context) {
+pub fn right(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let video_here = app.video.docked() && app.side_reader.is_none();
     let min = if video_here { 260.0 } else { 220.0 };
-    let max = (ctx.available_rect().width() - 320.0).clamp(min, 520.0);
+    let max = (ui.available_rect_before_wrap().width() - 320.0).clamp(min, 520.0);
     let margin = if p.glass_islands { 16 } else { 10 };
-    egui::SidePanel::right("right").resizable(true).show_separator_line(false).default_width(if video_here { 340.0 } else { 290.0 }).width_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ctx, |ui| {
+    egui::Panel::right("right").resizable(true).show_separator_line(false).default_size(if video_here { 340.0 } else { 290.0 }).size_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.glass_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -910,13 +906,13 @@ fn videos(app: &mut App, ui: &mut egui::Ui) {
             r.context_menu(|ui| {
                 if kit::menu_item(ui, icons::FILE_PLUS, "Pôr na nota", p) {
                     insert = Some(path.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", p) {
                     if let Some(v) = &app.vault {
                         let _ = open::that(v.abs(&path));
                     }
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         }
@@ -1141,9 +1137,9 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
 
 // ── tabs, status bar, empty state ──────────────────────────────────────────
 
-pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
+pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::TopBottomPanel::top("tabs").show_separator_line(false).exact_height(42.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ctx, |ui| {
+    egui::Panel::top("tabs").show_separator_line(false).exact_size(42.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ui, |ui| {
         if p.glass {
             let card = ui.clip_rect().shrink2(egui::vec2(8.0, 2.0));
             app.glass_card(ui, card, p.bg_secondary, 0.06, 14.0);
@@ -1240,7 +1236,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                         let color = if active || shown { p.text } else { p.muted };
                         let mut job = egui::text::LayoutJob::single_section(title, egui::TextFormat { font_id: if active { kit::medium(12.5) } else { egui::FontId::proportional(12.5) }, color, ..Default::default() });
                         job.wrap = egui::text::TextWrapping::truncate_at_width(tab_w - if active || hovered { 58.0 } else { 38.0 });
-                        let galley = ui.fonts(|f| f.layout_job(job));
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
                         ui.painter().galley(egui::pos2(rect.left() + 29.0, cy - galley.size().y / 2.0), galley, color);
                         if active || hovered {
                             let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, cy), egui::vec2(20.0, 20.0));
@@ -1342,11 +1338,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                 // the centre in panes: beside, below, the same note twice
                 let split = app.split_shown();
                 let sr = icon_button(ui, icons::SQUARE_SPLIT_HORIZONTAL, "Dividir a tela", split, p);
-                let sid = ui.make_persistent_id("split-menu");
-                if sr.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(sid));
-                }
-                egui::popup::popup_above_or_below_widget(ui, sid, &sr, egui::AboveOrBelow::Below, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&sr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(250.0);
                     let note = app.tabs.get(app.active).is_some_and(|t| t.is_note());
                     for (g, label, cmd, on) in [
@@ -1380,11 +1372,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                         // the note's alignment, kept in its frontmatter
                         let cur = crate::align::TextAlign::of_note(&t.text);
                         let ar = icon_button(ui, cur.icon(), "Alinhamento do texto", false, p);
-                        let aid = ui.make_persistent_id("note-align");
-                        if ar.clicked() {
-                            ui.memory_mut(|m| m.toggle_popup(aid));
-                        }
-                        egui::popup::popup_above_or_below_widget(ui, aid, &ar, egui::AboveOrBelow::Below, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                        egui::Popup::from_toggle_button_response(&ar).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                             ui.set_min_width(200.0);
                             for a in crate::align::ALL {
                                 if kit::menu_entry(ui, a.icon(), a.label(), if a == cur { "atual" } else { "" }, true, false, p) && a != cur {
@@ -1465,9 +1453,9 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
     });
 }
 
-pub fn status_bar(app: &mut App, ctx: &egui::Context) {
+pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::TopBottomPanel::bottom("status").show_separator_line(false).exact_height(26.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4))).show(ctx, |ui| {
+    egui::Panel::bottom("status").show_separator_line(false).exact_size(26.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4))).show(ui, |ui| {
         app.glass_at(ui, p.bg, 0.06);
         ui.horizontal(|ui| {
             let small = |s: String| RichText::new(s).size(11.5).color(p.faint_or());
@@ -1520,11 +1508,11 @@ fn mini_player(app: &mut App, ui: &mut egui::Ui) {
     let menu = |ui: &mut egui::Ui, write: &mut bool, open: &mut bool| {
         if kit::menu_item(ui, icons::PEN_LINE, "Escrever ouvindo…", p) {
             *write = true;
-            ui.close_menu();
+            ui.close();
         }
         if kit::menu_item(ui, icons::MUSIC, "Abrir a Trilha do livro", p) {
             *open = true;
-            ui.close_menu();
+            ui.close();
         }
     };
     if now.some() {
@@ -1553,11 +1541,7 @@ fn mini_player(app: &mut App, ui: &mut egui::Ui) {
         }
     } else {
         let r = kit::icon_button_sized(ui, icons::MUSIC, "Música para escrever", false, p, 20.0, 12.0);
-        let id = ui.make_persistent_id("mini-player-menu");
-        if r.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(id));
-        }
-        egui::popup_above_or_below_widget(ui, id, &r, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        egui::Popup::from_toggle_button_response(&r).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
             ui.set_min_width(220.0);
             menu(ui, &mut write, &mut open);
         });
@@ -1713,9 +1697,9 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     kit::scrim(ctx, p);
     let pages = [(icons::PALETTE, "Aparência"), (icons::PEN_LINE, "Editor"), (icons::CALENDAR_DAYS, "Notas diárias"), (icons::LAYOUT_TEMPLATE, "Templater"), (icons::TABLE, "Dataview"), (icons::CALENDAR, "Calendário"), (icons::IMAGES, "Imagens"), (icons::FOLDER, "Arquivos e links"), (icons::COMMAND, "Atalhos"), (icons::INFO, "Sobre")];
     let frame = if p.glass {
-        egui::Frame::window(&ctx.style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
+        egui::Frame::window(&ctx.global_style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
     } else {
-        egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
+        egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
     };
     let win = egui::Window::new("settings").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(frame).show(ctx, |ui| {
         let Some(cfg) = app.cfg.clone() else { return };
@@ -1734,7 +1718,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
             let side_fill = if p.glass { crate::theme::veil(p.bg_secondary, 0.55) } else { p.bg_secondary };
             ui.painter().rect_filled(side, egui::CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, side_fill);
             ui.painter().vline(side.right() - 0.5, side.y_range(), egui::Stroke::new(1.0_f32, p.border));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(10.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(10.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new("Configurações").font(kit::medium(14.0)).color(p.text));
                 ui.add_space(12.0);
@@ -1746,7 +1730,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
             });
             // the page
             let (body, _) = ui.allocate_exact_size(egui::vec2(560.0, 520.0), Sense::hover());
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(body.shrink2(egui::vec2(28.0, 22.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink2(egui::vec2(28.0, 22.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(pages[page].1).font(kit::bold(18.0)).color(p.text));
@@ -2025,7 +2009,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     // a click outside closes (but not the click that opened it)
     if let Some(w) = win {
         let outside = ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|pos| !w.response.rect.contains(pos) && pos.x > 48.0));
-        if outside && !ctx.memory(|m| m.any_popup_open()) {
+        if outside && !ctx.any_popup_open() {
             close = true;
         }
     }
@@ -2042,9 +2026,10 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-pub fn vault_picker(app: &mut App, ctx: &egui::Context) {
+pub fn vault_picker(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
     let p = app.palette;
-    egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show(ctx, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.16).max(30.0));
             ui.label(kit::icon(icons::FEATHER, 34.0).color(p.accent_strong));
@@ -2078,7 +2063,7 @@ pub fn vault_picker(app: &mut App, ctx: &egui::Context) {
                 chosen = rfd::FileDialog::new().pick_folder();
             }
             if let Some(v) = chosen {
-                app.open_vault(ctx, v);
+                app.open_vault(&ctx, v);
             }
         });
     });

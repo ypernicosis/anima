@@ -1264,7 +1264,9 @@ impl Journal {
     }
 
     /// The whole mode; what it asks of the app comes back.
-    pub fn ui(&mut self, ctx: &egui::Context, cx: &mut Cx) -> Vec<Out> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) -> Vec<Out> {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         self.poll_inbox(cx);
         if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             self.seen = Instant::now();
@@ -1280,14 +1282,18 @@ impl Journal {
         // the material slides in from the left
         let mut panel = self.panel;
         if self.book.is_some() {
-            egui::SidePanel::left("journal-material").resizable(true).show_separator_line(false).default_width(300.0).width_range(220.0..=520.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 10 })).show_animated(ctx, panel.is_some() && !self.immersive, |ui| {
+            let mut shown = panel.is_some() && !self.immersive;
+            egui::Panel::left("journal-material").resizable(true).show_separator_line(false).default_size(300.0).size_range(220.0..=520.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut shown, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
                 self.material(ui, cx, &mut panel);
             });
+            if !shown {
+                panel = None;
+            }
         }
         self.panel = panel;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO)).show(ui, |ui| {
             if self.book.is_some() {
                 self.notebook_ui(ui, cx);
             } else {

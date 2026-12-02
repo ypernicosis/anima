@@ -56,7 +56,7 @@ impl Renderer {
     pub fn new(id: &str) -> Self {
         let id = if known(id) { id } else { SCENES[0].0 };
         let parallax = parallax::Scene::new(id);
-        Self { id: id.to_string(), image: ColorImage::new([2, 2], Color32::BLACK), size: [0, 0], last: None, parallax }
+        Self { id: id.to_string(), image: ColorImage::filled([2, 2], Color32::BLACK), size: [0, 0], last: None, parallax }
     }
 
     pub fn due(&self) -> bool {
@@ -75,7 +75,7 @@ impl Renderer {
             return &self.image;
         }
         if self.size != [w, h] {
-            self.image = ColorImage::new([w, h], Color32::BLACK);
+            self.image = ColorImage::filled([w, h], Color32::BLACK);
             self.size = [w, h];
         }
         let mut c = Canvas::new(w, h);
@@ -345,10 +345,10 @@ impl Canvas {
 }
 
 fn paint_into(c: &Canvas, out: &mut ColorImage) {
-    if out.size != [c.w, c.h] {
-        *out = ColorImage::new([c.w, c.h], Color32::BLACK);
+    if out.size() != [c.w, c.h] {
+        *out = ColorImage::filled([c.w, c.h], Color32::BLACK);
     }
-    out.pixels.copy_from_slice(&c.px);
+    out.pixels_mut().copy_from_slice(&c.px);
 }
 
 // ── the clock and the light ────────────────────────────────────────────────

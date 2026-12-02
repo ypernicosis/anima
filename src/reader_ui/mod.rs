@@ -970,7 +970,7 @@ impl Book {
         if ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             self.seen = Instant::now();
         }
-        let typing = ctx.wants_keyboard_input();
+        let typing = ctx.egui_wants_keyboard_input();
         // keys
         if !typing {
             let (next, prev, esc, home, end) = ctx.input(|i| {

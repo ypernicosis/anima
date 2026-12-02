@@ -39,7 +39,7 @@ pub struct Pass<'h> {
 }
 
 fn hash_of(v: impl std::hash::Hash) -> u64 {
-    egui::ahash::RandomState::with_seeds(7, 11, 13, 17).hash_one(v)
+    ahash::RandomState::with_seeds(7, 11, 13, 17).hash_one(v)
 }
 
 impl Heights {
@@ -111,13 +111,13 @@ impl Pass<'_> {
 /// shrank when they were measured on the frame before (and by `more`, what
 /// the editor's lines above the view grew), so what is in view stays put.
 /// `salt` is the scroll area's id salt; call before showing it.
-pub fn keep_view(ui: &egui::Ui, area: egui::ScrollArea, salt: impl std::hash::Hash, heights: &mut Heights, more: f32) -> egui::ScrollArea {
+pub fn keep_view(ui: &egui::Ui, area: egui::ScrollArea, salt: impl std::hash::Hash + std::fmt::Debug, heights: &mut Heights, more: f32) -> egui::ScrollArea {
     let shift = std::mem::take(&mut heights.shift) + more;
     if shift == 0.0 {
         return area;
     }
     let id = ui.make_persistent_id(egui::Id::new(salt));
-    let y = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.offset.y);
+    let y = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.offset().y);
     area.vertical_scroll_offset((y + shift).max(0.0))
 }
 

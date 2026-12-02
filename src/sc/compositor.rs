@@ -341,13 +341,13 @@ impl Compositor {
         let p = cx.palette;
         let mut ev = None;
         self.poll(ui.ctx());
-        egui::TopBottomPanel::top(ui.id().with("cmp-top")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::top(ui.id().with("cmp-top")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 8 })).show_inside(ui, |ui| {
             ev = self.top(ui, p);
         });
-        egui::SidePanel::left(ui.id().with("cmp-tools")).resizable(false).exact_width(196.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 10, top: 10, bottom: 10 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.id().with("cmp-tools")).resizable(false).exact_size(196.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 10, top: 10, bottom: 10 })).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("cmp-tools-s").auto_shrink([false, false]).show(ui, |ui| self.tools(ui, p));
         });
-        egui::SidePanel::right(ui.id().with("cmp-props")).resizable(false).exact_width(284.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 10 })).show_inside(ui, |ui| {
+        egui::Panel::right(ui.id().with("cmp-props")).resizable(false).exact_size(284.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 10 })).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("cmp-props-s").auto_shrink([false, false]).show(ui, |ui| self.props(ui, p));
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show_inside(ui, |ui| self.stage(ui, p, cx));
@@ -723,7 +723,7 @@ impl Compositor {
         let shift = ui.input(|i| i.modifiers.shift);
         // zoom: ⌘/Ctrl + wheel the page, Alt + wheel the art in its panel
         if resp.hovered() {
-            let (dy, cmd) = ui.input(|i| (i.raw_scroll_delta.y, i.modifiers.command));
+            let (dy, cmd) = ui.input(|i| (i.smooth_scroll_delta().y, i.modifiers.command));
             if dy != 0.0 && cmd {
                 let k = if dy > 0.0 { 1.08 } else { 1.0 / 1.08 };
                 self.zoom = Some((z * k).clamp(0.3, 16.0));

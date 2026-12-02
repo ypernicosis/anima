@@ -406,11 +406,7 @@ impl BoardEditor {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let add = kit::icon_button_sized(ui, icons::PLUS, "Adicionar referências", false, p, 24.0, 14.0);
-                let id = ui.make_persistent_id("ref-add");
-                if add.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(id));
-                }
-                egui::popup_below_widget(ui, id, &add, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&add).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(200.0);
                     if kit::menu_item(ui, icons::FOLDER_CLOSED, "Arquivos do computador…", p) {
                         self.add_files();

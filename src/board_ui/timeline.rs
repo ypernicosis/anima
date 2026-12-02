@@ -47,7 +47,7 @@ impl BoardEditor {
         let h = ui.available_height();
         // zoom the strip with Ctrl + wheel
         if clock && ui.rect_contains_pointer(ui.max_rect()) {
-            let (dy, cmd) = ui.input(|i| (i.raw_scroll_delta.y, i.modifiers.command));
+            let (dy, cmd) = ui.input(|i| (i.smooth_scroll_delta().y, i.modifiers.command));
             if cmd && dy != 0.0 {
                 self.tl.px = (self.tl.px * if dy > 0.0 { 1.12 } else { 1.0 / 1.12 }).clamp(0.4, 20.0);
             }
@@ -222,11 +222,7 @@ impl BoardEditor {
     /// The guides' and the onion skin's settings, in popups of the toolbar.
     pub(super) fn guide_menu(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) {
         let r = kit::icon_button(ui, icons::LAYOUT_GRID, "Guias: terços, centro, áreas seguras, grade", ["thirds", "center", "safe"].iter().any(|k| self.doc.board["guides"][k].as_bool() == Some(true)) || self.doc.board["guides"]["grid"].as_u64().unwrap_or(0) >= 2, p);
-        let id = ui.make_persistent_id("board-guides");
-        if r.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(id));
-        }
-        egui::popup_below_widget(ui, id, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(200.0);
             for (k, label) in [("thirds", "Terços"), ("center", "Centro"), ("safe", "Áreas seguras")] {
                 let mut on = self.doc.board["guides"][k].as_bool().unwrap_or(false);
@@ -246,11 +242,7 @@ impl BoardEditor {
         });
         let onion = self.doc.board["onion"]["enabled"].as_bool().unwrap_or(false);
         let r = kit::icon_button(ui, icons::CHEVRON_DOWN, "Ajustes do papel de cebola", false, p);
-        let id = ui.make_persistent_id("board-onion");
-        if r.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(id));
-        }
-        egui::popup_below_widget(ui, id, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(220.0);
             let o = &mut self.doc.board["onion"];
             let mut changed = false;

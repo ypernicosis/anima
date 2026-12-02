@@ -160,7 +160,7 @@ pub fn habit_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pale
         .collapsible(false)
         .resizable(false)
         .default_width(560.0)
-        .frame(egui::Frame::window(&ctx.style()).fill(p.bg).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(12).inner_margin(egui::Margin::symmetric(20, 16)));
+        .frame(egui::Frame::window(&ctx.global_style()).fill(p.bg).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(12).inner_margin(egui::Margin::symmetric(20, 16)));
     win.show(ctx, |ui| {
         ui.set_width(520.0);
         ui.add_space(2.0);
@@ -367,7 +367,7 @@ pub fn entry_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pale
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)
-        .frame(egui::Frame::window(&ctx.style()).fill(p.bg).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(12).inner_margin(egui::Margin::symmetric(20, 16)))
+        .frame(egui::Frame::window(&ctx.global_style()).fill(p.bg).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(12).inner_margin(egui::Margin::symmetric(20, 16)))
         .show(ctx, |ui| {
             ui.set_width(420.0);
             ui.horizontal(|ui| {

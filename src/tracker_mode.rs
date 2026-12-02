@@ -60,14 +60,16 @@ impl App {
         self.tracker_mode = false;
     }
 
-    pub fn tracker_mode_ui(&mut self, ctx: &egui::Context) {
+    pub fn tracker_mode_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let Some(v) = &self.vault else {
             self.tracker_mode = false;
             return;
         };
         let palette = self.palette;
         let locale = self.locale.clone();
-        let outs = self.tracker.ui(ctx, v, palette, &locale);
+        let outs = self.tracker.ui(ui, v, palette, &locale);
         for o in outs {
             match o {
                 Out::Toast(t) => self.toast(t),

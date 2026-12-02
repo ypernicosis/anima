@@ -112,7 +112,7 @@ fn preview(abs: &Path, mtime: i64, size: u64, tier: u32) -> Option<egui::ColorIm
 }
 
 fn grayscale(mut img: egui::ColorImage) -> egui::ColorImage {
-    for px in &mut img.pixels {
+    for px in img.pixels_mut() {
         let [r, g, b, a] = px.to_srgba_unmultiplied();
         let l = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32).round() as u8;
         *px = Color32::from_rgba_unmultiplied(l, l, l, a);
@@ -671,7 +671,7 @@ impl ImagesState {
                 r.context_menu(|ui| {
                     if kit::menu_item(ui, icons::PEN_LINE, "Renomear", p) {
                         self.col_edit = Some((Some(name.clone()), name.clone()));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::TRASH_2, "Excluir a coleção (as imagens ficam)", p) {
                         if let Some(h) = &home {
@@ -681,7 +681,7 @@ impl ImagesState {
                             self.collection = None;
                         }
                         self.reload_collections();
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -850,12 +850,8 @@ impl ImagesState {
                     Order::Shuffled(_) => (icons::SHUFFLE, "Embaralhadas"),
                 };
                 let or = kit::icon_button_sized(ui, glyph, tip, false, p, 26.0, 14.0);
-                let oid = ui.make_persistent_id("images-order");
-                if or.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(oid));
-                }
                 let mut pick = None;
-                egui::popup_below_widget(ui, oid, &or, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                egui::Popup::from_toggle_button_response(&or).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     ui.set_min_width(220.0);
                     for (o, g, l) in [(Order::Newest, icons::CALENDAR_CLOCK, "Salvas por último primeiro"), (Order::Oldest, icons::CALENDAR_RANGE, "Na ordem em que foram salvas"), (Order::Shuffled(0), icons::SHUFFLE, "Embaralhar")] {
                         let on = std::mem::discriminant(&o) == std::mem::discriminant(&self.order);
@@ -947,7 +943,7 @@ impl ImagesState {
                     ui.painter().rect_filled(foot, egui::CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 }, Color32::from_black_alpha(110));
                     let mut job = egui::text::LayoutJob::single_section(self.entries[i].name.clone(), egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: Color32::WHITE, ..Default::default() });
                     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.0);
-                    let g = ui.fonts(|f| f.layout_job(job));
+                    let g = ui.fonts_mut(|f| f.layout_job(job));
                     ui.painter().galley(egui::pos2(foot.left() + 10.0, foot.center().y - g.size().y / 2.0), g, Color32::WHITE);
                 }
                 if sel {
@@ -970,11 +966,11 @@ impl ImagesState {
                     if kit::menu_item(ui, icons::SCAN_SEARCH, "Imagens semelhantes", p) {
                         self.similar_to = Some(i);
                         self.query.clear();
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::CORNER_DOWN_RIGHT, "Inserir na nota", p) {
                         action = Some(ImageAction::Insert(vec![self.entries[i].key.clone()]));
-                        ui.close_menu();
+                        ui.close();
                     }
                     let boards = self.mb.boards.clone();
                     ui.menu_button("Adicionar ao moodboard", |ui| {
@@ -985,7 +981,7 @@ impl ImagesState {
                             if ui.button(&b.name).clicked() {
                                 let idx = self.dragged(i);
                                 self.queue_add_to_board(&b.id, idx);
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -997,7 +993,7 @@ impl ImagesState {
                                     let idx = self.dragged(i);
                                     let k = self.add_to_collection(&n, &idx);
                                     self.notice = Some(format!("{k} na coleção {n}"));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                         });
@@ -1006,16 +1002,16 @@ impl ImagesState {
                         if !self.selection.remove(&i) {
                             self.selection.insert(i);
                         }
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::NOTEBOOK_PEN, "Mandar ao Journal", p) {
                         let idx = self.dragged(i);
                         action = Some(ImageAction::SendToJournal(self.keys_of(&idx)));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", p) {
                         let _ = open::that(&self.entries[i].abs);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
                 }
@@ -1115,12 +1111,8 @@ impl ImagesState {
             Order::Shuffled(_) => (icons::SHUFFLE, "Embaralhadas"),
         };
         let or = kit::icon_button_sized(ui, glyph, tip, false, p, 26.0, 14.0);
-        let oid = ui.make_persistent_id("side-images-order");
-        if or.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(oid));
-        }
         let mut pick = None;
-        egui::popup_below_widget(ui, oid, &or, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        egui::Popup::from_toggle_button_response(&or).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
             ui.set_min_width(220.0);
             for (o, g, l) in [(Order::Newest, icons::CALENDAR_CLOCK, "Salvas por último primeiro"), (Order::Oldest, icons::CALENDAR_RANGE, "Na ordem em que foram salvas"), (Order::Shuffled(0), icons::SHUFFLE, "Embaralhar")] {
                 let on = std::mem::discriminant(&o) == std::mem::discriminant(&self.order);
@@ -1213,7 +1205,7 @@ impl ImagesState {
         }
         // ← and → walk through them with the pointer over the panel, while
         // nothing is being typed in (a storyboard uses them for its frames)
-        if !ui.ctx().wants_keyboard_input() && ui.ui_contains_pointer() {
+        if !ui.ctx().egui_wants_keyboard_input() && ui.ui_contains_pointer() {
             if ui.input(|inp| inp.key_pressed(egui::Key::ArrowRight)) {
                 go = Some((pos + 1) % n);
             } else if ui.input(|inp| inp.key_pressed(egui::Key::ArrowLeft)) {
@@ -1377,7 +1369,7 @@ impl ImagesState {
         });
         ui.add_space(8.0);
         // F: the whole window; + and −: zoom
-        let typing = ui.ctx().wants_keyboard_input();
+        let typing = ui.ctx().egui_wants_keyboard_input();
         if !typing && ui.input(|i| i.key_pressed(egui::Key::F) && i.modifiers.is_none()) {
             v.full = !v.full;
             v.fit = true;
@@ -1443,7 +1435,7 @@ impl ImagesState {
             ui.painter().with_clip_rect(stage).image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             if v.full {
                 // the picture alone over the whole window, on black
-                let screen = ui.ctx().screen_rect();
+                let screen = ui.ctx().input(|i| i.viewport_rect());
                 let tid = t.id();
                 let k = if v.fit { (screen.width() / size.x).min(screen.height() / size.y).min(1.0) } else { v.zoom };
                 egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
@@ -1476,7 +1468,7 @@ impl ImagesState {
         }
         let users = vault.index.read().map(|ix| ix.inlinks(&e.key)).unwrap_or_default();
         let mut go_to: Option<usize> = None;
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(side), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(side), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             kit::section(ui, &format!("Notas que usam · {}", users.len()), p);
             if users.is_empty() {

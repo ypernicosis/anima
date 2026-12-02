@@ -1021,7 +1021,7 @@ impl ImagesState {
                         } else {
                             let mut job = egui::text::LayoutJob::single_section(meta.name.clone(), egui::TextFormat { font_id: kit::medium(14.0), color: p.text, ..Default::default() });
                             job.wrap = egui::text::TextWrapping::truncate_at_width(card_w - 36.0);
-                            let g = ui.fonts(|f| f.layout_job(job));
+                            let g = ui.fonts_mut(|f| f.layout_job(job));
                             ui.painter().galley(name_pos, g, p.text);
                         }
                         let count = match meta.count { 0 => "vazio".to_string(), 1 => "1 item".into(), n => format!("{n} itens") };
@@ -1046,11 +1046,7 @@ impl ImagesState {
                                 mbs.confirm_delete = Some(meta.clone());
                             }
                         };
-                        let mid = ui.id().with(("board-menu", &meta.id));
-                        if more.clicked() {
-                            ui.memory_mut(|m| m.toggle_popup(mid));
-                        }
-                        egui::popup::popup_below_widget(ui, mid, &more, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                        egui::Popup::from_toggle_button_response(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                             ui.set_min_width(170.0);
                             menu(ui, &mut self.mb, &mut open, &mut dup);
                         });
@@ -1079,7 +1075,7 @@ impl ImagesState {
         let Some(meta) = self.mb.confirm_delete.clone() else { return };
         kit::scrim(ctx, p);
         let mut close = false;
-        egui::Window::new("mb-delete").title_bar(false).resizable(false).collapsible(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).frame(egui::Frame::popup(&ctx.style()).inner_margin(20.0)).show(ctx, |ui| {
+        egui::Window::new("mb-delete").title_bar(false).resizable(false).collapsible(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(20.0)).show(ctx, |ui| {
             ui.set_width(340.0);
             ui.label(RichText::new(format!("Excluir “{}”?", meta.name)).font(kit::medium(15.0)).color(p.text));
             ui.add_space(6.0);
@@ -1288,7 +1284,7 @@ impl ImagesState {
                     None => {
                         painter.add(egui::Shape::convex_polygon(corners.to_vec(), ink.gamma_multiply(0.08), Stroke::new(1.0_f32, ink.gamma_multiply(0.2))));
                         let msg = if self.scanning.is_some() { "Carregando…" } else { "Imagem não encontrada" };
-                        let g = ui.fonts(|f| f.layout_no_wrap(msg.into(), egui::FontId::proportional(12.0), ink.gamma_multiply(0.7)));
+                        let g = ui.fonts_mut(|f| f.layout_no_wrap(msg.into(), egui::FontId::proportional(12.0), ink.gamma_multiply(0.7)));
                         if g.size().x + 12.0 < bounds.width() {
                             painter.galley(bounds.center() - g.size() / 2.0, g, ink);
                         } else if bounds.width() > 18.0 {
@@ -1307,7 +1303,7 @@ impl ImagesState {
                 let wrap = ((it.w - padx * 2.0) * z).max(4.0) as f32;
                 let text = if editing { self.mb.edit.as_ref().unwrap().buf.clone() } else { it.text().to_string() };
                 let line_h = size * 1.32;
-                let galley = (size > 0.5).then(|| ui.fonts(|f| {
+                let galley = (size > 0.5).then(|| ui.fonts_mut(|f| {
                     let mut job = egui::text::LayoutJob::single_section(if text.is_empty() { " ".into() } else { text.clone() }, egui::TextFormat { font_id: egui::FontId::proportional(size), color, line_height: Some(line_h), ..Default::default() });
                     job.wrap.max_width = wrap;
                     f.layout_job(job)
@@ -1328,7 +1324,7 @@ impl ImagesState {
                 if let Some(g) = galley {
                     if text.is_empty() {
                         let pos = self.mb.to_screen(origin, mb::rot_pt(it.x + padx, it.y + pady, cx, cy, it.r));
-                        painter.add(egui::epaint::TextShape::new(pos, ui.fonts(|f| f.layout_no_wrap("Escreva…".into(), egui::FontId::proportional(size), color.gamma_multiply(0.45))), color).with_angle(it.r.to_radians() as f32));
+                        painter.add(egui::epaint::TextShape::new(pos, ui.fonts_mut(|f| f.layout_no_wrap("Escreva…".into(), egui::FontId::proportional(size), color.gamma_multiply(0.45))), color).with_angle(it.r.to_radians() as f32));
                     } else {
                         let pos = self.mb.to_screen(origin, mb::rot_pt(it.x + padx, it.y + pady, cx, cy, it.r));
                         painter.add(egui::epaint::TextShape::new(pos, g, color).with_angle(it.r.to_radians() as f32));
@@ -1348,7 +1344,7 @@ impl ImagesState {
                 let size = (fs * z) as f32;
                 if size > 3.0 {
                     let pos = self.mb.to_screen(origin, mb::rot_pt(it.x + pad, chip_bottom + fs * 0.35, cx, cy, it.r));
-                    let g = ui.fonts(|f| f.layout_no_wrap(it.color().to_uppercase(), egui::FontId::monospace(size), Color32::from_rgb(0x2a, 0x2a, 0x30)));
+                    let g = ui.fonts_mut(|f| f.layout_no_wrap(it.color().to_uppercase(), egui::FontId::monospace(size), Color32::from_rgb(0x2a, 0x2a, 0x30)));
                     painter.add(egui::epaint::TextShape::new(pos, g, Color32::from_rgb(0x2a, 0x2a, 0x30)).with_angle(it.r.to_radians() as f32));
                 }
                 None
@@ -1371,7 +1367,7 @@ impl ImagesState {
     /// The title a frame is picked by (screen).
     fn frame_title_rect(&self, origin: Pos2, it: &Item, ui: &egui::Ui) -> egui::Rect {
         let tl = self.mb.to_screen(origin, (it.x, it.y));
-        let w = ui.fonts(|f| f.layout_no_wrap(it.title().to_string(), kit::medium(13.0), Color32::WHITE).size().x).max(30.0);
+        let w = ui.fonts_mut(|f| f.layout_no_wrap(it.title().to_string(), kit::medium(13.0), Color32::WHITE).size().x).max(30.0);
         egui::Rect::from_min_max(tl + egui::vec2(0.0, -24.0), tl + egui::vec2(w + 6.0, -2.0))
     }
 
@@ -1512,7 +1508,7 @@ impl ImagesState {
     fn board_pointer(&mut self, ui: &egui::Ui, origin: Pos2, resp: &egui::Response, notice: &mut Option<String>) {
         let (pressed, down, released, pos, mods, mid_pressed, double) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down() || i.pointer.middle_down(), i.pointer.any_released(), i.pointer.interact_pos(), i.modifiers, i.pointer.button_pressed(egui::PointerButton::Middle), i.pointer.button_double_clicked(egui::PointerButton::Primary)));
         let hovered = resp.hovered() || resp.contains_pointer();
-        let space = ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().wants_keyboard_input();
+        let space = ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input();
         // wheel: pan, or zoom with Ctrl/⌘ (or when the wheel is set to zoom)
         if hovered && self.mb.op.is_none() {
             let (scroll, zoom_delta) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
@@ -1898,13 +1894,13 @@ impl ImagesState {
         };
         // only the visible (cropped) part counts
         let c = it.crop.unwrap_or(mb::Crop { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
-        let [w, h] = img.size;
+        let [w, h] = img.size();
         let (x0, y0) = ((c.x * w as f64) as usize, (c.y * h as f64) as usize);
         let (x1, y1) = ((((c.x + c.w) * w as f64) as usize).min(w), (((c.y + c.h) * h as f64) as usize).min(h));
         let mut rgba = Vec::new();
         for y in y0..y1 {
             for x in x0..x1 {
-                rgba.extend_from_slice(&img.pixels[y * w + x].to_srgba_unmultiplied());
+                rgba.extend_from_slice(&img.pixels()[y * w + x].to_srgba_unmultiplied());
             }
         }
         let colors = mb::palette(&rgba);
@@ -1933,7 +1929,7 @@ impl ImagesState {
             }
             return;
         }
-        if ui.ctx().wants_keyboard_input() || self.mb.help_open {
+        if ui.ctx().egui_wants_keyboard_input() || self.mb.help_open {
             return;
         }
         // copy, cut and paste arrive as events of their own
@@ -2129,11 +2125,11 @@ impl ImagesState {
                 let locked = self.mb.selected().iter().all(|i| i.locked);
                 if imgs && kit::menu_entry(ui, icons::FLIP_HORIZONTAL_2, "Espelhar", "⇧H", true, false, p) {
                     self.mb.toggle_image(false);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if imgs && kit::menu_entry(ui, icons::CONTRAST, "Tons de cinza", "G", true, false, p) {
                     self.mb.toggle_image(true);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if let Some(it) = one.clone() {
                     match it.kind {
@@ -2141,43 +2137,43 @@ impl ImagesState {
                             let known = self.known(&it).is_some();
                             if !it.locked && kit::menu_entry(ui, icons::CROP, "Recortar", "R", known, false, p) {
                                 self.mb.start_crop(&it.id, known);
-                                ui.close_menu();
+                                ui.close();
                             }
                             if it.crop.is_some() && !it.locked && kit::menu_entry(ui, icons::CROP, "Desfazer recorte", "⇧R", true, false, p) {
                                 self.mb.remove_crop(&it.id);
-                                ui.close_menu();
+                                ui.close();
                             }
                             if kit::menu_entry(ui, icons::PIPETTE, "Extrair paleta", "P", known, false, p) {
                                 self.extract_palette(&it.id);
-                                ui.close_menu();
+                                ui.close();
                             }
                             if kit::menu_entry(ui, icons::FOLDER_OPEN, "Mostrar na pasta", "", known, false, p) {
                                 if let Some(i) = self.known(&it) {
                                     reveal(Path::new(&self.entries[i].abs));
                                 }
-                                ui.close_menu();
+                                ui.close();
                             }
                             if kit::menu_entry(ui, icons::ZOOM_IN, "Aproximar", "⇧2", true, false, p) {
                                 self.mb.fit_selection();
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                         Kind::Note => {
                             if kit::menu_entry(ui, icons::PEN_LINE, "Editar texto", "Enter", !it.locked, false, p) {
                                 self.mb.start_edit(&it.id);
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                         Kind::Swatch => {
                             if kit::menu_entry(ui, icons::DROPLET, "Cor…", "Enter", !it.locked, false, p) {
                                 self.open_color(&it.id);
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                         Kind::Frame => {
                             if kit::menu_entry(ui, icons::PEN_LINE, "Renomear", "Enter", !it.locked, false, p) {
                                 self.mb.start_edit(&it.id);
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     }
@@ -2185,81 +2181,81 @@ impl ImagesState {
                 kit::menu_sep(ui, p);
                 if kit::menu_entry(ui, icons::BRING_TO_FRONT, "Trazer para a frente", "Ctrl+]", true, false, p) {
                     self.mb.reorder("front");
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::SEND_TO_BACK, "Enviar para trás", "Ctrl+[", true, false, p) {
                     self.mb.reorder("back");
-                    ui.close_menu();
+                    ui.close();
                 }
                 kit::menu_sep(ui, p);
                 if self.mb.sel.len() > 1 && kit::menu_entry(ui, icons::LAYOUT_DASHBOARD, "Organizar", "⇧O", true, false, p) {
                     self.mb.arrange(false);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::COPY, "Duplicar", "Ctrl+D", true, false, p) {
                     self.mb.duplicate();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::COPY, "Copiar", "Ctrl+C", true, false, p) {
                     self.mb.copy(notice);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, if locked { icons::LOCK_OPEN } else { icons::LOCK }, if locked { "Destravar" } else { "Travar" }, "⇧L", true, false, p) {
                     self.mb.toggle_lock();
-                    ui.close_menu();
+                    ui.close();
                 }
                 kit::menu_sep(ui, p);
                 if kit::menu_entry(ui, icons::TRASH_2, "Excluir", "⌫", true, true, p) {
                     self.mb.delete_selection(notice);
-                    ui.close_menu();
+                    ui.close();
                 }
             } else {
                 let has = !self.mb.items().is_empty();
                 if kit::menu_entry(ui, icons::CLIPBOARD, "Colar", "Ctrl+V", !self.mb.clip.is_empty(), false, p) {
                     self.mb.paste(at);
-                    ui.close_menu();
+                    ui.close();
                 }
                 kit::menu_sep(ui, p);
                 if kit::menu_entry(ui, icons::TYPE, "Nota", "T", true, false, p) {
                     self.mb.create_note(at);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::DROPLET, "Amostra de cor", "C", true, false, p) {
                     let id = self.mb.create_swatch(at, None);
                     self.open_color(&id);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::FRAME, "Seção", "F", true, false, p) {
                     let z = self.mb.cam.z;
                     self.mb.create_frame(Rect { x: at.0 - 320.0 / z, y: at.1 - 210.0 / z, w: 640.0 / z, h: 420.0 / z });
-                    ui.close_menu();
+                    ui.close();
                 }
                 kit::menu_sep(ui, p);
                 if kit::menu_entry(ui, icons::SQUARE_CHECK, "Selecionar tudo", "Ctrl+A", has, false, p) {
                     self.mb.select_all();
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::LAYOUT_DASHBOARD, "Organizar tudo", "⇧O", self.mb.items().len() > 1, false, p) {
                     self.mb.arrange(true);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::MAXIMIZE, "Ver tudo", "⇧1", true, false, p) {
                     self.mb.fit_all();
-                    ui.close_menu();
+                    ui.close();
                 }
                 kit::menu_sep(ui, p);
                 if kit::menu_entry(ui, icons::IMAGES, "Biblioteca", "L", true, false, p) {
                     self.mb.toggle_tray();
-                    ui.close_menu();
+                    ui.close();
                 }
                 let focus = self.mb.board.as_ref().is_some_and(|b| b.mode == "focus");
                 if kit::menu_entry(ui, icons::FOCUS, if focus { "Modo estúdio" } else { "Modo foco" }, "Tab", true, false, p) {
                     self.mb.set_mode(!focus, notice);
-                    ui.close_menu();
+                    ui.close();
                 }
                 if kit::menu_entry(ui, icons::CIRCLE_HELP, "Atalhos", "?", true, false, p) {
                     self.mb.help_open = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -2287,7 +2283,7 @@ impl ImagesState {
             let size = egui::vec2(((it.w - padx * 2.0) * z) as f32, ((it.h - pady * 2.0) * z).max(fs * 1.32 * z) as f32);
             let rect = egui::Rect::from_center_size(c, size);
             let font = egui::FontId::proportional((fs * z) as f32);
-            ui.put(rect, egui::TextEdit::multiline(&mut ed.buf).id(id).font(font).text_color(color).frame(false).margin(egui::Margin::ZERO).desired_width(size.x).hint_text("Escreva…"))
+            ui.put(rect, egui::TextEdit::multiline(&mut ed.buf).id(id).font(font).text_color(color).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(size.x).hint_text("Escreva…"))
         } else {
             let rect = egui::Rect::from_min_size(top_left + egui::vec2(0.0, -24.0), egui::vec2(260.0, 22.0));
             ui.put(rect, egui::TextEdit::singleline(&mut ed.buf).id(id).font(kit::medium(13.0)).text_color(ink).margin(egui::Margin::symmetric(2, 2)))
@@ -2328,8 +2324,8 @@ impl ImagesState {
             if kit::icon_button(ui, icons::ARROW_LEFT, "Moodboards", false, p).clicked() {
                 back = true;
             }
-            let w = ui.fonts(|f| f.layout_no_wrap(self.mb.name_buf.clone(), kit::medium(14.0), p.text).size().x).clamp(70.0, 300.0) + 16.0;
-            let te = ui.add(egui::TextEdit::singleline(&mut self.mb.name_buf).font(kit::medium(14.0)).frame(false).desired_width(w).margin(egui::Margin::symmetric(6, 4)));
+            let w = ui.fonts_mut(|f| f.layout_no_wrap(self.mb.name_buf.clone(), kit::medium(14.0), p.text).size().x).clamp(70.0, 300.0) + 16.0;
+            let te = ui.add(egui::TextEdit::singleline(&mut self.mb.name_buf).font(kit::medium(14.0)).frame(egui::Frame::NONE).desired_width(w).margin(egui::Margin::symmetric(6, 4)));
             if rename_now {
                 te.request_focus();
                 if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), te.id) {

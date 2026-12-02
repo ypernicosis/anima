@@ -158,7 +158,7 @@ pub fn note_name(path: &str) -> String {
 pub(crate) fn truncated(ui: &egui::Ui, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat { font_id: font, color, ..Default::default() });
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(8.0));
-    ui.fonts(|f| f.layout_job(job))
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 impl EnredoView {
@@ -341,11 +341,11 @@ impl EnredoView {
         let srcs = self.sources(&root, &ix, &b, &cols, &saga);
         let saga_on = srcs.len() > 1;
 
-        egui::TopBottomPanel::top(ui.id().with("en-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show_inside(ui, |ui| {
+        egui::Panel::top(ui.id().with("en-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show_inside(ui, |ui| {
             self.bar(ui, p, &b, &cols, &saga);
         });
         if self.sel.is_some() {
-            let r = egui::SidePanel::right(ui.id().with("en-drawer")).resizable(false).exact_width(372.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 10, top: 16, bottom: 12 })).show_inside(ui, |ui| {
+            let r = egui::Panel::right(ui.id().with("en-drawer")).resizable(false).exact_size(372.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 10, top: 16, bottom: 12 })).show_inside(ui, |ui| {
                 self.drawer(ui, p, &b, &cols, &chars, &root, &ix, &mut acts);
             });
             let rr = r.response.rect;
@@ -389,7 +389,7 @@ impl EnredoView {
     }
 
     fn keys(&mut self, ui: &egui::Ui) {
-        if ui.ctx().memory(|m| m.focused().is_some() || m.any_popup_open()) || self.new_trama.is_some() || self.era.is_some() || self.arc_pick || self.st_dialog.is_some() || self.st_editor.is_some() {
+        if ui.ctx().memory(|m| m.focused().is_some()) || ui.ctx().any_popup_open() || self.new_trama.is_some() || self.era.is_some() || self.arc_pick || self.st_dialog.is_some() || self.st_editor.is_some() {
             return;
         }
         let (esc, n, num) = ui.input(|i| {
@@ -510,11 +510,7 @@ impl EnredoView {
                 }
                 if matches!(self.mode, Mode::Grade | Mode::Escaleta | Mode::Cronologia) {
                     let fr = kit::chip(ui, Some(icons::LIST_FILTER), &short(if self.filtered() { "Filtrado" } else { "Filtrar" }), self.filtered(), p).on_hover_text("Filtrar");
-                    let popup = ui.make_persistent_id("en-filter");
-                    if fr.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(popup));
-                    }
-                    egui::popup_below_widget(ui, popup, &fr, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                    egui::Popup::from_toggle_button_response(&fr).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                         ui.set_min_width(220.0);
                         self.filter_menu(ui, p);
                     });
@@ -523,11 +519,7 @@ impl EnredoView {
                     let parts = en::parts(cols);
                     if !parts.is_empty() {
                         let ar = kit::chip(ui, Some(icons::BOOKMARK), &short(self.arco.as_deref().unwrap_or("Todos os arcos")), self.arco.is_some(), p).on_hover_text(self.arco.as_deref().unwrap_or("Todos os arcos").to_string());
-                        let popup = ui.make_persistent_id("en-arc");
-                        if ar.clicked() {
-                            ui.memory_mut(|m| m.toggle_popup(popup));
-                        }
-                        egui::popup_below_widget(ui, popup, &ar, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                        egui::Popup::from_toggle_button_response(&ar).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                             ui.set_min_width(200.0);
                             if kit::Row::new("Todos os arcos").selected(self.arco.is_none()).show(ui, p).clicked() {
                                 self.arco = None;
@@ -960,7 +952,7 @@ impl EnredoView {
                 }
                 let dim = if c.include { 1.0 } else { 0.5 };
                 painter.circle_filled(pos2(r.left() + 16.0, r.center().y), 3.5, if c.planned.is_some() { p.faint } else { status_color(&c.status) });
-                let ng = ui.fonts(|f| f.layout_no_wrap(c.label.clone(), kit::medium(12.5), p.faint));
+                let ng = ui.fonts_mut(|f| f.layout_no_wrap(c.label.clone(), kit::medium(12.5), p.faint));
                 let nw = ng.size().x;
                 painter.galley(pos2(r.left() + 26.0, r.center().y - ng.size().y / 2.0), ng, p.faint);
                 let tg = truncated(ui, &c.title, if c.planned.is_some() { egui::FontId::new(12.5, egui::FontFamily::Name("italic".into())) } else { kit::medium(12.5) }, p.text.gamma_multiply(dim), r.width() - nw - 44.0);

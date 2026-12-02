@@ -131,7 +131,7 @@ mod platform {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             let requests = std::mem::take(&mut s.requests);
-            let screen = ctx.screen_rect();
+            let screen = ctx.input(|i| i.viewport_rect());
             // A visible floating layer (menu, dialog, tooltip) covers the note.
             let layers: Vec<egui::Rect> = ctx.memory(|m| {
                 m.areas().visible_layer_ids().iter().filter_map(|layer| {

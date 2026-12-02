@@ -790,11 +790,8 @@ impl BoardEditor {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
         ui.painter().circle_filled(rect.center(), 11.0, c);
         ui.painter().circle_stroke(rect.center(), 13.0, egui::Stroke::new(1.0_f32, p.border_strong));
-        let popup = ui.make_persistent_id("board-colour");
-        if r.on_hover_text("Cor").clicked() {
-            ui.memory_mut(|m| m.toggle_popup(popup));
-        }
-        egui::popup_below_widget(ui, popup, &ui.interact(rect, popup.with("anchor"), Sense::hover()), egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        r.clone().on_hover_text("Cor");
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             let mut cc = c;
             if egui::color_picker::color_picker_color32(ui, &mut cc, egui::color_picker::Alpha::Opaque) {
                 self.color = [cc.r(), cc.g(), cc.b()];
@@ -822,12 +819,8 @@ impl BoardEditor {
             ui.spacing_mut().slider_width = 90.0;
             ui.add(egui::Slider::new(&mut s.size, 1.0..=300.0).logarithmic(true).show_value(false));
             ui.label(RichText::new(format!("{:.0}", s.size)).size(12.0).color(p.muted));
-            let more = ui.make_persistent_id("brush-more");
             let r = kit::icon_button(ui, icons::SLIDERS_HORIZONTAL, "Opacidade e estabilização", false, p);
-            if r.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(more));
-            }
-            egui::popup_below_widget(ui, more, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+            egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_min_width(220.0);
                 ui.spacing_mut().slider_width = 150.0;
                 ui.label(RichText::new("Opacidade").size(12.0).color(p.muted));
@@ -1007,19 +1000,19 @@ impl BoardEditor {
                 r.context_menu(|ui| {
                     if kit::menu_item(ui, icons::ARROW_UP, "Mover para cima", p) && i > 0 {
                         swap = Some((i, i - 1));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::ARROW_DOWN, "Mover para baixo", p) && i + 1 < n {
                         swap = Some((i, i + 1));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::FOLDER_CLOSED, "Importar .clip neste quadro…", p) {
                         clip_into = Some((i, false));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if kit::menu_item(ui, icons::PLUS, "Importar .clip num quadro novo…", p) {
                         clip_into = Some((i, true));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
                 ui.add_space(6.0);
@@ -1231,7 +1224,7 @@ impl BoardEditor {
         self.tick(ui.ctx());
         // keys (when no text field takes the keyboard; Tab moving the focus
         // between buttons does not count)
-        if !ui.ctx().wants_keyboard_input() {
+        if !ui.ctx().egui_wants_keyboard_input() {
             let k = |key| ui.input(|i| i.key_pressed(key) && i.modifiers.is_none());
             if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z))) {
                 self.redo();
@@ -1315,7 +1308,7 @@ impl BoardEditor {
         }
         // the toolbar wraps inside the panel; the rest is laid out from the panel's own rect
         let full = ui.available_rect_before_wrap();
-        let bar = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(full), |ui| {
+        let bar = ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
             ui.set_max_width(full.width());
             egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 }).show(ui, |ui| {
                 ui.set_width(full.width() - 24.0);
@@ -1333,11 +1326,11 @@ impl BoardEditor {
         if left_w > 0.0 {
             ui.painter().rect_filled(left, 0.0, p.bg_secondary);
             ui.painter().vline(left.right() - 0.5, left.y_range(), egui::Stroke::new(1.0_f32, p.border));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(12.0, 12.0))), |ui| self.frames_ui(ui, p));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(12.0, 12.0))), |ui| self.frames_ui(ui, p));
         }
         ui.painter().rect_filled(right, 0.0, p.bg_secondary);
         ui.painter().vline(right.left() + 0.5, right.y_range(), egui::Stroke::new(1.0_f32, p.border));
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(12.0, 12.0))), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(12.0, 12.0))), |ui| {
             egui::ScrollArea::vertical().id_salt("layers").show(ui, |ui| {
                 if self.doc.kind() != "canvas" {
                     self.refs_ui(ui, p);
@@ -1356,7 +1349,7 @@ impl BoardEditor {
         } else {
             (center, None)
         };
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(canvas), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(canvas), |ui| {
             if let Some(t) = self.canvas_ui(ui, p) {
                 toast = Some(t);
             }
@@ -1364,7 +1357,7 @@ impl BoardEditor {
         if let Some(s) = strip {
             ui.painter().rect_filled(s, 0.0, p.bg);
             ui.painter().hline(s.x_range(), s.top() + 0.5, egui::Stroke::new(1.0_f32, p.border));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(s.shrink2(egui::vec2(10.0, 6.0))), |ui| self.timeline_ui(ui, p));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(s.shrink2(egui::vec2(10.0, 6.0))), |ui| self.timeline_ui(ui, p));
         }
         if let Some(e) = self.error.take() {
             toast = Some(e);

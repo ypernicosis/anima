@@ -408,13 +408,9 @@ impl EnredoView {
         };
         ui.add_space(4.0);
         let r = kit::chip(ui, Some(icons::MILESTONE), &text, !mine.is_empty(), p).on_hover_text("Uma cena pode ser batida de mais de uma estrutura");
-        let popup = ui.make_persistent_id(("scene-beats", id));
-        if r.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(popup));
-        }
         let mut toggle: Option<String> = None;
         let mut clear = false;
-        egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(260.0);
             egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
                 if !mine.is_empty() && kit::menu_item(ui, icons::ERASER, "Tirar de todas as batidas", p) {
@@ -508,7 +504,7 @@ impl EnredoView {
             });
             ui.label(RichText::new("Use quantas quiser: uma para o livro, outra para um arco, outra dentro de um capítulo só. Cada uma ganha a própria faixa na Grade, sobre os capítulos em que vale.").size(12.5).color(p.muted));
             ui.add_space(10.0);
-            egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 220.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(ctx.input(|i| i.viewport_rect()).height() - 220.0).show(ui, |ui| {
                 ui.set_width(600.0);
                 let n = self.data["estruturas"].as_array().map(|a| a.len()).unwrap_or(0);
                 if n == 0 {
@@ -572,12 +568,8 @@ impl EnredoView {
                 let items: Vec<(String, bool)> = lib.iter().map(|e| (format!("{}{}{}", e.nome, if e.pronta { "" } else { "  ·  sua" }, e.capitulos.map(|c| format!("  ·  {c} capítulos")).unwrap_or_default()), false)).collect();
                 ui.horizontal(|ui| {
                     let r = kit::primary_icon(ui, icons::PLUS, if n > 0 { "Usar outra estrutura" } else { "Usar uma estrutura" }, p);
-                    let popup = ui.make_persistent_id("st-add");
-                    if r.clicked() {
-                        ui.memory_mut(|m| m.toggle_popup(popup));
-                    }
                     let mut chosen = None;
-                    egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                         ui.set_min_width(280.0);
                         for (k, (l, _)) in items.iter().enumerate() {
                             if kit::menu_item(ui, icons::MILESTONE, l, p) {
@@ -634,7 +626,7 @@ impl EnredoView {
                     edit = Some((None, None));
                 }
             });
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.memory(|m| m.any_popup_open()) {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().any_popup_open() {
                 close = true;
             }
         });
@@ -870,10 +862,10 @@ impl EnredoView {
                 ui.label(RichText::new("Esta é uma estrutura pronta. Ao salvar, ela vira uma cópia sua, e a original continua disponível.").size(12.0).color(p.muted));
             }
             ui.add_space(8.0);
-            egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 330.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(ctx.input(|i| i.viewport_rect()).height() - 330.0).show(ui, |ui| {
                 ui.set_width(640.0);
                 let m = &mut ed.m;
-                ui.add(egui::TextEdit::singleline(&mut m.nome).font(kit::bold(19.0)).frame(false).hint_text(RichText::new("Nome da estrutura").color(p.faint)).desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(&mut m.nome).font(kit::bold(19.0)).frame(egui::Frame::NONE).hint_text(RichText::new("Nome da estrutura").color(p.faint)).desired_width(f32::INFINITY));
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Duração").size(12.5).color(p.muted));
                     let mut has = m.capitulos.is_some();
@@ -917,11 +909,7 @@ impl EnredoView {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let more = kit::icon_button_sized(ui, icons::ELLIPSIS, "Mais", false, p, 24.0, 14.0);
                         more.context_menu(|_| {});
-                        let popup = ui.make_persistent_id("ste-more");
-                        if more.clicked() {
-                            ui.memory_mut(|mm| mm.toggle_popup(popup));
-                        }
-                        egui::popup_below_widget(ui, popup, &more, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                        egui::Popup::from_toggle_button_response(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                             let order = es::ordered(m);
                             if kit::menu_item(ui, icons::LIST_ORDERED, "Numerar as batidas em ordem", p) {
                                 for (k, &i) in order.iter().enumerate() {
@@ -1262,12 +1250,8 @@ fn pct_inputs(ui: &mut egui::Ui, p: Palette, auto: &mut bool, de: &mut Option<f6
 /// A chip that opens a list (same as the drawer's).
 fn pick(ui: &mut egui::Ui, p: Palette, id: &str, text: &str, items: &[(String, bool)]) -> Option<usize> {
     let r = kit::chip(ui, None, text, false, p);
-    let popup = ui.make_persistent_id(("st-pick", id));
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(popup));
-    }
     let mut out = None;
-    egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+    egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(240.0);
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
             for (i, (l, on)) in items.iter().enumerate() {

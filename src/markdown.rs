@@ -681,10 +681,10 @@ impl Runs {
         }
         let mut job = self.job;
         job.wrap.max_width = width;
-        let galley = ui.fonts(|f| crate::align::layout(f, job, width, align));
+        let galley = ui.fonts_mut(|f| crate::align::layout(f, job, width, align));
         let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
         let hover_link = resp.hover_pos().and_then(|p| {
-            let c = galley.cursor_from_pos(p - rect.min).ccursor.index;
+            let c = galley.cursor_from_pos(p - rect.min).index.0;
             self.links.iter().find(|(r, _)| r.contains(&c) || (c > 0 && r.end == c && r.contains(&(c - 1)))).map(|(_, a)| a.clone())
         });
         if hover_link.is_some() {
@@ -735,7 +735,7 @@ fn mermaid_ui(ui: &mut egui::Ui, diagram: &ateliet_core::mermaid::Diagram, size:
     let fs = size * 0.82;
     let font = FontId::proportional(fs);
     let measure = |t: &str| {
-        let g = ui.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), p.text));
+        let g = ui.fonts_mut(|f| f.layout_no_wrap(t.to_string(), font.clone(), p.text));
         (g.size().x, g.size().y)
     };
     let pad = 16.0;
@@ -869,7 +869,7 @@ pub fn math_ui(ui: &mut egui::Ui, src: &str, size: f32, display: bool, color: Co
         Face::Italic => "garamond-italic",
         Face::Bold => "garamond-bold",
     }.into());
-    let measure = |t: &str, s: f32, f: Face| ui.fonts(|fo| fo.layout_no_wrap(t.to_string(), FontId::new(s, family(f)), color).size().x);
+    let measure = |t: &str, s: f32, f: Face| ui.fonts_mut(|fo| fo.layout_no_wrap(t.to_string(), FontId::new(s, family(f)), color).size().x);
     let b = ateliet_core::texlayout::layout(src, size, display, &measure);
     let avail = ui.available_width();
     // too wide: scaled down to fit (never below half)
@@ -1042,7 +1042,7 @@ impl<'h> Renderer<'h> {
                     let mut sub = Runs::new();
                     self.runs(&mut sub, children, size, base, None);
                     for mut section in sub.job.sections {
-                        let text = &sub.job.text[section.byte_range.clone()];
+                        let text = &sub.job.text[section.byte_range.start.0..section.byte_range.end.0];
                         let link = self.typo.link.unwrap_or(p.link());
                         section.format.color = if ok { link } else { link.gamma_multiply(0.6) };
                         if matches!(target, Target::Tag(_)) {
@@ -1298,7 +1298,7 @@ impl<'h> Renderer<'h> {
                 egui::Frame::new().fill(p.code_bg).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::ScrollArea::horizontal().id_salt(("code", text.len(), lang)).show(ui, |ui| {
-                        let galley = ui.fonts(|f| f.layout_no_wrap(text.clone(), FontId::new(size * 0.85, FontFamily::Name("theme-mono".into())), p.text));
+                        let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), FontId::new(size * 0.85, FontFamily::Name("theme-mono".into())), p.text));
                         let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
                         crate::find::paint(ui, &galley, rect.min);
                         ui.painter().galley(rect.min, galley, p.text);

@@ -938,16 +938,16 @@ impl MapaView {
                     ui.menu_button(kit::icon(icons::ELLIPSIS, 15.0).color(p.muted), |ui| {
                         if kit::menu_item(ui, icons::IMAGE, "Trocar imagem base…", p) {
                             self.pick = Some((PickFor::Base, String::new()));
-                            ui.close_menu();
+                            ui.close();
                         }
                         if kit::menu_entry(ui, icons::IMAGE_DOWN, "Exportar PNG", "", self.exporting.is_none() && self.tex.is_some(), false, p) {
                             self.export(root, cx);
-                            ui.close_menu();
+                            ui.close();
                         }
                         if kit::menu_item(ui, icons::FILE_TEXT, "Abrir como Markdown", p) {
                             let _ = self.save(root);
                             acts.push(Action::AsMarkdown(self.path.clone()));
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 });
@@ -1612,7 +1612,7 @@ fn map_text(painter: &egui::Painter, a: Pos2, text: &str, size: f32, family: &st
     let mk = |c: Color32| {
         let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat { font_id: font.clone(), color: c, extra_letter_spacing: size * spacing, ..Default::default() });
         job.wrap.max_width = f32::INFINITY;
-        painter.ctx().fonts(|f| f.layout_job(job))
+        painter.ctx().fonts_mut(|f| f.layout_job(job))
     };
     let g = mk(color);
     let sz = g.size();

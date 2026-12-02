@@ -13,6 +13,7 @@
 
 mod blur;
 pub mod effects;
+#[cfg(feature = "glow-glass")]
 mod glass;
 mod parallax;
 mod scene;
@@ -329,6 +330,7 @@ pub struct Wallpaper {
     /// than its body, but never a hard cut).
     rim_blur: Option<TextureHandle>,
     /// The GLSL Liquid Glass material; `None` falls back to the CPU frost.
+    #[cfg(feature = "glow-glass")]
     glass: Option<Arc<glass::Glass>>,
     /// The last decoded frame, before the print effect.
     raw: Option<ColorImage>,
@@ -365,6 +367,7 @@ impl Default for Wallpaper {
             sharp: None,
             blur: None,
             rim_blur: None,
+            #[cfg(feature = "glow-glass")]
             glass: None,
             raw: None,
             fx_key: String::new(),
@@ -393,6 +396,7 @@ impl Wallpaper {
 
     /// Build the GLSL material on the real GL context. Tests and other
     /// renderers simply keep the CPU frost.
+    #[cfg(feature = "glow-glass")]
     pub fn attach_gl(&mut self, gl: Arc<eframe::glow::Context>) {
         self.glass = glass::Glass::new(&gl).map(Arc::new);
     }
@@ -490,7 +494,7 @@ impl Wallpaper {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
-        let screen = ctx.screen_rect();
+        let screen = ctx.input(|i| i.viewport_rect());
         if screen.width() > 1.0 && screen != self.screen {
             self.screen = screen;
             self.blur_pending = true;
@@ -521,7 +525,7 @@ impl Wallpaper {
         // A new effect (or the window turning light or dark) reprints the
         // picture from the raw frame.
         if self.raw.is_some() {
-            let light = !ctx.style().visuals.dark_mode;
+            let light = !ctx.global_style().visuals.dark_mode;
             let key = effects::key(&self.settings.effect, &self.settings.intensity, &self.settings.density, self.settings.fade, light);
             if key != self.fx_key {
                 self.push_frame(ctx);
@@ -656,7 +660,7 @@ impl Wallpaper {
     /// Prints the raw frame with the effect in force and puts it on screen.
     fn push_frame(&mut self, ctx: &egui::Context) {
         let Some(raw) = self.raw.as_ref() else { return };
-        let light = !ctx.style().visuals.dark_mode;
+        let light = !ctx.global_style().visuals.dark_mode;
         let mut img = raw.clone();
         effects::apply(&mut img, &self.settings.effect, &self.settings.intensity, &self.settings.density, self.settings.fade, light);
         self.fx_key = effects::key(&self.settings.effect, &self.settings.intensity, &self.settings.density, self.settings.fade, light);
@@ -671,11 +675,11 @@ impl Wallpaper {
 
     fn make_blur(&mut self, ctx: &egui::Context) {
         let Some(src) = &self.frame else { return };
-        let target = if src.size[0] < 320 { src.size[0] } else { 320 };
+        let target = if src.size()[0] < 320 { src.size()[0] } else { 320 };
         let radius = self.settings.blur * target as f32 / self.screen.width().max(1.0);
         let out = blur::frost(src, target, radius);
-        let n = out.pixels.len().max(1) as f32;
-        self.luma = out.pixels.iter().map(|c| (c.r() as f32 * 0.2126 + c.g() as f32 * 0.7152 + c.b() as f32 * 0.0722) / 255.0).sum::<f32>() / n;
+        let n = out.pixels().len().max(1) as f32;
+        self.luma = out.pixels().iter().map(|c| (c.r() as f32 * 0.2126 + c.g() as f32 * 0.7152 + c.b() as f32 * 0.0722) / 255.0).sum::<f32>() / n;
         let rim = blur::frost(src, target, (radius * 0.42).max(0.8));
         match &mut self.blur {
             Some(tex) => tex.set(out, TextureOptions::LINEAR),
@@ -691,15 +695,15 @@ impl Wallpaper {
 
     /// Paint the sharp wallpaper under every panel. Call before any panel.
     pub fn paint(&mut self, ctx: &egui::Context) {
-        let screen = ctx.screen_rect();
+        let screen = ctx.input(|i| i.viewport_rect());
         self.screen = screen;
-        let base = ctx.style().visuals.panel_fill;
+        let base = ctx.global_style().visuals.panel_fill;
         let painter = ctx.layer_painter(egui::LayerId::background());
         painter.rect_filled(screen, 0.0, base);
         let (Some(tex), Some(img)) = (&self.sharp, &self.frame) else { return };
         let overscan = if self.settings.parallax && self.settings.kind != Kind::Scene { 1.05 } else { 1.0 };
         let (pan, zoom) = self.pan_zoom();
-        let mut mapping = Mapping::cover(img.size, screen, overscan, zoom, pan);
+        let mut mapping = Mapping::cover(img.size(), screen, overscan, zoom, pan);
         if self.settings.parallax && self.settings.kind != Kind::Scene {
             mapping.rect = mapping.rect.translate(self.parallax * 10.0);
         }
@@ -774,6 +778,7 @@ impl Wallpaper {
         }
         let alpha = alpha.clamp(0.0, 0.85);
 
+        #[cfg(feature = "glow-glass")]
         if let Some(shader) = &self.glass {
             let pointer = ui.ctx().input(|i| i.pointer.hover_pos()).map(|q| {
                 Vec2::new(((q.x - rect.center().x) / rect.width().max(1.0) * 2.0).clamp(-1.0, 1.0), ((q.y - rect.center().y) / rect.height().max(1.0) * 2.0).clamp(-1.0, 1.0))
@@ -850,7 +855,7 @@ impl Wallpaper {
         if !self.adjusting {
             return;
         }
-        let (Some(id), Some(img)) = (self.preview().map(|t| t.id()), self.frame.as_ref().map(|f| f.size)) else {
+        let (Some(id), Some(img)) = (self.preview().map(|t| t.id()), self.frame.as_ref().map(|f| f.size())) else {
             self.adjusting = false;
             return;
         };
@@ -874,7 +879,7 @@ impl Wallpaper {
                 self.dirty = true;
             }
             if resp.hovered() {
-                let scroll = ui.input(|i| i.raw_scroll_delta.y);
+                let scroll = ui.input(|i| i.smooth_scroll_delta().y);
                 if scroll.abs() > 0.5 {
                     self.settings.zoom = (self.settings.zoom * (1.0 + scroll * 0.0015)).clamp(1.0, 4.0);
                     self.dirty = true;

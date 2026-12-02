@@ -190,7 +190,7 @@ impl Journal {
         let mut go = false;
         kit::scrim(ctx, p);
         let name = d.path.rsplit('/').next().unwrap_or(&d.path).trim_end_matches(".storyboard").to_string();
-        egui::Window::new("journal-board-dialog").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).fixed_size(vec2(460.0, 0.0)).frame(egui::Frame::window(&ctx.style()).fill(p.bg).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
+        egui::Window::new("journal-board-dialog").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).fixed_size(vec2(460.0, 0.0)).frame(egui::Frame::window(&ctx.global_style()).fill(p.bg).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
             ui.label(RichText::new(&name).font(kit::bold(16.0)).color(p.text));
             ui.add_space(10.0);
             // the preview, playing the span (or showing the frame)
