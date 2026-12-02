@@ -23,7 +23,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
         ui.vertical(|ui| {
             ui.label(RichText::new("Tarefas").font(kit::bold(23.0)).color(p.text));
             ui.add_space(2.0);
-            ui.label(RichText::new(format!("{open} em aberto · {overdue} atrasadas · lidas das notas do cofre")).font(FontId::proportional(11.5)).color(p.muted));
+            ui.label(RichText::new(format!("{open} em aberto · {overdue} atrasadas · fonte: {}", t.task_note)).font(FontId::proportional(11.5)).color(p.muted));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::icon_chip(ui, icons::LAYOUT_GRID, "Matriz", t.task_view == TaskView::Matrix, p).clicked() {
@@ -35,6 +35,18 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
         });
     });
     ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.label(kit::icon(icons::FILE_TEXT, 13.0).color(p.faint));
+        ui.label(RichText::new(&t.task_note).font(kit::medium(11.0)).color(p.muted));
+        if t.task_note_exists(vault) {
+            if kit::quiet(ui, Some(icons::ARROW_UP_RIGHT), "Abrir a nota", p).clicked() {
+                out.push(Out::Open(t.task_note.clone()));
+            }
+        } else {
+            ui.label(RichText::new("será criada quando a primeira tarefa entrar").font(FontId::proportional(10.0)).color(p.faint));
+        }
+    });
+    ui.add_space(6.0);
 
     ui.horizontal_wrapped(|ui| {
         for s in [Smart::Today, Smart::Overdue, Smart::Upcoming, Smart::NoDate, Smart::Open, Smart::Done] {
@@ -72,10 +84,10 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
                     t.new_task_when = when;
                 }
             }
-            ui.label(RichText::new("· entra na nota de hoje, seção Tarefas").font(FontId::proportional(10.0)).color(p.faint));
+            ui.label(RichText::new(format!("· entra em {}", t.task_note)).font(FontId::proportional(10.0)).color(p.faint));
         });
         if add && !t.new_task.trim().is_empty() {
-            out.push(Out::AddTask { text: t.new_task.trim().to_string(), due: t.new_task_when.date(today), created: today });
+            out.push(Out::AddTask { note: t.task_note.clone(), text: t.new_task.trim().to_string(), due: t.new_task_when.date(today), created: today });
             t.new_task.clear();
         }
     });
@@ -285,7 +297,7 @@ fn empty(ui: &mut egui::Ui, t: &mut Tracker, p: Palette, today: NaiveDate) {
             ui.add_space(8.0);
             ui.label(RichText::new(title).font(kit::medium(15.0)).color(p.text));
             ui.add_space(3.0);
-            ui.label(RichText::new("As tarefas vêm das listas `- [ ]` das notas. Escreva uma acima ou marque uma na nota.").font(FontId::proportional(11.0)).color(p.muted));
+            ui.label(RichText::new(format!("A nota {} está vazia. Escreva uma acima: a Rotina não lê as tarefas do resto do cofre.", t.task_note)).font(FontId::proportional(11.0)).color(p.muted));
             let _ = today;
         });
     });

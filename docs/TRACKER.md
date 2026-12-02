@@ -25,11 +25,11 @@ uso diário e descartadas as que transformam a rotina em cobrança.
 
 | App | O que ele faz bem | O que entrou | O que ficou de fora |
 |---|---|---|---|
-| **Things 3** | A lista **Hoje** é uma decisão editorial, não um filtro burro; **Upcoming**, **Anytime**, **Someday**; entrada rápida; tipografia e espaçamento. | Hoje inclui atrasadas; amanhã, próximas e sem data; captura rápida na nota diária; agrupamento por quando. | Projetos, áreas, checklists e horários. |
+| **Things 3** | A lista **Hoje** é uma decisão editorial, não um filtro burro; **Upcoming**, **Anytime**, **Someday**; entrada rápida; tipografia e espaçamento. | Hoje inclui atrasadas; amanhã, próximas e sem data; captura rápida numa nota de tarefas própria; agrupamento por quando. | Projetos, áreas, checklists e horários. |
 | **Todoist / TickTick** | Listas inteligentes (Hoje, Próximos 7 dias, Caixa de entrada), prioridades, etiquetas, filtros. | Seis listas inteligentes, busca por texto/nota/tag, prioridades e matriz de Eisenhower. | Recorrência de tarefas, colaboração e notificações. |
 | **Todoist Karma** | Feedback de progresso. | Métricas no painel, sem pontos arbitrários. | Karma e níveis. |
 | **Sunsama / revisão semanal** | Fechar a semana olhando o que funcionou, o que atrapalhou e o que ajustar. | **Revisão da semana** em uma nota gerada, com a tabela de números e espaço para escrever. | Ritual diário guiado e time blocking. |
-| **GTD** | Capturar tudo, decidir depois; separar o que é urgente do que é importante. | Captura rápida para a nota de hoje e matriz importância × urgência. | O sistema completo de contextos e revisões. |
+| **GTD** | Capturar tudo, decidir depois; separar o que é urgente do que é importante. | Captura rápida para a nota de tarefas e matriz importância × urgência. | O sistema completo de contextos e revisões. |
 | **Beeminder** | Contratos de compromisso com dinheiro. | Nada. | Penalidades financeiras. |
 
 ### Métodos
@@ -47,9 +47,12 @@ uso diário e descartadas as que transformam a rotina em cobrança.
 ## 2. Decisões de desenho
 
 1. **O cofre é a fonte da verdade.** Nenhum banco de dados paralelo. Cada
-   hábito é uma nota markdown; cada registro é uma linha de uma tabela. Os
-   tarefas são as linhas `- [ ]` que já existem nas notas. Se o Ateliet
-   desaparecer, o Obsidian continua abrindo tudo.
+   hábito é uma nota markdown; cada registro é uma linha de uma tabela. As
+   tarefas da Rotina ficam numa nota própria, `Rotina/Tarefas.md`, e o tracker
+   **não varre o resto do cofre** em busca de `- [ ]`: numa vault grande, isso
+   transformaria listas de leitura e projetos em centenas de tarefas falsas.
+   A nota de tarefas e as notas de hábito continuam legíveis no Obsidian, mas
+   a Rotina não depende de um plugin nem de uma convenção global de tarefas.
 2. **Uma nota por hábito, não um arquivo gigante.** O hábito pode ser movido,
    renomeado e consultado pelo Dataview. O tracker descobre pelo frontmatter,
    não pela pasta, então uma nota pode morar em qualquer lugar.
@@ -145,7 +148,11 @@ do calendário. O dia em curso nunca quebra a sequência antes de acabar.
 
 ### 3.4 Tarefas
 
-A tarefa continua sendo uma linha da nota:
+A Rotina tem uma nota de tarefas própria, `Rotina/Tarefas.md`. Só ela é
+lida. Uma lista de leitura, um projeto com checkboxes ou uma nota diária cheia
+de `- [ ]` não entram no tracker, mesmo que existam no cofre.
+
+A tarefa é uma linha dessa nota:
 
 ```markdown
 - [ ] Ligar para Ana [due:: 2026-12-01] [priority:: alta] #pessoal
@@ -165,9 +172,8 @@ Listas inteligentes: **Hoje** (inclui atrasadas), **Atrasadas**, **Próximas**
 cruza importância (prioridade média/alta ou `#importante`) com urgência (vence
 em até dois dias ou já atrasou).
 
-A captura rápida grava na nota diária de hoje, sob `## Tarefas`, com
-`[due:: AAAA-MM-DD]` e `[created:: AAAA-MM-DD]`. O app cria a nota diária com o
-modelo configurado, se ela ainda não existir.
+A captura rápida grava em `Rotina/Tarefas.md`, criando a nota quando ela ainda
+não existe, com `[due:: AAAA-MM-DD]` e `[created:: AAAA-MM-DD]`.
 
 ### 3.5 Revisão
 
@@ -204,11 +210,12 @@ Se a nota já existe, ela é aberta e não é sobrescrita.
 
 ### Tarefas
 
+- A nota `Rotina/Tarefas.md` é a única fonte; o resto do cofre não é varrido.
 - Listas inteligentes com contagem, busca, captura rápida.
 - Lista agrupada por atrasadas, hoje, amanhã, esta semana, depois e sem data.
 - Matriz 2×2 para decidir o que fazer agora, agendar, delegar ou deixar para
   quando sobrar.
-- O texto é o da nota; abrir leva à linha e marcar grava a linha.
+- O texto é o da nota de tarefas; abrir leva à linha e marcar grava a linha.
 
 ### Insights
 
