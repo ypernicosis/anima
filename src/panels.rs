@@ -918,6 +918,16 @@ fn videos(app: &mut App, ui: &mut egui::Ui) {
                     }
                     ui.close_menu();
                 }
+                kit::menu_sep(ui, p);
+                if kit::menu_item(ui, icons::PEN_LINE, "Renomear…", p) {
+                    app.video_tools.open_rename(&path);
+                    ui.close_menu();
+                }
+                if crate::media_ui::trim_supported() && kit::menu_item(ui, icons::SCISSORS, "Cortar…", p) {
+                    let info = app.vault.as_ref().and_then(|v| crate::media_ui::video_info(&v.abs(&path)));
+                    app.video_tools.open_trim(&path, info);
+                    ui.close_menu();
+                }
             });
         }
     });

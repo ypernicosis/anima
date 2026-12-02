@@ -262,6 +262,7 @@ pub struct App {
     pub updater: crate::update::Updater,
     pub music: crate::music::Music,
     pub video: crate::work_video::Video,
+    pub video_tools: crate::video_tools::Tools,
     pub focus: Option<crate::sc::focus::Focus>,
     pub sprint: Option<crate::sc::focus::Sprint>,
     pub focus_restore: (bool, bool),
@@ -332,6 +333,7 @@ impl App {
             updater: crate::update::Updater::new(),
             music: Default::default(),
             video: Default::default(),
+            video_tools: Default::default(),
             focus: None,
             sprint: None,
             focus_restore: (true, true),
@@ -1852,6 +1854,17 @@ impl eframe::App for App {
         panels::settings_window(self, ctx);
         self.wallpaper.adjust_ui(ctx, self.palette);
         self.templater.show_prompt(ctx, self.palette);
+        let outcomes = self.video_tools.ui(ctx, self.vault.as_ref(), self.palette);
+        for outcome in outcomes {
+            match outcome {
+                crate::video_tools::Outcome::Rename { path, to } => self.rename(&path, &to),
+                crate::video_tools::Outcome::Insert(path) => {
+                    if let Some(v) = self.vault.as_mut() { v.rescan(); }
+                    self.insert_pictures(&[path]);
+                }
+                crate::video_tools::Outcome::Toast(text) => self.toast(text),
+            }
+        }
         panels::toasts(self, ctx);
         self.video.sync(ctx, frame);
         crate::media_ui::sync(ctx, frame);
