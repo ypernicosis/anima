@@ -72,8 +72,8 @@ pub enum Out {
     Open(String),
     /// Leave the mode and open a note at a line (a task).
     OpenTask(String, usize),
-    /// Append a task to the daily note (the app creates it, template included).
-    AddTask { text: String, due: Option<NaiveDate>, created: NaiveDate },
+    /// Append a task to the tracker's own task note (created when missing).
+    AddTask { note: String, text: String, due: Option<NaiveDate>, created: NaiveDate },
     /// Write `[ ]` or `[x]` at a task line.
     ToggleTask(String, usize, char),
     /// Files were added to the vault.
@@ -117,6 +117,9 @@ pub struct Tracker {
     pub task_smart: Smart,
     pub task_view: TaskView,
     pub task_query: String,
+    /// The one note the tracker reads tasks from. It never scans the rest of
+    /// the vault: a checkbox in a reading list is not a task.
+    pub task_note: String,
     pub new_task: String,
     pub new_task_when: NewTaskWhen,
     tasks: Vec<Task>,
@@ -147,6 +150,7 @@ impl Default for Tracker {
             task_smart: Smart::Today,
             task_view: TaskView::List,
             task_query: String::new(),
+            task_note: format!("{}/Tarefas.md", model::FOLDER),
             new_task: String::new(),
             new_task_when: NewTaskWhen::Today,
             tasks: Vec::new(),
@@ -369,14 +373,19 @@ impl Tracker {
     pub fn tasks(&mut self, vault: &Vault) -> &[Task] {
         let generation = vault.index.read().unwrap().generation;
         if self.tasks_gen != Some(generation) {
+            let path = self.task_note.clone();
             let list = {
                 let ix = vault.index.read().unwrap();
-                tasks::collect(&ix)
+                tasks::collect(&ix, &path)
             };
             self.tasks = list;
             self.tasks_gen = Some(generation);
         }
         &self.tasks
+    }
+
+    pub fn task_note_exists(&self, vault: &Vault) -> bool {
+        vault.abs(&self.task_note).is_file()
     }
 
     pub fn task_counts(&mut self, vault: &Vault, today: NaiveDate) -> (usize, usize, usize) {
@@ -1100,5 +1109,13 @@ mod tests {
         assert!(t.save_editor(&vault));
         assert!(dir.path().join("Rotina/Água.md").is_file());
         assert!(t.habits.iter().any(|h| h.name == "Água"));
+
+        // tasks from the rest of the vault are not tasks of the tracker
+        std::fs::write(dir.path().join("Outra.md"), "- [ ] falsa\n").unwrap();
+        std::fs::write(dir.path().join("Rotina/Tarefas.md"), "- [ ] real\n").unwrap();
+        vault.index.write().unwrap().update(&["Outra.md".to_string(), "Rotina/Tarefas.md".to_string()]);
+        let tasks = t.tasks(&vault);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].text, "real");
     }
 }

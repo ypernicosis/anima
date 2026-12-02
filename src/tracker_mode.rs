@@ -82,7 +82,7 @@ impl App {
                         t.scroll_to = Some(line);
                     }
                 }
-                Out::AddTask { text, due, created } => self.add_tracker_task(&text, due, created),
+                Out::AddTask { note, text, due, created } => self.add_tracker_task(&note, &text, due, created),
                 Out::ToggleTask(path, line, status) => self.toggle_task(&path, line, status),
                 Out::Rescan => {
                     if let Some(v) = self.vault.as_mut() {
@@ -94,29 +94,22 @@ impl App {
         }
     }
 
-    /// Append a task to today's daily note (created from the template when it
-    /// does not exist yet), under the note's `## Tarefas` section.
-    fn add_tracker_task(&mut self, text: &str, due: Option<chrono::NaiveDate>, created: chrono::NaiveDate) {
+    /// Append a task to the tracker's own task note, creating the note when
+    /// it does not exist. The rest of the vault is never read or changed.
+    fn add_tracker_task(&mut self, note: &str, text: &str, due: Option<chrono::NaiveDate>, created: chrono::NaiveDate) {
         self.save_all();
         let Some(v) = &self.vault else { return };
-        let today = datefmt::today().date();
-        let path = match crate::daily::ensure(v, &self.daily, today, &self.locale) {
-            Ok(p) => p,
-            Err(e) => {
-                self.toast(format!("Não foi possível criar a nota de hoje: {e}"));
-                return;
-            }
-        };
-        let Ok(body) = std::fs::read_to_string(v.abs(&path)) else {
-            self.toast("Não foi possível ler a nota de hoje.");
-            return;
+        let path = if note.trim().is_empty() { "Rotina/Tarefas.md" } else { note.trim() };
+        let body = match std::fs::read_to_string(v.abs(path)) {
+            Ok(b) => b,
+            Err(_) => "---\ntracker: tarefas\n---\n\n## Tarefas\n\n".to_string(),
         };
         let new = tasks::append_task(&body, text, due, Some(created));
-        if let Err(e) = v.write(&path, &new) {
+        if let Err(e) = v.write(path, &new) {
             self.toast(format!("Não foi possível guardar a tarefa: {e}"));
             return;
         }
-        v.index.write().unwrap().update(std::slice::from_ref(&path));
+        v.index.write().unwrap().update(&[path.to_string()]);
         self.vault.as_mut().unwrap().rescan();
         self.toast(format!("Tarefa em {path}."));
     }

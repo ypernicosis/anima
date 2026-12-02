@@ -244,44 +244,45 @@ pub fn quadrant(t: &Task, today: NaiveDate) -> Quadrant {
     }
 }
 
-/// Every open or finished task in the vault, sorted by note and line.
-pub fn collect(index: &Index) -> Vec<Task> {
-    let mut paths: Vec<&String> = index.page_paths().collect();
-    paths.sort();
+/// Every open or finished task in one note, sorted by line.
+///
+/// Only this note is read. The tracker deliberately does not scan the whole
+/// vault: a checkbox in a reading list or a project note is not a tracker
+/// task, and treating every `- [ ]` in a large vault as one produced hundreds
+/// of false tasks.
+pub fn collect(index: &Index, path: &str) -> Vec<Task> {
+    let Some(page) = index.page(path) else { return Vec::new() };
     let mut out = Vec::new();
-    for path in paths {
-        let Some(page) = index.page(path) else { continue };
-        for item in &page.lists {
-            let Some(status) = item.status else { continue };
-            let due = field_date(item, &["due", "vencimento", "prazo", "data"]);
-            let scheduled = field_date(item, &["scheduled", "agendado", "agenda"]);
-            let start = field_date(item, &["start", "inicio", "início", "comecar", "começar"]);
-            let completed = field_date(item, &["completion", "concluido", "concluído", "done", "conclusao", "conclusão"]);
-            let priority = field_priority(item);
-            let text = clean_text(&item.text);
-            if text.trim().is_empty() {
-                continue;
-            }
-            let indent = indent_of(page, &item.parent);
-            out.push(Task {
-                path: path.clone(),
-                line: item.line,
-                text,
-                status,
-                done: matches!(status, 'x' | 'X'),
-                cancelled: status == '-',
-                due,
-                scheduled,
-                start,
-                completed,
-                priority,
-                tags: item.tags.iter().map(|t| t.trim_start_matches('#').to_string()).collect(),
-                section: item.section.clone(),
-                indent,
-            });
+    for item in &page.lists {
+        let Some(status) = item.status else { continue };
+        let due = field_date(item, &["due", "vencimento", "prazo", "data"]);
+        let scheduled = field_date(item, &["scheduled", "agendado", "agenda"]);
+        let start = field_date(item, &["start", "inicio", "início", "comecar", "começar"]);
+        let completed = field_date(item, &["completion", "concluido", "concluído", "done", "conclusao", "conclusão"]);
+        let priority = field_priority(item);
+        let text = clean_text(&item.text);
+        if text.trim().is_empty() {
+            continue;
         }
+        let indent = indent_of(page, &item.parent);
+        out.push(Task {
+            path: path.to_string(),
+            line: item.line,
+            text,
+            status,
+            done: matches!(status, 'x' | 'X'),
+            cancelled: status == '-',
+            due,
+            scheduled,
+            start,
+            completed,
+            priority,
+            tags: item.tags.iter().map(|t| t.trim_start_matches('#').to_string()).collect(),
+            section: item.section.clone(),
+            indent,
+        });
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    out.sort_by(|a, b| a.line.cmp(&b.line));
     out
 }
 
@@ -526,7 +527,7 @@ mod tests {
         let note = "---\ntags: [pessoal]\n---\n\n## Tarefas\n\n- [ ] Ligar para Ana [due:: 2026-12-01] [priority:: alta] #pessoal\n- [ ] Comprar pão \u{1F4C5} 2026-12-03\n- [ ] Preparar a viagem [scheduled:: 2026-12-01] [due:: 2026-12-10]\n- [ ] Sem data\n- [x] Feita \u{2705} 2026-11-30\n";
         std::fs::write(dir.path().join("Hoje.md"), note).unwrap();
         let ix = Index::build(dir.path());
-        let tasks = collect(&ix);
+        let tasks = collect(&ix, "Hoje.md");
         assert_eq!(tasks.len(), 5);
         let ana = tasks.iter().find(|t| t.text == "Ligar para Ana").unwrap();
         assert_eq!(ana.due, Some(d("2026-12-01")));
@@ -603,13 +604,19 @@ mod tests {
     }
 
     #[test]
-    fn sorts_by_note_then_line() {
+    fn only_the_chosen_note_is_read() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("B.md"), "- [ ] b2\n- [ ] b1\n").unwrap();
         std::fs::write(dir.path().join("A.md"), "- [ ] a\n").unwrap();
         let ix = Index::build(dir.path());
-        let tasks = collect(&ix);
-        assert_eq!(tasks.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(), vec!["A.md", "B.md", "B.md"]);
-        assert_eq!(tasks[1].text, "b2");
+        let tasks = collect(&ix, "B.md");
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| t.path == "B.md"));
+        assert_eq!(tasks[0].text, "b2");
+        assert_eq!(tasks[1].text, "b1");
+        let other = collect(&ix, "A.md");
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].text, "a");
+        assert!(collect(&ix, "missing.md").is_empty());
     }
 }
