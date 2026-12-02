@@ -33,6 +33,7 @@ pub enum Cmd {
     ChangeVault,
     ImageMode,
     JournalMode,
+    TrackerMode,
     SendToJournal,
     NewStoryboard,
     NewQuadro,
@@ -98,6 +99,7 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::ChangeVault, "app:open-vault", "Abrir outro cofre"),
     (Cmd::ImageMode, "images:toggle-mode", "Imagens: Alternar modo imagem"),
     (Cmd::JournalMode, "journal:toggle-mode", "Journal: Abrir os cadernos"),
+    (Cmd::TrackerMode, "tracker:open", "Rotina: Abrir os hábitos e as tarefas"),
     (Cmd::SendToJournal, "journal:send-selection", "Journal: Mandar a seleção ao Journal"),
     (Cmd::ReaderShelf, "leitor:estante", "Leitor: Abrir a estante (EPUB, PDF, quadrinhos)"),
     (Cmd::ReaderBeside, "leitor:ler-ao-lado", "Leitor: Ler ao lado do Journal"),
@@ -159,6 +161,7 @@ pub(crate) fn default_shortcut(c: Cmd) -> Option<KeyboardShortcut> {
         Cmd::Settings => KeyboardShortcut::new(cmd, Key::Comma),
         Cmd::ImageMode => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::I),
         Cmd::JournalMode => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::J),
+        Cmd::TrackerMode => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::T),
         Cmd::Video => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::V),
         Cmd::Back => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::ArrowLeft),
         Cmd::ReplaceTemplates => KeyboardShortcut::new(Modifiers::ALT, Key::R),
@@ -220,6 +223,20 @@ pub fn load_hotkeys(cfg: &VaultConfig) -> Vec<(String, KeyboardShortcut)> {
 }
 
 pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
+    if app.tracker_mode {
+        match c {
+            Cmd::TrackerMode | Cmd::Settings | Cmd::Update | Cmd::Video | Cmd::ShowVideo | Cmd::ToggleVideo => {}
+            Cmd::ToggleLeft => {
+                app.tracker.show_side = !app.tracker.show_side;
+                return;
+            }
+            Cmd::ToggleRight => {
+                app.tracker.show_inspector = !app.tracker.show_inspector;
+                return;
+            }
+            _ => app.close_tracker(),
+        }
+    }
     match c {
         Cmd::NewNote => {
             // where new notes go (Files and links)
@@ -385,15 +402,19 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         Cmd::ImageMode => {
             app.images_mode = !app.images_mode;
             app.journal_mode = false;
+            app.tracker_mode = false;
         }
         Cmd::JournalMode => {
             app.journal_mode = !app.journal_mode;
             app.images_mode = false;
+            app.tracker_mode = false;
         }
+        Cmd::TrackerMode => app.toggle_tracker(),
         Cmd::SendToJournal => app.send_to_journal(ctx),
         Cmd::ReaderShelf => {
             app.journal_mode = false;
             app.images_mode = false;
+            app.tracker_mode = false;
             app.open_book(crate::reader_ui::SHELF, None, true);
         }
         Cmd::ReaderBesideNotes => {
@@ -432,6 +453,10 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     // typing in the Journal: its keys are the text's (the app's shortcuts
     // would act on the note behind it)
     if app.journal_mode && ctx.wants_keyboard_input() {
+        return;
+    }
+    // the tracker's own text fields take the keys too
+    if app.tracker_mode && ctx.wants_keyboard_input() {
         return;
     }
     if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.find.open) {

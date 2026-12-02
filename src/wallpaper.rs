@@ -1,0 +1,786 @@
+//! Wallpapers and the liquid-glass material.
+//!
+//! A wallpaper is a scene drawn by `scene.rs`, a still or animated image, or a
+//! video decoded by AVFoundation (`wallpaper/video.rs`). It is painted on
+//! egui's background layer, under every panel. Panels ask for `glass`: the
+//! wallpaper is repeated inside the panel blurred, with a tint, a slight lens
+//! distortion, a sheen and grain, and the panel's content is drawn on top.
+//! This is the egui equivalent of CSS `backdrop-filter` over a fixed scene,
+//! which is what the Claude themes in the reference do.
+//!
+//! Settings live in `.obsidian/ateliet/wallpaper.json`, next to the vault, and
+//! are kept apart from Obsidian's `appearance.json`.
+
+mod blur;
+mod glass;
+mod scene;
+mod video;
+
+use crate::config::VaultConfig;
+use crate::theme::Palette;
+use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    None,
+    Scene,
+    Image,
+    Video,
+}
+
+impl Kind {
+    fn id(self) -> &'static str {
+        match self {
+            Kind::None => "none",
+            Kind::Scene => "scene",
+            Kind::Image => "image",
+            Kind::Video => "video",
+        }
+    }
+    fn from_id(s: &str) -> Kind {
+        match s {
+            "scene" => Kind::Scene,
+            "image" => Kind::Image,
+            "video" => Kind::Video,
+            _ => Kind::None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub kind: Kind,
+    pub scene: String,
+    /// A path, possibly as `vault:relative/path` (kept inside the vault).
+    pub path: String,
+    pub glass: bool,
+    /// How much of the panel is the theme's own colour: 0.35 is very clear,
+    /// 0.95 is almost paper.
+    pub veil: f32,
+    /// Blur radius in screen points.
+    pub blur: f32,
+    /// How much of the sharp scene is laid over the frosted one (0..0.5).
+    pub detail: f32,
+    /// A black wash over the wallpaper (0..0.7).
+    pub dim: f32,
+    /// The lens bend at the edges of a glass panel (0..1).
+    pub bend: f32,
+    /// Follow the Mac's clock in the pastoral scene.
+    pub follow_time: bool,
+    /// Move the backdrop a little with the pointer.
+    pub parallax: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            kind: Kind::None,
+            scene: scene::SCENES[0].0.to_string(),
+            path: String::new(),
+            glass: false,
+            veil: 0.16,
+            blur: 14.0,
+            detail: 0.12,
+            dim: 0.03,
+            bend: 0.35,
+            follow_time: true,
+            parallax: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(cfg: &VaultConfig) -> Self {
+        let v = cfg.read("ateliet/wallpaper.json");
+        let d = Settings::default();
+        let f = |k: &str, d: f32| v[k].as_f64().map(|x| x as f32).unwrap_or(d);
+        let mut s = Settings {
+            kind: v["kind"].as_str().map(Kind::from_id).unwrap_or(d.kind),
+            scene: v["scene"].as_str().filter(|x| scene::known(x)).unwrap_or(&d.scene).to_string(),
+            path: v["path"].as_str().unwrap_or("").to_string(),
+            glass: v["glass"].as_bool().unwrap_or(d.glass),
+            veil: f("veil", d.veil).clamp(0.0, 0.60),
+            blur: f("blur", d.blur).clamp(0.0, 64.0),
+            detail: f("detail", d.detail).clamp(0.0, 0.55),
+            dim: f("dim", d.dim).clamp(0.0, 0.70),
+            bend: f("bend", d.bend).clamp(0.0, 1.0),
+            follow_time: v["follow_time"].as_bool().unwrap_or(d.follow_time),
+            parallax: v["parallax"].as_bool().unwrap_or(d.parallax),
+        };
+        if s.kind == Kind::Image || s.kind == Kind::Video {
+            if s.path.is_empty() {
+                s.kind = Kind::None;
+            }
+        }
+        s
+    }
+
+    pub fn save(&self, cfg: &VaultConfig) {
+        cfg.merge(
+            "ateliet/wallpaper.json",
+            serde_json::json!({
+                "kind": self.kind.id(),
+                "scene": self.scene,
+                "path": self.path,
+                "glass": self.glass,
+                "veil": self.veil,
+                "blur": self.blur,
+                "detail": self.detail,
+                "dim": self.dim,
+                "bend": self.bend,
+                "follow_time": self.follow_time,
+                "parallax": self.parallax,
+            }),
+        );
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.kind != Kind::None
+    }
+}
+
+/// The path relative to the vault when possible, so the vault can move.
+fn store_path(root: &Path, path: &Path) -> String {
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if let Ok(rel) = canon.strip_prefix(&root) {
+        format!("vault:{}", rel.display())
+    } else {
+        canon.display().to_string()
+    }
+}
+
+fn resolve_path(root: &Path, stored: &str) -> Option<PathBuf> {
+    if let Some(rel) = stored.strip_prefix("vault:") {
+        Some(root.join(rel))
+    } else if stored.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(stored))
+    }
+}
+
+// ── loading ────────────────────────────────────────────────────────────────
+
+enum Loaded {
+    Still(ColorImage),
+    Gif(Vec<(ColorImage, Duration)>),
+    Error(String),
+}
+
+fn decode(path: &Path) -> Loaded {
+    let is_gif = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+    if is_gif {
+        return decode_gif(path).unwrap_or_else(Loaded::Error);
+    }
+    let decoded = image::ImageReader::open(path)
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.with_guessed_format().map_err(|e| e.to_string()))
+        .and_then(|r| r.decode().map_err(|e| e.to_string()));
+    match decoded {
+        Ok(img) => {
+            let img = if img.width() > 2560 || img.height() > 1440 { img.thumbnail(2560, 1440) } else { img };
+            let rgba = img.to_rgba8();
+            Loaded::Still(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+        }
+        Err(e) => Loaded::Error(format!("Não foi possível abrir a imagem: {e}")),
+    }
+}
+
+fn decode_gif(path: &Path) -> Result<Loaded, String> {
+    use image::AnimationDecoder;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+    let frames = decoder.into_frames().collect_frames().map_err(|e| e.to_string())?;
+    if frames.len() > 360 {
+        return Err("O GIF tem quadros demais (o limite é 360). Use um vídeo ou uma imagem.".into());
+    }
+    let mut out = Vec::with_capacity(frames.len());
+    for frame in frames {
+        let (num, den) = frame.delay().numer_denom_ms();
+        let ms = if den == 0 { 80 } else { (num / den).max(20).min(2000) };
+        let img = frame.into_buffer();
+        let img = if img.width() > 1600 || img.height() > 1000 {
+            let ratio = (1600.0 / img.width() as f32).min(1000.0 / img.height() as f32);
+            image::imageops::thumbnail(&img, (img.width() as f32 * ratio) as u32, (img.height() as f32 * ratio) as u32)
+        } else {
+            img
+        };
+        out.push((ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()), Duration::from_millis(ms as u64)));
+    }
+    if out.is_empty() {
+        return Err("O GIF não tem quadros.".into());
+    }
+    Ok(Loaded::Gif(out))
+}
+
+struct GifPlay {
+    frames: Vec<(ColorImage, Duration)>,
+    index: usize,
+    next: Instant,
+}
+
+// ── the wallpaper itself ───────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+struct Mapping {
+    rect: Rect,
+}
+
+impl Mapping {
+    const FULL: Rect = Rect { min: Pos2 { x: 0.0, y: 0.0 }, max: Pos2 { x: 1.0, y: 1.0 } };
+
+    fn cover(size: [usize; 2], screen: Rect, overscan: f32) -> Self {
+        let (w, h) = (size[0].max(1) as f32, size[1].max(1) as f32);
+        let scale = (screen.width() / w).max(screen.height() / h) * overscan;
+        let size = Vec2::new(w * scale, h * scale);
+        Mapping { rect: Rect::from_center_size(screen.center(), size) }
+    }
+
+    fn uv(&self, r: Rect) -> Rect {
+        let x0 = ((r.min.x - self.rect.min.x) / self.rect.width().max(1.0)).clamp(0.0, 1.0);
+        let x1 = ((r.max.x - self.rect.min.x) / self.rect.width().max(1.0)).clamp(0.0, 1.0);
+        let y0 = ((r.min.y - self.rect.min.y) / self.rect.height().max(1.0)).clamp(0.0, 1.0);
+        let y1 = ((r.max.y - self.rect.min.y) / self.rect.height().max(1.0)).clamp(0.0, 1.0);
+        Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
+    }
+}
+
+pub struct Wallpaper {
+    pub settings: Settings,
+    /// Set when something changed outside the settings page (a file was picked).
+    pub dirty: bool,
+    root: Option<PathBuf>,
+    error: Option<String>,
+    source_key: String,
+    gif: Option<GifPlay>,
+    scene: Option<scene::Renderer>,
+    video: Option<video::Video>,
+    loader: Option<Receiver<Loaded>>,
+    picker: Option<(Kind, Receiver<Option<PathBuf>>)>,
+    frame: Option<ColorImage>,
+    /// Average luminance of the blurred scene, for adapting the veil.
+    luma: f32,
+    sharp: Option<TextureHandle>,
+    blur: Option<TextureHandle>,
+    /// A sharper frost for the lens rim (the rim of real glass is clearer
+    /// than its body, but never a hard cut).
+    rim_blur: Option<TextureHandle>,
+    /// The GLSL Liquid Glass material; `None` falls back to the CPU frost.
+    glass: Option<Arc<glass::Glass>>,
+    mapping: Mapping,
+    screen: Rect,
+    started: Instant,
+    last_blur: Instant,
+    blur_key: (i32, i32),
+    blur_pending: bool,
+    parallax: Vec2,
+}
+
+impl Default for Wallpaper {
+    fn default() -> Self {
+        Self {
+            settings: Settings::default(),
+            dirty: false,
+            root: None,
+            error: None,
+            source_key: String::new(),
+            gif: None,
+            scene: None,
+            video: None,
+            loader: None,
+            picker: None,
+            frame: None,
+            luma: 0.5,
+            sharp: None,
+            blur: None,
+            rim_blur: None,
+            glass: None,
+            mapping: Mapping { rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)) },
+            screen: Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)),
+            started: Instant::now(),
+            last_blur: Instant::now() - Duration::from_secs(1),
+            blur_key: (0, 0),
+            blur_pending: false,
+            parallax: Vec2::ZERO,
+        }
+    }
+}
+
+impl Wallpaper {
+    pub fn load(cfg: &VaultConfig) -> Self {
+        let root = cfg.dir.parent().map(|p| p.to_path_buf());
+        Self { settings: Settings::load(cfg), root, ..Default::default() }
+    }
+
+    pub fn save(&self, cfg: &VaultConfig) {
+        self.settings.save(cfg);
+    }
+
+    /// Build the GLSL material on the real GL context. Tests and other
+    /// renderers simply keep the CPU frost.
+    pub fn attach_gl(&mut self, gl: Arc<eframe::glow::Context>) {
+        self.glass = glass::Glass::new(&gl).map(Arc::new);
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn preview(&self) -> Option<&TextureHandle> {
+        self.sharp.as_ref()
+    }
+
+    pub fn picking(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// Whether the panels should actually ask for glass: the setting is on and
+    /// there is a wallpaper (or a scene that will render on the first tick).
+    pub fn glass_on(&self) -> bool {
+        self.settings.glass && (self.blur.is_some() || self.settings.kind == Kind::Scene)
+    }
+
+    fn source_key(&self) -> String {
+        match self.settings.kind {
+            Kind::None => String::new(),
+            Kind::Scene => format!("scene:{}", self.settings.scene),
+            Kind::Image => format!("image:{}", self.settings.path),
+            Kind::Video => format!("video:{}", self.settings.path),
+        }
+    }
+
+    fn clear_content(&mut self) {
+        self.gif = None;
+        self.scene = None;
+        self.video = None;
+        self.frame = None;
+        self.sharp = None;
+        self.blur = None;
+        self.rim_blur = None;
+        self.blur_pending = true;
+        self.error = None;
+    }
+
+    fn start_source(&mut self, ctx: &egui::Context) {
+        self.clear_content();
+        self.loader = None;
+        self.source_key = self.source_key();
+        match self.settings.kind {
+            Kind::None => {}
+            Kind::Scene => {
+                self.scene = Some(scene::Renderer::new(&self.settings.scene));
+                // render immediately so the glass has something to blur this frame
+                let aspect = (self.screen.width() / self.screen.height().max(1.0)).max(0.35);
+                let hour = self.hour();
+                let img = self.scene.as_mut().unwrap().render(aspect, 0.0, hour, [0.0, 0.0]).clone();
+                self.set_frame(ctx, img);
+            }
+            Kind::Image => {
+                let Some(root) = self.root.clone() else { return };
+                let Some(path) = resolve_path(&root, &self.settings.path) else { return };
+                let (tx, rx) = mpsc::channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(decode(&path));
+                    ctx.request_repaint();
+                });
+                self.loader = Some(rx);
+            }
+            Kind::Video => {
+                let Some(root) = self.root.clone() else { return };
+                let Some(path) = resolve_path(&root, &self.settings.path) else { return };
+                match video::Video::open(&path, 640) {
+                    Ok(v) => self.video = Some(v),
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+    }
+
+    /// The wall clock, or a short cycle if the user wants the scene to move.
+    fn hour(&self) -> f32 {
+        if self.settings.follow_time {
+            use chrono::Timelike;
+            let now = chrono::Local::now();
+            now.hour() as f32 + now.minute() as f32 / 60.0 + now.second() as f32 / 3600.0
+        } else {
+            (self.started.elapsed().as_secs_f32() / 180.0 * 24.0 + 6.5).rem_euclid(24.0)
+        }
+    }
+
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        if screen.width() > 1.0 && screen != self.screen {
+            self.screen = screen;
+            self.blur_pending = true;
+        }
+        // pickers and image decoders deliver on their own threads
+        if let Some(rx) = &self.loader {
+            if let Ok(done) = rx.try_recv() {
+                self.loader = None;
+                match done {
+                    Loaded::Still(img) => {
+                        self.gif = None;
+                        self.set_frame(ctx, img);
+                        self.blur_pending = true;
+                    }
+                    Loaded::Gif(frames) => {
+                        let first = frames[0].0.clone();
+                        let next = Instant::now() + frames[0].1;
+                        self.gif = Some(GifPlay { frames, index: 0, next });
+                        self.set_frame(ctx, first);
+                        self.blur_pending = true;
+                    }
+                    Loaded::Error(e) => self.error = Some(e),
+                }
+            }
+        }
+        self.poll_picker(ctx);
+
+        let key = self.source_key();
+        if key != self.source_key {
+            self.start_source(ctx);
+        }
+
+        // pointer parallax, eased
+        let target = if self.settings.parallax && self.settings.enabled() {
+            ctx.input(|i| i.pointer.hover_pos()).map(|p| {
+                let c = self.screen.center();
+                Vec2::new(((p.x - c.x) / self.screen.width().max(1.0) * 2.0).clamp(-1.0, 1.0), ((p.y - c.y) / self.screen.height().max(1.0) * 2.0).clamp(-1.0, 1.0))
+            }).unwrap_or(Vec2::ZERO)
+        } else {
+            Vec2::ZERO
+        };
+        let delta = target - self.parallax;
+        if delta.length() > 0.001 {
+            self.parallax += delta * 0.08;
+        }
+
+        // a new frame from the scene, the video or the GIF
+        let mut next: Option<ColorImage> = None;
+        let mut animated = false;
+        let mut schedule = Duration::from_millis(250);
+        let hour = self.hour();
+        let scene_time = self.started.elapsed().as_secs_f32();
+        let scene_parallax = [self.parallax.x, self.parallax.y];
+        let scene_aspect = (self.screen.width() / self.screen.height().max(1.0)).max(0.35);
+        if let Some(scene) = &mut self.scene {
+            animated = true;
+            schedule = scene::FRAME;
+            if scene.due() {
+                next = Some(scene.render(scene_aspect, scene_time, hour, scene_parallax).clone());
+            }
+        } else if let Some(video) = &mut self.video {
+            animated = true;
+            schedule = Duration::from_millis(83);
+            if let Some(img) = video.next() {
+                next = Some(img);
+            }
+            let error = video.error();
+            if !error.is_empty() {
+                self.error = Some(error);
+                self.video = None;
+            }
+        } else if let Some(gif) = &mut self.gif {
+            animated = true;
+            if gif.frames.len() > 1 && Instant::now() >= gif.next {
+                gif.index = (gif.index + 1) % gif.frames.len();
+                let delay = gif.frames[gif.index].1;
+                gif.next = Instant::now() + delay;
+                next = Some(gif.frames[gif.index].0.clone());
+                self.blur_pending = true;
+            }
+            schedule = gif.next.saturating_duration_since(Instant::now()).max(Duration::from_millis(16));
+        } else if self.frame.is_some() {
+            animated = self.settings.parallax && delta.length() > 0.001;
+            schedule = Duration::from_millis(16);
+        }
+        if let Some(img) = next {
+            self.set_frame(ctx, img);
+        }
+
+        // the frost follows the scene, but not on every frame
+        let key = ((self.settings.blur * 10.0) as i32, self.screen.width() as i32);
+        if key != self.blur_key {
+            self.blur_key = key;
+            self.blur_pending = true;
+        }
+        if self.blur_pending && (self.settings.kind == Kind::Image || self.gif.is_none() || self.last_blur.elapsed() >= Duration::from_millis(100)) {
+            self.make_blur(ctx);
+        }
+
+        if animated || delta.length() > 0.001 {
+            ctx.request_repaint_after(schedule);
+        }
+    }
+
+    fn poll_picker(&mut self, ctx: &egui::Context) {
+        let Some((kind, rx)) = &self.picker else { return };
+        let kind = *kind;
+        match rx.try_recv() {
+            Ok(Some(path)) => {
+                self.settings.kind = kind;
+                if let Some(root) = &self.root {
+                    self.settings.path = store_path(root, &path);
+                } else {
+                    self.settings.path = path.display().to_string();
+                }
+                self.dirty = true;
+                self.picker = None;
+                self.error = None;
+                self.source_key.clear(); // forces a reload on this same tick
+                ctx.request_repaint();
+            }
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.picker = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    pub fn choose(&mut self, ctx: &egui::Context, kind: Kind) {
+        if self.picker.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.picker = Some((kind, rx));
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new();
+            dialog = match kind {
+                Kind::Video => dialog.set_title("Vídeo para o fundo").add_filter("Vídeos", &["mp4", "mov", "m4v"]),
+                _ => dialog.set_title("Imagem para o fundo").add_filter("Imagens", &["png", "jpg", "jpeg", "webp", "gif"]),
+            };
+            let path = dialog.pick_file();
+            let _ = tx.send(path);
+            ctx.request_repaint();
+        });
+    }
+
+    fn set_frame(&mut self, ctx: &egui::Context, img: ColorImage) {
+        let options = if self.settings.kind == Kind::Scene { TextureOptions::NEAREST } else { TextureOptions::LINEAR };
+        match &mut self.sharp {
+            Some(tex) => tex.set(img.clone(), options),
+            None => self.sharp = Some(ctx.load_texture("ateliet-wallpaper", img.clone(), options)),
+        }
+        self.frame = Some(img);
+        self.blur_pending = true;
+    }
+
+    fn make_blur(&mut self, ctx: &egui::Context) {
+        let Some(src) = &self.frame else { return };
+        let target = if src.size[0] < 320 { src.size[0] } else { 320 };
+        let radius = self.settings.blur * target as f32 / self.screen.width().max(1.0);
+        let out = blur::frost(src, target, radius);
+        let n = out.pixels.len().max(1) as f32;
+        self.luma = out.pixels.iter().map(|c| (c.r() as f32 * 0.2126 + c.g() as f32 * 0.7152 + c.b() as f32 * 0.0722) / 255.0).sum::<f32>() / n;
+        let rim = blur::frost(src, target, (radius * 0.42).max(0.8));
+        match &mut self.blur {
+            Some(tex) => tex.set(out, TextureOptions::LINEAR),
+            None => self.blur = Some(ctx.load_texture("ateliet-wallpaper-blur", out, TextureOptions::LINEAR)),
+        }
+        match &mut self.rim_blur {
+            Some(tex) => tex.set(rim, TextureOptions::LINEAR),
+            None => self.rim_blur = Some(ctx.load_texture("ateliet-wallpaper-lens", rim, TextureOptions::LINEAR)),
+        }
+        self.blur_pending = false;
+        self.last_blur = Instant::now();
+    }
+
+    /// Paint the sharp wallpaper under every panel. Call before any panel.
+    pub fn paint(&mut self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        self.screen = screen;
+        let base = ctx.style().visuals.panel_fill;
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        painter.rect_filled(screen, 0.0, base);
+        let (Some(tex), Some(img)) = (&self.sharp, &self.frame) else { return };
+        let overscan = if self.settings.parallax && self.settings.kind != Kind::Scene { 1.05 } else { 1.0 };
+        let mut mapping = Mapping::cover(img.size, screen, overscan);
+        if self.settings.parallax && self.settings.kind != Kind::Scene {
+            mapping.rect = mapping.rect.translate(self.parallax * 10.0);
+        }
+        self.mapping = mapping;
+        painter.image(tex.id(), mapping.rect, Mapping::FULL, Color32::WHITE);
+        if self.settings.dim > 0.0 {
+            painter.rect_filled(screen, 0.0, Color32::from_black_alpha((self.settings.dim * 255.0) as u8));
+        }
+    }
+
+    /// The glass surface of a panel. The panel's frame must be transparent;
+    /// this paints the whole `ui.clip_rect()` before its content. `delta`
+    /// lets sidebars be a little more paper than the page in the centre.
+    pub fn glass_at(&mut self, ui: &egui::Ui, fill: Color32, p: Palette, delta: f32) {
+        let rect = ui.clip_rect();
+        self.glass_rect(ui, rect, fill, p, delta, 0.0);
+    }
+
+    /// A rounded, floating pane of glass. The area outside it keeps the sharp
+    /// wallpaper, which is what makes the pane read as a slab instead of a
+    /// tinted rectangle.
+    pub fn glass_card(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, radius: f32) {
+        self.glass_rect(ui, rect, fill, p, delta, radius);
+    }
+
+    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, radius: f32) {
+        if !p.glass || self.blur.is_none() || self.frame.is_none() {
+            ui.painter().rect_filled(rect, 0.0, fill);
+            return;
+        }
+        // A dark scene under a light theme (and a bright one under a dark
+        // theme) gets a little more paper, so text keeps its contrast.
+        let mut alpha = p.veil + delta;
+        if (!p.dark && self.luma < 0.38) || (p.dark && self.luma > 0.62) {
+            alpha += 0.10;
+        }
+        let alpha = alpha.clamp(0.0, 0.85);
+
+        if let Some(shader) = &self.glass {
+            let (Some(blur), Some(sharp)) = (&self.blur, &self.sharp) else { return };
+            let lens = self.rim_blur.as_ref().unwrap_or(sharp);
+            let pointer = ui.ctx().input(|i| i.pointer.hover_pos()).map(|q| {
+                Vec2::new(((q.x - rect.center().x) / rect.width().max(1.0) * 2.0).clamp(-1.0, 1.0), ((q.y - rect.center().y) / rect.height().max(1.0) * 2.0).clamp(-1.0, 1.0))
+            }).unwrap_or(Vec2::ZERO);
+            let material = if radius > 0.0 || (rect.height() > 160.0 && rect.width() > 80.0) {
+                glass::Material::PANEL
+            } else {
+                glass::Material::BAR
+            };
+            let material = material.scaled(self.settings.bend / 0.6);
+            let (r, power) = if radius > 0.0 { (radius * 1.35, 2.83) } else { (0.0, 2.0) };
+            let args = glass::Args {
+                blur: blur.id(),
+                lens: lens.id(),
+                sharp: sharp.id(),
+                uv: self.mapping.uv(rect),
+                display: self.mapping.rect.size(),
+                size: rect.size(),
+                radius: r,
+                power,
+                material,
+                tint: fill,
+                veil: alpha,
+                detail: self.settings.detail,
+                dim: self.settings.dim,
+                dark: p.dark,
+                pointer,
+                time: self.started.elapsed().as_secs_f32(),
+            };
+            ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), rect, args)));
+            return;
+        }
+
+        // CPU fallback for other renderers and for tests. Premultiply in
+        // gamma space: egui blends sRGB values here, and a linear premultiply
+        // of white turns a 30% veil almost opaque.
+        let painter = ui.painter().clone();
+        let uv = self.mapping.uv(rect);
+        let bend = self.settings.bend;
+        glass_image(&painter, self.blur.as_ref().unwrap().id(), rect, uv, bend, Color32::WHITE);
+        if self.settings.detail > 0.001 {
+            if let Some(sharp) = &self.sharp {
+                glass_image(&painter, sharp.id(), rect, uv, bend, Color32::from_rgba_premultiplied((self.settings.detail * 255.0) as u8, (self.settings.detail * 255.0) as u8, (self.settings.detail * 255.0) as u8, (self.settings.detail * 255.0) as u8));
+            }
+        }
+        if self.settings.dim > 0.0 {
+            painter.rect_filled(rect, 0.0, Color32::from_black_alpha((self.settings.dim * 0.65 * 255.0) as u8));
+        }
+        painter.rect_filled(rect, 0.0, crate::theme::veil(fill, alpha));
+
+        // a sheen from the top and a shadow at the bottom
+        let sheen = (rect.height() * 0.42).min(90.0);
+        if sheen > 2.0 {
+            let mut mesh = egui::Mesh::default();
+            let top = Color32::from_rgba_premultiplied(if p.dark { 8 } else { 14 }, if p.dark { 8 } else { 14 }, if p.dark { 8 } else { 14 }, if p.dark { 8 } else { 14 });
+            let clear = Color32::TRANSPARENT;
+            mesh.vertices.push(egui::epaint::Vertex { pos: rect.left_top(), uv: egui::epaint::WHITE_UV, color: top });
+            mesh.vertices.push(egui::epaint::Vertex { pos: rect.right_top(), uv: egui::epaint::WHITE_UV, color: top });
+            mesh.vertices.push(egui::epaint::Vertex { pos: Pos2::new(rect.left(), rect.top() + sheen), uv: egui::epaint::WHITE_UV, color: clear });
+            mesh.vertices.push(egui::epaint::Vertex { pos: Pos2::new(rect.right(), rect.top() + sheen), uv: egui::epaint::WHITE_UV, color: clear });
+            mesh.indices = vec![0, 1, 2, 2, 1, 3];
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0_f32, Color32::from_black_alpha(if p.dark { 60 } else { 16 })));
+        painter.hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0_f32, crate::theme::veil(Color32::WHITE, if p.dark { 0.08 } else { 0.14 })));
+        painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0_f32, p.border.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+    }
+
+}
+
+/// A rectangular glass fill: a warped grid of the texture, tinted per vertex.
+fn glass_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: Rect, bend: f32, tint: Color32) {
+    const N: usize = 14;
+    let mut mesh = egui::Mesh::with_texture(tex);
+    for j in 0..=N {
+        let ty = j as f32 / N as f32;
+        for i in 0..=N {
+            let tx = i as f32 / N as f32;
+            let dx = tx - 0.5;
+            let dy = ty - 0.5;
+            let r2 = dx * dx + dy * dy;
+            let f = 1.0 + bend * 0.035 * r2;
+            let sx = (0.5 + dx * f).clamp(0.0, 1.0);
+            let sy = (0.5 + dy * f).clamp(0.0, 1.0);
+            let pos = Pos2::new(rect.min.x + rect.width() * tx, rect.min.y + rect.height() * ty);
+            let u = uv.min.x + uv.width() * sx;
+            let v = uv.min.y + uv.height() * sy;
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv: Pos2::new(u, v), color: tint });
+        }
+    }
+    for j in 0..N {
+        for i in 0..N {
+            let a = (j * (N + 1) + i) as u32;
+            let b = a + 1;
+            let c = a + (N as u32 + 1);
+            let d = c + 1;
+            mesh.indices.extend_from_slice(&[a, b, c, c, b, d]);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The presets offered in Aparência. They set both the theme and the backdrop;
+/// the settings page applies the appearance part.
+pub const PRESETS: [(&str, &str, bool, &str, &str); 4] = [
+    ("papel", "Papel", false, "", "O Ateliet como ele nasceu: papel claro, sem fundo."),
+    ("vidro", "Vidro claro", false, "colina", "Vidro fosco sobre a Colina, no claro."),
+    ("noite", "Vidro escuro", true, "vale", "Vidro escuro sobre o Vale, à noite."),
+    ("aurora", "Aurora", true, "aurora", "Vidro escuro sob a aurora."),
+];
+
+pub fn preset(id: &str) -> Option<(bool, String, Settings)> {
+    let (_, _, dark, scene, _) = PRESETS.iter().find(|p| p.0 == id)?;
+    let mut s = Settings::default();
+    if scene.is_empty() {
+        s.kind = Kind::None;
+        s.glass = false;
+    } else {
+        s.kind = Kind::Scene;
+        s.scene = scene.to_string();
+        s.glass = true;
+        s.veil = if *dark { 0.18 } else { 0.20 };
+        s.blur = 16.0;
+        s.detail = 0.12;
+        s.dim = if *dark { 0.14 } else { 0.03 };
+        s.bend = 0.38;
+    }
+    Some((*dark, scene.to_string(), s))
+}
+
+/// The list of scenes for the settings page.
+pub fn scenes() -> &'static [(&'static str, &'static str, &'static str)] {
+    &scene::SCENES
+}
+
+pub fn scene_label(id: &str) -> &'static str {
+    scene::label(id)
+}
+
+/// The file name shown in Aparência, without the `vault:` marker.
+pub fn stored_name(stored: &str) -> String {
+    let p = stored.strip_prefix("vault:").unwrap_or(stored);
+    std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}

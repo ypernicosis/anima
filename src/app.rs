@@ -213,6 +213,8 @@ pub struct App {
     /// The shared library being copied (Settings → Images).
     pub copy_job: Option<crate::settings_pages::CopyJob>,
     pub theme_browser: crate::settings_pages::ThemeBrowser,
+    /// The animated or still backdrop and the glass material.
+    pub wallpaper: crate::wallpaper::Wallpaper,
     /// The centre divided in panes (`None`: one pane, the active tab).
     pub panes: Option<crate::panes::Node>,
     /// The tab of the pane in use last frame.
@@ -238,6 +240,9 @@ pub struct App {
     /// The Journal's notebooks fill the window (the third mode).
     pub journal_mode: bool,
     pub journal: crate::journal_ui::Journal,
+    /// The tracker's habits and tasks fill the window (the fourth mode).
+    pub tracker_mode: bool,
+    pub tracker: crate::tracker_ui::Tracker,
     /// The reader beside the Journal or the notes ("Ler ao lado").
     pub side_reader: Option<Box<crate::reader_ui::Reader>>,
     pub images: crate::images_ui::ImagesState,
@@ -290,6 +295,7 @@ impl App {
             ctx: None,
             copy_job: None,
             theme_browser: crate::settings_pages::ThemeBrowser::new(),
+            wallpaper: Default::default(),
             panes: None,
             pane_focus: 0,
             pane_drag: None,
@@ -310,6 +316,8 @@ impl App {
             images: Default::default(),
             journal_mode: false,
             journal: Default::default(),
+            tracker_mode: false,
+            tracker: Default::default(),
             side_reader: None,
             sc: None,
             binder: Default::default(),
@@ -330,6 +338,9 @@ impl App {
             themed: false,
             last_generation: 0,
         };
+        if let Some(gl) = &cc.gl {
+            app.wallpaper.attach_gl(gl.clone());
+        }
         if let Some(v) = vault {
             app.open_vault(&cc.egui_ctx, v);
         }
@@ -344,6 +355,7 @@ impl App {
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
+        self.wallpaper = crate::wallpaper::Wallpaper::load(&cfg);
         self.daily = DailySettings::load(&cfg);
         self.templater_settings = TemplaterSettings::load(&cfg);
         let dv = cfg.tool("dataview", "dataview");
@@ -371,6 +383,8 @@ impl App {
         self.journal.save_all();
         self.journal = Default::default();
         self.journal_mode = false;
+        self.tracker = Default::default();
+        self.tracker_mode = false;
         self.vault = Some(Vault::open(&root, ctx.clone()));
         self.sc = Some(crate::sc::Sc::load(&cfg.dir));
         self.cfg = Some(cfg);
@@ -423,6 +437,10 @@ impl App {
         self.recent = session["recent"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
         // reopening the tabs saved the session half restored
         self.save_session();
+        // for tests and screenshots: ATELIET_TRACKER=1 opens the tracker
+        if std::env::var("ATELIET_TRACKER").as_deref() == Ok("1") {
+            self.open_tracker();
+        }
     }
 
     pub fn save_session(&self) {
@@ -455,6 +473,7 @@ impl App {
     /// Other non-markdown files open in the system app.
     pub fn open(&mut self, path: &str, new_tab: bool) {
         let Some(v) = &self.vault else { return };
+        self.tracker_mode = false;
         if let Some(view) = crate::sc::View::from_path(path) {
             if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
                 self.focus_tab(i);
@@ -1063,6 +1082,24 @@ impl App {
         self.journal.save_all();
     }
 
+    /// Keep the palette's glass fields in step with the wallpaper settings.
+    pub fn sync_glass(&mut self) {
+        self.palette.glass = self.wallpaper.glass_on();
+        self.palette.veil = self.wallpaper.settings.veil;
+    }
+
+    /// A main surface: paper when there is no wallpaper, frosted glass when
+    /// there is one. The frame around it must not paint its own fill.
+    pub fn glass_at(&mut self, ui: &egui::Ui, fill: egui::Color32, delta: f32) {
+        let p = self.palette;
+        self.wallpaper.glass_at(ui, fill, p, delta);
+    }
+
+    pub fn glass_card(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
+        let p = self.palette;
+        self.wallpaper.glass_card(ui, rect, fill, p, delta, radius);
+    }
+
     pub fn new_note(&mut self, folder: &str) {
         let Some(v) = &self.vault else { return };
         let base = if folder.is_empty() { "Sem título".to_string() } else { format!("{folder}/Sem título") };
@@ -1412,7 +1449,7 @@ impl App {
         }
     }
 
-    fn toggle_task(&mut self, path: &str, line: usize, status: char) {
+    pub(crate) fn toggle_task(&mut self, path: &str, line: usize, status: char) {
         let re = regex::Regex::new(r"^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)(.)(\])").unwrap();
         let flip = |text: &str| -> String {
             let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
@@ -1612,6 +1649,27 @@ impl eframe::App for App {
             self.palette = theme::apply(ctx, &self.appearance);
             self.themed = true;
         }
+        if self.vault.is_some() {
+            if !self.tracker_mode && self.tracker.timer_active() {
+                if let Some(v) = &self.vault {
+                    self.tracker.stop_timer(v);
+                }
+                if let Some((text, _)) = self.tracker.notice.take() {
+                    self.toast(text);
+                }
+            }
+            self.wallpaper.tick(ctx);
+            self.sync_glass();
+            if self.wallpaper.dirty {
+                self.wallpaper.dirty = false;
+                if let Some(cfg) = &self.cfg {
+                    self.wallpaper.save(cfg);
+                }
+            }
+            self.wallpaper.paint(ctx);
+        } else {
+            self.palette.glass = false;
+        }
         if self.vault.is_none() {
             self.video.tick(ctx);
             self.video.compact_bar(ctx, self.palette);
@@ -1677,7 +1735,7 @@ impl eframe::App for App {
         self.video.compact_bar(ctx, self.palette);
 
         self.sprint_tick();
-        if self.focus.is_some() && !self.images_mode && !self.journal_mode {
+        if self.focus.is_some() && !self.images_mode && !self.journal_mode && !self.tracker_mode {
             self.video.rail(ctx, self.palette);
             self.central(ctx);
             self.focus_hud(ctx);
@@ -1688,7 +1746,7 @@ impl eframe::App for App {
             crate::media_ui::sync(ctx, frame);
             return;
         }
-        let reading = !self.journal_mode && !self.images_mode && self.tabs.get(self.active).and_then(|t| t.reader.as_ref()).is_some_and(|r| r.immersive);
+        let reading = !self.journal_mode && !self.images_mode && !self.tracker_mode && self.tabs.get(self.active).and_then(|t| t.reader.as_ref()).is_some_and(|r| r.immersive);
         if !(self.journal_mode && self.journal.immersive) && !reading {
             panels::ribbon(self, ctx);
         }
@@ -1696,6 +1754,8 @@ impl eframe::App for App {
             self.journal_mode_ui(ctx);
         } else if self.images_mode {
             self.image_mode(ctx);
+        } else if self.tracker_mode {
+            self.tracker_mode_ui(ctx);
         } else if reading {
             self.video.rail(ctx, self.palette);
             self.central(ctx);
@@ -1748,6 +1808,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(cfg) = &self.cfg {
+            self.wallpaper.save(cfg);
+        }
         self.video.shutdown();
         crate::media_ui::shutdown();
         if let (Some(v), Some(sc)) = (&self.vault, &self.sc) {
@@ -1968,8 +2031,8 @@ impl App {
         if !dropped.is_empty() && self.video.captures_drop(ctx) { return; }
         let board = self.tabs.get(self.active).is_some_and(|t| t.board.is_some());
         // in the Journal, the note behind it is not where things go
-        let note = !self.journal_mode && self.tabs.get(self.active).is_some_and(|t| t.board.is_none() && t.quadro.is_none() && t.view.is_none() && t.path.to_lowercase().ends_with(".md"));
-        if !dropped.is_empty() && !self.images_mode && !self.journal_mode {
+        let note = !self.journal_mode && !self.tracker_mode && self.tabs.get(self.active).is_some_and(|t| t.board.is_none() && t.quadro.is_none() && t.view.is_none() && t.path.to_lowercase().ends_with(".md"));
+        if !dropped.is_empty() && !self.images_mode && !self.journal_mode && !self.tracker_mode {
             if board {
                 if let Some(b) = self.tabs.get_mut(self.active).and_then(|t| t.board.as_mut()) {
                     b.add_reference_paths(&dropped);
@@ -2212,12 +2275,24 @@ impl App {
 
     fn central(&mut self, ctx: &egui::Context) {
         let p = self.palette;
-        let frame = egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO);
+        let frame = if p.glass {
+            egui::Frame::new().inner_margin(egui::Margin::same(7))
+        } else {
+            egui::Frame::new().inner_margin(egui::Margin::ZERO)
+        };
         let mut actions: Vec<Action> = Vec::new();
         let mut sc_actions = Vec::new();
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+            if p.glass {
+                let card = ui.max_rect();
+                let shadow = egui::Shadow { offset: [0, 8], blur: 26, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 110 } else { 32 }) };
+                ui.painter().add(shadow.as_shape(card, 20.0));
+                self.glass_card(ui, card, p.bg, -0.03, 18.0);
+            } else {
+                ui.painter().rect_filled(ui.clip_rect(), 0.0, p.bg);
+            }
             if self.tabs.is_empty() {
                 panels::empty_state(self, ui);
                 return;
@@ -2339,8 +2414,11 @@ impl App {
         let uid = t.uid;
         let painter = ui.painter_at(rect);
         // One continuous page: focus lives in the title, not in a coloured
-        // rule or a second shaded toolbar above the note.
-        painter.rect_filled(rect, 0.0, p.bg);
+        // rule or a second shaded toolbar above the note. With a wallpaper the
+        // head stays part of the same pane of glass.
+        if !p.glass {
+            painter.rect_filled(rect, 0.0, p.bg);
+        }
         let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), egui::vec2(24.0, 24.0));
         let drag_rect = egui::Rect::from_min_max(rect.min, egui::pos2(xr.left() - 2.0, rect.max.y));
         let r = ui.interact(drag_rect, ui.id().with(("pane-head", uid)), egui::Sense::click_and_drag());

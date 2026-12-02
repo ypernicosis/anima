@@ -705,7 +705,7 @@ pub fn decorations(board: &Json, frame: &Json, db: &FontDb, numbers: bool) -> Ve
         for (k, i) in reading_order(panels, rtl).into_iter().enumerate() {
             let r = bounds(&points(&panels[i]));
             let star = panels[i]["star"].as_bool().unwrap_or(false);
-            let label = format!("{}{}", k + 1, if star { " ★" } else { "" });
+            let label = format!("{}{}", k + 1, if star { " ·" } else { "" });
             let (f, glyphs, map, tw) = compose::run(db, font, &label, pt, 0.0);
             if board["kind"] == "thumbnails" {
                 out.push(Item::Text { font: f, size: pt, x: r.x, y: r.y + r.h + s * 1.2, color: if star { [0xc7, 0x7d, 0x00] } else { [0x55, 0x55, 0x55] }, glyphs, text: label, map });

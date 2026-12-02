@@ -5,8 +5,10 @@
 use crate::app::App;
 use crate::commands::{self, COMMANDS};
 use crate::config::VaultConfig;
+use crate::icons;
 use crate::kit;
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
+use crate::wallpaper as wall;
 use eframe::egui::{self, KeyboardShortcut, Modifiers, RichText};
 use serde_json::{json, Value};
 
@@ -257,6 +259,296 @@ pub fn copy_library_ui(app: &mut App, ui: &mut egui::Ui, root: &std::path::Path,
         None => {}
     }
     rescan
+}
+
+/// "Estilo" and "Fundo e vidro" in Aparência. Returns true when the appearance
+/// (light/dark) changed and the palette has to be rebuilt.
+pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Palette) -> bool {
+    let mut retheme = false;
+    let mut s = app.wallpaper.settings.clone();
+    let before = s.clone();
+
+    kit::section(ui, "Estilo do Ateliet", p);
+    let current = if s.kind == wall::Kind::None {
+        "papel"
+    } else if s.glass && s.kind == wall::Kind::Scene && s.scene == "colina" && !app.appearance.dark {
+        "vidro"
+    } else if s.glass && s.kind == wall::Kind::Scene && s.scene == "vale" && app.appearance.dark {
+        "noite"
+    } else if s.glass && s.kind == wall::Kind::Scene && s.scene == "aurora" {
+        "aurora"
+    } else {
+        ""
+    };
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (id, title, _, _, _) in wall::PRESETS {
+            if preset_card(ui, id, title, current == id, p).clicked() {
+                picked = Some(id);
+            }
+        }
+    });
+    ui.label(RichText::new("Um atalho para o papel de sempre ou para um fundo com vidro. As cores continuam vindo do tema e do destaque.").size(11.5).color(p.faint));
+    if let Some(id) = picked {
+        if let Some((dark, _, preset)) = wall::preset(id) {
+            app.appearance.dark = dark;
+            app.wallpaper.settings = preset;
+            app.wallpaper.save(cfg);
+            app.sync_glass();
+            retheme = true;
+        }
+    }
+
+    ui.add_space(18.0);
+    kit::section(ui, "Fundo e vidro", p);
+    let mut chose: Option<wall::Kind> = None;
+    let mut changed = false;
+    changed |= kit::setting(ui, "Vidro líquido", "A página, as barras e as abas viram vidro fosco sobre o fundo. Sem fundo, a opção escolhe a Colina.", p, |ui| {
+        let r = kit::toggle(ui, &mut s.glass, p);
+        if r.changed() && s.glass && s.kind == wall::Kind::None {
+            s.kind = wall::Kind::Scene;
+            s.scene = "colina".to_string();
+        }
+        r.changed()
+    });
+
+    let kinds = [("", "Nenhum"), (icons::SPARKLES, "Cena"), (icons::IMAGE, "Imagem"), (icons::FILM, "Vídeo")];
+    let selected = match s.kind {
+        wall::Kind::None => 0,
+        wall::Kind::Scene => 1,
+        wall::Kind::Image => 2,
+        wall::Kind::Video => 3,
+    };
+    ui.label(RichText::new("Fundo da janela").font(kit::medium(theme::UI)).color(p.text));
+    ui.label(RichText::new("Uma cena desenhada pelo Ateliet, uma imagem, um GIF ou um vídeo.").size(theme::UI_SMALL + 0.5).color(p.faint));
+    ui.add_space(4.0);
+    if let Some(i) = kit::segmented(ui, &kinds, selected, p) {
+        match i {
+            0 => {
+                s.kind = wall::Kind::None;
+                s.path.clear();
+            }
+            1 => {
+                s.kind = wall::Kind::Scene;
+                if !wall::scenes().iter().any(|x| x.0 == s.scene) {
+                    s.scene = "colina".to_string();
+                }
+            }
+            2 => {
+                if s.kind != wall::Kind::Image || s.path.is_empty() {
+                    chose = Some(wall::Kind::Image);
+                }
+            }
+            _ => {
+                if s.kind != wall::Kind::Video || s.path.is_empty() {
+                    chose = Some(wall::Kind::Video);
+                }
+            }
+        }
+        changed = true;
+    }
+    ui.add_space(10.0);
+
+    if s.kind == wall::Kind::Scene {
+        let mut scene = s.scene.clone();
+        changed |= kit::setting(ui, "Cena", "Desenhada em baixa resolução e ampliada, como um fundo de pixel art.", p, |ui| {
+            egui::ComboBox::from_id_salt("wallpaper-scene").width(180.0).selected_text(crate::wallpaper::scene_label(&scene)).show_ui(ui, |ui| {
+                for (id, name, _) in wall::scenes() {
+                    if ui.selectable_label(scene == *id, *name).clicked() {
+                        scene = id.to_string();
+                    }
+                }
+            });
+            if scene != s.scene {
+                s.scene = scene.clone();
+                true
+            } else {
+                false
+            }
+        });
+        if s.scene == "colina" {
+            changed |= kit::setting(ui, "Seguir o relógio do Mac", "A Colina amanhece, anoitece e acende as janelas na hora certa. Desligado, o dia passa em três minutos.", p, |ui| kit::toggle(ui, &mut s.follow_time, p).changed());
+        }
+    } else if s.kind == wall::Kind::Image || s.kind == wall::Kind::Video {
+        let video = s.kind == wall::Kind::Video;
+        let path = crate::wallpaper::stored_name(&s.path);
+        let label = if path.is_empty() { "Nenhum arquivo".to_string() } else { path.clone() };
+        let mut open_file = false;
+        let mut remove = false;
+        kit::setting(ui, if video { "Vídeo" } else { "Imagem" }, "O arquivo fica onde está; o caminho é guardado no cofre quando ele está dentro dele.", p, |ui| {
+            if kit::button(ui, Some(if video { icons::FILM } else { icons::IMAGE }), "Trocar…", p).clicked() {
+                open_file = true;
+            }
+            if !app.wallpaper.picking() && kit::icon_button(ui, icons::TRASH_2, "Remover o fundo", false, p).clicked() {
+                remove = true;
+            }
+            false
+        });
+        if open_file {
+            chose = Some(s.kind);
+        }
+        if remove {
+            s.kind = wall::Kind::None;
+            s.path.clear();
+        }
+        ui.label(RichText::new(&label).size(11.5).color(if path.is_empty() { p.error } else { p.faint }));
+        if app.wallpaper.picking() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(12.0).color(p.accent_strong));
+                ui.label(RichText::new("Escolhendo o arquivo…").size(11.5).color(p.faint));
+            });
+        }
+        if video && !cfg!(target_os = "macos") {
+            ui.label(RichText::new("O vídeo de fundo está disponível no macOS; nos outros sistemas, use uma cena ou uma imagem.").size(11.5).color(p.faint));
+        }
+    }
+
+    if let Some(e) = app.wallpaper.error() {
+        ui.label(RichText::new(e).size(11.5).color(p.error));
+    }
+
+    if s.kind != wall::Kind::None {
+        ui.add_space(4.0);
+        let mut veil = (s.veil * 100.0).round() as u32;
+        changed |= kit::setting(ui, "Véu do vidro", "Quanto da cor do tema cobre o fundo. Em 0 o vidro fica cristalino.", p, |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            let r = ui.add(egui::Slider::new(&mut veil, 0..=60).suffix("%"));
+            if r.changed() {
+                s.veil = veil as f32 / 100.0;
+            }
+            r.changed()
+        });
+        let mut blur = s.blur.round() as u32;
+        changed |= kit::setting(ui, "Desfoque", "O raio do vidro fosco, em pixels.", p, |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            let r = ui.add(egui::Slider::new(&mut blur, 0..=60).suffix(" px"));
+            if r.changed() {
+                s.blur = blur as f32;
+            }
+            r.changed()
+        });
+        let mut detail = (s.detail * 100.0).round() as u32;
+        changed |= kit::setting(ui, "Detalhe", "Uma pincelada da cena nítida por cima do vidro: devolve textura ao pixel art.", p, |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            let r = ui.add(egui::Slider::new(&mut detail, 0..=55).suffix("%"));
+            if r.changed() {
+                s.detail = detail as f32 / 100.0;
+            }
+            r.changed()
+        });
+        let mut dim = (s.dim * 100.0).round() as u32;
+        changed |= kit::setting(ui, "Escurecer o fundo", "Uma lavagem escura sobre o papel de parede.", p, |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            let r = ui.add(egui::Slider::new(&mut dim, 0..=70).suffix("%"));
+            if r.changed() {
+                s.dim = dim as f32 / 100.0;
+            }
+            r.changed()
+        });
+        let mut bend = (s.bend * 100.0).round() as u32;
+        changed |= kit::setting(ui, "Curvatura do vidro", "A lente suave nas bordas de cada painel.", p, |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            let r = ui.add(egui::Slider::new(&mut bend, 0..=100).suffix("%"));
+            if r.changed() {
+                s.bend = bend as f32 / 100.0;
+            }
+            r.changed()
+        });
+        changed |= kit::setting(ui, "Mover com o ponteiro", "O fundo se inclina um pouco quando o mouse atravessa a janela.", p, |ui| kit::toggle(ui, &mut s.parallax, p).changed());
+    }
+
+    if let Some(tex) = app.wallpaper.preview() {
+        ui.add_space(4.0);
+        let size = egui::vec2(ui.available_width().min(300.0), 96.0);
+        ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), size)).corner_radius(9.0));
+    }
+
+    if s != before || changed {
+        app.wallpaper.settings = s;
+        app.wallpaper.save(cfg);
+        app.sync_glass();
+        app.wallpaper.dirty = false;
+        ui.ctx().request_repaint();
+    }
+    if let Some(kind) = chose {
+        app.wallpaper.choose(ui.ctx(), kind);
+    }
+    retheme
+}
+
+fn preset_card(ui: &mut egui::Ui, id: &str, title: &str, selected: bool, p: Palette) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(112.0, 76.0), egui::Sense::click());
+    let fill = if selected {
+        p.accent_soft
+    } else if r.hovered() {
+        p.bg_hover
+    } else {
+        p.bg
+    };
+    let stroke = if selected { egui::Stroke::new(1.5_f32, p.accent_strong) } else { egui::Stroke::new(1.0_f32, p.border) };
+    ui.painter().rect(rect, 9.0, fill, stroke, egui::StrokeKind::Inside);
+    let sw = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 6.0), egui::pos2(rect.max.x - 6.0, rect.min.y + 49.0));
+    swatch(ui.painter(), sw, id, p);
+    ui.painter().text(egui::pos2(rect.center().x, rect.max.y - 13.0), egui::Align2::CENTER_CENTER, title, kit::medium(11.5), p.text);
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+fn swatch(painter: &egui::Painter, r: egui::Rect, id: &str, p: Palette) {
+    let (sky, low, ink) = match id {
+        "vidro" => (egui::Color32::from_rgb(0xae, 0xcc, 0xd8), egui::Color32::from_rgb(0x88, 0xb0, 0x8a), egui::Color32::from_rgb(0x24, 0x33, 0x31)),
+        "noite" => (egui::Color32::from_rgb(0x13, 0x1d, 0x3c), egui::Color32::from_rgb(0x2a, 0x3b, 0x50), egui::Color32::from_rgb(0xdc, 0xe6, 0xea)),
+        "aurora" => (egui::Color32::from_rgb(0x07, 0x12, 0x27), egui::Color32::from_rgb(0x14, 0x2b, 0x3b), egui::Color32::from_rgb(0xe6, 0xef, 0xf2)),
+        _ => (egui::Color32::from_rgb(0xfa, 0xf8, 0xf1), egui::Color32::from_rgb(0xee, 0xe9, 0xdc), egui::Color32::from_rgb(0x4a, 0x47, 0x3f)),
+    };
+    for i in 0..9 {
+        let t = i as f32 / 8.0;
+        let c = theme::mix(sky, low, t);
+        let band = egui::Rect::from_min_max(egui::pos2(r.min.x + 1.0, r.min.y + r.height() * i as f32 / 9.0), egui::pos2(r.max.x - 1.0, r.min.y + r.height() * (i + 1) as f32 / 9.0));
+        painter.rect_filled(band, 0.0, c);
+    }
+    // the scene's own shapes, just enough to read as a backdrop
+    if id != "papel" {
+        let ground = egui::Color32::from_rgb(0x4f, 0x72, 0x54);
+        painter.add(egui::Shape::convex_polygon(vec![
+            egui::pos2(r.left(), r.bottom()),
+            egui::pos2(r.left() + r.width() * 0.18, r.bottom() - r.height() * 0.34),
+            egui::pos2(r.left() + r.width() * 0.38, r.bottom() - r.height() * 0.18),
+            egui::pos2(r.left() + r.width() * 0.62, r.bottom() - r.height() * 0.42),
+            egui::pos2(r.right(), r.bottom()),
+        ], ground, egui::Stroke::NONE));
+    }
+    match id {
+        "noite" => {
+            painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.2, r.height() * 0.25), r.height() * 0.09, egui::Color32::from_rgb(0xf0, 0xea, 0xcb));
+        }
+        "vidro" => {
+            painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.18, r.height() * 0.22), r.height() * 0.10, egui::Color32::from_rgb(0xff, 0xee, 0xbe));
+        }
+        "aurora" => {
+            painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.18, r.height() * 0.22), r.height() * 0.08, egui::Color32::from_rgb(0xf0, 0xea, 0xcb));
+            for i in 0..3 {
+                let c = [egui::Color32::from_rgba_unmultiplied(0x58, 0xf5, 0xb4, 90), egui::Color32::from_rgba_unmultiplied(0x6c, 0xc8, 0xff, 70), egui::Color32::from_rgba_unmultiplied(0xb0, 0x8c, 0xff, 60)][i];
+                let y = r.top() + r.height() * (0.20 + i as f32 * 0.11);
+                painter.line_segment([egui::pos2(r.left() + r.width() * 0.08, y), egui::pos2(r.right() - r.width() * 0.05, y + r.height() * 0.07)], egui::Stroke::new(2.0_f32, c));
+            }
+        }
+        _ => {
+            for i in 0..3 {
+                let y = r.top() + r.height() * (0.35 + i as f32 * 0.11);
+                painter.hline(r.shrink(7.0).x_range(), y, egui::Stroke::new(1.0_f32, theme::mix(ink, sky, 0.65)));
+            }
+        }
+    }
+    if id == "papel" {
+        return;
+    }
+    // a small pane of frosted glass floating over the scene
+    let glass = egui::Rect::from_center_size(r.center() + egui::vec2(0.0, r.height() * 0.06), egui::vec2(r.width() * 0.52, r.height() * 0.38));
+    painter.rect(glass, 4.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if p.dark { 34 } else { 96 }), egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(45)), egui::StrokeKind::Inside);
 }
 
 enum ThemeMsg {

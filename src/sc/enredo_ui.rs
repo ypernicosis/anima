@@ -555,7 +555,7 @@ impl EnredoView {
             kit::section(ui, "Tramas", p);
             for (id, nome, cor) in &tramas {
                 let on = self.filter_tramas.as_ref().is_none_or(|f| f.contains(id));
-                if kit::Row::new(nome).dot(super::color(cor)).dim(!on).trailing(if on { "✓" } else { "" }).show(ui, p).clicked() {
+                if kit::Row::new(nome).dot(super::color(cor)).dim(!on).trailing(if on { "ativo" } else { "" }).show(ui, p).clicked() {
                     let all: Vec<String> = tramas.iter().map(|t| t.0.clone()).collect();
                     let mut cur = self.filter_tramas.clone().unwrap_or_else(|| all.clone());
                     if on {

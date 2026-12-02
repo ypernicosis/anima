@@ -61,6 +61,7 @@ impl App {
     }
 
     pub fn open_view(&mut self, view: &str, book: Option<String>) {
+        self.tracker_mode = false;
         if let (Some(b), Some(sc)) = (&book, self.sc.as_mut()) {
             sc.settings.set("ultimoLivro", json!(b));
         }
@@ -316,6 +317,9 @@ impl App {
             crate::sc::focus::ON.with(|d| d.set(false));
             return;
         }
+        self.tracker_mode = false;
+        self.images_mode = false;
+        self.journal_mode = false;
         self.focus_restore = (self.left_open, self.right_open);
         self.focus = Some(crate::sc::focus::Focus::new());
         crate::sc::focus::ON.with(|d| d.set(true));
@@ -447,7 +451,7 @@ impl App {
         let themes = ch.as_ref().map(|c| ateliet_core::scriptorium::trilha::theme_keys_for_chapter(&data, c, &fm)).unwrap_or_default();
         let mut items: Vec<(String, String, String)> = data["faixas"].as_array().into_iter().flatten().map(|t| {
             let k = t["k"].as_str().unwrap_or("").to_string();
-            let star = if themes.contains(&k) { "★ " } else { "" };
+            let star = if themes.contains(&k) { "tema · " } else { "" };
             (format!("{star}{}", t["nome"].as_str().unwrap_or("")), k, t["artista"].as_str().unwrap_or("").to_string())
         }).collect();
         if items.is_empty() {
@@ -455,8 +459,8 @@ impl App {
             self.open_view("trilha", Some(b.path));
             return;
         }
-        items.sort_by_key(|x| !x.0.starts_with('★'));
-        let title = if ch.is_some() { "Escrever este capítulo ouvindo… (★ = tema dele)" } else { "Tocar…" };
+        items.sort_by_key(|x| !x.0.starts_with("tema · "));
+        let title = if ch.is_some() { "Escrever este capítulo ouvindo… (as faixas com tema vêm primeiro)" } else { "Tocar…" };
         self.picker = Some(crate::sc::picker::Picker::new(title, items, crate::sc::picker::Purpose::WriteWith(b.path, ch), crate::icons::MUSIC));
     }
 

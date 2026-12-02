@@ -321,7 +321,10 @@ impl EnredoView {
             if placed {
                 ui.add_space(4.0);
                 if off.is_empty() {
-                    ui.label(RichText::new("✓ As cenas estão no lugar certo").size(12.0).color(p.accent_strong));
+                    ui.horizontal(|ui| {
+                        ui.label(kit::icon(crate::icons::CHECK, 13.0).color(p.accent_strong));
+                        ui.label(RichText::new("As cenas estão no lugar certo").size(12.0).color(p.accent_strong));
+                    });
                 } else {
                     let w = if off.iter().all(|&i| i < lo) { "antes" } else if off.iter().all(|&i| i > hi) { "depois" } else { "fora" };
                     ui.label(RichText::new(format!("{} {} {w} do trecho desta batida", off.len(), if off.len() == 1 { "cena está" } else { "cenas estão" })).size(12.0).color(p.error));

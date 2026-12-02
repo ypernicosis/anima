@@ -255,7 +255,7 @@ impl QuadroEditor {
                     }
                     label(ui, "Fonte e alinhamento", p);
                     ui.horizontal(|ui| {
-                        if let Some(v) = choices(ui, &[(5i64, "✎", "À mão"), (2, "Aa", "Normal"), (3, "</>", "Código")], &family, p) {
+                        if let Some(v) = choices(ui, &[(5i64, crate::icons::PEN_LINE, "À mão"), (2, "Aa", "Normal"), (3, "</>", "Código")], &family, p) {
                             change.push(("fontFamily", json!(v)));
                         }
                     });

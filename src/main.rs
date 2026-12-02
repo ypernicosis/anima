@@ -32,11 +32,14 @@ mod sc;
 mod settings_pages;
 mod templater;
 mod theme;
+mod tracker_mode;
+mod tracker_ui;
 mod typo;
 mod update;
 mod vault;
 #[cfg(feature = "clip")]
 mod vision;
+mod wallpaper;
 mod writing;
 mod work_video;
 

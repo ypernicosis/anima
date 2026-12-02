@@ -868,7 +868,7 @@ impl EnredoView {
         let mut items: Vec<(String, String)> = match kind {
             1 => {
                 let present: Vec<String> = self.board_data(which)["cards"].as_array().into_iter().flatten().filter_map(|c| c["link"].as_str().map(String::from)).collect();
-                let mut v = vec![("__all".to_string(), "★ Todos os que ainda não estão no quadro".to_string())];
+                let mut v = vec![("__all".to_string(), "Todos os que ainda não estão no quadro".to_string())];
                 v.extend(chars.iter().filter(|c| !present.contains(c)).map(|c| (c.clone(), note_name(c))));
                 v
             }

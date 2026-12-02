@@ -14,6 +14,7 @@
 //! - `calendar` — a month of daily notes for the calendar view
 //! - `board`    — storyboards: file format, brushes, compositing, tracing
 //! - `moodboard` — reference boards: documents, storage, layout and palettes
+//! - `tracker`  — habits as notes, cadences, streaks and the vault's tasks
 
 pub mod canvas;
 pub mod capture;
@@ -48,3 +49,4 @@ pub mod board;
 pub mod journal;
 pub mod quadro;
 pub mod reader;
+pub mod tracker;

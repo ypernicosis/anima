@@ -859,7 +859,7 @@ impl ImagesState {
                     ui.set_min_width(220.0);
                     for (o, g, l) in [(Order::Newest, icons::CALENDAR_CLOCK, "Salvas por último primeiro"), (Order::Oldest, icons::CALENDAR_RANGE, "Na ordem em que foram salvas"), (Order::Shuffled(0), icons::SHUFFLE, "Embaralhar")] {
                         let on = std::mem::discriminant(&o) == std::mem::discriminant(&self.order);
-                        if kit::menu_entry(ui, g, l, if on { "✓" } else { "" }, true, false, p) {
+                        if kit::menu_entry(ui, g, l, if on { "atual" } else { "" }, true, false, p) {
                             pick = Some(o);
                         }
                     }
@@ -1124,7 +1124,7 @@ impl ImagesState {
             ui.set_min_width(220.0);
             for (o, g, l) in [(Order::Newest, icons::CALENDAR_CLOCK, "Salvas por último primeiro"), (Order::Oldest, icons::CALENDAR_RANGE, "Na ordem em que foram salvas"), (Order::Shuffled(0), icons::SHUFFLE, "Embaralhar")] {
                 let on = std::mem::discriminant(&o) == std::mem::discriminant(&self.order);
-                if kit::menu_entry(ui, g, l, if on { "✓" } else { "" }, true, false, p) {
+                if kit::menu_entry(ui, g, l, if on { "atual" } else { "" }, true, false, p) {
                     pick = Some(o);
                 }
             }

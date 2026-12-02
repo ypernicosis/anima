@@ -286,6 +286,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri-compat",
+ "tempfile",
  "trash",
  "ureq 2.12.1",
 ]
