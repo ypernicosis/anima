@@ -90,7 +90,7 @@ imagens, sem índice paralelo.
 
 ## Autoatualização (`src/update.rs`)
 
-`build.rs` grava no binário o commit (`ATELIET_GIT_COMMIT`), o caminho do clone (`ATELIET_SOURCE_DIR`) e as features usadas (`ATELIET_FEATURES`). O app roda `git fetch` no clone e compara o upstream com o commit gravado; para atualizar, roda `git pull --ff-only` e `cargo build -p ateliet --release` com as mesmas features, copia `target/release/ateliet` para o lado do executável em uso (`.ateliet-update`), troca os dois por renomeação e, no macOS, reassina o `.app` ad hoc. Um binário que está no próprio `target/` do clone é recompilado no lugar, com o mesmo perfil.
+`build.rs` grava no binário o commit (`ATELIET_GIT_COMMIT`), o caminho do clone (`ATELIET_SOURCE_DIR`) e as features usadas (`ATELIET_FEATURES`). O app roda `git fetch` no clone e compara o upstream com o commit gravado; para atualizar, roda `git pull --ff-only` e `cargo build -p ateliet --release` com as mesmas features, copia `target/release/ateliet` para o lado do executável em uso (`.ateliet-update`), troca os dois por renomeação e, no macOS, reassina o `.app` ad hoc. Um binário que está no próprio `target/` do clone é recompilado no lugar, com o mesmo perfil. Como o `release` usa `incremental = true`, cada build deixaria uma sessão nova em `target/release/incremental`; ao fim da instalação o atualizador mantém só as sessões do build que acabou e apaga as antigas (`prune_incremental`), e `scripts/clean.sh` faz a mesma limpeza à mão.
 
 ## Layout do editor (`src/editor.rs`)
 

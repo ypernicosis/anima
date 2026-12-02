@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BUILT_COMMIT: &str = env!("ATELIET_GIT_COMMIT");
 const SOURCE_DIR: &str = env!("ATELIET_SOURCE_DIR");
@@ -27,6 +27,35 @@ pub struct Status {
     pub commits: Vec<String>,
 }
 
+/// What a pass over the build cache removed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cleaned {
+    pub bytes: u64,
+    pub sessions: usize,
+    pub configs: usize,
+}
+
+impl Cleaned {
+    pub fn is_empty(&self) -> bool {
+        self.bytes == 0 && self.sessions == 0 && self.configs == 0
+    }
+}
+
+/// A size as the update notice shows it (decimal comma, powers of 1024).
+pub fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        return format!("{bytes} B");
+    }
+    format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
     Idle,
@@ -41,7 +70,7 @@ enum Msg {
     Checked(Result<Status, String>),
     Step(String),
     Log(String),
-    Done(Result<(), String>),
+    Done(Result<Cleaned, String>),
 }
 
 pub struct Updater {
@@ -58,6 +87,8 @@ pub struct Updater {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pub notice: Option<String>,
+    /// What the last finished update removed from the build cache.
+    pub cleaned: Cleaned,
 }
 
 fn saved_source() -> Option<PathBuf> {
@@ -221,15 +252,102 @@ fn run(tx: &Sender<Msg>, dir: &Path, step: &str, prog: &str, args: &[&str]) -> R
     }
 }
 
+/// Size of a file or directory tree; symlinks are not followed.
+fn disk_usage(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    fs::read_dir(path).map(|entries| entries.flatten().map(|entry| disk_usage(&entry.path())).sum()).unwrap_or(0)
+}
+
+fn modified(path: &Path) -> SystemTime {
+    fs::metadata(path).and_then(|meta| meta.modified()).unwrap_or(UNIX_EPOCH)
+}
+
+/// Removes the incremental-compilation sessions Cargo leaves behind. Cargo
+/// starts a new session on every build and never deletes the old ones; with
+/// `incremental = true` in the release profile, each update adds a few hundred
+/// MB to `target/`. Deleting a session only makes Cargo rebuild that crate
+/// from scratch next time, so it is always safe.
+///
+/// `since` is when this update's build started: sessions written after it
+/// belong to the build that just finished and are kept. In an installed app
+/// everything older goes, including configurations from old feature sets. In
+/// a checkout (someone developing) only the newest session of each
+/// configuration is kept, so switching feature sets does not throw away the
+/// cache of the configuration still in use.
+fn prune_incremental(target: &Path, profile: &str, since: SystemTime, installed: bool) -> Cleaned {
+    let root = target.join(profile).join("incremental");
+    let Ok(entries) = fs::read_dir(&root) else { return Cleaned::default() };
+    let cutoff = since.checked_sub(Duration::from_millis(250)).unwrap_or(since);
+    let mut configs: Vec<Vec<(SystemTime, PathBuf)>> = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(sessions) = fs::read_dir(entry.path()) else { continue };
+        let mut found: Vec<(SystemTime, PathBuf)> = sessions
+            .flatten()
+            .filter(|session| session.file_name().to_string_lossy().starts_with("s-") && session.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|session| (modified(&session.path()), session.path()))
+            .collect();
+        if !found.is_empty() {
+            found.sort_by(|a, b| b.0.cmp(&a.0));
+            configs.push(found);
+        }
+    }
+    // A build that changed nothing (only docs, for example) writes no session;
+    // do not wipe a cache that nothing replaced.
+    if installed && !configs.iter().flatten().any(|(when, _)| *when >= cutoff) {
+        return Cleaned::default();
+    }
+    let mut cleaned = Cleaned::default();
+    for sessions in configs {
+        let keep = if installed { sessions.iter().filter(|(when, _)| *when >= cutoff).count() } else { 1 };
+        for (_, session) in sessions.iter().skip(keep) {
+            cleaned.bytes += disk_usage(session);
+            if fs::remove_dir_all(session).is_ok() {
+                cleaned.sessions += 1;
+            }
+        }
+        let config = sessions[0].1.parent().map(Path::to_path_buf);
+        if let Some(config) = config {
+            if fs::read_dir(&config).is_ok_and(|mut dir| dir.next().is_none()) && fs::remove_dir(&config).is_ok() {
+                cleaned.configs += 1;
+            }
+        }
+    }
+    cleaned
+}
+
+/// Removes half-finished swaps left next to the executable by an old update.
+fn remove_stale_install(exe: &Path) {
+    let Some(dir) = exe.parent() else { return };
+    for name in [".ateliet-update", ".ateliet-old"] {
+        let stale = dir.join(name);
+        if stale != exe {
+            let _ = fs::remove_file(stale);
+        }
+    }
+}
+
 /// Puts `new` in place of the running executable (renaming keeps the running process valid).
 fn install(new: &Path, exe: &Path) -> Result<(), String> {
     let staged = exe.with_file_name(".ateliet-update");
     let old = exe.with_file_name(".ateliet-old");
+    remove_stale_install(exe);
     fs::copy(new, &staged).map_err(|e| format!("copiar {}: {e}", staged.display()))?;
-    let _ = fs::remove_file(&old);
-    fs::rename(exe, &old).map_err(|e| format!("substituir {}: {e}", exe.display()))?;
+    if let Err(e) = fs::rename(exe, &old) {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("substituir {}: {e}", exe.display()));
+    }
     if let Err(e) = fs::rename(&staged, exe) {
         let _ = fs::rename(&old, exe);
+        let _ = fs::remove_file(&staged);
         return Err(format!("substituir {}: {e}", exe.display()));
     }
     let _ = fs::remove_file(&old);
@@ -240,7 +358,7 @@ fn install(new: &Path, exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<(), String> {
+fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<Cleaned, String> {
     let exe = std::env::current_exe().and_then(fs::canonicalize).map_err(|e| e.to_string())?;
     let target = fs::canonicalize(dir.join("target")).unwrap_or_else(|_| dir.join("target"));
     // a binary in the checkout's target is rebuilt in place with its own
@@ -248,27 +366,47 @@ fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<(), String> {
     let in_checkout = exe.parent().is_some_and(|p| p == target.join("debug") || p == target.join("release"));
     let release = !in_checkout || exe.parent() == Some(target.join("release").as_path());
     run(tx, dir, "Baixando as mudanças", "git", &["pull", "--ff-only"])?;
-    let mut args = vec!["build", "-p", "ateliet", "--no-default-features", "--jobs", "2"];
+    let mut args = vec!["build", "-p", "ateliet", "--locked", "--no-default-features", "--jobs", "2"];
     if !FEATURES.is_empty() {
         args.extend(["--features", FEATURES]);
     }
     if release {
         args.push("--release");
     }
+    let build_start = SystemTime::now();
     run(tx, dir, "Compilando o Ateliet", "cargo", &args)?;
     if !in_checkout {
         let _ = tx.send(Msg::Step("Instalando".into()));
         let built = target.join("release").join(if cfg!(windows) { "ateliet.exe" } else { "ateliet" });
         install(&built, &exe)?;
     }
-    Ok(())
+    let _ = tx.send(Msg::Step("Limpando artefatos antigos".into()));
+    let cleaned = prune_incremental(&target, if release { "release" } else { "debug" }, build_start, !in_checkout);
+    if !cleaned.is_empty() {
+        let mut parts = vec![format!("{} de build antigo removidos", human_size(cleaned.bytes))];
+        if cleaned.sessions > 0 {
+            parts.push(format!("{} sessões incrementais", cleaned.sessions));
+        }
+        if cleaned.configs > 0 {
+            parts.push(format!("{} configurações antigas", cleaned.configs));
+        }
+        let _ = tx.send(Msg::Log(format!("Limpeza: {}.", parts.join(", "))));
+    }
+    Ok(cleaned)
 }
 
 impl Updater {
     pub fn new() -> Updater {
+        // A copy left by an update that died before the swap. The running
+        // executable is never touched here.
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let _ = fs::remove_file(dir.join(".ateliet-update"));
+            }
+        }
         let (tx, rx) = mpsc::channel();
         let auto = crate::config::load_app_config()["autoUpdate"].as_bool().unwrap_or(true);
-        Updater { status: None, error: None, state: State::Idle, step: String::new(), log: Vec::new(), auto, open: false, last_check: None, tried: String::new(), tx, rx, notice: None }
+        Updater { status: None, error: None, state: State::Idle, step: String::new(), log: Vec::new(), auto, open: false, last_check: None, tried: String::new(), tx, rx, notice: None, cleaned: Cleaned::default() }
     }
 
     pub fn set_auto(&mut self, on: bool) {
@@ -293,6 +431,7 @@ impl Updater {
         self.error = None;
         self.status = None;
         self.state = State::Idle;
+        self.cleaned = Cleaned::default();
         self.check();
         Ok(())
     }
@@ -325,6 +464,7 @@ impl Updater {
         self.state = State::Building;
         self.log.clear();
         self.error = None;
+        self.cleaned = Cleaned::default();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let r = apply(&tx, &dir);
@@ -380,9 +520,14 @@ impl Updater {
                         self.log.remove(0);
                     }
                 }
-                Msg::Done(Ok(())) => {
+                Msg::Done(Ok(cleaned)) => {
                     self.state = State::Ready;
-                    self.notice = Some("O Ateliet foi atualizado: reinicie para usar a versão nova.".into());
+                    self.cleaned = cleaned;
+                    let mut notice = "O Ateliet foi atualizado: reinicie para usar a versão nova.".to_string();
+                    if cleaned.bytes > 0 {
+                        notice.push_str(&format!(" {} de build antigo foram removidos.", human_size(cleaned.bytes)));
+                    }
+                    self.notice = Some(notice);
                 }
                 Msg::Done(Err(e)) => {
                     self.state = State::Failed;
@@ -426,5 +571,74 @@ mod tests {
         assert!(s.commits[0].ends_with("two"));
         assert_eq!(plain("\x1b[1mCompiling\x1b[0m x\r  Building 3/9"), "  Building 3/9");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    fn session(root: &Path, name: &str, bytes: usize) -> PathBuf {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("obj")).unwrap();
+        fs::write(dir.join("obj/artifact"), vec![0u8; bytes]).unwrap();
+        dir
+    }
+
+    #[test]
+    fn installed_update_removes_every_session_but_the_one_it_built() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        let root = target.join("release").join("incremental");
+        let old_a = session(&root, "ateliet-aaa/s-1", 1024);
+        let old_a2 = session(&root, "ateliet-aaa/s-2", 2048);
+        let old_b = session(&root, "ateliet-bbb/s-1", 4096);
+        std::thread::sleep(Duration::from_millis(400));
+        let since = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(30));
+        let current_a = session(&root, "ateliet-aaa/s-3", 512);
+        let current_c = session(&root, "ateliet-ccc/s-1", 256);
+
+        let cleaned = prune_incremental(&target, "release", since, true);
+        assert!(!old_a.exists());
+        assert!(!old_a2.exists());
+        assert!(!old_b.exists(), "a configuração antiga inteira sai");
+        assert!(current_a.exists());
+        assert!(current_c.exists());
+        assert_eq!(cleaned.sessions, 3);
+        assert_eq!(cleaned.configs, 1);
+        assert_eq!(cleaned.bytes, 1024 + 2048 + 4096);
+    }
+
+    #[test]
+    fn checkout_update_keeps_the_newest_session_of_each_configuration() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        let root = target.join("debug").join("incremental");
+        let old = session(&root, "ateliet-aaa/s-1", 1024);
+        std::thread::sleep(Duration::from_millis(30));
+        let newest = session(&root, "ateliet-aaa/s-2", 2048);
+        let other = session(&root, "ateliet-bbb/s-1", 4096);
+
+        let cleaned = prune_incremental(&target, "debug", SystemTime::now(), false);
+        assert!(!old.exists());
+        assert!(newest.exists());
+        assert!(other.exists(), "outra configuração ainda pode estar em uso");
+        assert_eq!(cleaned.sessions, 1);
+        assert_eq!(cleaned.bytes, 1024);
+    }
+
+    #[test]
+    fn no_op_build_does_not_wipe_the_cache() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        let root = target.join("release").join("incremental");
+        let kept = session(&root, "ateliet-aaa/s-1", 1024);
+
+        let cleaned = prune_incremental(&target, "release", SystemTime::now() + Duration::from_secs(1), true);
+        assert!(cleaned.is_empty());
+        assert!(kept.exists());
+    }
+
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1536), "1,5 KB");
+        assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3,0 GB");
     }
 }

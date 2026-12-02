@@ -2115,6 +2115,9 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
             }
             State::Ready => {
                 ui.label(RichText::new("Atualização pronta. Reinicie quando terminar seu trabalho.").color(p.text));
+                if u.cleaned.bytes > 0 {
+                    ui.label(RichText::new(format!("{} de artefatos de build antigos removidos.", crate::update::human_size(u.cleaned.bytes))).size(11.0).color(p.muted));
+                }
             }
             State::Failed => {
                 ui.label(RichText::new("Não foi possível preparar a atualização. Tente novamente.").color(p.error));

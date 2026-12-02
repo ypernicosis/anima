@@ -88,8 +88,13 @@ Se você já tem um clone, troque os passos 3 e 4 por: feche o Ateliet, entre na
 No pé da barra lateral esquerda fica o botão de atualizar (também na paleta de comandos). O Ateliet roda `git fetch` no clone ao abrir e a cada 30 minutos; quando há commits novos no branch acompanhado, o botão ganha um ponto. Ao atualizar, ele:
 
 1. roda `git pull --ff-only` no clone;
-2. compila (`cargo build --release`), com as mesmas features com que foi compilado; (as dependências e o que não mudou ficam do build anterior em `target/`, então a compilação refaz só o código alterado; a primeira, ou a que vem depois de atualizar o Rust, compila tudo);
-3. troca o executável do app instalado (dentro do `.app`) e oferece reiniciar.
+2. compila (`cargo build --release`, com `--locked`, com as mesmas features com que foi compilado; as dependências e o que não mudou ficam do build anterior em `target/`, então a compilação refaz só o código alterado; a primeira, ou a que vem depois de atualizar o Rust, compila tudo);
+3. troca o executável do app instalado (dentro do `.app`) e oferece reiniciar;
+4. apaga as sessões de compilação incremental que ficaram para trás (veja abaixo).
+
+O Cargo abre uma sessão incremental nova a cada compilação e nunca apaga as antigas. Como o perfil `release` do Ateliet usa `incremental = true` para as atualizações serem rápidas, cada atualização acrescentava algumas centenas de MB em `target/` para sempre. Depois de instalar, o Ateliet remove todas as sessões que não são as do build que acabou de terminar e as configurações de features que não são mais usadas; a próxima atualização continua incremental. O aviso de atualização pronta mostra quanto foi liberado.
+
+Para liberar o build inteiro (ou o que sobrou de builds de desenvolvimento), rode `sh scripts/clean.sh`; ele mantém a sessão mais nova de cada configuração. `sh scripts/clean.sh --all` apaga `target/` por completo — a próxima atualização recompila tudo e demora bem mais.
 
 O progresso aparece na janela. Se um passo falhar, a mensagem mostra o erro e dá para tentar de novo; o app instalado só é trocado quando tudo compilou.
 
