@@ -357,7 +357,13 @@ impl App {
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
+        // The GL context was attached before the first vault opened; keep it
+        // for the wallpaper built for this vault.
+        let gl = self.wallpaper.gl.clone();
         self.wallpaper = crate::wallpaper::Wallpaper::load(&cfg);
+        if let Some(gl) = gl {
+            self.wallpaper.attach_gl(gl);
+        }
         self.daily = DailySettings::load(&cfg);
         self.templater_settings = TemplaterSettings::load(&cfg);
         let dv = cfg.tool("dataview", "dataview");

@@ -14,6 +14,7 @@
 mod blur;
 pub mod effects;
 mod glass;
+mod liquid;
 mod parallax;
 mod scene;
 mod video;
@@ -330,6 +331,9 @@ pub struct Wallpaper {
     rim_blur: Option<TextureHandle>,
     /// The GLSL Liquid Glass material; `None` falls back to the CPU frost.
     glass: Option<Arc<glass::Glass>>,
+    /// The GL context, so a vault opened later can attach the material to
+    /// the new wallpaper (opening a vault replaces the whole Wallpaper).
+    pub gl: Option<Arc<eframe::glow::Context>>,
     /// The last decoded frame, before the print effect.
     raw: Option<ColorImage>,
     /// The effect settings the current frame was printed with.
@@ -366,6 +370,7 @@ impl Default for Wallpaper {
             blur: None,
             rim_blur: None,
             glass: None,
+            gl: None,
             raw: None,
             fx_key: String::new(),
             old: None,
@@ -395,6 +400,7 @@ impl Wallpaper {
     /// renderers simply keep the CPU frost.
     pub fn attach_gl(&mut self, gl: Arc<eframe::glow::Context>) {
         self.glass = glass::Glass::new(&gl).map(Arc::new);
+        self.gl = Some(gl);
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -785,6 +791,10 @@ impl Wallpaper {
             };
             let material = material.scaled(self.settings.bend / 0.6);
             let (r, power) = if radius > 0.0 { (radius * 1.35, 2.83) } else { (0.0, 2.0) };
+            // The real library path is for the large panes where the material
+            // shows; bars and small controls use the GLSL port.
+            let use_liquid = shader.has_liquid() && rect.width() * rect.height() > 150_000.0;
+            let cap = if use_liquid { rect.expand(48.0).intersect(ui.ctx().screen_rect()) } else { rect };
             let args = glass::Args {
                 size: rect.size(),
                 radius: r,
@@ -799,8 +809,10 @@ impl Wallpaper {
                 time: self.started.elapsed().as_secs_f32(),
                 feather,
                 frost: self.settings.blur,
+                pane: [rect.min.x - cap.min.x, rect.min.y - cap.min.y, rect.width(), rect.height()],
+                capture: use_liquid,
             };
-            ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), rect, args)));
+            ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), cap, args)));
             // The lit outer line and the darkened hairline just inside it:
             // the edge that reads as glass even over a flat backdrop.
             let r = if radius > 0.0 { radius } else { 0.0 };
