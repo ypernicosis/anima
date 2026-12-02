@@ -427,7 +427,11 @@ impl Wallpaper {
         let Some(native) = &self.native else { return };
         let Some(frame) = &self.frame else { return };
         let screen = self.screen;
-        let (w, h) = (640usize, (640.0 / (screen.width() / screen.height().max(1.0)).max(0.2)).round().clamp(200.0, 480.0) as usize);
+        // Match the wallpaper's on-screen size (in points): the print
+        // effects are baked at this scale, so a half-resolution copy would
+        // double the size of their cells inside the glass.
+        let w = screen.width().round().clamp(320.0, 1600.0) as usize;
+        let h = (w as f32 / (screen.width() / screen.height().max(1.0)).max(0.2)).round().clamp(200.0, 1600.0) as usize;
         let map = Mapping::cover(frame.size(), screen, 1.0, self.settings.zoom, Vec2::new(self.settings.pan_x, self.settings.pan_y));
         let mut out = vec![255u8; w * h * 4];
         for y in 0..h {

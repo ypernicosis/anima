@@ -120,11 +120,13 @@ impl Shared {
 }
 
 pub fn callback(shared: Arc<Shared>, rect: egui::Rect) -> egui::PaintCallback {
-    egui_wgpu::Callback::new_paint_callback(rect, Callback { shared })
+    egui_wgpu::Callback::new_paint_callback(rect, Callback { shared, rect })
 }
 
 struct Callback {
     shared: Arc<Shared>,
+    /// The panel's place on screen (points), for the texture UV of its glass.
+    rect: egui::Rect,
 }
 
 impl egui_wgpu::CallbackTrait for Callback {
@@ -178,10 +180,20 @@ impl egui_wgpu::CallbackTrait for Callback {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        // The shader samples by framebuffer position: screen -> content.
-        let screen_px = [screen.size_in_pixels[0] as f32, screen.size_in_pixels[1] as f32, w as f32, h as f32];
-        let screen_bytes: Vec<u8> = screen_px.iter().flat_map(|v| v.to_le_bytes()).collect();
-        queue.write_buffer(&g.uniform, 0, &screen_bytes);
+        // The callback's viewport is the panel; sample that panel's place in
+        // the full-screen glass texture (the fragment position is relative to
+        // the viewport in wgpu, not to the framebuffer).
+        let ppp = screen.pixels_per_point;
+        let sw = screen.size_in_pixels[0] as f32;
+        let sh = screen.size_in_pixels[1] as f32;
+        let pane = [
+            self.rect.min.x * ppp / sw,
+            self.rect.min.y * ppp / sh,
+            self.rect.width() * ppp / sw,
+            self.rect.height() * ppp / sh,
+        ];
+        let pane_bytes: Vec<u8> = pane.iter().flat_map(|v| v.to_le_bytes()).collect();
+        queue.write_buffer(&g.uniform, 0, &pane_bytes);
         g.rendered = version;
         g.scene = scene;
         // Keep the lifetime of `encoder` explicit: the writes above are
@@ -255,19 +267,21 @@ fn create_gpu(device: &wgpu::Device, target: wgpu::TextureFormat, w: u32, h: u32
 }
 
 const BLIT: &str = r#"
-struct U { screen: vec2f, content: vec2f };
+struct U { pane: vec4f };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
 
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
 @vertex
-fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+fn vs(@builtin(vertex_index) i: u32) -> V {
     let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+    return V(vec4f(p * 2.0 - 1.0, 0.0, 1.0), p);
 }
 
 @fragment
-fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
-    return textureSample(tex, samp, p.xy / u.screen);
+fn fs(v: V) -> @location(0) vec4f {
+    return textureSample(tex, samp, u.pane.xy + v.uv * u.pane.zw);
 }
 "#;
