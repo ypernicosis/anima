@@ -50,6 +50,9 @@ rodio = { version = "0.21", optional = true, default-features = false, features 
 # can build this one; it has no code.
 tauri = { path = "compat/tauri", package = "tauri-compat" }
 
+[dev-dependencies]
+tempfile = "3"
+
 # The drawing engine and image decoding are too slow unoptimised to draw with.
 [profile.dev.package.ateliet_core]
 opt-level = 2

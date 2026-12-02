@@ -33,6 +33,10 @@ pub struct Palette {
     pub highlight: Color32,
     pub error: Color32,
     pub dark: bool,
+    /// The main surfaces are frosted glass over the wallpaper instead of paper.
+    pub glass: bool,
+    /// How opaque that glass is (0..1); set from the wallpaper settings.
+    pub veil: f32,
 }
 
 fn lum(c: Color32) -> f32 {
@@ -51,6 +55,14 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// A translucent version of `c`, premultiplied in gamma space. egui blends
+/// sRGB values here; `Color32::from_rgba_unmultiplied` premultiplies in linear
+/// space and turns a white veil much brighter than it looks.
+pub fn veil(c: Color32, a: f32) -> Color32 {
+    let a = a.clamp(0.0, 1.0);
+    Color32::from_rgba_premultiplied((c.r() as f32 * a) as u8, (c.g() as f32 * a) as u8, (c.b() as f32 * a) as u8, (a * 255.0) as u8)
 }
 
 /// Move `c` towards `to` until it reaches `ratio` against `against`.
@@ -132,6 +144,8 @@ impl Palette {
                 highlight: Color32::from_rgba_unmultiplied(0xff, 0xd0, 0x00, 0x40),
                 error: Color32::from_rgb(0xf2, 0x6d, 0x6d),
                 dark: true,
+                glass: false,
+                veil: 0.78,
             }
         } else {
             let bg = Color32::WHITE;
@@ -154,6 +168,8 @@ impl Palette {
                 highlight: Color32::from_rgba_unmultiplied(0xff, 0xd0, 0x00, 0x55),
                 error: Color32::from_rgb(0xd9, 0x3f, 0x3f),
                 dark: false,
+                glass: false,
+                veil: 0.78,
             }
         }
     }
@@ -161,6 +177,11 @@ impl Palette {
     /// Links in notes.
     pub fn link(&self) -> Color32 {
         self.accent_strong
+    }
+
+    /// The quietest text, lifted a step when it sits on a scene.
+    pub fn faint_or(&self) -> Color32 {
+        if self.glass { self.muted } else { self.faint }
     }
 }
 

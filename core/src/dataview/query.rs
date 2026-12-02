@@ -299,7 +299,7 @@ mod tests {
         fs::create_dir_all(dir.join("Fin/2026")).unwrap();
         fs::create_dir_all(dir.join("Proj")).unwrap();
         fs::write(dir.join("Fin/2026/2026-09.md"), "---\ntipo: mensal\nmes: Setembro\nano: 2026\n---\n- aluguel [valor:: 1200]\n- luz [valor:: 150]\n").unwrap();
-        fs::write(dir.join("Fin/2026/2026-10.md"), "---\ntipo: mensal\nmes: Outubro\nano: 2026\nstatus: aberto\n---\n- aluguel [valor:: 1200]\n- [ ] pagar luz [valor:: 180] 📅 2026-10-30\n- [x] internet\n").unwrap();
+        fs::write(dir.join("Fin/2026/2026-10.md"), "---\ntipo: mensal\nmes: Outubro\nano: 2026\nstatus: aberto\n---\n- aluguel [valor:: 1200]\n- [ ] pagar luz [valor:: 180] \u{1F4C5} 2026-10-30\n- [x] internet\n").unwrap();
         fs::write(dir.join("Proj/A.md"), "---\ntags: [proj]\nprogresso: 80\ndeadline: 2026-12-01\n---\nVer [[2026-10]].\n").unwrap();
         fs::write(dir.join("Proj/B.md"), "---\ntags: [proj/sub]\nprogresso: 20\n---\n#proj\n").unwrap();
         fs::write(dir.join("Home.md"), "status:: ok\n[[A]] [[B]]\n").unwrap();

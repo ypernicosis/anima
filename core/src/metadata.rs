@@ -337,11 +337,11 @@ mod tests {
 
     #[test]
     fn full_document() {
-        let t = "---\ntags: [a, b]\nup: \"[[Home]]\"\n---\n# Título 😀\n\nSee [[Note#Sec|alias]] and [md](Other%20Note.md) #tag\n\n- [ ] task ^blk\n  - [x] child\n- plain\n\n> [!info] Callout\n> body\n\n```js\n// [[not a link]] #nottag\n```\n%% [[hidden]] %%\n![[img.png]]\n";
+        let t = "---\ntags: [a, b]\nup: \"[[Home]]\"\n---\n# Título 𝄞\n\nSee [[Note#Sec|alias]] and [md](Other%20Note.md) #tag\n\n- [ ] task ^blk\n  - [x] child\n- plain\n\n> [!info] Callout\n> body\n\n```js\n// [[not a link]] #nottag\n```\n%% [[hidden]] %%\n![[img.png]]\n";
         let m = parse(t);
         assert_eq!(m["frontmatter"]["tags"], json!(["a", "b"]));
         assert_eq!(m["frontmatterLinks"][0]["link"], "Home");
-        assert_eq!(m["headings"][0]["heading"], "Título 😀");
+        assert_eq!(m["headings"][0]["heading"], "Título 𝄞");
         let links: Vec<&str> = m["links"].as_array().unwrap().iter().map(|l| l["link"].as_str().unwrap()).collect();
         assert_eq!(links, vec!["Note#Sec", "Other Note.md"]);
         assert_eq!(m["links"][0]["displayText"], "alias");
@@ -362,9 +362,9 @@ mod tests {
 
     #[test]
     fn utf16_offsets() {
-        let t = "😀 [[A]]";
+        let t = "𝄞 [[A]]";
         let m = parse(t);
-        // 😀 is 2 UTF-16 units, plus a space
+        // 𝄞 is 2 UTF-16 units, plus a space
         assert_eq!(m["links"][0]["position"]["start"]["offset"], 3);
         assert_eq!(m["links"][0]["position"]["start"]["col"], 3);
     }

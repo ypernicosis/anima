@@ -157,7 +157,7 @@ pub fn hud(ctx: &egui::Context, p: Palette, session: i64, chapter: Option<i64>, 
                 });
                 if goal > 0 {
                     let frac = today as f32 / goal as f32;
-                    let label = if frac >= 1.0 { "✓".to_string() } else { format!("{:.0}%", frac * 100.0) };
+                    let label = if frac >= 1.0 { "100%".to_string() } else { format!("{:.0}%", frac * 100.0) };
                     ring(ui, frac, p, &label).on_hover_text(format!("{} de {} palavras hoje", fmt_n(today), fmt_n(goal)));
                 }
                 if let Some(s) = sprint {

@@ -1057,7 +1057,7 @@ impl<'h> Renderer<'h> {
                 Inline::Image { alt, target, .. } => {
                     let label = if alt.is_empty() { target.clone() } else { alt.clone() };
                     let f = TextFormat { font_id: FontId::new(size, FontFamily::Proportional), color: p.link(), ..Default::default() };
-                    runs.link(&format!("🖼 {label}"), f, Action::Open(target.clone(), false));
+                    runs.link(&format!("Imagem: {label}"), f, Action::Open(target.clone(), false));
                 }
             }
         }
@@ -1092,7 +1092,7 @@ impl<'h> Renderer<'h> {
 
     fn image(&mut self, ui: &mut egui::Ui, target: &str, alt: &str, internal: bool) {
         if !internal {
-            ui.hyperlink_to(format!("🖼 {}", if alt.is_empty() { target } else { alt }), target);
+            ui.hyperlink_to(format!("Imagem: {}", if alt.is_empty() { target } else { alt }), target);
             return;
         }
         let ctx = ui.ctx().clone();

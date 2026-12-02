@@ -13,6 +13,7 @@
 │ board_ui.rs, board_ui/   storyboard: quadros, camadas, pincéis, ferramentas, referências, exportações      │
 │ quadro_ui/  Quadro: Kanban e Excalidraw no canvas (desenho, ponteiro, edição, painéis e menus)             │
 │ journal_ui/ · journal_mode.rs   Journal: estante, página dupla, ferramentas, painéis de material          │
+│ tracker_ui/ · tracker_mode.rs   Rotina: hábitos, tarefas, semana, insights, revisão e editor de registro   │
 │ sc/         Scriptorium, Enredo, Mundo, Mapas, Diagramação, Capa, Compositor, Trilha                       │
 │ dv.rs · templater.rs · daily.rs   Dataview, Templater, notas diárias e calendário                          │
 │ vault.rs · host.rs · config.rs · update.rs   arquivos e watcher, caches, configurações, autoatualização    │
@@ -27,6 +28,7 @@
 │   board/ · clipstudio.rs                          storyboard: documento, pintura, composição, .clip       │
 │   quadro/                                         Kanban, Excalidraw, LZString, traço rabiscado, PNG      │
 │   journal/ · capture/ · canvas.rs                 cadernos e páginas, trechos e caixa de entrada, geometria│
+│   tracker/                                        hábitos (nota + tabela), sequências, tarefas, revisão    │
 │   scriptorium/ · typeset/                         livros, enredo, mundo; composição de páginas e PDF       │
 │   css_theme.rs · texmath.rs · texlayout.rs        temas (cores, tipografia, fontes), TeX em texto e caixas │
 │   mermaid.rs, mermaid/ · media.rs                 diagramas Mermaid; páginas de PDF, vídeo pelo ffmpeg     │
@@ -123,6 +125,16 @@ Eram o plugin Moodboard do Pictogrep. Os quadros continuam no formato e no lugar
 ## Journal (`core/src/journal/`, `core/src/capture/`, `src/journal_ui/`)
 
 O plano está em [docs/JOURNAL.md](docs/JOURNAL.md), com o que já foi feito na seção 14; o do Leitor (EPUB, PDF e quadrinhos) em [docs/LEITOR.md](docs/LEITOR.md), com o estado na seção 10.
+
+## Rotina (`core/src/tracker/`, `src/tracker_ui/`, `src/tracker_mode.rs`)
+
+O estudo dos apps e o formato estão em [docs/TRACKER.md](docs/TRACKER.md).
+
+- **Modelo** (`tracker/model.rs`): `Habit` (nome, grupo, cor, ícone, cadência, meta, unidade, passo, início, arquivado, descrição, registros) e `Cadence` (`Daily`, `Days`, `Weekly`, `Monthly`, `Every`). Lê o frontmatter com `serde_yaml` e a tabela `## Registros`; grava trocando só as chaves do tracker e a tabela, preservando comentários, corpo e chaves desconhecidas. `pular` é um registro neutro.
+- **Estatísticas** (`tracker/stats.rs`): sequência atual/recorde por dia, semana ou mês; consistência (feitos ÷ esperados, pulos fora do denominador, período em curso só entra quando atinge a meta); força com peso exponencial de meia-vida de 14 dias; mapa de dias, resumo da semana e a nota de revisão.
+- **Tarefas** (`tracker/tasks.rs`): lê o índice do Dataview (campos inline e a sintaxe de emoji do plugin Tasks), monta listas inteligentes, quadrantes, prioridade, ordenação e a captura em `## Tarefas` da nota diária. Nada é copiado: marcar grava a linha da nota.
+- **Interface** (`src/tracker_ui/`): estado carregado do cofre, `Hoje`, `Semana`, `Tarefas`, `Insights` e `Hábitos`, o formulário do hábito e o registro do dia, com ícones Lucide (sem emoji). `src/tracker_mode.rs` liga o modo à janela: abrir uma nota, marcar/adiar uma tarefa, criar a nota diária e tocar o timer ao sair.
+- **Formato compartilhado**: cada hábito é uma nota normal em `Rotina/` (ou em qualquer pasta) com `tracker: hábito`; a revisão vira `Rotina/Revisões/AAAA-Www.md`; o CSV sai em `Rotina/habitos.csv`. Tudo abre e é consultável no Obsidian.
 
 ## Leitor (`core/src/reader/`, `src/reader_ui/`, `src/reader_mode.rs`)
 

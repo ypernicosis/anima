@@ -2538,7 +2538,7 @@ mod tests {
 
     #[test]
     fn char_to_byte_matches_char_indices_across_blocks() {
-        let text = "ação 日本 🎭 texto\n".repeat(900);
+        let text = "ação 日本 漢 texto\n".repeat(900);
         let naive = |ci: usize| text.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(text.len());
         let n = text.chars().count();
         for ci in (0..n + 3).step_by(7).chain(n.saturating_sub(10)..n + 3) {

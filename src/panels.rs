@@ -180,7 +180,8 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
 
 pub fn ribbon(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
-    egui::SidePanel::left("ribbon").exact_width(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ctx, |ui| {
+    egui::SidePanel::left("ribbon").exact_width(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ctx, |ui| {
+        app.glass_at(ui, p.bg_secondary, 0.12);
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.vertical_centered(|ui| {
             if icon_button(ui, icons::FOLDER_CLOSED, "Arquivos", app.left_open && app.left_tab == LeftTab::Files, p).clicked() {
@@ -199,15 +200,19 @@ pub fn ribbon(app: &mut App, ctx: &egui::Context) {
             if icon_button(ui, icons::IMAGES, "Modo imagem (Ctrl+Shift+I)", app.images_mode, p).clicked() {
                 app.images_mode = !app.images_mode;
                 app.journal_mode = false;
+                app.tracker_mode = false;
             }
             if icon_button(ui, icons::NOTEBOOK_PEN, "Journal (Ctrl+Shift+J)", app.journal_mode, p).clicked() {
                 app.journal_mode = !app.journal_mode;
                 app.images_mode = false;
+                app.tracker_mode = false;
             }
-            let reading = !app.images_mode && !app.journal_mode && app.active_tab().is_some_and(|t| t.reader.is_some());
+            app.tracker_ribbon_button(ui);
+            let reading = !app.images_mode && !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.reader.is_some());
             if icon_button(ui, icons::BOOK_OPEN, "Leitor: estante de EPUB, PDF e quadrinhos", reading, p).clicked() {
                 app.images_mode = false;
                 app.journal_mode = false;
+                app.tracker_mode = false;
                 app.open_book(crate::reader_ui::SHELF, None, true);
             }
             storyboards_button(app, ui, p);
@@ -259,15 +264,20 @@ pub fn ribbon(app: &mut App, ctx: &egui::Context) {
 
 /// Storyboards: the screen to make one or open one of the vault's.
 fn storyboards_button(app: &mut App, ui: &mut egui::Ui, p: Palette) {
-    let on_board = !app.images_mode && !app.journal_mode && app.active_tab().is_some_and(|t| t.board.is_some() || t.path == crate::board_ui::home::PATH);
+    let on_board = !app.images_mode && !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.board.is_some() || t.path == crate::board_ui::home::PATH);
     if icon_button(ui, icons::CLAPPERBOARD, "Storyboards", on_board, p).clicked() {
         app.images_mode = false;
         app.journal_mode = false;
+        app.tracker_mode = false;
         app.open(crate::board_ui::home::PATH, true);
     }
 }
 
 fn toggle_left(app: &mut App, tab: LeftTab) {
+    if app.tracker_mode {
+        app.tracker.show_side = !app.tracker.show_side;
+        return;
+    }
     if app.left_open && app.left_tab == tab {
         app.left_open = false;
     } else {
@@ -290,7 +300,8 @@ fn header_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, tabs: &[
 
 pub fn left(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
-    egui::SidePanel::left("left").resizable(true).show_separator_line(false).default_width(264.0).width_range(180.0..=520.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 8 })).show(ctx, |ui| {
+    egui::SidePanel::left("left").resizable(true).show_separator_line(false).default_width(264.0).width_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 8 })).show(ctx, |ui| {
+        app.glass_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
         match app.left_tab {
@@ -811,7 +822,8 @@ pub fn right(app: &mut App, ctx: &egui::Context) {
     let video_here = app.video.docked() && app.side_reader.is_none();
     let min = if video_here { 260.0 } else { 220.0 };
     let max = (ctx.available_rect().width() - 320.0).clamp(min, 520.0);
-    egui::SidePanel::right("right").resizable(true).show_separator_line(false).default_width(if video_here { 340.0 } else { 290.0 }).width_range(min..=max).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 8 })).show(ctx, |ui| {
+    egui::SidePanel::right("right").resizable(true).show_separator_line(false).default_width(if video_here { 340.0 } else { 290.0 }).width_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 8 })).show(ctx, |ui| {
+        app.glass_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
         if video_here { app.video.dock(ui, p); }
@@ -1045,7 +1057,7 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
     first_char_upper.push_str(&month.chars().skip(1).collect::<String>());
     ui.horizontal(|ui| {
         ui.label(RichText::new(first_char_upper).font(kit::bold(16.0)).color(p.text));
-        ui.label(RichText::new(data["year"].to_string()).font(kit::medium(16.0)).color(p.faint));
+        ui.label(RichText::new(data["year"].to_string()).font(kit::medium(16.0)).color(p.faint_or()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             if kit::icon_button_sized(ui, icons::CHEVRON_RIGHT, "Próximo mês", false, p, 24.0, 14.0).clicked() {
@@ -1077,7 +1089,7 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
     let cell = ((ui.available_width() - 6.0 * 2.0) / 7.0).max(24.0);
     egui::Grid::new("calendar").spacing([2.0, 2.0]).min_col_width(cell).max_col_width(cell).show(ui, |ui| {
         for w in data["weekdays"].as_array().cloned().unwrap_or_default() {
-            ui.vertical_centered(|ui| ui.label(RichText::new(w.as_str().unwrap_or_default().chars().take(3).collect::<String>()).font(kit::medium(10.5)).color(p.faint)));
+            ui.vertical_centered(|ui| ui.label(RichText::new(w.as_str().unwrap_or_default().chars().take(3).collect::<String>()).font(kit::medium(10.5)).color(p.faint_or())));
         }
         ui.end_row();
         for week in data["weeks"].as_array().cloned().unwrap_or_default() {
@@ -1092,13 +1104,13 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
                 if today && !is_active {
                     ui.painter().rect_stroke(rect.shrink(1.5), 8.0, egui::Stroke::new(1.0_f32, p.accent_strong), egui::StrokeKind::Inside);
                 }
-                let color = if is_active { p.on_accent } else if today { p.accent_strong } else if in_month { p.text } else { p.faint };
+                let color = if is_active { p.on_accent } else if today { p.accent_strong } else if in_month { p.text } else { p.faint_or() };
                 let font = if today { kit::bold(12.5) } else { egui::FontId::proportional(12.5) };
                 ui.painter().text(rect.center_top() + egui::vec2(0.0, 7.0), egui::Align2::CENTER_TOP, day.to_string(), font, color);
                 let dots = d["dots"].as_u64().unwrap_or(0) as usize;
                 let tasks = d["openTasks"].as_u64().unwrap_or(0) > 0;
                 let n = dots + tasks as usize;
-                let dot_color = if is_active { p.on_accent } else { p.faint };
+                let dot_color = if is_active { p.on_accent } else { p.faint_or() };
                 for i in 0..n {
                     let x = rect.center().x + (i as f32 - (n as f32 - 1.0) / 2.0) * 6.0;
                     let c = egui::pos2(x, rect.bottom() - 7.0);
@@ -1124,7 +1136,8 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
 
 pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
-    egui::TopBottomPanel::top("tabs").show_separator_line(false).exact_height(42.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ctx, |ui| {
+    egui::TopBottomPanel::top("tabs").show_separator_line(false).exact_height(42.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ctx, |ui| {
+        app.glass_at(ui, p.bg_secondary, 0.06);
         let clip = ui.clip_rect();
         ui.painter().hline(clip.x_range(), clip.bottom() - 0.5, egui::Stroke::new(1.0_f32, p.border));
         let mut close = None;
@@ -1182,9 +1195,11 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                         let hovered = ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
                         let shape = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y + 1.0));
                         if active {
-                            ui.painter().rect(shape, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, p.bg, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                            let tab_fill = if p.glass { crate::theme::veil(p.bg, 0.62) } else { p.bg };
+                            ui.painter().rect(shape, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, tab_fill, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
                             // the active tab opens onto the page
-                            ui.painter().hline(shape.x_range().shrink(1.0), shape.bottom() - 0.5, egui::Stroke::new(2.0_f32, p.bg));
+                            let edge = if p.glass { crate::theme::veil(p.bg, 0.62) } else { p.bg };
+                            ui.painter().hline(shape.x_range().shrink(1.0), shape.bottom() - 0.5, egui::Stroke::new(2.0_f32, edge));
                         } else if hovered {
                             ui.painter().rect_filled(shape.shrink2(egui::vec2(0.0, 3.0)).translate(egui::vec2(0.0, -2.0)), 7.0, p.bg_hover);
                         }
@@ -1360,7 +1375,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                         egui::popup::popup_above_or_below_widget(ui, aid, &ar, egui::AboveOrBelow::Below, egui::PopupCloseBehavior::CloseOnClick, |ui| {
                             ui.set_min_width(200.0);
                             for a in crate::align::ALL {
-                                if kit::menu_entry(ui, a.icon(), a.label(), if a == cur { "✓" } else { "" }, true, false, p) && a != cur {
+                                if kit::menu_entry(ui, a.icon(), a.label(), if a == cur { "atual" } else { "" }, true, false, p) && a != cur {
                                     crate::align::apply(ui.ctx(), t, a);
                                 }
                             }
@@ -1440,9 +1455,10 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
 
 pub fn status_bar(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
-    egui::TopBottomPanel::bottom("status").show_separator_line(false).exact_height(26.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(14, 4))).show(ctx, |ui| {
+    egui::TopBottomPanel::bottom("status").show_separator_line(false).exact_height(26.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4))).show(ctx, |ui| {
+        app.glass_at(ui, p.bg, 0.06);
         ui.horizontal(|ui| {
-            let small = |s: String| RichText::new(s).size(11.5).color(p.faint);
+            let small = |s: String| RichText::new(s).size(11.5).color(p.faint_or());
             if app.vault.as_ref().is_some_and(|v| !v.indexed.load(std::sync::atomic::Ordering::SeqCst)) {
                 ui.add(egui::Spinner::new().size(11.0).color(p.faint));
                 ui.label(small("Indexando…".into()));
@@ -1729,6 +1745,11 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                         0 => {
+                            if crate::settings_pages::wallpaper_page(app, ui, &cfg, p) {
+                                retheme = true;
+                            }
+                            ui.add_space(6.0);
+                            kit::section(ui, "Cores e tipografia", p);
                             if kit::setting(ui, "Tema escuro", "Interface e notas em fundo escuro.", p, |ui| kit::toggle(ui, &mut app.appearance.dark, p).changed()) {
                                 retheme = true;
                             }
@@ -1989,6 +2010,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
             app.appearance.save(cfg);
         }
         app.palette = crate::theme::apply(ctx, &app.appearance);
+        app.sync_glass();
         app.caches.clear_queries();
     }
     if close {

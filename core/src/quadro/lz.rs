@@ -198,7 +198,7 @@ mod tests {
         ("", "Q==="),
         ("a", "IZA="),
         ("hello hello hello", "BYUwNmD2AEoTcpA="),
-        ("ação — “olá” 🎨", "IYc4xw9gBIKARYOAQQDYEPC4BFQPBuAr9oA="),
+        ("ação — “olá” 𝄞", "IYc4xw9gBIKARYOAQQDYEPC4BFQLBuDxdoA="),
         (r#"{"type":"excalidraw","version":2,"elements":[{"id":"abc","type":"rectangle","x":10,"y":20}]}"#, "N4IgLgngDgpiBcIYA8DGBDANgSwCYCd0B3EAGhADcZ8BnbAewDsEAmcmTGAWxkbBoQBtUHgQh0AI1Rlw0OInwxUYdIwDmnGcgQBGAAzkIrPQF8AuiaA="),
         ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "IY18ZXTsQRkA"),
     ];

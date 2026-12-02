@@ -142,9 +142,9 @@ pub fn styled(it: &Item, text: &str, lay: &Layout, k: f32, color: Color32, accen
             let hashes = t.chars().take_while(|c| *c == '#').count();
             Some((lead + hashes + 1, ""))
         } else if t.starts_with("- [ ] ") {
-            Some((lead + 6, "☐ "))
+            Some((lead + 6, "[ ] "))
         } else if t.starts_with("- [x] ") || t.starts_with("- [X] ") {
-            Some((lead + 6, "☑ "))
+            Some((lead + 6, "[x] "))
         } else if t.starts_with("- ") || t.starts_with("* ") {
             Some((lead + 2, "• "))
         } else {

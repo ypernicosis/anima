@@ -77,7 +77,7 @@ pub struct Index {
     pub generation: u64,
 }
 
-static EMOJI_DATE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(📅|✅|➕|🛫|⏳)️?\s*(\d{4}-\d{2}-\d{2})").unwrap());
+static EMOJI_DATE: Lazy<Regex> = Lazy::new(|| Regex::new("(\u{1F4C5}|\u{2705}|\u{2795}|\u{1F6EB}|\u{23F3})\u{FE0F}?\\s*(\\d{4}-\\d{2}-\\d{2})").unwrap());
 static DAY_IN_NAME: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d{4})-(\d{2})-(\d{2})|(\d{4})(\d{2})(\d{2})").unwrap());
 static LIST_MARKER: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\s*(?:>\s*)*)([-*+]|\d+[.)])(\s+)(?:\[(.)\]\s?)?").unwrap());
 static LINE_PREFIX: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?)?").unwrap());
@@ -381,10 +381,10 @@ pub fn parse_page(path: &str, text: &str, ctime: i64, mtime: i64, size: u64) -> 
         it.links = raw_links_in(&it.text);
         for c in EMOJI_DATE.captures_iter(&it.text.clone()) {
             let key = match &c[1] {
-                "📅" => "due",
-                "✅" => "completion",
-                "➕" => "created",
-                "🛫" => "start",
+                "\u{1F4C5}" => "due",
+                "\u{2705}" => "completion",
+                "\u{2795}" => "created",
+                "\u{1F6EB}" => "start",
                 _ => "scheduled",
             };
             if let Some(d) = datefmt::parse_iso(&c[2]) {
@@ -886,7 +886,7 @@ mod tests {
 
     #[test]
     fn page_parsing() {
-        let t = "---\ntags: [fin, mes/2026]\nano: 2026\ninicio: 2026-01-05\n---\n# Receitas\n\n- [ ] pagar luz [valor:: 120] 📅 2026-10-30\n  - [x] sub\n- salário:: 5000\n\nTotal:: 10\nVer [[Outra]] #extra\n";
+        let t = "---\ntags: [fin, mes/2026]\nano: 2026\ninicio: 2026-01-05\n---\n# Receitas\n\n- [ ] pagar luz [valor:: 120] \u{1F4C5} 2026-10-30\n  - [x] sub\n- salário:: 5000\n\nTotal:: 10\nVer [[Outra]] #extra\n";
         let p = parse_page("Fin/2026-10-01.md", t, 0, 0, 0);
         assert_eq!(p.tags, vec!["#fin", "#mes/2026", "#extra"]);
         assert!(matches!(p.fields.get("ano"), Some(Value::Number(n)) if *n == 2026.0));
