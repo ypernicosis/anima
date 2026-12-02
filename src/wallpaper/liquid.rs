@@ -88,6 +88,13 @@ impl Liquid {
     /// container, and returns the composite. This is the path a wgpu egui
     /// callback will use: no OpenGL bridge, one blur pyramid and one pass.
     pub fn render_many(&mut self, content: &[u8], w: u32, h: u32, panes: &[Pane], scale: f32, dark: bool, frost: f32, tint: [f32; 4]) -> Option<Vec<u8>> {
+        let specs: Vec<(Pane, [f32; 4])> = panes.iter().map(|&pane| (pane, tint)).collect();
+        self.render_many_tinted(content, w, h, &specs, scale, dark, frost)
+    }
+
+    /// As [`Self::render_many`], with a tint per pane (the paper of each
+    /// panel), in one liquid-rust scene and one pass.
+    pub fn render_many_tinted(&mut self, content: &[u8], w: u32, h: u32, panes: &[(Pane, [f32; 4])], scale: f32, dark: bool, frost: f32) -> Option<Vec<u8>> {
         if w == 0 || h == 0 || content.len() < (w * h * 4) as usize {
             return None;
         }
@@ -105,14 +112,14 @@ impl Liquid {
         scene.appearance.transparency = 0.5;
         scene.appearance.reduce_motion = true;
         scene.physics = false;
-        let material = liquid_rust::Material {
-            frost,
-            tint: Some(liquid_rust::Color { r: tint[0], g: tint[1], b: tint[2], a: tint[3] }),
-            dim: 0.08,
-            ..liquid_rust::Material::clear()
-        };
         let container = scene.add_container(16.0, 0);
-        for pane in panes {
+        for (pane, tint) in panes {
+            let material = liquid_rust::Material {
+                frost,
+                tint: Some(liquid_rust::Color { r: tint[0], g: tint[1], b: tint[2], a: tint[3] }),
+                dim: 0.08,
+                ..liquid_rust::Material::clear()
+            };
             let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h))
                 .shape(liquid_rust::Shape::Rounded(pane.radius))
                 .material(material)

@@ -418,7 +418,7 @@ impl Wallpaper {
     /// Native eframe 0.38 path: liquid-rust via `egui_wgpu` callbacks.
     pub fn attach_wgpu(&mut self, state: &eframe::egui_wgpu::RenderState) {
         self.wgpu_format = state.target_format;
-        self.native = wgpu_glass::Shared::new().map(Arc::new);
+        self.native = Some(Arc::new(wgpu_glass::Shared::new(state.target_format)));
         self.update_native_content();
     }
 
@@ -744,6 +744,9 @@ impl Wallpaper {
 
     /// Paint the sharp wallpaper under every panel. Call before any panel.
     pub fn paint(&mut self, ctx: &egui::Context) {
+        if let Some(native) = &self.native {
+            native.begin_frame();
+        }
         let screen = ctx.input(|i| i.viewport_rect());
         self.screen = screen;
         let base = ctx.global_style().visuals.panel_fill;
@@ -833,8 +836,9 @@ impl Wallpaper {
             if cw > 0 && ch > 0 {
                 let scale = cw as f32 / screen.width().max(1.0);
                 let pane = liquid::Pane { x: (rect.min.x - screen.min.x) * scale, y: (rect.min.y - screen.min.y) * scale, w: rect.width() * scale, h: rect.height() * scale, radius: radius.max(0.0) * scale };
-                let args = wgpu_glass::Args { pane, dark: p.dark, frost: self.settings.blur, tint: [fill.r() as f32 / 255.0, fill.g() as f32 / 255.0, fill.b() as f32 / 255.0, alpha], scale };
-                ui.painter().add(wgpu_glass::callback(native.clone(), rect, args, self.wgpu_format));
+                let tint = [fill.r() as f32 / 255.0, fill.g() as f32 / 255.0, fill.b() as f32 / 255.0, alpha];
+                native.add_pane(pane, tint, p.dark, self.settings.blur, scale);
+                ui.painter().add(wgpu_glass::callback(native.clone(), rect));
                 let r = radius.max(0.0);
                 ui.painter().rect_stroke(rect.shrink(0.5), r, egui::Stroke::new(1.0_f32, crate::theme::veil(egui::Color32::WHITE, if p.dark { 0.22 } else { 0.38 })), egui::StrokeKind::Inside);
                 ui.painter().rect_stroke(rect.shrink(1.6), (r - 1.0).max(0.0), egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(if p.dark { 38 } else { 16 })), egui::StrokeKind::Inside);
