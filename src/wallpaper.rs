@@ -793,7 +793,7 @@ impl Wallpaper {
             let (r, power) = if radius > 0.0 { (radius * 1.35, 2.83) } else { (0.0, 2.0) };
             // The real library path is for the large panes where the material
             // shows; bars and small controls use the GLSL port.
-            let use_liquid = shader.has_liquid() && rect.width() * rect.height() > 150_000.0;
+            let use_liquid = shader.has_liquid();
             let cap = if use_liquid { rect.expand(48.0).intersect(ui.ctx().screen_rect()) } else { rect };
             let args = glass::Args {
                 size: rect.size(),
