@@ -52,9 +52,12 @@ Esta implementação parte dos repositórios estudados, não de uma imitação s
   GLSL fica só como fallback quando não há adaptador wgpu. Cada tamanho de
   painel tem seu `Renderer` e sua pirâmide; o resultado é cacheado por
   retângulo por 110 ms e renderizado em meia resolução.
-- **Claude Desktop `theme-examples`**: a composição do Condado (arte nas
-  margens, coluna de leitura em véu e pílulas flutuantes) e as cenas impressas
-  informaram o desenho; as cenas são desenhadas nativamente.
+- **Claude Desktop `theme-examples` (Apache-2.0)**: além de inspirar a
+  composição do Condado, a cena oficial `halftone-dawn` foi vendorizada
+  (`third_party/theme-examples`, SVG em `assets/theme-examples`) e é rasterizada
+  pelo `resvg`: são as opções **Alvorada em retícula** e **Crepúsculo em
+  retícula**. O SVG oficial é estático (as animações CSS do plugin não são
+  reproduzidas).
 
 ## O que foi lido nos fontes
 

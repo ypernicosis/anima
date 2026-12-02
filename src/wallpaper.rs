@@ -933,7 +933,7 @@ fn glass_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: Re
 
 /// The presets offered in Aparência. They set both the theme and the backdrop;
 /// the settings page applies the appearance part.
-pub const PRESETS: [(&str, &str, bool, &str, &str); 10] = [
+pub const PRESETS: [(&str, &str, bool, &str, &str); 12] = [
     ("papel", "Papel", false, "", "O Ateliet como ele nasceu: papel claro, sem fundo."),
     ("shire", "Condado", false, "shire", "A toca na colina e a árvore do balanço, sob um véu de leitura."),
     ("shire-noite", "Condado, noite", true, "shire", "O Condado à noite: estrelas, vaga-lumes e janelas acesas."),
@@ -944,6 +944,8 @@ pub const PRESETS: [(&str, &str, bool, &str, &str); 10] = [
     ("aurora", "Aurora", true, "z-aurora", "Vidro escuro sob a aurora do Zeron."),
     ("zeron-violeta", "Crepúsculo", false, "z-violet-dusk", "As camadas do Zeron sob um céu violeta."),
     ("zeron-farol", "Farol", true, "z-lighthouse", "O farol do Zeron em camadas, à noite."),
+    ("reticula", "Alvorada em retícula", false, "theme-halftone-dawn", "A cena oficial Halftone Dawn do theme-examples do Claude."),
+    ("reticula-noite", "Crepúsculo em retícula", true, "theme-halftone-dusk", "A versão noturna oficial do theme-examples."),
 ];
 
 pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
@@ -957,6 +959,8 @@ pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
         "aurora" => Some([0x8d, 0x9c, 0xf2]),
         "zeron-violeta" => Some([0x8a, 0x6f, 0xd6]),
         "zeron-farol" => Some([0x4f, 0x8f, 0xa8]),
+        "reticula" => Some([0xd4, 0x5c, 0x3d]),
+        "reticula-noite" => Some([0x7f, 0x90, 0xba]),
         _ => None,
     };
     if scene.is_empty() {
@@ -972,7 +976,7 @@ pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
         s.dim = if *dark { 0.14 } else { 0.03 };
         s.bend = 0.42;
         s.layout = match *scene {
-            "shire" | "koi" | "dunes" | "z-violet-dusk" | "z-lighthouse" => "column".to_string(),
+            "shire" | "koi" | "dunes" | "z-violet-dusk" | "z-lighthouse" | "theme-halftone-dawn" | "theme-halftone-dusk" => "column".to_string(),
             _ => "continuous".to_string(),
         };
         if *scene == "shire" {
