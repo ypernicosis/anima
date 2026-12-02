@@ -81,6 +81,13 @@ impl Liquid {
     /// Renders one pane of glass over `content` (RGBA, top-down) and returns
     /// the composited RGBA image, top-down.
     pub fn render(&mut self, content: &[u8], w: u32, h: u32, pane: Pane, scale: f32, dark: bool, frost: f32, tint: [f32; 4]) -> Option<Vec<u8>> {
+        self.render_many(content, w, h, &[pane], scale, dark, frost, tint)
+    }
+
+    /// Renders several panes in one native liquid-rust `Scene`, merged by a
+    /// container, and returns the composite. This is the path a wgpu egui
+    /// callback will use: no OpenGL bridge, one blur pyramid and one pass.
+    pub fn render_many(&mut self, content: &[u8], w: u32, h: u32, panes: &[Pane], scale: f32, dark: bool, frost: f32, tint: [f32; 4]) -> Option<Vec<u8>> {
         if w == 0 || h == 0 || content.len() < (w * h * 4) as usize {
             return None;
         }
@@ -104,8 +111,14 @@ impl Liquid {
             dim: 0.08,
             ..liquid_rust::Material::clear()
         };
-        let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h)).shape(liquid_rust::Shape::Rounded(pane.radius)).material(material);
-        scene.add(glass);
+        let container = scene.add_container(16.0, 0);
+        for pane in panes {
+            let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h))
+                .shape(liquid_rust::Shape::Rounded(pane.radius))
+                .material(material)
+                .container(container);
+            scene.add(glass);
+        }
         scene.update(1.0 / 60.0);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("liquid-encoder") });
         let frame = liquid_rust::Frame { content: &surface.content_view, target: &surface.target_view, size: (w, h), scale, content_changed: true };
@@ -173,5 +186,13 @@ mod tests {
         assert_eq!(out.len(), content.len());
         assert!(out.iter().any(|v| *v != 0));
         assert_ne!(out, content, "the glass must change the content");
+        let panes = [
+            Pane { x: 10.0, y: 12.0, w: 44.0, h: 28.0, radius: 12.0 },
+            Pane { x: 62.0, y: 12.0, w: 44.0, h: 28.0, radius: 12.0 },
+            Pane { x: 114.0, y: 12.0, w: 34.0, h: 28.0, radius: 10.0 },
+        ];
+        let many = liquid.render_many(&content, w, h, &panes, 1.0, false, 6.0, [0.96, 0.94, 0.88, 0.25]).expect("liquid-rust scene");
+        assert_eq!(many.len(), content.len());
+        assert_ne!(many, out, "the three-pane scene must differ from one pane");
     }
 }
