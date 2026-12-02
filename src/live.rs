@@ -593,7 +593,7 @@ mod editing_tests {
 
     fn frame(ctx: &egui::Context, tab: &mut Tab, events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
         let busy = !events.is_empty();
-        ctx.run_ui(egui::RawInput {
+        crate::testutil::run_ui(&ctx, egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(700.0, 1000.0))),
             events, ..Default::default()
         }, |ui| {
@@ -693,7 +693,11 @@ mod editing_tests {
         assert_eq!(tab.live.buf_end, 0);
         let erased_height = ctx.read_response(id).unwrap().rect.height();
         let _ = frame(&ctx, &mut tab, vec![], Modifiers::NONE);
-        assert!((erased_height - ctx.read_response(id).unwrap().rect.height()).abs() < 1.0, "height must update without cursor movement");
+        let next = ctx.read_response(id).unwrap().rect.height();
+        // egui 0.38 takes the new height on the next pass, not in the input frame.
+        assert!(next < erased_height && next < 60.0, "height must update without cursor movement: {erased_height} -> {next}");
+        let _ = frame(&ctx, &mut tab, vec![], Modifiers::NONE);
+        assert!((next - ctx.read_response(id).unwrap().rect.height()).abs() < 1.0, "height must stay put once updated");
         let command = Modifiers { command: true, mac_cmd: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Modifiers::NONE };
         let _ = frame(&ctx, &mut tab, vec![key(Key::Z, command)], command);
         assert_eq!(tab.text, original);
@@ -723,7 +727,7 @@ mod editing_tests {
     /// The layout the editor shows must be the one a fresh layout of its text makes.
     fn assert_fresh(ctx: &egui::Context, tab: &mut Tab, what: &str) {
         // the lines left for later are laid out first
-        for _ in 0..2000 {
+        for i in 0..2000 {
             if !tab.highlight.incomplete() {
                 break;
             }
@@ -745,12 +749,12 @@ mod editing_tests {
         let mut cache = editor::HighlightCache::default();
         let st = editor::Styles::source(16.0, TestHost.palette());
         let mut frame = |offset| {
-            ctx.run_ui(egui::RawInput {
+            crate::testutil::run_ui(&ctx, egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 300.0))),
                 ..Default::default()
             }, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    egui::ScrollArea::vertical().vertical_scroll_offset(offset).show(ui, |ui| {
+                    egui::ScrollArea::vertical().animated(false).vertical_scroll_offset(offset).show(ui, |ui| {
                         ui.add(editor::editor_widget(&mut text, egui::Id::new("piece"), &mut cache, &st, 1));
                         let (g, origin) = cache.rendered.as_ref().unwrap();
                         let clip = ui.clip_rect();
@@ -763,7 +767,14 @@ mod editing_tests {
         };
         let _ = frame(0.0);
         for _ in 0..6 { let _ = frame(1500.0); }
-        let out = frame(1500.0);
+        // the floating scroll bar fades in after the jump; wait for it to settle
+        let mut out = frame(1500.0);
+        for _ in 0..120 {
+            if out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > std::time::Duration::from_millis(20) {
+                break;
+            }
+            out = frame(1500.0);
+        }
         assert!(out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > std::time::Duration::from_millis(20));
     }
 
@@ -830,8 +841,12 @@ mod editing_tests {
         let mut seen = std::collections::HashSet::new();
         for _ in 0..6 {
             let _ = frame(&ctx, &mut tab, vec![key(Key::ArrowDown, shift)], shift);
-            seen.insert(tab.highlight.rendered.as_ref().unwrap().0.rows.as_ptr() as usize);
+            if let Some(ptr) = tab.highlight.layout_ptr() {
+                seen.insert(ptr);
+            }
         }
+        // a selection changes what the cursor reveals, but reworks the layout
+        // in place: the cached rows must not be copied from frame to frame.
         assert!(seen.len() <= 2, "the layout must not be copied to paint a selection: {} copies", seen.len());
         let (a, b) = editor::selection(&ctx, tab.editor_id()).unwrap();
         assert!(b > a);
@@ -896,7 +911,7 @@ mod editing_tests {
         tab.live.open_document(&tab.text, 0);
         let run = |tab: &mut Tab, offset: Option<f32>| {
             let mut clip = egui::Rect::NOTHING;
-            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() }, |ui| {
+            let _ = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() }, |ui| {
                 let ctx = ui.ctx().clone();
                 egui::CentralPanel::default().show(ui, |ui| {
                     let st = editor::Styles::live(16.0, TestHost.palette());
@@ -945,7 +960,7 @@ mod editing_tests {
         // `busy`: the window is being dragged (the app lays nothing out for later then)
         let run = |tab: &mut Tab, width: f32, busy: bool| {
             let t = std::time::Instant::now();
-            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() }, |ui| {
+            let _ = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() }, |ui| {
                 let ctx = ui.ctx().clone();
                 egui::CentralPanel::default().show(ui, |ui| {
                     tab.live.spots.clear();

@@ -1211,7 +1211,7 @@ mod tests {
         let mut caches = crate::host::Caches::default();
         let mut cx = Cx { vault: &vault, palette, caches: &mut caches };
         let mut frame = |e: &mut QuadroEditor, events| {
-            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            let _ = crate::testutil::run_ui(&ctx, egui::RawInput { events, ..Default::default() }, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     if e.editing.is_none() { e.keys(ui, &mut cx); }
                     e.edit_overlay(ui, &View { origin: Pos2::ZERO, zoom: 1.0 }, palette);

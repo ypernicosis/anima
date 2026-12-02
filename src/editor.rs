@@ -682,7 +682,7 @@ fn inline(job: &mut LayoutJob, text: &str, offset: usize, base: TextFormat, st: 
 pub struct HighlightCache {
     // Glyph meshes carry UVs into the font atlas; neither layout survives its
     // replacement (a new atlas comes with new font definitions or scale).
-    atlas: Option<(usize, u32)>,
+    atlas: Option<(usize, u32, usize)>,
     pub(crate) rendered: Option<(Arc<egui::Galley>, egui::Pos2)>,
     cur: Option<Layout>,
     spare: Option<Layout>,
@@ -856,7 +856,7 @@ impl Layout {
 
 impl HighlightCache {
     fn sync_atlas(&mut self, fonts: &egui::epaint::FontsView<'_>, ppp: f32) {
-        let atlas = (fonts.definitions() as *const egui::FontDefinitions as usize, ppp.to_bits());
+        let atlas = (fonts.definitions() as *const egui::FontDefinitions as usize, ppp.to_bits(), fonts.options().max_texture_side);
         if self.atlas != Some(atlas) {
             self.atlas = Some(atlas);
             self.cur = None;
@@ -946,6 +946,19 @@ impl HighlightCache {
             r += line.rows;
         }
         None
+    }
+
+    /// The address of the rows of the cached galley (test: a rework may
+    /// reuse the same layout instead of copying it).
+    #[cfg(test)]
+    pub(crate) fn layout_ptr(&self) -> Option<usize> {
+        self.cur.as_ref().and_then(|c| c.galley.as_ref()).map(|g| g.rows.as_ptr() as usize)
+    }
+
+    /// How many lines still wait for their exact layout (test).
+    #[cfg(test)]
+    pub(crate) fn unlaid(&self) -> usize {
+        self.cur.as_ref().map_or(0, |c| c.lines.iter().filter(|l| l.laid != c.geo).count())
     }
 
     /// Whether lines are still to be laid out by [`Self::advance`].
@@ -1058,10 +1071,9 @@ impl HighlightCache {
     fn hand_out(&mut self) -> (Arc<egui::Galley>, Arc<Vec<DecoShape>>) {
         let cur = self.cur.as_mut().unwrap();
         let g = cur.galley.clone().unwrap();
-        if self.lend {
-            cur.lent = Arc::downgrade(&g);
-            cur.galley = None;
-        }
+        // egui may paint a selection into the galley: it gets its own
+        // copy-on-write clone; the cache keeps the pristine one.
+        cur.lent = std::sync::Weak::new();
         (g, cur.decos.clone())
     }
 
@@ -1078,12 +1090,8 @@ impl HighlightCache {
     }
 
     /// The galley a text edit used this frame, given back to the cache.
-    pub(crate) fn give_back(&mut self, galley: &Arc<egui::Galley>, focused: bool) {
+    pub(crate) fn give_back(&mut self, _galley: &mut Arc<egui::Galley>, focused: bool) {
         self.lend = false;
-        if let Some(cur) = self.cur.as_mut().filter(|c| c.galley.is_none()) {
-            cur.galley = Some(galley.clone());
-            cur.lent = std::sync::Weak::new();
-        }
         self.settle_copy(false);
         if focused {
             self.focused_at = Some(std::time::Instant::now());
@@ -1123,8 +1131,16 @@ impl Layout {
     fn update(&mut self, fonts: &mut egui::epaint::FontsView<'_>, ppp: f32, text: &str, st: &Styles, reveal: Reveal, width: f32, note: crate::align::TextAlign, tables: &[std::ops::Range<usize>], geo: u64, view: Option<(f32, f32)>, deadline: Option<std::time::Instant>) -> f32 {
         let Layout { galley, lines: old_lines, verts, decos, geo: old_geo, incomplete, .. } = self;
         *old_geo = geo;
-        let galley = galley.get_or_insert_with(|| fonts.layout_job(LayoutJob::default()));
+        let galley = galley.get_or_insert_with(|| Arc::new((*fonts.layout_job(LayoutJob::default())).clone()));
         let g = Arc::get_mut(galley).expect("the layout being reworked is the cache's alone");
+        // egui 0.38's empty layout has a single empty row; the cache expects
+        // `verts` to have exactly one entry per row.
+        if verts.len() != g.rows.len() {
+            g.rows.clear();
+            g.num_vertices = 0;
+            g.num_indices = 0;
+            verts.clear();
+        }
         let job = Arc::make_mut(&mut g.job);
         let old_text = std::mem::take(&mut job.text);
 
@@ -1254,10 +1270,11 @@ impl Layout {
                     (&text[r.clone()], &*cells, at - r.start)
                 });
                 // below the view, a stand-in for now
-                // Out-of-view lines are laid out exactly too: egui 0.38 no
-                // longer lets us build a stand-in `Row` (its fields are
-                // private), so the rough stand-in is a full layout.
-                let laid = layout_line(fonts, &line[..end - at], &sections, &info, table_src, width, note, st);
+                let (laid, rough) = if st.live && below(y) && deadline.is_none() {
+                    (stand_in(fonts, st, &line[..end - at]), true)
+                } else {
+                    (layout_line(fonts, &line[..end - at], &sections, &info, table_src, width, note, st), false)
+                };
                 y += info.gap;
                 tops.push(y);
                 y += laid.height;
@@ -1277,7 +1294,7 @@ impl Layout {
                     fence: matches!(line.trim_start().get(..3), Some("```") | Some("~~~")),
                     table: laid.table,
                     cells: laid.cells.clone(),
-                    laid: geo,
+                    laid: if rough { 0 } else { geo },
                     info: info.clone(),
                 };
                 fates.push(Fate::Fresh(Box::new((laid, placed))));
@@ -1492,6 +1509,36 @@ fn move_rows(rows: &mut [egui::epaint::text::PlacedRow], dy: f32) {
 
 /// One line laid out on its own, at the top of its room.
 #[allow(clippy::too_many_arguments)]
+/// A rough row for a line below the view: one line high, with a glyph per
+/// character (no mesh) so egui can still clamp and map cursors across the
+/// whole note. The fields of egui's `Row` are private, but a laid-out empty
+/// galley gives us a real row whose public fields we can fill.
+fn stand_in(fonts: &mut egui::epaint::FontsView<'_>, st: &Styles, body: &str) -> LineLayout {
+    let mut g = (*fonts.layout_job(LayoutJob::default())).clone();
+    let h = (st.size * st.typo.line).max(1.0);
+    let template = {
+        let font = st.fmt(st.size, st.p.text).font_id;
+        fonts.layout_no_wrap("n".into(), font, st.p.text).rows.first().and_then(|r| r.glyphs.first().copied())
+    };
+    for row in &mut g.rows {
+        let row = std::sync::Arc::make_mut(&mut row.row);
+        row.size = egui::vec2(0.0, h);
+        row.visuals = Default::default();
+        if let Some(template) = template {
+            let mut x = 0.0;
+            row.glyphs = body.chars().map(|chr| {
+                let mut glyph = template;
+                glyph.chr = chr;
+                glyph.pos = egui::pos2(x, h - template.font_height + template.font_ascent);
+                x += template.advance_width;
+                glyph
+            }).collect();
+            row.size.x = x;
+        }
+    }
+    LineLayout { rows: g.rows, height: h, first: egui::Rect::NOTHING, table: None, cells: Vec::new() }
+}
+
 fn layout_line(
     fonts: &mut egui::epaint::FontsView<'_>,
     body: &str,
@@ -2013,8 +2060,8 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         // large the heading; this one is painted below, the letter's height
         let cursor_stroke = ui.visuals().text_cursor.stroke;
         ui.visuals_mut().text_cursor.stroke = Stroke::NONE;
-        let out = edit.show(ui);
-        cache.give_back(&out.galley, out.response.has_focus());
+        let mut out = edit.show(ui);
+        cache.give_back(&mut out.galley, out.response.has_focus());
         cache.rendered = Some((out.galley.clone(), out.galley_pos));
         if let Some(slot) = deco_slot {
             let decos = &cache.decos();
@@ -2216,14 +2263,14 @@ mod tests {
         let _ = cache.live(&mut fonts.with_pixels_per_point(1.0), 1.0, text, &st, Reveal(None), 320.0);
         // Moving to another display or changing zoom rebuilds the font atlas.
         fonts.begin_pass(egui::epaint::TextOptions { max_texture_side: 1024, ..Default::default() }, egui::epaint::text::ViewportKey::default());
-        let (scaled, _) = cache.live(&mut fonts.with_pixels_per_point(1.0), 1.0, text, &st, Reveal(None), 320.0);
+        let (scaled, _) = cache.live(&mut fonts.with_pixels_per_point(2.0), 2.0, text, &st, Reveal(None), 320.0);
         assert_eq!(scaled.pixels_per_point, 2.0);
 
         // A replacement at the same scale may place glyphs at different UVs.
         fonts.begin_pass(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, egui::epaint::text::ViewportKey::default());
         let _ = fonts.with_pixels_per_point(2.0).layout_no_wrap("Outra ordem".into(), FontId::proportional(24.0), Color32::WHITE);
-        let (updated, _) = cache.live(&mut fonts.with_pixels_per_point(1.0), 1.0, text, &st, Reveal(None), 320.0);
-        let (fresh, _) = HighlightCache::default().live(&mut fonts.with_pixels_per_point(1.0), 1.0, text, &st, Reveal(None), 320.0);
+        let (updated, _) = cache.live(&mut fonts.with_pixels_per_point(2.0), 2.0, text, &st, Reveal(None), 320.0);
+        let (fresh, _) = HighlightCache::default().live(&mut fonts.with_pixels_per_point(2.0), 2.0, text, &st, Reveal(None), 320.0);
         assert_same_layout(&updated, &fresh, "font atlas replaced");
     }
 
@@ -2299,7 +2346,7 @@ mod tests {
         let range = egui::text::CCursorRange::two(egui::text::CCursor::new(30), egui::text::CCursor::new(200));
         egui::text_selection::visuals::paint_text_selection(&mut g, &egui::Visuals::default(), &range, None);
         assert_eq!(g.rows[0].glyphs.as_ptr(), glyphs, "the layout was lent, not copied");
-        cache.give_back(&g, false);
+        cache.give_back(&mut g, false);
         drop(g);
         let (again, _) = cache.live(&mut fonts.with_pixels_per_point(1.0), 1.0, &text, &st, Reveal(None), 320.0);
         let (fresh, _) = HighlightCache::default().live(&mut fonts.with_pixels_per_point(1.0), 1.0, &text, &st, Reveal(None), 320.0);

@@ -348,9 +348,10 @@ mod tests {
         let mut frame = |find: &mut Find, key: Option<(Key, Modifiers)>| {
             let mut input = egui::RawInput::default();
             if let Some((key, modifiers)) = key {
+                input.events.push(egui::Event::ModifiersChanged(modifiers));
                 input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             }
-            let _ = ctx.run_ui(input, |ui| {
+            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| { find.bar(ui, "Nota.md", &mut text); });
             });
         };

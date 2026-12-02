@@ -304,7 +304,7 @@ mod tests {
 
     fn frame(app: &mut crate::app::App, ctx: &egui::Context, n: f64) {
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
-        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), time: Some(n), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
+        let _ = crate::testutil::run_pass(&ctx, egui::RawInput { screen_rect: Some(bounds), time: Some(n), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
     }
 
     #[test]

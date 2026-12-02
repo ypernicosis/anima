@@ -1864,7 +1864,7 @@ mod pista_model_tests {
                 let p = Palette::new(&crate::config::Appearance::default());
                 let mut view = fixture(model);
                 for _ in 0..3 {
-                    let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 800.0))), ..Default::default() }, |ui| {
+                    let out = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 800.0))), ..Default::default() }, |ui| {
                         egui::CentralPanel::default().show(ui, |ui| view.pistas(ui, p, &sources()));
                     });
                     let (input, button) = ctx.data(|d| d.get_temp::<(Rect, Rect)>(egui::Id::new("pista-capture-geometry"))).unwrap();
@@ -1887,7 +1887,7 @@ mod pista_model_tests {
         view.data["pistas"] = json!([motif]);
         let mut output = String::new();
         for _ in 0..3 {
-            let frame = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 1200.0))), ..Default::default() }, |ui| {
+            let frame = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 1200.0))), ..Default::default() }, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| { view.draw_pista(ui, p, &id, &[]); });
             });
             output = texts(&frame.shapes);
@@ -1974,7 +1974,7 @@ mod polish_previews {
             let mut view = super::pista_model_tests::fixture(model);
             if !populated { view.data["pistas"] = json!([]); }
             let size = [width, 680.0];
-            let outputs = (0..4).map(|_| ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], size[1]))), ..Default::default() }, |ui| {
+            let outputs = (0..4).map(|_| crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], size[1]))), ..Default::default() }, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| view.pistas(ui, p, &super::pista_model_tests::sources()));
             })).collect();
             render(&ctx, outputs, size, &out.join(format!("{name}.png")));

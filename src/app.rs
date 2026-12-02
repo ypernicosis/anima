@@ -2035,6 +2035,7 @@ impl App {
         // a moodboard runs to the edges; the mosaic has a margin
         let margin = if self.images.mb.open && self.images.mb.board_open() { egui::Margin::ZERO } else { egui::Margin { left: 18, right: 18, top: 14, bottom: 10 } };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ui, |ui| {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("ateliet-work-rect"), ui.max_rect()));
             if p.glass {
                 let card = ui.max_rect();
                 if p.glass_feather > 0.1 {
@@ -2406,6 +2407,7 @@ impl App {
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("ateliet-work-rect"), ui.max_rect()));
             let mut column = None;
             if p.glass && p.glass_feather > 0.1 && column_ok {
                 // A floating reading pane, narrower than the window, so the

@@ -125,14 +125,14 @@ fn pointer_down_draws_a_dot_and_switches_page_without_a_second_click() {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 600.0));
     let mut point = egui::Pos2::ZERO;
     let p = crate::theme::Palette::new(&crate::config::Appearance::default());
-    let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
+    let _ = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             point = e.origin(ui.available_rect_before_wrap()) + egui::vec2(660.0, 100.0);
             e.canvas_ui(ui, p);
         });
     });
     let events = [true, false].into_iter().map(|pressed| egui::Event::PointerButton { pos: point, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }).collect();
-    let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() }, |ui| {
+    let _ = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() }, |ui| {
         egui::CentralPanel::default().show(ui, |ui| { e.canvas_ui(ui, p); });
     });
     assert_eq!(e.frame, 2);

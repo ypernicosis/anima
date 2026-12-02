@@ -31,6 +31,8 @@ mod reader_ui;
 mod sc;
 mod settings_pages;
 mod templater;
+#[cfg(test)]
+mod testutil;
 mod theme;
 mod tracker_mode;
 mod tracker_ui;
