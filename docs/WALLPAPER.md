@@ -171,6 +171,51 @@ Se o renderer não for o glow (testes, outro backend) ou o shader não compilar,
 `glass_rect` usa o caminho de CPU anterior (malha de textura desfocada + tint +
 sheen). O app avisa no stderr quando o shader falha.
 
+## Cenas e temas
+
+O fundo pode ser:
+
+- **Cenas animadas** (`src/wallpaper/scene.rs`), desenhadas em baixa resolução e
+  ampliadas com NEAREST: **Condado** (a toca na colina com a porta redonda, a
+  árvore do balanço e o céu em retícula, com ciclo de dia e noite), **Lago de
+  carpas** (carpas, vitórias-régias e ondulações), **Dunas** (impressão em
+  dither com sol terracota), **Colina**, **Aurora** e **Vale**.
+- **Imagem, GIF ou vídeo** do cofre ou do disco.
+
+Os presets de Aparência juntam tema, cena, vidro e layout: Papel, Condado,
+Condado à noite, Lago de carpas, Dunas, Vidro claro, Vidro escuro e Aurora.
+
+### Efeitos de impressão
+
+Sobre qualquer fundo, cinco tratamentos aplicados ao quadro antes de ele virar
+textura (e por isso visíveis também através do vidro):
+
+| Efeito | O que faz |
+| --- | --- |
+| Dither | Matriz de Bayer 8×8 em células de 2,5 px da imagem, dois tons da cor da célula. |
+| ASCII | Glifos de uma fonte 5×7 em células de 6×8, com densidade esparsa, média ou densa. |
+| Retícula | Quadrados arredondados em uma tela de 7 px, área pela luminância. |
+| Scanlines | Linhas de CRT de 4 px, 55% acesas. |
+
+Cada um aceita **intensidade** (sutil, média, forte), **esmaecer até a base** e,
+no ASCII, **densidade**. O ajuste é aplicado na CPU em `effects::apply`, por
+isso funciona igual em cenas, imagens, GIFs e vídeos, e entra no desfoque do
+vidro.
+
+### Layout da janela
+
+- **Contínuo**: os painéis ocupam a janela inteira, como antes.
+- **Ilhas de vidro**: cada painel é uma lâmina separada, com margem e canto.
+- **Coluna difusa**: o centro vira um véu de vidro com as bordas esquerda e
+  direita dissolvidas na cena (`glass_veil`/`u_feather`), deixando a arte nítida
+  nas margens — a composição dos temas do Claude Desktop.
+
+### Enquadramento
+
+Para imagens e vídeos, **Ajustar…** abre um quadro na proporção da janela:
+arraste para mover, use a roda ou o controle para aproximar (1× a 4×),
+**Centralizar** volta ao meio. O recorte é o mesmo que o shader usa.
+
 ## Onde ficam as configurações
 
 `.obsidian/ateliet/wallpaper.json`:
@@ -187,7 +232,17 @@ sheen). O app avisa no stderr quando o shader falha.
   "dim": 0.03,
   "bend": 0.6,
   "follow_time": true,
-  "parallax": true
+  "parallax": true,
+  "animate": true,
+  "effect": "none",
+  "intensity": "medium",
+  "density": "medium",
+  "fade": true,
+  "pan_x": 0.5,
+  "pan_y": 0.5,
+  "zoom": 1.0,
+  "layout": "continuous",
+  "preset": ""
 }
 ```
 
@@ -195,8 +250,12 @@ sheen). O app avisa no stderr quando o shader falha.
 - `blur`: raio do frost em pixels de tela;
 - `detail`: quanto da cena nítida fica no corpo;
 - `bend`: escala a refração/profundidade do material;
-- `follow_time`: a Colina segue o relógio;
-- `parallax`: o fundo responde ao ponteiro.
+- `follow_time`: a cena segue o relógio;
+- `parallax`: o fundo responde ao ponteiro;
+- `animate`: desligado, cena/GIF/vídeo repousam num quadro;
+- `effect`, `intensity`, `density`, `fade`: o tratamento de impressão;
+- `pan_x`, `pan_y`, `zoom`: o enquadramento de uma imagem ou vídeo;
+- `layout`: `continuous`, `islands` ou `column`.
 
 As configurações são por cofre, como o tema. O app grava só as chaves que
 conhece (`VaultConfig::merge`), preservando o resto.
@@ -204,27 +263,34 @@ conhece (`VaultConfig::merge`), preservando o resto.
 ## Como usar
 
 1. Abra **Configurações → Aparência**.
-2. Em **Estilo do Ateliet**, escolha **Vidro claro**, **Vidro escuro**,
-   **Aurora** ou **Papel**. Os presets mudam o tema e o fundo juntos.
-3. Em **Fundo e vidro**, escolha uma cena, uma imagem, um GIF ou um vídeo
-   (macOS), e ajuste **Véu**, **Desfoque**, **Detalhe**, **Curvatura** e
-   **Mover com o ponteiro**.
-4. Para uma imagem/vídeo de fora do cofre, o caminho é absoluto; dentro do
-   cofre, é guardado como `vault:...`.
+2. Em **Estilo do Ateliet**, escolha um preset: **Papel**, **Condado**,
+   **Condado à noite**, **Lago de carpas**, **Dunas**, **Vidro claro**,
+   **Vidro escuro** ou **Aurora**. O preset muda tema, cena, vidro e layout.
+3. Em **Fundo da janela**, escolha uma cena, imagem, GIF ou vídeo.
+4. Em **Tratamento da imagem**, escolha o efeito e sua intensidade.
+5. Em **Janela**, escolha **Contínuo**, **Ilhas de vidro** ou **Coluna difusa**.
+6. Ajuste **Véu**, **Desfoque**, **Detalhe**, **Curvatura**, **Animar** e
+   **Mover com o ponteiro**. Para imagens e vídeos, **Ajustar…** enquadra.
+7. Na paleta de comandos: `Aparência: Alternar o vidro líquido`,
+   `Aparência: Alternar o efeito de impressão do fundo` e
+   `Aparência: Próxima cena de fundo`.
 
 ## Limites e custo
 
-- O vídeo de fundo é macOS-only (AVFoundation); nos outros sistemas há cenas,
-  imagens e GIFs.
+- O vídeo de fundo usa AVFoundation no macOS e, nos outros sistemas, o
+  `ffmpeg` do sistema (como o resto do app), a 20 fps e no máximo 960 px de
+  largura.
 - A cena é 12 fps e o shader é uma passada por painel; o custo é baixo mesmo
-  em vidro grande. O vídeo decodifica a 12 fps e 640 px de largura.
-- Os modos de tela cheia (Journal, Imagens, Scriptorium) mantêm o papel
-  opaco para não perder legibilidade; o vidro é da área de notas.
-- O cartão central tem 7 px de recuo; os painéis laterais continuam flush. A
-  junção entre dois vidros separados pode mostrar duas bordas (a Apple funde
-  formas com `NSGlassEffectContainerView`; nós não fundimos painéis).
+  em vidro grande.
 - O shader usa GLSL 150; se o driver/renderer não o aceitar, o fallback de CPU
   mantém o app funcionando.
+- A coluna difusa esconde a arte atrás do véu central, mas deixa as margens
+  nítidas; abrir as barras laterais volta a cobrir parte da cena (agora com
+  vidro).
+- Os modos de tela cheia (Journal, Imagens, Scriptorium, Leitor) ainda têm
+  superfícies de papel próprias em grande parte; o modo Imagens já usa vidro
+  nos painéis. O restante pode ser levado ao mesmo material sem mudar o
+  documento.
 
 ## Referências
 
@@ -238,3 +304,7 @@ conhece (`VaultConfig::merge`), preservando o resto.
 - `ExtraBinoss/argui`: `liquid_glass.wgsl` (dispersão de sete canais,
   contraste, rim direcional).
 - `cranpose-liquid`: frost gaussiano + refração wcKSRD.
+- `zeronsh/zeron`: `ds/effects.luau` (dither, ASCII, retícula, scanlines), `ds/wallpaper.luau`
+  (enquadramento ancorado na janela, crossfade).
+- Anthropic, `theme-examples` e os temas do Claude Desktop (a composição com a
+  coluna de leitura em véu difuso e as cenas impressas).

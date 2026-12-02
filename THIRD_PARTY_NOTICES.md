@@ -95,6 +95,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+The study of [Zeron](https://github.com/zeronsh/zeron) (MIT), especially its
+`ds/effects.luau` and `ds/wallpaper.luau`, informed the print effects (ordered
+dither, ASCII, halftone, scanlines), the window-anchored picture and the
+framing dialog; the Rust code here is an independent implementation of those
+ideas. Anthropic's `theme-examples` plugin informed the kinds of scenes (a
+pastoral scene with a feathered reading column, printed dunes, a koi pond);
+no scene code is copied.
+
 The study of [liquidrune](https://github.com/theatlasteam/liquidrune)
 (Snell-law ray table, Schlick Fresnel, 13-tap frost) and
 [argui-effects](https://github.com/ExtraBinoss/argui) (seven-channel

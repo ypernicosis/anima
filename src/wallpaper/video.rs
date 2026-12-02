@@ -99,17 +99,73 @@ mod platform {
 mod platform {
     use eframe::egui::ColorImage;
     use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
-    pub struct Video;
+    /// A video wallpaper without AVFoundation: ffmpeg decodes on a thread of
+    /// its own at a calm 20 fps and the newest frame is copied here.
+    pub struct Video {
+        frame: Arc<Mutex<Option<ColorImage>>>,
+        error: Arc<Mutex<String>>,
+        stopped: Arc<AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
     impl Video {
-        pub fn open(_: &Path, _: u32) -> Result<Self, String> {
-            Err("O vídeo de fundo está disponível no macOS. Use uma cena animada ou uma imagem.".into())
+        pub fn open(path: &Path, max_width: u32) -> Result<Self, String> {
+            let info = ateliet_core::media::video_info(path).ok_or("Não foi possível ler o vídeo do fundo (ffmpeg).")?;
+            let size = ateliet_core::media::fit(&info, max_width);
+            let frame = Arc::new(Mutex::new(None));
+            let error = Arc::new(Mutex::new(String::new()));
+            let stopped = Arc::new(AtomicBool::new(false));
+            let (f, e, s) = (frame.clone(), error.clone(), stopped.clone());
+            let path = path.to_path_buf();
+            let handle = std::thread::spawn(move || {
+                let mut stream = ateliet_core::media::VideoStream::open(&path, 0.0, size, 20.0);
+                let mut last = std::time::Instant::now();
+                while !s.load(Ordering::Relaxed) {
+                    let Some(v) = stream.as_mut() else {
+                        *e.lock().unwrap() = "O ffmpeg não está instalado ou não abriu o vídeo.".into();
+                        return;
+                    };
+                    match v.next_frame() {
+                        Some(bytes) => {
+                            let img = ColorImage::from_rgba_unmultiplied([size.0 as usize, size.1 as usize], &bytes);
+                            *f.lock().unwrap() = Some(img);
+                            // keep the pace of the decode; the wallpaper redraws calmly
+                            let wait = std::time::Duration::from_millis(50).saturating_sub(last.elapsed());
+                            std::thread::sleep(wait.max(std::time::Duration::from_millis(5)));
+                            last = std::time::Instant::now();
+                        }
+                        None => {
+                            // end of file: start it again
+                            stream = ateliet_core::media::VideoStream::open(&path, 0.0, size, 20.0);
+                            if stream.is_none() {
+                                *e.lock().unwrap() = "O vídeo do fundo parou de ser lido.".into();
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+            Ok(Self { frame, error, stopped, handle: Some(handle) })
         }
+
         pub fn error(&self) -> String {
-            String::new()
+            self.error.lock().map(|e| e.clone()).unwrap_or_default()
         }
+
         pub fn next(&mut self) -> Option<ColorImage> {
-            None
+            self.frame.lock().ok().and_then(|mut f| f.take())
+        }
+    }
+
+    impl Drop for Video {
+        fn drop(&mut self) {
+            self.stopped.store(true, Ordering::Relaxed);
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
         }
     }
 }

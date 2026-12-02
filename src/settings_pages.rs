@@ -269,20 +269,15 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
     let before = s.clone();
 
     kit::section(ui, "Estilo do Ateliet", p);
-    let current = if s.kind == wall::Kind::None {
-        "papel"
-    } else if s.glass && s.kind == wall::Kind::Scene && s.scene == "colina" && !app.appearance.dark {
-        "vidro"
-    } else if s.glass && s.kind == wall::Kind::Scene && s.scene == "vale" && app.appearance.dark {
-        "noite"
-    } else if s.glass && s.kind == wall::Kind::Scene && s.scene == "aurora" {
-        "aurora"
-    } else {
-        ""
+    let current = match s.preset.as_str() {
+        "shire" if app.appearance.dark => "shire-noite".to_string(),
+        "shire-noite" if !app.appearance.dark => "shire".to_string(),
+        p => p.to_string(),
     };
     let mut picked = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.y = 6.0;
         for (id, title, _, _, _) in wall::PRESETS {
             if preset_card(ui, id, title, current == id, p).clicked() {
                 picked = Some(id);
@@ -291,10 +286,18 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
     });
     ui.label(RichText::new("Um atalho para o papel de sempre ou para um fundo com vidro. As cores continuam vindo do tema e do destaque.").size(11.5).color(p.faint));
     if let Some(id) = picked {
-        if let Some((dark, _, preset)) = wall::preset(id) {
+        if let Some((dark, _, preset, accent)) = wall::preset(id) {
             app.appearance.dark = dark;
+            if let Some(a) = accent {
+                app.appearance.accent = a;
+            }
+            if preset.layout == "column" {
+                app.left_open = false;
+                app.right_open = false;
+            }
             app.wallpaper.settings = preset;
             app.wallpaper.save(cfg);
+            app.appearance.save(cfg);
             app.sync_glass();
             retheme = true;
         }
@@ -304,6 +307,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
     kit::section(ui, "Fundo e vidro", p);
     let mut chose: Option<wall::Kind> = None;
     let mut changed = false;
+    let mut layout_changed = false;
     changed |= kit::setting(ui, "Vidro líquido", "A página, as barras e as abas viram vidro fosco sobre o fundo. Sem fundo, a opção escolhe a Colina.", p, |ui| {
         let r = kit::toggle(ui, &mut s.glass, p);
         if r.changed() && s.glass && s.kind == wall::Kind::None {
@@ -367,8 +371,8 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
                 false
             }
         });
-        if s.scene == "colina" {
-            changed |= kit::setting(ui, "Seguir o relógio do Mac", "A Colina amanhece, anoitece e acende as janelas na hora certa. Desligado, o dia passa em três minutos.", p, |ui| kit::toggle(ui, &mut s.follow_time, p).changed());
+        if matches!(s.scene.as_str(), "colina" | "shire" | "koi" | "dunes") {
+            changed |= kit::setting(ui, "Seguir o relógio do Mac", "A cena amanhece, anoitece e acende as janelas na hora certa. Desligado, o dia passa em três minutos.", p, |ui| kit::toggle(ui, &mut s.follow_time, p).changed());
         }
     } else if s.kind == wall::Kind::Image || s.kind == wall::Kind::Video {
         let video = s.kind == wall::Kind::Video;
@@ -376,9 +380,13 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         let label = if path.is_empty() { "Nenhum arquivo".to_string() } else { path.clone() };
         let mut open_file = false;
         let mut remove = false;
+        let mut adjust = false;
         kit::setting(ui, if video { "Vídeo" } else { "Imagem" }, "O arquivo fica onde está; o caminho é guardado no cofre quando ele está dentro dele.", p, |ui| {
             if kit::button(ui, Some(if video { icons::FILM } else { icons::IMAGE }), "Trocar…", p).clicked() {
                 open_file = true;
+            }
+            if kit::button(ui, Some(icons::CROP), "Ajustar…", p).clicked() {
+                adjust = true;
             }
             if !app.wallpaper.picking() && kit::icon_button(ui, icons::TRASH_2, "Remover o fundo", false, p).clicked() {
                 remove = true;
@@ -387,6 +395,9 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         });
         if open_file {
             chose = Some(s.kind);
+        }
+        if adjust {
+            app.wallpaper.adjusting = true;
         }
         if remove {
             s.kind = wall::Kind::None;
@@ -406,6 +417,58 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
 
     if let Some(e) = app.wallpaper.error() {
         ui.label(RichText::new(e).size(11.5).color(p.error));
+    }
+
+    if s.kind != wall::Kind::None {
+        ui.add_space(4.0);
+        kit::section(ui, "Tratamento da imagem", p);
+        let items: Vec<(&str, &str)> = wall::effects::NAMES.iter().map(|e| ("", e.1)).collect();
+        let sel = wall::effects::NAMES.iter().position(|e| e.0 == s.effect).unwrap_or(0);
+        if let Some(i) = kit::segmented(ui, &items, sel, p) {
+            s.effect = wall::effects::NAMES[i].0.to_string();
+            changed = true;
+        }
+        ui.add_space(6.0);
+        if s.effect != "none" {
+            let strengths: Vec<(&str, &str)> = wall::effects::INTENSITY.iter().map(|e| ("", e.1)).collect();
+            let si = wall::effects::INTENSITY.iter().position(|e| e.0 == s.intensity).unwrap_or(1);
+            changed |= kit::setting(ui, "Intensidade", "Quanto do efeito cobre a imagem; o resto fica nítido.", p, |ui| {
+                if let Some(i) = kit::segmented(ui, &strengths, si, p) {
+                    s.intensity = wall::effects::INTENSITY[i].0.to_string();
+                    true
+                } else {
+                    false
+                }
+            });
+            if s.effect == "ascii" {
+                let densities: Vec<(&str, &str)> = wall::effects::DENSITY.iter().map(|e| ("", e.1)).collect();
+                let di = wall::effects::DENSITY.iter().position(|e| e.0 == s.density).unwrap_or(1);
+                changed |= kit::setting(ui, "Densidade", "Quantos caracteres a grade de ASCII segura.", p, |ui| {
+                    if let Some(i) = kit::segmented(ui, &densities, di, p) {
+                        s.density = wall::effects::DENSITY[i].0.to_string();
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+            changed |= kit::setting(ui, "Esmaecer até a base", "A imagem some no rodapé da janela, como uma impressão.", p, |ui| kit::toggle(ui, &mut s.fade, p).changed());
+        }
+        let layout = [("continuous", "Contínuo"), ("islands", "Ilhas de vidro"), ("column", "Coluna difusa")];
+        let li = layout.iter().position(|l| l.0 == s.layout).unwrap_or(0);
+        kit::setting(ui, "Janela", "Contínuo preenche a janela; Ilhas de vidro separa os painéis; Coluna difusa dissolve o centro na cena.", p, |ui| {
+            let mut idx = li;
+            egui::ComboBox::from_id_salt("glass-layout").width(170.0).selected_text(layout[idx].1).show_ui(ui, |ui| {
+                for (k, (id, name)) in layout.iter().enumerate() {
+                    if ui.selectable_label(idx == k, *name).clicked() {
+                        idx = k;
+                        s.layout = id.to_string();
+                        layout_changed = true;
+                    }
+                }
+            });
+        });
+        changed |= layout_changed;
     }
 
     if s.kind != wall::Kind::None {
@@ -456,6 +519,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             r.changed()
         });
         changed |= kit::setting(ui, "Mover com o ponteiro", "O fundo se inclina um pouco quando o mouse atravessa a janela.", p, |ui| kit::toggle(ui, &mut s.parallax, p).changed());
+        changed |= kit::setting(ui, "Animar o fundo", "Desligado, a cena, o GIF ou o vídeo repousam num quadro parado.", p, |ui| kit::toggle(ui, &mut s.animate, p).changed());
     }
 
     if let Some(tex) = app.wallpaper.preview() {
@@ -464,6 +528,13 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), size)).corner_radius(9.0));
     }
 
+    if changed {
+        s.preset.clear();
+    }
+    if layout_changed && s.layout == "column" {
+        app.left_open = false;
+        app.right_open = false;
+    }
     if s != before || changed {
         app.wallpaper.settings = s;
         app.wallpaper.save(cfg);

@@ -9,8 +9,11 @@
 use eframe::egui::{Color32, ColorImage};
 use std::time::Instant;
 
-pub const SCENES: [(&str, &str, &str); 3] = [
+pub const SCENES: [(&str, &str, &str); 6] = [
     ("colina", "Colina", "Um vale pastoril que amanhece, anoitece e acende as janelas."),
+    ("shire", "Condado", "A toca na colina, a árvore do balanço e o céu em retícula do Condado."),
+    ("koi", "Lago de carpas", "Um lago visto de cima: carpas, vitórias-régias e ondulações."),
+    ("dunes", "Dunas", "Dunas em dither sob um sol terracota, impressas em papel de areia."),
     ("aurora", "Aurora", "Montanhas nevadas sob uma aurora que respira."),
     ("vale", "Vale", "Um lago quieto, névoa e vagalumes sob a lua."),
 ];
@@ -46,8 +49,8 @@ impl Renderer {
     /// `hour` is 0..24; `time` is seconds since the wallpaper started (for the
     /// drift); `parallax` is the eased pointer offset in -1..1 points.
     pub fn render(&mut self, aspect: f32, time: f32, hour: f32, parallax: [f32; 2]) -> &ColorImage {
-        let w = 384usize;
-        let h = ((w as f32 / aspect.max(0.35)).round() as usize).clamp(200, 460);
+        let w = if self.id == "shire" { 512usize } else { 384usize };
+        let h = ((w as f32 / aspect.max(0.35)).round() as usize).clamp(200, if w > 400 { 560 } else { 460 });
         if self.size != [w, h] {
             self.image = ColorImage::new([w, h], Color32::BLACK);
             self.size = [w, h];
@@ -56,6 +59,9 @@ impl Renderer {
         match self.id.as_str() {
             "aurora" => aurora(&mut c, time, parallax),
             "vale" => vale(&mut c, time, parallax),
+            "shire" => shire(&mut c, time, hour, parallax),
+            "koi" => koi(&mut c, time, hour, parallax),
+            "dunes" => dunes(&mut c, time, parallax),
             _ => colina(&mut c, time, hour, parallax),
         }
         paint_into(&c, &mut self.image);
@@ -106,6 +112,11 @@ fn hash(mut n: u32) -> u32 {
 
 fn fract(x: f32) -> f32 {
     x - x.floor()
+}
+
+fn smooth(from: f32, to: f32, value: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 struct Canvas {
@@ -275,6 +286,35 @@ impl Canvas {
                 if a > 0.0 {
                     let i = y * self.w + x;
                     self.px[i] = mix(self.px[i], Color32::BLACK, a);
+                }
+            }
+        }
+    }
+
+    /// A thin ring: distance from a centre within half a pixel of `r`.
+    fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, c: Color32, a: f32) {
+        let r0 = (r - width).max(0.0);
+        let r1 = r + width;
+        for y in (cy - r1).floor() as i32..=(cy + r1).ceil() as i32 {
+            for x in (cx - r1).floor() as i32..=(cx + r1).ceil() as i32 {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                if d >= r0 && d <= r1 {
+                    self.blend(x, y, c, a);
+                }
+            }
+        }
+    }
+
+    /// A faint square lattice, the printed grid of the reference scenes.
+    fn lattice(&mut self, step: usize, a: f32) {
+        for y in 0..self.h {
+            for x in 0..self.w {
+                if x % step == 0 || y % step == 0 {
+                    let i = y * self.w + x;
+                    self.px[i] = mix(self.px[i], Color32::WHITE, a * 0.5);
+                } else if (x + y) % (step * 2) == 0 {
+                    let i = y * self.w + x;
+                    self.px[i] = mix(self.px[i], Color32::BLACK, a * 0.35);
                 }
             }
         }
@@ -669,3 +709,432 @@ fn tree(c: &mut Canvas, x: f32, base: f32, height: f32, color: Color32, phase: f
     let _ = trunk;
 }
 
+
+// ── Condado (Shire) ────────────────────────────────────────────────────────
+
+/// The Shire of the reference themes: the hill with the round green door and
+/// the lit window at the left, the big tree with its swing at the right, and a
+/// quiet sky of blocky clouds between them, printed on a faint lattice. The
+/// reading column keeps the middle empty, so the glass veil over it has only
+/// the sky behind.
+fn shire(c: &mut Canvas, time: f32, hour: f32, par: [f32; 2]) {
+    let (w, h) = (c.w as f32, c.h as f32);
+    let l = light_at(hour);
+    let day = l.ambient.clamp(0.0, 1.0);
+    let dark = 1.0 - day;
+    let (px, py) = pointer(par, 0.006);
+
+    // Sky, then the printed grid of the scene.
+    let top = mix(Color32::from_rgb(0xd3, 0xe4, 0xe8), Color32::from_rgb(0x10, 0x18, 0x30), dark * 0.94);
+    let bottom = mix(Color32::from_rgb(0xf3, 0xef, 0xdc), Color32::from_rgb(0x2a, 0x31, 0x4b), dark * 0.92);
+    c.sky(top, bottom, 0, h as usize);
+    c.lattice(4, 0.05 * day + 0.018);
+    c.stars(90, dark * 0.95, time);
+
+    // Sun by day, moon by night.
+    if let Some((sx, sy, kind)) = sun_pos(hour, w, h) {
+        if kind > 0.0 {
+            c.sun(sx + px * w, sy, w * 0.026, mix(Color32::from_rgb(0xff, 0xef, 0xc8), Color32::from_rgb(0xff, 0xd2, 0x8a), l.warm), l.sun * 0.8);
+        } else {
+            moon(c, w * 0.78 + px * w, h * 0.16 + py * h, w * 0.023, Color32::from_rgb(0xee, 0xee, 0xdd), 0.7);
+        }
+    }
+
+    // Four blocky clouds drifting in from the left.
+    let cloud_c = mix(Color32::from_rgb(0xf7, 0xf3, 0xe7), Color32::from_rgb(0x3b, 0x43, 0x5e), dark * 0.7);
+    let cloud_s = mix(Color32::from_rgb(0xd6, 0xd4, 0xc7), Color32::from_rgb(0x24, 0x2b, 0x40), dark * 0.7);
+    for i in 0..4 {
+        let speed = 0.004 + i as f32 * 0.0016;
+        let span = w + 220.0;
+        let x = ((i as f32 * 173.0 + time * speed * 60.0) % span) - 110.0 + px * w;
+        let y = h * (0.075 + (i as f32 * 0.062));
+        let s = w * (0.075 + (i % 2) as f32 * 0.018);
+        cloudy(c, x, y + py * h, s, cloud_c, cloud_s);
+    }
+
+    // Far and mid hills.
+    let far = mix(Color32::from_rgb(0xa9, 0xc0, 0x99), Color32::from_rgb(0x1a, 0x24, 0x33), dark * 0.78);
+    let mid = mix(Color32::from_rgb(0x86, 0xa9, 0x74), Color32::from_rgb(0x16, 0x20, 0x2b), dark * 0.76);
+    let near = mix(Color32::from_rgb(0x5f, 0x86, 0x52), Color32::from_rgb(0x11, 0x1b, 0x22), dark * 0.7);
+    c.hill(h * 0.50 + py * h * 0.3, h * 0.02, 3.4, 1.2, far, mix(far, Color32::WHITE, 0.12 * day));
+    c.hill(h * 0.58 + py * h * 0.45, h * 0.035, 2.2, 4.1, mid, mix(mid, Color32::WHITE, 0.10 * day));
+
+    // Grass: tufts of a few blades, lighter on the sun side, across the foreground.
+    // (Drawn after the ground line is known.)
+
+    // The hill that holds the smial, at the left.
+    let bx = w * 0.10 + px * w * 2.0;
+    let ground = h * 0.735 + py * h * 0.7;
+    for i in 0..520 {
+        let hh = hash((i as u32).wrapping_mul(2654435761).wrapping_add(29));
+        let x = (hh % 10_000) as f32 / 10_000.0 * w;
+        let y = ground - h * 0.01 + ((hh / 10_000) % 10_000) as f32 / 10_000.0 * (h - ground + h * 0.01);
+        let g = mix(near, Color32::from_rgb(0x9f, 0xc4, 0x73), 0.22 + 0.35 * day);
+        let g = mix(g, Color32::from_rgb(0x2c, 0x44, 0x33), 0.25 + 0.35 * dark);
+        let len = h * (0.004 + (hh % 7) as f32 * 0.0012);
+        c.line(x, y, x + len * 0.4, y - len, g);
+        c.line(x + 1.0, y, x + 1.0 + len * 0.1, y - len * 0.7, shade(g, 1.08));
+    }
+    c.hill(ground - h * 0.045, h * 0.075, 1.35, 2.4, near, mix(near, Color32::WHITE, 0.08 * day));
+    let mound = mix(near, Color32::from_rgb(0x9d, 0xb8, 0x7c), 0.35 * day);
+    c.ellipse(bx, ground - h * 0.005, w * 0.115, h * 0.13, mound);
+
+    // The round door, its frame, and the knob.
+    let dy = ground - h * 0.020;
+    let door = mix(Color32::from_rgb(0x3d, 0x6b, 0x46), Color32::from_rgb(0x18, 0x2a, 0x24), dark * 0.65);
+    let door_dark = shade(door, 0.72);
+    c.disc(bx, dy, w * 0.048, door_dark);
+    c.disc(bx, dy, w * 0.041, door);
+    c.ring(bx, dy, w * 0.041, 1.0, shade(door, 1.25), 0.45);
+    c.disc(bx + w * 0.024, dy, w * 0.0035, Color32::from_rgb(0xe8, 0xc2, 0x6a));
+    // The door's boards.
+    for k in 1..4 {
+        let x = bx - w * 0.034 + k as f32 * w * 0.017;
+        c.rect(x, dy - h * 0.026, x + 1.0, dy + h * 0.026, shade(door, 0.86));
+    }
+
+    // The round window, lit at night.
+    let wx = bx - w * 0.062;
+    let wy = ground - h * 0.093;
+    let lit = (1.0 - day).clamp(0.0, 1.0);
+    let glass = mix(Color32::from_rgb(0x46, 0x64, 0x4e), Color32::from_rgb(0xff, 0xd0, 0x7e), lit);
+    c.disc(wx, wy, w * 0.030, shade(door, 0.8));
+    c.disc(wx, wy, w * 0.026, glass);
+    c.line(wx - w * 0.026, wy, wx + w * 0.026, wy, shade(door, 0.65));
+    c.line(wx, wy - w * 0.026, wx, wy + w * 0.026, shade(door, 0.65));
+    c.ring(wx, wy, w * 0.026, 1.0, shade(door, 1.2), 0.4);
+    if lit > 0.2 {
+        c.disc_blend(wx, wy, w * 0.06, Color32::from_rgb(0xff, 0xd9, 0x94), 0.10 * lit);
+        c.disc_blend(bx, dy, w * 0.05, Color32::from_rgb(0xff, 0xd9, 0x94), 0.06 * lit);
+    }
+
+    // The chimney and its smoke.
+    let cx = bx + w * 0.030;
+    let cy = ground - h * 0.155;
+    c.rect(cx - w * 0.011, cy - h * 0.045, cx + w * 0.011, cy, mix(Color32::from_rgb(0x8d, 0x77, 0x5e), Color32::from_rgb(0x2b, 0x25, 0x22), dark * 0.6));
+    c.rect(cx - w * 0.014, cy - h * 0.055, cx + w * 0.014, cy - h * 0.042, Color32::from_rgb(0x5b, 0x4a, 0x3c));
+    let smoke = mix(Color32::from_rgb(0xe6, 0xe2, 0xd4), Color32::from_rgb(0x4b, 0x52, 0x62), dark * 0.6);
+    for i in 0..9 {
+        let t = fract(time * 0.045 + i as f32 / 9.0);
+        let x = cx + t * w * 0.05 + (t * 11.0 + i as f32).sin() * w * 0.008;
+        let y = cy - h * 0.055 - t * h * 0.18;
+        c.disc_blend(x, y, w * (0.006 + t * 0.012), smoke, (1.0 - t) * 0.40);
+    }
+
+    // The path of pale stones down the hill.
+    for i in 0..26 {
+        let t = i as f32 / 25.0;
+        let x = bx + w * (0.045 + t * 0.14) + (t * 5.0).sin() * w * 0.012;
+        let y = ground - h * 0.015 + t * h * 0.19;
+        let r = w * (0.013 + t * 0.013);
+        c.ellipse(x, y, r, r * 0.48, mix(near, Color32::from_rgb(0xd9, 0xce, 0xae), 0.55));
+        c.ellipse(x, y - 1.0, r * 0.82, r * 0.36, mix(near, Color32::from_rgb(0xef, 0xe6, 0xc9), 0.62));
+    }
+
+    // The fence in front of the smial.
+    let wood = mix(Color32::from_rgb(0x8b, 0x6b, 0x4c), Color32::from_rgb(0x2a, 0x27, 0x25), dark * 0.6);
+    let fy = ground + h * 0.030;
+    for i in 0..9 {
+        let fx = bx - w * 0.10 + i as f32 * w * 0.022;
+        c.rect(fx - 1.2, fy - h * 0.045, fx + 1.2, fy + h * 0.018, wood);
+        c.rect(fx - 1.8, fy - h * 0.048, fx + 1.8, fy - h * 0.042, shade(wood, 1.15));
+    }
+    c.line(bx - w * 0.10, fy - h * 0.026, bx + w * 0.075, fy - h * 0.026, wood);
+    c.line(bx - w * 0.10, fy - h * 0.009, bx + w * 0.075, fy - h * 0.009, shade(wood, 0.9));
+
+    // Flowers along the fence.
+    for i in 0..26 {
+        let hh = hash((i as u32).wrapping_mul(7919).wrapping_add(11));
+        let x = bx - w * 0.10 + (hh % 1000) as f32 / 1000.0 * w * 0.18;
+        let y = fy + h * 0.005 + ((hh / 1000) % 1000) as f32 / 1000.0 * h * 0.05;
+        let petal = [
+            Color32::from_rgb(0xe8, 0x7b, 0x74),
+            Color32::from_rgb(0xf0, 0xd5, 0x86),
+            Color32::from_rgb(0xf3, 0xf0, 0xe4),
+            Color32::from_rgb(0xd9, 0x9a, 0xc0),
+        ][i % 4];
+        let petal = mix(petal, Color32::from_rgb(0x6a, 0x73, 0x86), dark * 0.6);
+        c.set(x as i32, y as i32, petal);
+        c.blend(x as i32 + 1, y as i32, petal, 0.6);
+        c.set(x as i32, y as i32 + 1, shade(near, 0.8));
+    }
+
+    // The big tree at the right, its swing and its flowers.
+    let tx = w * 0.875 + px * w * 3.0;
+    let ty = ground + h * 0.035 + py * h * 0.8;
+    let trunk = mix(Color32::from_rgb(0x6a, 0x4c, 0x38), Color32::from_rgb(0x1b, 0x1b, 0x1e), dark * 0.7);
+    c.rect(tx - w * 0.012, ty - h * 0.30, tx + w * 0.012, ty + h * 0.10, trunk);
+    c.rect(tx - w * 0.030, ty + h * 0.045, tx + w * 0.030, ty + h * 0.075, trunk);
+    c.rect(tx + w * 0.012, ty - h * 0.26, tx + w * 0.050, ty - h * 0.235, trunk);
+    let leaf = mix(Color32::from_rgb(0x4d, 0x7b, 0x40), Color32::from_rgb(0x10, 0x1d, 0x21), dark * 0.7);
+    let leaf2 = mix(leaf, Color32::from_rgb(0xd8, 0xe2, 0x9a), 0.22 * day);
+    let leaf0 = shade(leaf, 0.78);
+    let sway = (time * 0.5).sin() * w * 0.003;
+    for (dx, dy, r) in [(-0.085, -0.32, 0.075), (-0.030, -0.40, 0.085), (0.040, -0.38, 0.080), (0.095, -0.30, 0.066), (0.010, -0.30, 0.075)] {
+        c.disc(tx + dx * w + sway, ty + dy * h, r * w + 2.0, leaf0);
+    }
+    for (dx, dy, r) in [(-0.085, -0.32, 0.075), (-0.030, -0.40, 0.085), (0.040, -0.38, 0.080), (0.095, -0.30, 0.066), (0.010, -0.30, 0.075)] {
+        c.disc(tx + dx * w + sway, ty + dy * h, r * w, leaf);
+    }
+    for (dx, dy, r) in [(-0.050, -0.375, 0.045), (0.015, -0.43, 0.048), (0.070, -0.345, 0.036), (-0.010, -0.295, 0.040)] {
+        c.disc(tx + dx * w + sway, ty + dy * h, r * w, leaf2);
+    }
+    // A texture of small leaf clusters over the canopy.
+    for i in 0..240 {
+        let hh = hash((i as u32).wrapping_mul(911).wrapping_add(7));
+        let a = (hh % 10_000) as f32 / 10_000.0 * std::f32::consts::TAU;
+        let rr = ((hh / 10_000) % 10_000) as f32 / 10_000.0;
+        let dx = a.cos() * rr * w * 0.115;
+        let dy = a.sin() * rr * h * 0.115 - h * 0.345;
+        let tone = mix(leaf0, leaf2, (hh % 100) as f32 / 100.0);
+        let tone = mix(tone, Color32::from_rgb(0x2c, 0x45, 0x2a), 0.25);
+        let r = w * (0.0025 + (hh % 9) as f32 * 0.0006);
+        c.disc(tx + dx + sway, ty + dy, r, tone);
+    }
+    // Bark lines.
+    for i in 0..7 {
+        let y = ty - h * 0.27 + i as f32 * h * 0.05;
+        c.line(tx - w * 0.008, y, tx + w * 0.008, y + h * 0.004, shade(trunk, 0.7));
+    }
+    // White blossoms in the canopy.
+    for i in 0..70 {
+        let hh = hash((i as u32).wrapping_mul(3571).wrapping_add(23));
+        let a = (hh % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+        let rr = ((hh / 1000) % 1000) as f32 / 1000.0;
+        let x = tx + sway + a.cos() * rr * w * 0.105;
+        let y = ty - h * 0.35 + a.sin() * rr * h * 0.10;
+        let bloom = mix(Color32::from_rgb(0xf4, 0xf1, 0xdf), Color32::from_rgb(0x6a, 0x70, 0x80), dark * 0.5);
+        c.set(x as i32, y as i32, bloom);
+        c.blend(x as i32 + 1, y as i32, bloom, 0.45);
+    }
+    // Branches inside the canopy.
+    for i in 0..5 {
+        let a = -2.4 + i as f32 * 0.42;
+        let x = tx + a.cos() * w * 0.075;
+        let y = ty - h * 0.32 + a.sin() * h * 0.06;
+        c.line(tx, ty - h * 0.25, x, y, shade(trunk, 0.8));
+    }
+    // The swing, swinging a little.
+    let swing = (time * 0.55).sin() * w * 0.010;
+    let sx = tx - w * 0.035;
+    let seat_y = ty - h * 0.075;
+    c.line(sx - w * 0.020, ty - h * 0.28, sx - w * 0.024 + swing, seat_y, wood);
+    c.line(sx + w * 0.020, ty - h * 0.28, sx + w * 0.024 + swing, seat_y, wood);
+    c.rect(sx - w * 0.026 + swing, seat_y, sx + w * 0.026 + swing, seat_y + h * 0.012, mix(wood, Color32::from_rgb(0xc9, 0xa4, 0x72), 0.4));
+
+    // Birds by day.
+    if day > 0.45 {
+        for i in 0..4 {
+            let x = (time * (9.0 + i as f32 * 2.0) + i as f32 * 97.0) % (w + 80.0) - 40.0;
+            let y = h * (0.16 + i as f32 * 0.035) + (time * 0.8 + i as f32).sin() * h * 0.006;
+            let s = w * 0.006;
+            let ink = shade(l.sky_top, 0.5);
+            c.line(x - s, y, x, y - s * 0.5, ink);
+            c.line(x, y - s * 0.5, x + s, y, ink);
+        }
+    }
+    // Fireflies at night.
+    if dark > 0.55 {
+        let a = ((dark - 0.55) / 0.45).clamp(0.0, 1.0);
+        for i in 0..18 {
+            let t = time * (0.10 + (i % 5) as f32 * 0.02) + i as f32 * 1.7;
+            let x = (fract(t * 0.37 + i as f32 * 0.13) * 0.9 + 0.05) * w;
+            let y = h * (0.55 + fract(t * 0.23 + i as f32 * 0.07) * 0.34);
+            let pulse = 0.35 + 0.65 * ((time * 1.3 + i as f32).sin() * 0.5 + 0.5);
+            c.disc_blend(x, y, w * 0.0055, Color32::from_rgb(0xff, 0xe4, 0x92), 0.11 * a * pulse);
+            c.set(x as i32, y as i32, mix(c.get(x as usize, y as usize), Color32::from_rgb(0xff, 0xf1, 0xb0), a * pulse));
+        }
+    }
+    c.vignette(0.20);
+}
+
+/// A blocky cloud with a pale top and a shaded foot.
+fn cloudy(c: &mut Canvas, x: f32, y: f32, s: f32, top: Color32, foot: Color32) {
+    let blocks = [(0.0, 0.0, 1.0), (0.9, 0.10, 0.8), (-0.95, 0.12, 0.76), (0.35, -0.30, 0.62), (-0.45, -0.14, 0.58)];
+    for (dx, dy, r) in blocks {
+        c.ellipse(x + dx * s, y + dy * s, s * r, s * 0.40 * r, foot);
+    }
+    for (dx, dy, r) in blocks {
+        c.ellipse(x + dx * s, y + dy * s - s * 0.12, s * r * 0.94, s * 0.34 * r, top);
+    }
+    c.rect(x - s * 1.55, y + s * 0.16, x + s * 1.55, y + s * 0.24, shade(foot, 0.9));
+}
+
+// ── Lago de carpas ─────────────────────────────────────────────────────────
+
+fn koi(c: &mut Canvas, time: f32, hour: f32, par: [f32; 2]) {
+    let (w, h) = (c.w as f32, c.h as f32);
+    let l = light_at(hour);
+    let day = l.ambient.clamp(0.0, 1.0);
+    let dark = 1.0 - day;
+    let (px, py) = pointer(par, 0.008);
+    let top = mix(Color32::from_rgb(0xb5, 0xd8, 0xcd), Color32::from_rgb(0x0b, 0x22, 0x2b), dark * 0.9);
+    let bottom = mix(Color32::from_rgb(0x74, 0xa9, 0xa2), Color32::from_rgb(0x0c, 0x30, 0x38), dark * 0.9);
+    c.sky(top, bottom, 0, h as usize);
+    c.lattice(5, 0.035);
+    // Slow caustic bands.
+    for i in 0..7 {
+        let y = h * (0.12 + i as f32 * 0.11);
+        let x = ((time * (3.0 + i as f32) + i as f32 * 70.0) % (w + 220.0)) - 110.0;
+        c.ellipse(x + px * w * 0.5, y + py * h * 0.5, w * 0.20, h * 0.018, mix(bottom, Color32::WHITE, 0.05 + 0.04 * day));
+    }
+    // Stones in two corners.
+    let stone = mix(Color32::from_rgb(0x8d, 0x8c, 0x80), Color32::from_rgb(0x16, 0x1d, 0x1e), dark * 0.65);
+    for (x, y, rx, ry) in [(0.06, 0.10, 0.10, 0.06), (0.14, 0.17, 0.07, 0.05), (0.92, 0.88, 0.11, 0.07), (0.84, 0.80, 0.06, 0.05), (0.93, 0.12, 0.07, 0.05)] {
+        c.ellipse(w * x, h * y, w * rx, h * ry, shade(stone, 0.8));
+        c.ellipse(w * x, h * y - 1.0, w * rx * 0.9, h * ry * 0.8, stone);
+        c.ellipse(w * x - w * rx * 0.25, h * y - h * ry * 0.3, w * rx * 0.4, h * ry * 0.3, mix(stone, Color32::WHITE, 0.18));
+    }
+    // Ripples: rings leaving a slow, wandering centre.
+    let cx = w * (0.46 + 0.20 * (time * 0.05).sin()) + px * w * 0.4;
+    let cy = h * (0.42 + 0.16 * (time * 0.07 + 1.0).cos()) + py * h * 0.4;
+    for i in 0..7 {
+        let r = ((time * 9.0 + i as f32 * 13.0) % 92.0) * (w / 384.0).max(1.0);
+        let a = (1.0 - r / (100.0 * (w / 384.0).max(1.0))).max(0.0) * 0.18 * (0.4 + 0.6 * day);
+        c.ring(cx + (i as f32 * 1.7).sin() * w * 0.06, cy + (i as f32 * 2.3).cos() * h * 0.05, r, 1.1, Color32::from_rgb(0xf1, 0xee, 0xdb), a);
+    }
+    // Lily pads.
+    let pad = mix(Color32::from_rgb(0x3f, 0x6b, 0x3e), Color32::from_rgb(0x10, 0x24, 0x23), dark * 0.7);
+    let pad2 = mix(pad, Color32::from_rgb(0x9a, 0xbe, 0x6c), 0.25 * day);
+    for (x, y, rx, ry, notch) in [(0.10f32, 0.12f32, 0.075f32, 0.030f32, 0.8f32), (0.17, 0.20, 0.055, 0.024, 2.1), (0.88, 0.16, 0.065, 0.028, 4.0), (0.82, 0.86, 0.080, 0.032, 1.2), (0.93, 0.74, 0.050, 0.022, 3.3), (0.06, 0.86, 0.060, 0.026, 5.0)] {
+        c.ellipse(w * x, h * y, w * rx, h * ry, shade(pad, 0.75));
+        c.ellipse(w * x, h * y - 1.0, w * rx * 0.92, h * ry * 0.82, pad);
+        c.line(w * x, h * y, w * x + w * rx * notch.cos(), h * y + h * ry * notch.sin(), shade(pad, 0.6));
+        c.ellipse(w * x - w * rx * 0.2, h * y - h * ry * 0.2, w * rx * 0.4, h * ry * 0.25, pad2);
+    }
+    // A pink lily.
+    c.ellipse(w * 0.18, h * 0.17, w * 0.030, h * 0.016, mix(Color32::from_rgb(0xee, 0xb3, 0xc2), bottom, dark * 0.4));
+    c.disc(w * 0.18, h * 0.168, w * 0.008, Color32::from_rgb(0xf2, 0xc4, 0x55));
+
+    // Three koi on slow, closed paths. Each is a tapering chain of discs.
+    let fish = [(0xff, 0x8a, 0x3c), (0xf3, 0xee, 0xde), (0x2b, 0x2f, 0x3a)];
+    for (i, (r, g, b)) in fish.iter().enumerate() {
+        let fi = i as f32;
+        let x = w * (0.5 + 0.28 * (time * (0.055 + fi * 0.012) + fi * 2.1).sin()) + px * w * 0.6;
+        let y = h * (0.5 + 0.24 * (time * (0.043 + fi * 0.009) + fi * 1.3 + 2.0).cos()) + py * h * 0.6;
+        let ang = time * (0.055 + fi * 0.012) + fi * 2.1 + std::f32::consts::FRAC_PI_2;
+        let dir = (ang.cos(), ang.sin());
+        let body = mix(Color32::from_rgb(*r, *g, *b), Color32::from_rgb(0x2a, 0x38, 0x3a), dark * 0.55);
+        let len = w * (0.028 + fi * 0.006);
+        for k in 0..10 {
+            let t = k as f32 / 9.0;
+            let px2 = x - dir.0 * t * len + dir.1 * (t * 7.0 + time * 2.0 + fi).sin() * w * 0.006;
+            let py2 = y - dir.1 * t * len - dir.0 * (t * 7.0 + time * 2.0 + fi).sin() * w * 0.006;
+            let rr = w * 0.0085 * (1.0 - t * 0.7);
+            c.disc(px2 - dir.0 * 2.0, py2 - dir.1 * 2.0 + 1.5, rr, shade(body, 0.55));
+            c.disc(px2, py2, rr, body);
+        }
+        // Tail and eye.
+        let tx = x - dir.0 * len;
+        let ty = y - dir.1 * len;
+        c.line(tx, ty, tx - dir.0 * w * 0.018 - dir.1 * w * 0.012, ty - dir.1 * h * 0.02 + dir.0 * w * 0.012, shade(body, 0.9));
+        c.line(tx, ty, tx - dir.0 * w * 0.018 + dir.1 * w * 0.012, ty - dir.1 * h * 0.02 - dir.0 * w * 0.012, shade(body, 0.9));
+        c.set((x + dir.0 * w * 0.012) as i32, (y + dir.1 * h * 0.012) as i32, Color32::from_rgb(0x10, 0x12, 0x14));
+    }
+    // A maple bough over the upper right corner.
+    let b0 = (w * 0.99, h * 0.03);
+    let b1 = (w * 0.70, h * 0.16);
+    c.line(b0.0, b0.1 as f32 * 0.0 + b0.1, b1.0, b1.1, mix(Color32::from_rgb(0x3a, 0x2a, 0x20), bottom, dark * 0.5));
+    for i in 0..6 {
+        let t = i as f32 / 5.0;
+        let x = b0.0 + (b1.0 - b0.0) * t;
+        let y = b0.1 + (b1.1 - b0.1) * t;
+        let leaf = mix(Color32::from_rgb(0xb4, 0x4a, 0x2d), bottom, dark * 0.5);
+        c.ellipse(x, y + h * 0.02, w * 0.010, h * 0.020, leaf);
+    }
+    c.vignette(0.24);
+}
+
+fn dunes(c: &mut Canvas, time: f32, _par: [f32; 2]) {
+    let (w, h) = (c.w as f32, c.h as f32);
+    let paper = Color32::from_rgb(0xec, 0xe2, 0xcd);
+    let haze_c = Color32::from_rgb(0xe3, 0xd8, 0xc2);
+    let soft = Color32::from_rgb(0xbf, 0xad, 0x8b);
+    let strong = Color32::from_rgb(0x6f, 0x5d, 0x49);
+    let sun_c = Color32::from_rgb(0xc8, 0x57, 0x3a);
+    let sands = [Color32::from_rgb(0xe8, 0xdd, 0xc7), Color32::from_rgb(0xe4, 0xd8, 0xc0), Color32::from_rgb(0xe0, 0xd3, 0xba), Color32::from_rgb(0xdc, 0xcf, 0xb4)];
+    // Paper.
+    for y in 0..c.h {
+        let row = mix(paper, Color32::from_rgb(0xf3, 0xea, 0xd6), 1.0 - y as f32 / h);
+        for x in 0..c.w {
+            c.px[y * c.w + x] = row;
+        }
+    }
+    // Dithering helper: `tone` 0..1 inks a pixel when it passes the matrix.
+    let dither = |x: usize, y: usize, tone: f32, ink: Color32| -> Color32 {
+        let t = (BAYER[y % 4][x % 4] as f32 + 0.5) / 16.0;
+        if tone > t { ink } else { paper }
+    };
+    // Sky haze, only at the edges, away from the reading column.
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let u = x as f32 / w;
+            let side = (1.0 - smooth(0.06, 0.26, u)).max(smooth(0.74, 0.94, u));
+            let tone = 0.18 * smooth(0.0, 0.65, y as f32 / h) * side;
+            if tone > 0.005 {
+                c.px[y * c.w + x] = dither(x, y, tone, haze_c);
+            }
+        }
+    }
+    // Sun with two rings.
+    let sx = w * 0.86;
+    let sy = h * (0.42 + 0.02 * (time * 0.05).sin());
+    let sr = w * 0.022;
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let d = ((x as f32 - sx).powi(2) + (y as f32 - sy).powi(2)).sqrt();
+            let tone = if d <= sr { 1.0 } else if d <= sr * 1.45 { 0.5 } else if d <= sr * 1.9 { 0.25 } else { 0.0 };
+            if tone > 0.0 {
+                c.px[y * c.w + x] = dither(x, y, tone, sun_c);
+            }
+        }
+    }
+    // Four crests, back to front, each shade dithered below its line.
+    let crests: [(f32, f32, f32, f32); 4] = [(0.52, 0.03, 2.2, 1.0), (0.63, 0.04, 1.6, 3.2), (0.75, 0.05, 1.2, 5.0), (0.88, 0.03, 1.9, 2.0)];
+    for (i, (base, amp, freq, phase)) in crests.iter().enumerate() {
+        let drift = (time * 0.02 * (if i % 2 == 0 { 1.0 } else { -1.0 })).sin() * w * 0.02;
+        for x in 0..c.w {
+            let fx = (x as f32 + drift) / w;
+            let y = base * h + (fx * freq * std::f32::consts::TAU + phase).sin() * amp * h;
+            let y0 = y.round() as i32;
+            if y0 < 0 || y0 >= c.h as i32 {
+                continue;
+            }
+            c.px[y0 as usize * c.w + x] = sands[i];
+            let reach = h * 0.10;
+            for yy in (y0 + 1).max(0)..c.h as i32 {
+                let depth = (yy as f32 - y0 as f32) / reach;
+                if depth > 1.0 {
+                    c.px[yy as usize * c.w + x] = sands[i];
+                    continue;
+                }
+                let u = x as f32 / w;
+                let edge = (1.0 - smooth(0.06, 0.24, u)).max(smooth(0.76, 0.93, u));
+                let tone = (0.30 * (1.0 - depth).powf(1.3) * edge).min(0.30);
+                let ink = if i >= 2 { soft } else { soft };
+                c.px[yy as usize * c.w + x] = if tone > 0.0 { dither(x, yy as usize, tone, ink) } else { sands[i] };
+            }
+            // A glint on the third crest's right end.
+            if i == 2 && x as f32 > w * 0.74 {
+                for deep in 0..4 {
+                    let yy = y0 + deep;
+                    if yy >= 0 && (yy as usize) < c.h {
+                        let tone = if deep < 2 { 0.9 } else { 0.5 };
+                        c.px[yy as usize * c.w + x] = dither(x, yy as usize, tone, sun_c);
+                    }
+                }
+            }
+        }
+    }
+    // A darker foot at the right, where no panel covers it.
+    for y in 0..c.h {
+        for x in (w * 0.82) as usize..c.w {
+            let u = (x as f32 / w - 0.82) / 0.18;
+            let tone = 0.20 * u;
+            if tone > 0.01 {
+                c.px[y * c.w + x] = dither(x, y, tone, strong);
+            }
+        }
+    }
+    c.vignette(0.18);
+}

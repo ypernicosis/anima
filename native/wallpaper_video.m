@@ -174,7 +174,7 @@
             // The wallpaper redraws at a calm rate; do not scale 60 frames a
             // second just to keep the newest one.
             double clock = CACurrentMediaTime();
-            if (clock - lastPublish >= 1.0 / 12.0) {
+            if (clock - lastPublish >= 1.0 / 20.0) {
                 lastPublish = clock;
                 CVImageBufferRef pixel = CMSampleBufferGetImageBuffer(sample);
                 if (pixel) [self publish:pixel];
