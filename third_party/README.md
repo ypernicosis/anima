@@ -36,7 +36,9 @@ effect recipes in `src/wallpaper/effects.rs` are direct ports of them.
   `liquid-rust 0.2.6` and `wgpu 30`. `src/wallpaper/liquid.rs` captures the
   OpenGL framebuffer behind each large pane, hands it to
   `liquid_rust::Renderer::render` with a one-element `Scene`, reads the
-  composite back and blits it to OpenGL. Small bars keep the GLSL port.
+  composite back and blits it to OpenGL. Every glass pane — page, bars,
+  tabs, status, dialogs — goes through the library; the GLSL shader is only
+  a fallback if no wgpu adapter exists.
 - License: `third_party/liquid-rust/LICENSE-MIT` / `LICENSE-APACHE`.
 
 ## Anthropic `theme-examples`

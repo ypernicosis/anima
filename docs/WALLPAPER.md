@@ -47,8 +47,11 @@ Esta implementação parte dos repositórios estudados, não de uma imitação s
   (`liquid-rust 0.2.6` + `wgpu 30`), com a fonte em
   `third_party/liquid-rust`. `src/wallpaper/liquid.rs` captura o framebuffer
   de trás de cada painel grande, entrega ao `liquid_rust::Renderer`/`Scene`,
-  lê o composto de volta e o blita no OpenGL. Barras e controles pequenos
-  continuam no porto GLSL; os painéis grandes usam a biblioteca de verdade.
+  lê o composto de volta e o blita no OpenGL. Todos os painéis de vidro
+  (página, barras, abas, status e diálogos) passam pela biblioteca; o shader
+  GLSL fica só como fallback quando não há adaptador wgpu. Cada tamanho de
+  painel tem seu `Renderer` e sua pirâmide; o resultado é cacheado por
+  retângulo por 110 ms e renderizado em meia resolução.
 - **Claude Desktop `theme-examples`**: a composição do Condado (arte nas
   margens, coluna de leitura em véu e pílulas flutuantes) e as cenas impressas
   informaram o desenho; as cenas são desenhadas nativamente.
