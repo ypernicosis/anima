@@ -6,9 +6,11 @@ use ateliet_core::board::brush::{BrushKind, BrushSettings, Point, Stroke};
 use ateliet_core::board::compose::{self, Options, Overlay, Pictures};
 use ateliet_core::board::doc::{self, BoardDoc, TileKey};
 use ateliet_core::board::tile::{DabMode, Tile, TILE};
+use crate::color_ui;
 use crate::icons;
 use crate::kit;
 use eframe::egui::{self, Color32, RichText, Sense};
+use egui::epaint::Hsva;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -76,6 +78,9 @@ pub struct BoardEditor {
     tool: Tool,
     settings: HashMap<BrushKind, BrushSettings>,
     color: [u8; 3],
+    /// The same colour as HSV, so the picker keeps its hue while the colour
+    /// is dragged through grey.
+    hsv: Hsva,
     zoom: f32,
     pan: egui::Vec2,
     fit: bool,
@@ -141,6 +146,7 @@ impl BoardEditor {
         }
         let pg = pages::PageState::new(doc.kind());
         let settings = BrushKind::ALL.iter().map(|k| (*k, BrushSettings::defaults(*k))).collect();
+        let color = [0x23, 0x22, 0x1f];
         BoardEditor {
             path: path.to_string(),
             abs,
@@ -149,7 +155,8 @@ impl BoardEditor {
             frame: 0,
             tool: Tool::Brush(BrushKind::Pencil),
             settings,
-            color: [0x23, 0x22, 0x1f],
+            color,
+            hsv: Hsva::from(Color32::from_rgb(color[0], color[1], color[2])),
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             fit: true,
@@ -212,6 +219,71 @@ impl BoardEditor {
 
     fn invalidate(&mut self) {
         self.stale.extend(self.comp.keys().copied());
+    }
+
+    /// The colour in hand and its HSV twin kept in step.
+    fn set_color(&mut self, rgb: [u8; 3]) {
+        self.color = rgb;
+        self.hsv = Hsva::from(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+    }
+
+    fn set_hsv(&mut self, hsv: Hsva) {
+        self.hsv = hsv;
+        let c = Color32::from(hsv);
+        self.color = [c.r(), c.g(), c.b()];
+    }
+
+    fn color_hex(&self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.color[0], self.color[1], self.color[2])
+    }
+
+    fn recent_colors(&self) -> Vec<String> {
+        self.doc.board["recent"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    }
+
+    /// Keep the last colours for the picker's "Recentes" row.
+    fn remember_color(&mut self, hex: &str) {
+        let hex = hex.trim().to_ascii_lowercase();
+        if !hex.starts_with('#') || hex.len() != 7 {
+            return;
+        }
+        let mut list = self.recent_colors();
+        if list.first().is_some_and(|c| c.eq_ignore_ascii_case(&hex)) {
+            return;
+        }
+        list.retain(|c| !c.eq_ignore_ascii_case(&hex));
+        list.insert(0, hex);
+        list.truncate(10);
+        self.doc.board["recent"] = json!(list);
+        self.schedule_save();
+    }
+
+    fn set_palette(&mut self, colors: Vec<String>) {
+        self.doc.board["palette"] = json!(colors);
+        self.schedule_save();
+    }
+
+    fn add_to_palette(&mut self, hex: &str) {
+        let hex = hex.trim().to_ascii_lowercase();
+        let mut list = self.doc.palette();
+        if !hex.starts_with('#') || hex.len() != 7 || list.iter().any(|c| c.eq_ignore_ascii_case(&hex)) {
+            return;
+        }
+        list.push(hex);
+        self.set_palette(list);
+    }
+
+    fn remove_from_palette(&mut self, hex: &str) {
+        let mut list = self.doc.palette();
+        if list.len() <= 1 {
+            return;
+        }
+        list.retain(|c| !c.eq_ignore_ascii_case(hex));
+        self.set_palette(list);
+    }
+
+    fn reset_palette(&mut self) {
+        self.set_palette(doc::DEFAULT_PALETTE.iter().map(|c| c.to_string()).collect());
     }
 
     fn structure(&mut self, f: impl FnOnce(&mut BoardDoc)) {
@@ -671,7 +743,7 @@ impl BoardEditor {
                     let px = compose::region(&mut self.doc, &mut self.pics, self.frame, c.x.floor() as i32, c.y.floor() as i32, 1, 1, &opts);
                     if px[3] > 0 {
                         let a = px[3] as u32;
-                        self.color = [((px[0] as u32 * 255) / a) as u8, ((px[1] as u32 * 255) / a) as u8, ((px[2] as u32 * 255) / a) as u8];
+                        self.set_color([((px[0] as u32 * 255) / a) as u8, ((px[1] as u32 * 255) / a) as u8, ((px[2] as u32 * 255) / a) as u8]);
                         if !alt_pick {
                             self.tool = Tool::Brush(BrushKind::Pen);
                         }
@@ -785,36 +857,7 @@ impl BoardEditor {
             }
         });
         ui.add_space(6.0);
-        // colour: the current one as a disc that opens a picker, then the palette
-        let c = Color32::from_rgb(self.color[0], self.color[1], self.color[2]);
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
-        ui.painter().circle_filled(rect.center(), 11.0, c);
-        ui.painter().circle_stroke(rect.center(), 13.0, egui::Stroke::new(1.0_f32, p.border_strong));
-        let popup = ui.make_persistent_id("board-colour");
-        if r.on_hover_text("Cor").clicked() {
-            ui.memory_mut(|m| m.toggle_popup(popup));
-        }
-        egui::popup_below_widget(ui, popup, &ui.interact(rect, popup.with("anchor"), Sense::hover()), egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-            let mut cc = c;
-            if egui::color_picker::color_picker_color32(ui, &mut cc, egui::color_picker::Alpha::Opaque) {
-                self.color = [cc.r(), cc.g(), cc.b()];
-            }
-        });
-        for sw in self.doc.palette().into_iter().take(10) {
-            let col = ateliet_core::board::tile::parse_color(&sw);
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(18.0, 28.0), Sense::click());
-            let cc = Color32::from_rgb(col[0], col[1], col[2]);
-            ui.painter().circle_filled(rect.center(), if r.hovered() { 7.5 } else { 6.5 }, cc);
-            if col == self.color {
-                ui.painter().circle_stroke(rect.center(), 9.5, egui::Stroke::new(1.5_f32, p.text));
-            }
-            if r.on_hover_text(&sw).clicked() {
-                self.color = col;
-                if matches!(self.tool, Tool::Brush(BrushKind::Eraser) | Tool::Hand | Tool::Picker) {
-                    self.tool = Tool::Brush(BrushKind::Pen);
-                }
-            }
-        }
+        self.color_controls(ui, p);
         ui.add_space(8.0);
         if let Some(k) = self.brush() {
             let s = self.settings.get_mut(&k).unwrap();
@@ -842,6 +885,138 @@ impl BoardEditor {
         } else {
             self.tool_options(ui, p);
         }
+    }
+
+    /// The colour well, the quick palette and the full picker.
+    fn color_controls(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) {
+        let popup = ui.make_persistent_id("board-colour");
+        let open_before = ui.memory(|m| m.is_popup_open(popup));
+        let was_open = ui.data(|d| d.get_temp::<bool>(popup.with("was-open"))).unwrap_or(false);
+        if was_open && !open_before {
+            self.remember_color(&self.color_hex());
+        }
+        let palette = self.doc.palette();
+        let recent = self.recent_colors();
+        let current = Color32::from_rgb(self.color[0], self.color[1], self.color[2]);
+        let mut toggle = false;
+        let mut picked: Option<String> = None;
+        let mut add = false;
+        let mut removed: Option<String> = None;
+        let mut reset = false;
+        let mut done = false;
+        let mut hsv = self.hsv;
+        let mut hsv_changed = false;
+        // A fixed-width, horizontal group: inside the wrapping toolbar it
+        // moves to the next line as a whole instead of squeezing the swatches
+        // into a vertical column.
+        let group = ui.allocate_ui_with_layout(egui::vec2(308.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            egui::Frame::new().fill(p.bg_secondary).corner_radius(9.0).inner_margin(3.0).show(ui, |ui| {
+                ui.set_width(302.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    // The colour in hand.
+                    let (rect, r) = ui.allocate_exact_size(egui::vec2(30.0, 28.0), Sense::click());
+                    if open_before || r.hovered() {
+                        ui.painter().rect_filled(rect, 7.0, if open_before { p.bg_active } else { p.bg_hover });
+                    }
+                    ui.painter().circle_filled(rect.center(), 9.5, current);
+                    ui.painter().circle_stroke(rect.center(), 11.5, egui::Stroke::new(1.0_f32, p.border_strong));
+                    if r.on_hover_text("Cor e paleta · abre o seletor").clicked() {
+                        toggle = true;
+                    }
+                    // The first twelve colours, one click away; the rest live in
+                    // the picker.
+                    for sw in palette.iter().take(12) {
+                        let col = color_ui::color(sw);
+                        let (rect, r) = ui.allocate_exact_size(egui::vec2(18.0, 28.0), Sense::click());
+                        let radius = if r.hovered() { 7.5 } else { 6.5 };
+                        ui.painter().circle(rect.center(), radius, col, egui::Stroke::new(1.0_f32, Color32::from_black_alpha(30)));
+                        if col == current {
+                            ui.painter().circle_stroke(rect.center(), 9.5, egui::Stroke::new(1.5_f32, p.text));
+                        }
+                        if r.on_hover_text(sw).clicked() {
+                            picked = Some(sw.clone());
+                        }
+                    }
+                    ui.add_space(2.0);
+                    if kit::icon_button_sized(ui, icons::PALETTE, &format!("Todas as cores · {} na paleta", palette.len()), open_before, p, 26.0, 14.0).clicked() {
+                        toggle = true;
+                    }
+                });
+            })
+        });
+        if toggle {
+            ui.memory_mut(|m| m.toggle_popup(popup));
+        }
+        if ui.memory(|m| m.is_popup_open(popup)) {
+            egui::popup_below_widget(ui, popup, &group.response, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                ui.set_width(color_ui::WIDTH);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 7.0);
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    done = true;
+                }
+                hsv_changed |= color_ui::picker(ui, &mut hsv, p);
+                if !recent.is_empty() {
+                    ui.add_space(1.0);
+                    ui.label(RichText::new("Recentes").font(kit::medium(10.0)).color(p.faint));
+                    if let Some(h) = color_ui::recent(ui, &recent, Color32::from(hsv), p) {
+                        picked = Some(h);
+                    }
+                }
+                ui.add_space(1.0);
+                let (a, r) = color_ui::palette_header(ui, palette.len(), p);
+                add |= a;
+                reset |= r;
+                let g = color_ui::palette_grid(ui, &palette, current, p);
+                if g.picked.is_some() {
+                    picked = g.picked;
+                }
+                if g.removed.is_some() {
+                    removed = g.removed;
+                }
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Botão direito remove").size(10.5).color(p.faint));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::button(ui, None, "Pronto", p).clicked() {
+                            done = true;
+                        }
+                    });
+                });
+                if done {
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            });
+        }
+        if hsv_changed {
+            self.set_hsv(hsv);
+        }
+        if let Some(h) = picked {
+            let c = color_ui::color(&h);
+            self.set_color([c.r(), c.g(), c.b()]);
+            self.remember_color(&h);
+            if matches!(self.tool, Tool::Brush(BrushKind::Eraser) | Tool::Hand | Tool::Picker) {
+                self.tool = Tool::Brush(BrushKind::Pen);
+            }
+        }
+        if add {
+            let hex = self.color_hex();
+            self.add_to_palette(&hex);
+        }
+        if let Some(h) = removed {
+            self.remove_from_palette(&h);
+        }
+        if reset {
+            self.reset_palette();
+        }
+        if done {
+            self.remember_color(&self.color_hex());
+        }
+        let open = ui.memory(|m| m.is_popup_open(popup));
+        if was_open && !open {
+            self.remember_color(&self.color_hex());
+        }
+        ui.data_mut(|d| d.insert_temp(popup.with("was-open"), open));
     }
 
     /// Undo, view and export.

@@ -9,7 +9,21 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub const PAPER: &str = "#e0dedb";
-pub const DEFAULT_PALETTE: [&str; 12] = ["#23221f", "#5b5853", "#9a968f", "#ffffff", "#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#2980b9", "#8e44ad", "#6fa8dc", "#f4b6c2"];
+
+/// The palette every new storyboard starts with. The first twelve are the
+/// colours the editor always had (so a quick eye finds them in the same
+/// place); the rest widen the range with deeper inks, softer washes and a
+/// few skin and earth tones for characters and scenery.
+pub const DEFAULT_PALETTE: &[&str] = &[
+    "#23221f", "#5b5853", "#9a968f", "#ffffff", "#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#2980b9", "#8e44ad", "#6fa8dc", "#f4b6c2", "#000000", "#3d3a36", "#d9d4cb",
+    "#f3efe7", "#7b241c", "#e74c3c", "#f1948a", "#b9770e", "#f39c12", "#f7dc6f", "#145a32", "#2ecc71", "#a9dfbf", "#17a589", "#1b4f72", "#2e86c1", "#85c1e9", "#4a235a",
+    "#9b59b6", "#d7bde2", "#e84393", "#8d5524", "#d9a066", "#f5cba7",
+];
+
+/// The palette written by older versions. A storyboard that still has it
+/// untouched gets the wider one when opened; a palette someone edited is
+/// left alone.
+pub const LEGACY_PALETTE: [&str; 12] = ["#23221f", "#5b5853", "#9a968f", "#ffffff", "#c0392b", "#e67e22", "#f1c40f", "#27ae60", "#2980b9", "#8e44ad", "#6fa8dc", "#f4b6c2"];
 
 /// One tile of a layer: its PNG as stored, and the decoded pixels once needed.
 #[derive(Default)]
@@ -131,6 +145,13 @@ impl BoardDoc {
             if b[k].is_null() {
                 b[k] = def;
             }
+        }
+        // The old twelve-colour palette becomes the wider one; a palette that
+        // was edited (or one already wide) stays exactly as it is.
+        let palette: Vec<String> = b["palette"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let legacy = palette.len() == LEGACY_PALETTE.len() && palette.iter().zip(LEGACY_PALETTE).all(|(a, b)| a.eq_ignore_ascii_case(b));
+        if legacy || palette.is_empty() {
+            b["palette"] = json!(DEFAULT_PALETTE);
         }
         if b["kind"] == "canvas" {
             b["infinite"] = json!(true);
@@ -653,5 +674,25 @@ mod tests {
         assert!(back.tile(&dup_layer, 0, 0).is_some());
         assert_eq!(back.thumbs.len(), 3);
         assert!(back.preview.is_some());
+    }
+
+    #[test]
+    fn the_old_palette_widens_when_opened() {
+        let mut d = BoardDoc::new("animatic", 320, 180, PAPER, 24);
+        d.board["palette"] = json!(LEGACY_PALETTE);
+        let bytes = d.to_bytes(|_, _| None);
+        let back = BoardDoc::from_bytes(&bytes).unwrap();
+        assert_eq!(back.palette().len(), DEFAULT_PALETTE.len());
+        assert_eq!(back.palette().first().map(String::as_str), Some(DEFAULT_PALETTE[0]));
+        assert_eq!(back.palette().last().map(String::as_str), Some(DEFAULT_PALETTE[DEFAULT_PALETTE.len() - 1]));
+    }
+
+    #[test]
+    fn a_palette_someone_edited_is_kept_when_opened() {
+        let mut d = BoardDoc::new("animatic", 320, 180, PAPER, 24);
+        d.board["palette"] = json!(["#112233", "#445566"]);
+        let bytes = d.to_bytes(|_, _| None);
+        let back = BoardDoc::from_bytes(&bytes).unwrap();
+        assert_eq!(back.palette(), vec!["#112233".to_string(), "#445566".to_string()]);
     }
 }

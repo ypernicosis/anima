@@ -6,6 +6,7 @@ mod app;
 mod find;
 mod board_ui;
 mod commands;
+mod color_ui;
 mod config;
 mod daily;
 mod dv;
