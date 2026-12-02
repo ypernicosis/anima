@@ -100,6 +100,11 @@ linked through wgpu 30: its `Renderer`/`Scene` draws the large glass panes in
 `src/wallpaper/liquid.rs`, with the OpenGL framebuffer as content. The source
 and licenses are kept under `third_party/liquid-rust`.
 
+Anthropic's `theme-examples` (Apache-2.0): the official `halftone-dawn` scene
+source and its generated SVGs are included under `third_party/theme-examples`
+and `assets/theme-examples`; `src/wallpaper/scene.rs` rasterizes them with
+`resvg` for the Alvorada/Crepúsculo em retícula wallpapers.
+
 The study of [Zeron](https://github.com/zeronsh/zeron) (MIT), especially its
 `ds/effects.luau` and `ds/wallpaper.luau`, informed the print effects (ordered
 dither, ASCII, halftone, scanlines), the window-anchored picture and the
