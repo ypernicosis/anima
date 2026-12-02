@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn wrapped_highlights_follow_glyph_geometry() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, egui::FontDefinitions::default());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, egui::FontDefinitions::default());
         let galley = fonts.layout("one two three four five".into(), egui::FontId::proportional(16.0), Color32::WHITE, 70.0);
         let rects = range_rects(&galley, 0..23);
         assert!(rects.len() > 1);

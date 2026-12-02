@@ -593,7 +593,7 @@ mod editing_tests {
 
     fn frame(ctx: &egui::Context, tab: &mut Tab, events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
         let busy = !events.is_empty();
-        ctx.run(egui::RawInput {
+        ctx.run_pass(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(700.0, 1000.0))),
             events, modifiers, ..Default::default()
         }, |ctx| {
@@ -733,7 +733,7 @@ mod editing_tests {
         let reveal = editor::selection(ctx, tab.editor_id()).map(|(a, b)| (editor::char_to_byte(&tab.text, a), editor::char_to_byte(&tab.text, b)));
         let st = editor::Styles::live(16.0, TestHost.palette());
         // the context's fonts: their atlas places the glyphs the editor's galley uses
-        let (fresh, _) = ctx.fonts(|f| editor::HighlightCache::default().live(f, &tab.text, &st, editor::Reveal(reveal), g.rect.width()));
+        let (fresh, _) = ctx.fonts(|f| editor::HighlightCache::default().live(f, 1.0, &tab.text, &st, editor::Reveal(reveal), g.rect.width()));
         editor::assert_same_layout(g, &fresh, what);
     }
 
@@ -744,7 +744,7 @@ mod editing_tests {
         let mut cache = editor::HighlightCache::default();
         let st = editor::Styles::source(16.0, TestHost.palette());
         let mut frame = |offset| {
-            ctx.run(egui::RawInput {
+            ctx.run_pass(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 300.0))),
                 ..Default::default()
             }, |ctx| {
@@ -895,7 +895,7 @@ mod editing_tests {
         tab.live.open_document(&tab.text, 0);
         let run = |tab: &mut Tab, offset: Option<f32>| {
             let mut clip = egui::Rect::NOTHING;
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() }, |ctx| {
+            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let st = editor::Styles::live(16.0, TestHost.palette());
                     // busy: nothing is laid out for later in these frames
@@ -943,7 +943,7 @@ mod editing_tests {
         // `busy`: the window is being dragged (the app lays nothing out for later then)
         let run = |tab: &mut Tab, width: f32, busy: bool| {
             let t = std::time::Instant::now();
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() }, |ctx| {
+            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1000.0))), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     tab.live.spots.clear();
                     let st = editor::Styles::live(16.0, TestHost.palette());
@@ -1004,12 +1004,12 @@ mod editing_tests {
         let idle: std::time::Duration = (0..5).map(|_| time(&mut tab)).sum();
         eprintln!("rendered, not edited: next frames {:?}", idle / 5);
         let t = std::time::Instant::now();
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let st = editor::Styles::live(16.0, TestHost.palette());
         let _ = editor::highlight_lines(&text, &st, editor::Reveal(None));
         eprintln!("styling every line, no layout: {:?}", t.elapsed());
         let t = std::time::Instant::now();
-        let _ = editor::HighlightCache::default().live(&fonts, &text, &st, editor::Reveal(None), 640.0);
+        let _ = editor::HighlightCache::default().live(&fonts, 1.0, &text, &st, editor::Reveal(None), 640.0);
         eprintln!("styling and laying out every line: {:?}", t.elapsed());
         let t = std::time::Instant::now();
         let _ = query_blocks(&text);

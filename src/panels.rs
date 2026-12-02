@@ -2253,7 +2253,7 @@ mod video_panel_tests {
 
     fn frame(app: &mut crate::app::App, ctx: &egui::Context, t: f64, events: Vec<egui::Event>) {
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
-        let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), time: Some(t), events, ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
+        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), time: Some(t), events, ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
     }
 
     fn step(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) {

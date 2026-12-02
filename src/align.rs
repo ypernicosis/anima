@@ -323,7 +323,7 @@ mod tests {
     use super::*;
 
     fn fonts() -> egui::text::Fonts {
-        egui::text::Fonts::new(1.0, 2048, egui::FontDefinitions::default())
+        egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, egui::FontDefinitions::default())
     }
 
     fn job(text: &str, family: egui::FontFamily) -> LayoutJob {

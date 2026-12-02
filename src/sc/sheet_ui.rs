@@ -899,7 +899,7 @@ mod tests {
         let p = Palette::new(&Default::default());
         for typed in [None, Some("canto"), Some(","), Some(" "), Some("artes"), Some(" "), Some("visuais")] {
             let events = typed.into_iter().map(|s| egui::Event::Text(s.into())).collect();
-            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            let _ = ctx.run_pass(egui::RawInput { events, ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let r = attribute_value(ui, &mut sheet, "talentos", p);
                     if typed.is_none() {

@@ -2103,7 +2103,7 @@ mod tests {
     /// Times one Live Preview layout after `edit`, with the cache warm.
     fn time_live(cache: &mut HighlightCache, fonts: &egui::text::Fonts, text: &str, st: &Styles, reveal: Reveal) -> std::time::Duration {
         let start = std::time::Instant::now();
-        let _ = cache.live(fonts, text, st, reveal, 700.0);
+        let _ = cache.live(fonts, 1.0, text, st, reveal, 700.0);
         start.elapsed()
     }
 
@@ -2112,14 +2112,14 @@ mod tests {
     fn large_note_typing_and_cursor_moves() {
         let st = styles();
         let mut text = manuscript(2_000_000);
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let mut cache = HighlightCache::default();
         let mid = text.len() / 2;
         let line = text[mid..].find("Uma nota").unwrap() + mid;
         let t = time_live(&mut cache, &fonts, &text, &st, Reveal(Some((line, line))));
         eprintln!("{} bytes, first layout: {t:?}", text.len());
         {
-            let (g, _) = cache.live(&fonts, &text, &st, Reveal(Some((line, line))), 700.0);
+            let (g, _) = cache.live(&fonts, 1.0, &text, &st, Reveal(Some((line, line))), 700.0);
             let glyphs: usize = g.rows.iter().map(|r| r.glyphs.len()).sum();
             eprintln!("{} rows, {glyphs} glyphs, {} vertices, {} indices", g.rows.len(), g.num_vertices, g.num_indices);
             // what egui does each frame a selection is painted on a shared galley
@@ -2161,13 +2161,13 @@ mod tests {
 
     #[test]
     fn incremental_layout_matches_a_fresh_one_after_every_edit() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         for st in [styles(), Styles::source(16.0, crate::theme::Palette::new(&crate::config::Appearance::default()))] {
             let mut text = mixed_note();
             let mut cache = HighlightCache::default();
             let check = |cache: &mut HighlightCache, text: &str, reveal: Reveal, what: &str| {
-                let (g, d) = cache.live(&fonts, text, &st, reveal, 320.0);
-                let (fresh, fd) = HighlightCache::default().live(&fonts, text, &st, reveal, 320.0);
+                let (g, d) = cache.live(&fonts, 1.0, text, &st, reveal, 320.0);
+                let (fresh, fd) = HighlightCache::default().live(&fonts, 1.0, text, &st, reveal, 320.0);
                 assert_same_layout(&g, &fresh, what);
                 assert_eq!(format!("{d:?}").len(), format!("{fd:?}").len(), "{what}: decorations");
             };
@@ -2210,27 +2210,27 @@ mod tests {
 
     #[test]
     fn cached_text_uses_the_current_font_atlas() {
-        let fonts = egui::text::Fonts::new(1.0, 1024, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 1024, ..Default::default() }, crate::fonts::definitions());
         let st = styles();
         let text = "Letras com acentuação.";
         let mut cache = HighlightCache::default();
-        let _ = cache.live(&fonts, text, &st, Reveal(None), 320.0);
+        let _ = cache.live(&fonts, 1.0, text, &st, Reveal(None), 320.0);
         // Moving to another display or changing zoom rebuilds the font atlas.
         fonts.begin_pass(2.0, 1024);
-        let (scaled, _) = cache.live(&fonts, text, &st, Reveal(None), 320.0);
+        let (scaled, _) = cache.live(&fonts, 1.0, text, &st, Reveal(None), 320.0);
         assert_eq!(scaled.pixels_per_point, 2.0);
 
         // A replacement at the same scale may place glyphs at different UVs.
         fonts.begin_pass(2.0, 2048);
         let _ = fonts.layout_no_wrap("Outra ordem".into(), FontId::proportional(24.0), Color32::WHITE);
-        let (updated, _) = cache.live(&fonts, text, &st, Reveal(None), 320.0);
-        let (fresh, _) = HighlightCache::default().live(&fonts, text, &st, Reveal(None), 320.0);
+        let (updated, _) = cache.live(&fonts, 1.0, text, &st, Reveal(None), 320.0);
+        let (fresh, _) = HighlightCache::default().live(&fonts, 1.0, text, &st, Reveal(None), 320.0);
         assert_same_layout(&updated, &fresh, "font atlas replaced");
     }
 
     #[test]
     fn a_long_note_opens_laid_out_down_to_the_view_and_completes_later() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let st = styles();
         let text = manuscript(60_000);
         let mut cache = HighlightCache::default();
@@ -2249,13 +2249,13 @@ mod tests {
         assert!(!cache.incomplete());
         assert_eq!(moved, 0.0, "nothing above the view changed");
         let (g, _) = cache.layout(&fonts, &text, &st, Reveal(None), 500.0, Some((0.0, 800.0)));
-        let (fresh, _) = HighlightCache::default().live(&fonts, &text, &st, Reveal(None), 500.0);
+        let (fresh, _) = HighlightCache::default().live(&fonts, 1.0, &text, &st, Reveal(None), 500.0);
         assert_same_layout(&g, &fresh, "completed");
     }
 
     #[test]
     fn another_width_lays_out_the_view_at_once_and_the_rest_keeping_the_view_still() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let st = styles();
         let text = manuscript(60_000);
         let mut cache = HighlightCache::default();
@@ -2281,18 +2281,18 @@ mod tests {
         assert!(moved != 0.0, "the lines above the view changed height");
         let (g, _) = cache.layout(&fonts, &text, &st, Reveal(None), 380.0, Some((mid + moved, mid + moved + 700.0)));
         assert!((view(&g) - (at + moved)).abs() < 0.5, "the letter at the top of the view moved with the view: {} vs {}", view(&g), at + moved);
-        let (fresh, _) = HighlightCache::default().live(&fonts, &text, &st, Reveal(None), 380.0);
+        let (fresh, _) = HighlightCache::default().live(&fonts, 1.0, &text, &st, Reveal(None), 380.0);
         assert_same_layout(&g, &fresh, "completed");
     }
 
     #[test]
     fn a_selection_painted_into_a_lent_layout_is_taken_out_again() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let st = styles();
         let text = mixed_note();
         let mut cache = HighlightCache::default();
         cache.lend = true;
-        let (mut g, _) = cache.live(&fonts, &text, &st, Reveal(None), 320.0);
+        let (mut g, _) = cache.live(&fonts, 1.0, &text, &st, Reveal(None), 320.0);
         // the spare is copied from it on another thread first
         cache.settle_copy(true);
         let glyphs = g.rows[0].glyphs.as_ptr();
@@ -2302,15 +2302,15 @@ mod tests {
         assert_eq!(g.rows[0].glyphs.as_ptr(), glyphs, "the layout was lent, not copied");
         cache.give_back(&g, false);
         drop(g);
-        let (again, _) = cache.live(&fonts, &text, &st, Reveal(None), 320.0);
-        let (fresh, _) = HighlightCache::default().live(&fonts, &text, &st, Reveal(None), 320.0);
+        let (again, _) = cache.live(&fonts, 1.0, &text, &st, Reveal(None), 320.0);
+        let (fresh, _) = HighlightCache::default().live(&fonts, 1.0, &text, &st, Reveal(None), 320.0);
         assert_same_layout(&again, &fresh, "after the selection");
     }
 
     #[test]
     #[ignore = "profiling aid: completing a long note laid out down to its view"]
     fn profile_advance() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let st = styles();
         let text = manuscript(2_000_000);
         let mut cache = HighlightCache::default();
@@ -2325,9 +2325,9 @@ mod tests {
     fn profile_layout() {
         let text = manuscript(200_000);
         let st = styles();
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         for _ in 0..2 {
-            let _ = HighlightCache::default().live(&fonts, &text, &st, Reveal(None), 640.0);
+            let _ = HighlightCache::default().live(&fonts, 1.0, &text, &st, Reveal(None), 640.0);
         }
     }
 
@@ -2337,9 +2337,9 @@ mod tests {
         let text = "Antes\n\n| Item | Definição |\n| :--- | ---: |\n| **Texto** | Uma definição longa que precisa quebrar dentro da célula |\n| 日本 | ação |\n\nDepois";
         let ranges = table_ranges(text);
         assert_eq!(ranges.len(), 1);
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let mut cache = HighlightCache::default();
-        let (galley, decos) = cache.live(&fonts, text, &st, Reveal(Some((0, 0))), 300.0);
+        let (galley, decos) = cache.live(&fonts, 1.0, text, &st, Reveal(Some((0, 0))), 300.0);
         assert_eq!(galley.job.text, text);
         assert_eq!(galley.rows.iter().map(|r| r.char_count_including_newline()).sum::<usize>(), text.chars().count());
         let cells: Vec<_> = decos.iter().filter_map(|d| match d { DecoShape::TableCell(_, g) => Some(g), _ => None }).collect();
@@ -2348,9 +2348,9 @@ mod tests {
         assert!(cells.iter().any(|g| g.job.text == "日本"));
         assert_eq!(decos.iter().filter(|d| matches!(d, DecoShape::TableRow(_, _, _))).count(), 3);
         let inside = ranges[0].start + 2;
-        let (_, raw) = cache.live(&fonts, text, &st, Reveal(Some((inside, inside))), 300.0);
+        let (_, raw) = cache.live(&fonts, 1.0, text, &st, Reveal(Some((inside, inside))), 300.0);
         assert!(!raw.iter().any(|d| matches!(d, DecoShape::TableCell(..))));
-        let (_, rendered) = cache.live(&fonts, text, &st, Reveal(None), 300.0);
+        let (_, rendered) = cache.live(&fonts, 1.0, text, &st, Reveal(None), 300.0);
         assert!(rendered.iter().any(|d| matches!(d, DecoShape::TableCell(..))));
         let (_, source_lines) = highlight_lines(text, &Styles::source(16.0, st.p), Reveal(None));
         assert!(!source_lines.iter().any(|l| matches!(l.deco, Deco::Table { .. })));
@@ -2375,9 +2375,9 @@ mod tests {
         let syntax = job.sections.iter().find(|s| s.byte_range.contains(&slash)).unwrap();
         assert_eq!(syntax.format.color, Color32::TRANSPARENT);
         assert_eq!(lines[4].deco, Deco::Rule);
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let mut cache = HighlightCache::default();
-        let (g, decos) = cache.live(&fonts, text, &st, Reveal(None), 400.0);
+        let (g, decos) = cache.live(&fonts, 1.0, text, &st, Reveal(None), 400.0);
         assert!(decos.iter().any(|d| matches!(d, DecoShape::Rule(_))));
         assert_eq!(g.rows.iter().map(|r| r.char_count_including_newline()).sum::<usize>(), text.chars().count());
         let source = Styles::source(16.0, st.p);
@@ -2390,12 +2390,12 @@ mod tests {
         let st = styles();
         let text = "Uma nota longa com **ênfase**, [[referência]] e texto para planejar a história.\n\n".repeat(32_000);
         assert!(text.len() > 2_400_000);
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let mut cache = HighlightCache::default();
-        let (first, decos) = cache.live(&fonts, &text, &st, Reveal(None), 700.0);
+        let (first, decos) = cache.live(&fonts, 1.0, &text, &st, Reveal(None), 700.0);
         let start = std::time::Instant::now();
         for _ in 0..8 {
-            let (next, next_decos) = cache.live(&fonts, &text, &st, Reveal(None), 700.0);
+            let (next, next_decos) = cache.live(&fonts, 1.0, &text, &st, Reveal(None), 700.0);
             assert!(std::sync::Arc::ptr_eq(&first, &next));
             assert!(std::sync::Arc::ptr_eq(&decos, &next_decos));
         }
@@ -2439,13 +2439,13 @@ mod tests {
 
     #[test]
     fn the_caret_on_an_empty_line_is_as_tall_as_on_the_text_around_it() {
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         let text = "Texto aqui\n\nmais texto";
         for st in [styles(), Styles::source(16.0, crate::theme::Palette::new(&crate::config::Appearance::default()))] {
             let mut cache = HighlightCache::default();
             let span = |cache: &mut HighlightCache, ci: usize| {
                 let b = char_to_byte(text, ci);
-                let (g, _) = cache.live(&fonts, text, &st, Reveal(Some((b, b))), 400.0);
+                let (g, _) = cache.live(&fonts, 1.0, text, &st, Reveal(Some((b, b))), 400.0);
                 let cur = g.from_ccursor(egui::text::CCursor::new(ci));
                 let row_top = g.pos_from_cursor(&cur).min.y;
                 let (_, top, bottom) = caret_span(&g, &cur, &fonts, || cache.format_of_row(cur.rcursor.row));
@@ -2511,12 +2511,12 @@ mod tests {
     #[test]
     fn composed_galley_holds_every_character() {
         let st = styles();
-        let fonts = egui::text::Fonts::new(1.0, 2048, crate::fonts::definitions());
+        let fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
         for text in ["", "a", "a\n", "ação\r\n\r\núltima\r\n", "# T\n\npara **b** [[x|y]]\n- one two three four five six seven eight nine ten\n    - b\n> q\n```\ncode\n```\n", "\n\n"] {
             for a in crate::align::ALL {
                 crate::align::set_current(a);
                 let mut cache = HighlightCache::default();
-                let (g, _) = cache.live(&fonts, text, &st, Reveal(None), 120.0);
+                let (g, _) = cache.live(&fonts, 1.0, text, &st, Reveal(None), 120.0);
                 let n: usize = g.rows.iter().map(|r| r.char_count_including_newline()).sum();
                 assert_eq!(n, text.chars().count(), "{text:?} {a:?}");
                 assert_eq!(g.rows.iter().filter(|r| r.ends_with_newline).count(), text.matches('\n').count());

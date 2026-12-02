@@ -26,7 +26,7 @@ fn workspace(name: &str) -> (crate::app::App, egui::Context, PathBuf) {
 
 fn frames(app: &mut crate::app::App, ctx: &egui::Context, size: [f32; 2]) -> Vec<egui::FullOutput> {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]));
-    (0..4).map(|n| ctx.run(egui::RawInput { screen_rect: Some(bounds), time: Some(n as f64 + 1.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()))).collect()
+    (0..4).map(|n| ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), time: Some(n as f64 + 1.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()))).collect()
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn one_session_follows_every_workspace_without_covering_the_editor() {
         let rect = app.video.player_rect.unwrap_or_else(|| panic!("missing player in {mode}"));
         assert!(rect.width() >= 200.0 && rect.height() >= 200.0, "{mode}: {rect:?}");
         assert!(ctx.input(|i| i.viewport_rect()).contains_rect(rect), "{mode}: {rect:?}");
-        assert!(!ctx.available_rect().intersects(rect), "video must reserve layout space in {mode}");
+        assert!(!ctx.content_rect().intersects(rect), "video must reserve layout space in {mode}");
         assert_eq!(app.video.presentation_rect(&ctx), Some(rect), "{mode}: unexpected occlusion");
         assert_eq!(app.video.current.as_ref().unwrap().source, source);
         assert_eq!(app.video.current.as_ref().unwrap().position, 92.0);
@@ -61,7 +61,7 @@ fn collapsing_restores_space_and_keeps_sidebar_preferences() {
     let (mut app, ctx, root) = workspace("collapse");
     app.right_open = false;
     frames(&mut app, &ctx, [640.0, 400.0]);
-    let docked = ctx.available_rect();
+    let docked = ctx.content_rect();
     assert!(docked.width() >= 310.0, "small workspace: {docked:?}");
     assert!(app.left_open && !app.right_open);
     assert!(app.video.player_rect.is_some());
@@ -70,8 +70,8 @@ fn collapsing_restores_space_and_keeps_sidebar_preferences() {
     assert_eq!(app.video.presentation, Presentation::Collapsed);
     assert!(app.video.player_rect.is_none());
     assert!(app.left_open && !app.right_open);
-    assert!(ctx.available_rect().width() > 700.0);
-    assert!(ctx.available_rect().bottom() < 820.0 - 30.0, "compact control must reserve its own strip");
+    assert!(ctx.content_rect().width() > 700.0);
+    assert!(ctx.content_rect().bottom() < 820.0 - 30.0, "compact control must reserve its own strip");
     app.video.reveal();
     frames(&mut app, &ctx, [1280.0, 820.0]);
     assert!(app.video.player_rect.is_some());
@@ -92,7 +92,7 @@ fn inline_selector_fits_small_workspace_with_long_recent_titles() {
     video.reveal();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
     for _ in 0..3 {
-        let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
+        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
             video.rail(ctx, Palette::new(&Default::default()));
             egui::CentralPanel::default().show(ctx, |ui| { ui.label("Editor"); });
         });
@@ -112,7 +112,7 @@ fn overlapping_dialog_hides_native_surface_and_nonoverlapping_dialog_does_not() 
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     for x in [720.0, 20.0] {
         for _ in 0..3 {
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
+            let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
                 video.rail(ctx, Palette::new(&Default::default()));
                 egui::CentralPanel::default().show(ctx, |_| {});
                 egui::Window::new("Test dialog").fixed_pos([x, 70.0]).fixed_size([210.0, 220.0]).show(ctx, |ui| { ui.label("Configurações"); });
@@ -219,7 +219,7 @@ fn focus_controls_stay_above_the_collapsed_video_strip() {
     app.video.collapse();
     frames(&mut app, &ctx, [1280.0, 820.0]);
     let hud = ctx.memory(|m| m.area_rect(egui::Id::new("focus-hud"))).unwrap();
-    assert!(hud.bottom() <= ctx.available_rect().bottom(), "{hud:?}");
+    assert!(hud.bottom() <= ctx.content_rect().bottom(), "{hud:?}");
     assert!(hud.bottom() < 820.0 - 36.0);
     drop(app); let _ = std::fs::remove_dir_all(root);
 }
@@ -231,7 +231,7 @@ fn a_tooltip_never_suspends_a_ready_video() {
     let mut video = seeded();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     for _ in 0..4 {
-        let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
+        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| {
             video.rail(ctx, Palette::new(&Default::default()));
             egui::CentralPanel::default().show(ctx, |_| {});
             let rect = video.player_rect.unwrap();
@@ -268,7 +268,7 @@ fn custom_video_height_survives_source_drawer_without_consuming_the_editor() {
     app.video.switcher = true;
     frames(&mut app, &ctx, [1280.0, 820.0]);
     assert_eq!(app.video.player_rect.unwrap(), initial);
-    assert!(ctx.available_rect().width() > 500.0);
+    assert!(ctx.content_rect().width() > 500.0);
     frames(&mut app, &ctx, [640.0, 400.0]);
     assert!(ctx.input(|i| i.viewport_rect()).contains_rect(app.video.player_rect.unwrap()));
     drop(app); let _ = std::fs::remove_dir_all(root);
@@ -289,7 +289,7 @@ fn video_options_open_beside_the_player_and_keep_it_visible() {
             egui::Event::PointerButton { pos, button:egui::PointerButton::Primary, pressed:true, modifiers:Default::default() },
             egui::Event::PointerButton { pos, button:egui::PointerButton::Primary, pressed:false, modifiers:Default::default() },
         ] } else { vec![] };
-        let _ = ctx.run(egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() }, |ctx| {
+        let _ = ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() }, |ctx| {
             video.rail(ctx, Palette::new(&Default::default()));
             egui::CentralPanel::default().show(ctx, |_| {});
             let rect = video.player_rect.unwrap();
@@ -316,7 +316,7 @@ fn revealing_video_in_images_does_not_wait_for_sidebar_animation() {
     frames(&mut app, &ctx, [1280.0, 820.0]);
     app.video.reveal();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
-    let _ = ctx.run(egui::RawInput { screen_rect:Some(bounds), time:Some(5.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
+    let _ = ctx.run_pass(egui::RawInput { screen_rect:Some(bounds), time:Some(5.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
     assert!(app.video.player_rect.is_some(), "a live media view must appear on the first displayed frame");
     assert!(!app.images.panels[1], "opening video must preserve the notes-panel preference");
     drop(app); let _ = std::fs::remove_dir_all(root);
@@ -332,7 +332,7 @@ fn opening_source_picker_selects_the_previous_link_for_immediate_paste() {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
     for n in 0..4 {
         let events = if n == 3 { vec![egui::Event::Paste("https://youtu.be/aqz-KE-bpKQ".into())] } else { vec![] };
-        let _ = ctx.run(egui::RawInput { screen_rect:Some(bounds), events, ..Default::default() }, |ctx| {
+        let _ = ctx.run_pass(egui::RawInput { screen_rect:Some(bounds), events, ..Default::default() }, |ctx| {
             video.rail(ctx, Palette::new(&Default::default()));
             egui::CentralPanel::default().show(ctx, |_| {});
         });

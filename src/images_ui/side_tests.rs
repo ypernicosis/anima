@@ -46,7 +46,7 @@ impl W {
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.t += 0.05;
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
-        let _ = self.ctx.run(egui::RawInput { screen_rect: Some(bounds), time: Some(self.t), events, ..Default::default() }, |ctx| self.app.update(ctx, &mut eframe::Frame::_new_kittest()));
+        let _ = self.ctx.run_pass(egui::RawInput { screen_rect: Some(bounds), time: Some(self.t), events, ..Default::default() }, |ctx| self.app.update(ctx, &mut eframe::Frame::_new_kittest()));
     }
 
     fn press(&mut self, pos: egui::Pos2, down: bool) {
