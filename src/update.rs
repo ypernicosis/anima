@@ -60,13 +60,71 @@ pub struct Updater {
     pub notice: Option<String>,
 }
 
-fn source_dir() -> Result<PathBuf, String> {
-    let dir = std::env::var("ATELIET_SOURCE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(SOURCE_DIR));
-    if dir.join(".git").exists() {
-        Ok(dir)
-    } else {
-        Err(format!("Não há checkout git em {} (defina ATELIET_SOURCE com a pasta do repositório)", dir.display()))
+fn saved_source() -> Option<PathBuf> {
+    crate::config::load_app_config()["sourceDir"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+fn save_source(dir: &Path) {
+    let mut cfg = crate::config::load_app_config();
+    cfg["sourceDir"] = serde_json::json!(dir.to_string_lossy());
+    let file = crate::config::app_config_path();
+    if let Some(d) = file.parent() {
+        let _ = fs::create_dir_all(d);
     }
+    let _ = fs::write(file, serde_json::to_string_pretty(&cfg).unwrap_or_default());
+}
+
+/// Where the git checkout is, in order: `ATELIET_SOURCE`, the folder the
+/// person chose in Atualizações, the folder this binary was built from, and
+/// the folder of the running executable (a binary in `target/` still finds
+/// its repository this way if the checkout moved). The first one that holds
+/// a `.git` wins, and is remembered for the next start.
+fn source_dir() -> Result<PathBuf, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("ATELIET_SOURCE") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Some(p) = saved_source() {
+        candidates.push(p);
+    }
+    candidates.push(PathBuf::from(SOURCE_DIR));
+    let push_ancestors = |from: PathBuf, candidates: &mut Vec<PathBuf>| {
+        for a in from.ancestors().take(8) {
+            candidates.push(a.to_path_buf());
+        }
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            push_ancestors(parent.to_path_buf(), &mut candidates);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        push_ancestors(cwd, &mut candidates);
+    }
+    for dir in candidates {
+        if !dir.join(".git").exists() {
+            continue;
+        }
+        let dir = dir.canonicalize().unwrap_or(dir);
+        if saved_source().as_ref() != Some(&dir) {
+            save_source(&dir);
+        }
+        return Ok(dir);
+    }
+    Err(format!(
+        "Não achei o checkout git do Ateliet (o desta versão era {}). Escolha a pasta do repositório em Atualizações → Escolher pasta… (ou defina ATELIET_SOURCE).",
+        SOURCE_DIR
+    ))
+}
+
+/// Remembers a folder chosen by hand and checks it at once.
+pub fn set_source(dir: PathBuf) -> Result<PathBuf, String> {
+    if !dir.join(".git").exists() {
+        return Err(format!("{} não é um checkout git do Ateliet.", dir.display()));
+    }
+    let dir = dir.canonicalize().unwrap_or(dir);
+    save_source(&dir);
+    Ok(dir)
 }
 
 fn command(dir: &Path, prog: &str, args: &[&str]) -> Command {
@@ -222,6 +280,21 @@ impl Updater {
             let _ = fs::create_dir_all(d);
         }
         let _ = fs::write(file, serde_json::to_string_pretty(&cfg).unwrap_or_default());
+    }
+
+    /// Where the checkout is now, for the dialog to show.
+    pub fn source(&self) -> Result<PathBuf, String> {
+        source_dir()
+    }
+
+    /// Uses a folder chosen by hand and checks it at once.
+    pub fn set_source(&mut self, dir: PathBuf) -> Result<(), String> {
+        set_source(dir)?;
+        self.error = None;
+        self.status = None;
+        self.state = State::Idle;
+        self.check();
+        Ok(())
     }
 
     pub fn check(&mut self) {

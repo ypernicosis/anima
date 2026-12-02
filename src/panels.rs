@@ -2083,6 +2083,7 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     let mut close = false;
     let mut save_and_restart = false;
+    let mut choose_source = false;
     kit::scrim(ctx, p);
     egui::Window::new("update").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -20.0]).show(ctx, |ui| {
         let u = &mut app.updater;
@@ -2123,6 +2124,9 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
             ui.add_space(8.0);
             egui::CollapsingHeader::new("Detalhes da atualização").default_open(false).show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(170.0).id_salt("update-details").show(ui, |ui| {
+                    if let Ok(dir) = u.source() {
+                        ui.label(RichText::new(format!("Checkout: {}", dir.display())).size(10.5).color(p.faint));
+                    }
                     if let Some(s) = &u.status {
                         ui.label(RichText::new(format!("{} · {} → {}", s.upstream, &s.current[..s.current.len().min(8)], &s.latest[..s.latest.len().min(8)])).size(11.0).monospace().color(p.faint));
                         for commit in &s.commits { ui.label(RichText::new(commit).size(11.0).color(p.muted)); }
@@ -2153,11 +2157,22 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
                 }
                 _ => {}
             }
+            if kit::button(ui, Some(icons::FOLDER_OPEN), "Escolher pasta…", p).clicked() {
+                choose_source = true;
+            }
             if kit::button(ui, None, "Fechar", p).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 close = true;
             }
         });
     });
+    if choose_source {
+        if let Some(folder) = rfd::FileDialog::new().set_title("Pasta do repositório do Ateliet").pick_folder() {
+            if let Err(e) = app.updater.set_source(folder) {
+                app.updater.error = Some(e);
+                app.updater.state = State::Failed;
+            }
+        }
+    }
     if close {
         app.updater.open = false;
     }
