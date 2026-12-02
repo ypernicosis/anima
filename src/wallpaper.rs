@@ -15,6 +15,7 @@ mod blur;
 pub mod effects;
 #[cfg(feature = "glow-glass")]
 mod glass;
+mod liquid;
 mod parallax;
 mod scene;
 mod video;
@@ -332,6 +333,10 @@ pub struct Wallpaper {
     /// The GLSL Liquid Glass material; `None` falls back to the CPU frost.
     #[cfg(feature = "glow-glass")]
     glass: Option<Arc<glass::Glass>>,
+    /// The GL context, so a vault opened later can attach the material to
+    /// the new wallpaper (opening a vault replaces the whole Wallpaper).
+    #[cfg(feature = "glow-glass")]
+    pub gl: Option<Arc<eframe::glow::Context>>,
     /// The last decoded frame, before the print effect.
     raw: Option<ColorImage>,
     /// The effect settings the current frame was printed with.
@@ -369,6 +374,8 @@ impl Default for Wallpaper {
             rim_blur: None,
             #[cfg(feature = "glow-glass")]
             glass: None,
+            #[cfg(feature = "glow-glass")]
+            gl: None,
             raw: None,
             fx_key: String::new(),
             old: None,
@@ -399,6 +406,7 @@ impl Wallpaper {
     #[cfg(feature = "glow-glass")]
     pub fn attach_gl(&mut self, gl: Arc<eframe::glow::Context>) {
         self.glass = glass::Glass::new(&gl).map(Arc::new);
+        self.gl = Some(gl);
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -765,7 +773,7 @@ impl Wallpaper {
         self.glass_rect(ui, rect, fill, p, delta, radius, feather);
     }
 
-    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, radius: f32, feather: f32) {
+    fn glass_rect(&mut self, ui: &egui::Ui, rect: Rect, fill: Color32, p: Palette, delta: f32, _radius: f32, _feather: f32) {
         if !p.glass || self.blur.is_none() || self.frame.is_none() {
             ui.painter().rect_filled(rect, 0.0, fill);
             return;
@@ -780,32 +788,16 @@ impl Wallpaper {
 
         #[cfg(feature = "glow-glass")]
         if let Some(shader) = &self.glass {
-            let pointer = ui.ctx().input(|i| i.pointer.hover_pos()).map(|q| {
-                Vec2::new(((q.x - rect.center().x) / rect.width().max(1.0) * 2.0).clamp(-1.0, 1.0), ((q.y - rect.center().y) / rect.height().max(1.0) * 2.0).clamp(-1.0, 1.0))
-            }).unwrap_or(Vec2::ZERO);
-            let material = if radius > 0.0 || (rect.height() > 160.0 && rect.width() > 80.0) {
-                glass::Material::PANEL
-            } else {
-                glass::Material::BAR
-            };
-            let material = material.scaled(self.settings.bend / 0.6);
-            let (r, power) = if radius > 0.0 { (radius * 1.35, 2.83) } else { (0.0, 2.0) };
+            let cap = rect.expand(48.0).intersect(ui.ctx().screen_rect());
             let args = glass::Args {
-                size: rect.size(),
-                radius: r,
-                power,
-                material,
+                radius: radius.max(0.0),
                 tint: fill,
                 veil: alpha,
-                detail: self.settings.detail,
-                dim: self.settings.dim,
                 dark: p.dark,
-                pointer,
-                time: self.started.elapsed().as_secs_f32(),
-                feather,
                 frost: self.settings.blur,
+                pane: [rect.min.x - cap.min.x, rect.min.y - cap.min.y, rect.width(), rect.height()],
             };
-            ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), rect, args)));
+            ui.painter().add(egui::Shape::Callback(glass::callback(shader.clone(), cap, args)));
             // The lit outer line and the darkened hairline just inside it:
             // the edge that reads as glass even over a flat backdrop.
             let r = if radius > 0.0 { radius } else { 0.0 };
@@ -948,7 +940,7 @@ fn glass_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, uv: Re
 
 /// The presets offered in Aparência. They set both the theme and the backdrop;
 /// the settings page applies the appearance part.
-pub const PRESETS: [(&str, &str, bool, &str, &str); 10] = [
+pub const PRESETS: [(&str, &str, bool, &str, &str); 12] = [
     ("papel", "Papel", false, "", "O Ateliet como ele nasceu: papel claro, sem fundo."),
     ("shire", "Condado", false, "shire", "A toca na colina e a árvore do balanço, sob um véu de leitura."),
     ("shire-noite", "Condado, noite", true, "shire", "O Condado à noite: estrelas, vaga-lumes e janelas acesas."),
@@ -959,6 +951,8 @@ pub const PRESETS: [(&str, &str, bool, &str, &str); 10] = [
     ("aurora", "Aurora", true, "z-aurora", "Vidro escuro sob a aurora do Zeron."),
     ("zeron-violeta", "Crepúsculo", false, "z-violet-dusk", "As camadas do Zeron sob um céu violeta."),
     ("zeron-farol", "Farol", true, "z-lighthouse", "O farol do Zeron em camadas, à noite."),
+    ("reticula", "Alvorada em retícula", false, "theme-halftone-dawn", "A cena oficial Halftone Dawn do theme-examples do Claude."),
+    ("reticula-noite", "Crepúsculo em retícula", true, "theme-halftone-dusk", "A versão noturna oficial do theme-examples."),
 ];
 
 pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
@@ -972,6 +966,8 @@ pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
         "aurora" => Some([0x8d, 0x9c, 0xf2]),
         "zeron-violeta" => Some([0x8a, 0x6f, 0xd6]),
         "zeron-farol" => Some([0x4f, 0x8f, 0xa8]),
+        "reticula" => Some([0xd4, 0x5c, 0x3d]),
+        "reticula-noite" => Some([0x7f, 0x90, 0xba]),
         _ => None,
     };
     if scene.is_empty() {
@@ -987,7 +983,7 @@ pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
         s.dim = if *dark { 0.14 } else { 0.03 };
         s.bend = 0.42;
         s.layout = match *scene {
-            "shire" | "koi" | "dunes" | "z-violet-dusk" | "z-lighthouse" => "column".to_string(),
+            "shire" | "koi" | "dunes" | "z-violet-dusk" | "z-lighthouse" | "theme-halftone-dawn" | "theme-halftone-dusk" => "column".to_string(),
             _ => "continuous".to_string(),
         };
         if *scene == "shire" {

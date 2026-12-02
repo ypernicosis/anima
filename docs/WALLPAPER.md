@@ -43,14 +43,21 @@ Esta implementação parte dos repositórios estudados, não de uma imitação s
   `PaintCallback` do egui. O vidro agora **captura o framebuffer atrás de cada
   painel** e gera a cadeia de mipmaps na GPU, então refrata e desfoca o
   próprio texto e os painéis do app, como os passes do rust-glass.
-- **`al1h3n/liquid-rust` (MIT/Apache-2.0)**: os shaders de referência
-  (`glass.wgsl`, `pyramid.wgsl`) e as licenças ficam em
-  `third_party/liquid-rust`. Ele exige wgpu 30, enquanto o eframe 0.31 deste
-  app desenha com glow; por isso a óptica (Snell/Fresnel, pirâmide de frost,
-  tone mapping) foi portada em vez de ligada como crate.
-- **Claude Desktop `theme-examples`**: a composição do Condado (arte nas
-  margens, coluna de leitura em véu e pílulas flutuantes) e as cenas impressas
-  informaram o desenho; as cenas são desenhadas nativamente.
+- **`al1h3n/liquid-rust` (MIT/Apache-2.0)**: o crate é uma dependência real
+  (`liquid-rust 0.2.6` + `wgpu 30`), com a fonte em
+  `third_party/liquid-rust`. `src/wallpaper/liquid.rs` captura o framebuffer
+  de trás de cada painel grande, entrega ao `liquid_rust::Renderer`/`Scene`,
+  lê o composto de volta e o blita no OpenGL. Todos os painéis de vidro
+  (página, barras, abas, status e diálogos) passam pela biblioteca; o shader
+  GLSL fica só como fallback quando não há adaptador wgpu. Cada tamanho de
+  painel tem seu `Renderer` e sua pirâmide; o resultado é cacheado por
+  retângulo por 110 ms e renderizado em meia resolução.
+- **Claude Desktop `theme-examples` (Apache-2.0)**: além de inspirar a
+  composição do Condado, a cena oficial `halftone-dawn` foi vendorizada
+  (`third_party/theme-examples`, SVG em `assets/theme-examples`) e é rasterizada
+  pelo `resvg`: são as opções **Alvorada em retícula** e **Crepúsculo em
+  retícula**. O SVG oficial é estático (as animações CSS do plugin não são
+  reproduzidas).
 
 ## O que foi lido nos fontes
 
@@ -314,8 +321,13 @@ conhece (`VaultConfig::merge`), preservando o resto.
   vidro).
 - Os modos de tela cheia (Journal, Imagens, Scriptorium, Leitor) ainda têm
   superfícies de papel próprias em grande parte; o modo Imagens já usa vidro
-  nos painéis. O restante pode ser levado ao mesmo material sem mudar o
-  documento.
+  nos painéis. O Storyboard e as vistas do Scriptorium usam a largura toda
+  (a coluna estreita é só para notas). O restante pode ser levado ao mesmo
+  material sem mudar o documento.
+- O caminho do liquid-rust faz ida e volta GPU→CPU→GPU para atravessar
+  OpenGL e wgpu; ele roda em meia resolução, com cache por hash e no máximo
+  a cada 80 ms. Se o adaptador wgpu não existir, o shader GLSL continua
+  valendo.
 
 ## Referências
 

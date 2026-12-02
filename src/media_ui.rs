@@ -25,6 +25,23 @@ pub fn shutdown() {
     native::shutdown();
 }
 
+/// A video's picture size and length, read from the file.
+pub fn video_info(path: &Path) -> Option<(f64, f64, f64)> {
+    native::video_info(path)
+}
+
+/// Cuts `[start, end)` into a new file; poll [`TrimJob::status`].
+pub fn trim_start(src: &Path, start: f64, end: f64, dst: &Path) -> Option<TrimJob> {
+    native::trim_start(src, start, end, dst)
+}
+
+pub use native::TrimJob;
+
+/// Whether the Videos panel can offer trimming on this machine.
+pub fn trim_supported() -> bool {
+    cfg!(target_os = "macos") && native::available()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Audio,
@@ -50,6 +67,16 @@ pub fn is_video(name: &str) -> bool {
 /// The name the file picker's "media" filter offers, shared by the command
 /// and the note's drag-and-drop so both accept the same formats.
 pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm", "ogv", "avi"];
+
+/// The largest box of `ratio` (height/width) that fits in `max_w` by `max_h`.
+/// A portrait video becomes narrow and full height instead of keeping the
+/// full width and leaving black pillars on the sides.
+pub fn fit_box(max_w: f32, max_h: f32, ratio: f32) -> (f32, f32) {
+    let ratio = ratio.max(0.05);
+    let max_w = max_w.max(1.0);
+    let max_h = max_h.max(1.0);
+    if max_w * ratio <= max_h { (max_w, max_w * ratio) } else { (max_h / ratio, max_h) }
+}
 
 /// Sound out of the app, for the embedded players.
 #[cfg(feature = "audio")]
@@ -423,8 +450,10 @@ fn native_video(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) -> bool {
     let margin = 10.0;
     let max_video_h = (ctx.input(|i| i.viewport_rect()).height() * 0.62).max(180.0);
     let inner_max = (avail - 2.0 * margin).max(120.0);
-    let video_h = (inner_max * ratio).min(max_video_h).max(90.0);
-    let video_w = (video_h / ratio).min(inner_max).max(80.0);
+    let (video_w, video_h) = {
+        let (w, h) = fit_box(inner_max, max_video_h, ratio);
+        (w.max(80.0), h.max(90.0))
+    };
     let card_w = (video_w + 2.0 * margin).min(avail);
     let side = ((avail - card_w) / 2.0).max(0.0);
     ui.horizontal(|ui| {
@@ -457,6 +486,21 @@ fn native_video(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) -> bool {
                     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Não foi possível ler este vídeo", egui::FontId::proportional(12.0), Color32::from_gray(190));
                 }
                 _ => native::request(abs, rect, ui.clip_rect(), 4.0),
+            }
+            ui.add_space(3.0);
+            let (position, length, playing) = native::playback(abs).unwrap_or((0.0, probe.map(|p| p.seconds).unwrap_or(0.0), false));
+            ui.horizontal(|ui| {
+                let (glyph, tip) = if playing { (icons::PAUSE, "Pausar") } else { (icons::PLAY, "Tocar") };
+                if kit::icon_button_sized(ui, glyph, tip, false, p, 22.0, 11.0).clicked() {
+                    native::toggle(abs);
+                }
+                ui.label(egui::RichText::new(format!("{} / {}", clock(position), clock(length))).size(10.5).color(p.muted));
+                if let Some(t) = seek_bar(ui, position, length, p) {
+                    native::seek(abs, t);
+                }
+            });
+            if playing {
+                ui.ctx().request_repaint_after(Duration::from_millis(200));
             }
             });
         });
@@ -744,6 +788,23 @@ mod tests {
         assert_eq!(nearest_video_embed(note, 4), Some((1, "Anexos/clipe.mp4".to_string())));
         assert_eq!(nearest_video_embed(note, 8), Some((8, "Siri wide.mp4".to_string())));
         assert!(nearest_video_embed("só texto", 0).is_none());
+    }
+
+    #[test]
+    fn a_portrait_video_fits_height_first_without_side_pillars() {
+        // 720x1280 in a 900x500 box: full height, a narrow card.
+        let (w, h) = fit_box(900.0, 500.0, 1280.0 / 720.0);
+        assert!((h - 500.0).abs() < 0.5, "{w}x{h}");
+        assert!((w - 281.25).abs() < 0.5, "{w}x{h}");
+        // A landscape video keeps the width and gets the height it needs.
+        let (w, h) = fit_box(900.0, 500.0, 250.0 / 480.0);
+        assert!((w - 900.0).abs() < 0.5, "{w}x{h}");
+        assert!((h - 468.75).abs() < 0.5, "{w}x{h}");
+        // Square and degenerate ratios never invert or divide by zero.
+        let (w, h) = fit_box(300.0, 300.0, 1.0);
+        assert_eq!((w, h), (300.0, 300.0));
+        let (w, h) = fit_box(300.0, 200.0, 0.0);
+        assert!(w > 0.0 && h > 0.0, "{w}x{h}");
     }
 
     #[test]

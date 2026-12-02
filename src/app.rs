@@ -262,6 +262,7 @@ pub struct App {
     pub updater: crate::update::Updater,
     pub music: crate::music::Music,
     pub video: crate::work_video::Video,
+    pub video_tools: crate::video_tools::Tools,
     pub focus: Option<crate::sc::focus::Focus>,
     pub sprint: Option<crate::sc::focus::Sprint>,
     pub focus_restore: (bool, bool),
@@ -332,12 +333,14 @@ impl App {
             updater: crate::update::Updater::new(),
             music: Default::default(),
             video: Default::default(),
+            video_tools: Default::default(),
             focus: None,
             sprint: None,
             focus_restore: (true, true),
             themed: false,
             last_generation: 0,
         };
+        #[cfg(feature = "glow-glass")]
         #[cfg(feature = "glow-glass")]
         if let Some(gl) = &cc.gl {
             app.wallpaper.attach_gl(gl.clone());
@@ -356,7 +359,15 @@ impl App {
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
+        // The GL context was attached before the first vault opened; keep it
+        // for the wallpaper built for this vault.
+        #[cfg(feature = "glow-glass")]
+        let gl = self.wallpaper.gl.clone();
         self.wallpaper = crate::wallpaper::Wallpaper::load(&cfg);
+        #[cfg(feature = "glow-glass")]
+        if let Some(gl) = gl {
+            self.wallpaper.attach_gl(gl);
+        }
         self.daily = DailySettings::load(&cfg);
         self.templater_settings = TemplaterSettings::load(&cfg);
         let dv = cfg.tool("dataview", "dataview");
@@ -1855,6 +1866,17 @@ impl eframe::App for App {
         panels::settings_window(self, ctx);
         self.wallpaper.adjust_ui(ctx, self.palette);
         self.templater.show_prompt(ctx, self.palette);
+        let outcomes = self.video_tools.ui(ctx, self.vault.as_ref(), self.palette);
+        for outcome in outcomes {
+            match outcome {
+                crate::video_tools::Outcome::Rename { path, to } => self.rename(&path, &to),
+                crate::video_tools::Outcome::Insert(path) => {
+                    if let Some(v) = self.vault.as_mut() { v.rescan(); }
+                    self.insert_pictures(&[path]);
+                }
+                crate::video_tools::Outcome::Toast(text) => self.toast(text),
+            }
+        }
         panels::toasts(self, ctx);
         self.video.sync(ctx, frame);
         crate::media_ui::sync(ctx, frame);
@@ -2361,17 +2383,18 @@ impl App {
         } else {
             egui::Frame::new().inner_margin(egui::Margin::ZERO)
         };
+        let column_ok = self.panes.is_none() && self.tabs.get(self.active).is_some_and(|t| t.view.is_none() && t.board.is_none() && t.quadro.is_none() && t.reader.is_none());
         let mut actions: Vec<Action> = Vec::new();
         let mut sc_actions = Vec::new();
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let mut column = None;
-            if p.glass && p.glass_feather > 0.1 {
+            if p.glass && p.glass_feather > 0.1 && column_ok {
                 // A floating reading pane, narrower than the window, so the
                 // scene keeps its margins and the glass shows its edges.
                 let full = ui.max_rect();
-                let w = (full.width() * 0.62).clamp(420.0, 900.0).min(full.width() - 24.0);
+                let w = (full.width() * 0.62).clamp(420.0, 900.0).min((full.width() - 24.0).max(120.0));
                 let card = egui::Rect::from_center_size(full.center(), egui::vec2(w, (full.height() - 6.0).max(120.0)));
                 let shadow = egui::Shadow { offset: [0, 16], blur: 52, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 80 }) };
                 ui.painter().add(shadow.as_shape(card, 24.0));

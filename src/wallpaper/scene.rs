@@ -10,7 +10,9 @@ use super::parallax;
 use eframe::egui::{Color32, ColorImage};
 use std::time::Instant;
 
-pub const SCENES: [(&str, &str, &str); 20] = [
+pub const SCENES: [(&str, &str, &str); 22] = [
+    ("theme-halftone-dawn", "Alvorada em retícula", "A cena oficial Halftone Dawn do theme-examples do Claude."),
+    ("theme-halftone-dusk", "Crepúsculo em retícula", "A versão noturna oficial do Halftone Dawn."),
     ("shire", "Condado", "A toca na colina, a árvore do balanço e o céu em retícula do Condado."),
     ("z-violet-dusk", "Crepúsculo violeta", "Camadas do Zeron sob um céu violeta."),
     ("z-aurora", "Aurora do Zeron", "A aurora em camadas do Zeron."),
@@ -50,13 +52,19 @@ pub struct Renderer {
     size: [usize; 2],
     last: Option<Instant>,
     parallax: Option<parallax::Scene>,
+    official: Option<&'static [u8]>,
 }
 
 impl Renderer {
     pub fn new(id: &str) -> Self {
         let id = if known(id) { id } else { SCENES[0].0 };
         let parallax = parallax::Scene::new(id);
-        Self { id: id.to_string(), image: ColorImage::filled([2, 2], Color32::BLACK), size: [0, 0], last: None, parallax }
+        let official = match id {
+            "theme-halftone-dawn" => Some(include_bytes!("../../assets/theme-examples/halftone-dawn.svg").as_slice()),
+            "theme-halftone-dusk" => Some(include_bytes!("../../assets/theme-examples/halftone-dusk.svg").as_slice()),
+            _ => None,
+        };
+        Self { id: id.to_string(), image: ColorImage::filled([2, 2], Color32::BLACK), size: [0, 0], last: None, parallax, official }
     }
 
     pub fn due(&self) -> bool {
@@ -66,8 +74,19 @@ impl Renderer {
     /// `hour` is 0..24; `time` is seconds since the wallpaper started (for the
     /// drift); `parallax` is the eased pointer offset in -1..1 points.
     pub fn render(&mut self, aspect: f32, time: f32, hour: f32, parallax: [f32; 2]) -> &ColorImage {
-        let w = if self.id == "shire" { 512usize } else { 384usize };
-        let h = ((w as f32 / aspect.max(0.35)).round() as usize).clamp(200, if w > 400 { 560 } else { 460 });
+        let official = self.official.is_some();
+        let w = if official { 720usize } else if self.id == "shire" { 512usize } else { 384usize };
+        let h = ((w as f32 / aspect.max(0.35)).round() as usize).clamp(200, if w > 500 { 620 } else if w > 400 { 560 } else { 460 });
+        if let Some(svg) = self.official {
+            if self.size != [w, h] || self.image.size() != [w, h] {
+                if let Some(img) = rasterize(svg, w, h) {
+                    self.image = img;
+                }
+            }
+            self.size = [w, h];
+            self.last = Some(Instant::now());
+            return &self.image;
+        }
         if let Some(p) = &self.parallax {
             self.image = p.render(w, h, time, parallax);
             self.size = [w, h];
@@ -1160,4 +1179,18 @@ fn dunes(c: &mut Canvas, time: f32, _par: [f32; 2]) {
         }
     }
     c.vignette(0.18);
+}
+
+
+/// Rasterizes an official theme-examples SVG (their own artwork) with resvg.
+fn rasterize(svg: &[u8], w: usize, h: usize) -> Option<ColorImage> {
+    let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
+    let size = tree.size();
+    let (sw, sh) = (size.width(), size.height());
+    let scale = (w as f32 / sw).max(h as f32 / sh);
+    let tx = (w as f32 - sw * scale) * 0.5;
+    let ty = (h as f32 - sh * scale) * 0.5;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w as u32, h as u32)?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty), &mut pixmap.as_mut());
+    Some(ColorImage::from_rgba_premultiplied([w, h], pixmap.data()))
 }

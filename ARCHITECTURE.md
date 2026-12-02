@@ -54,7 +54,10 @@ O projeto e o estudo estão em [docs/WALLPAPER.md](docs/WALLPAPER.md).
 `src/wallpaper.rs` pinta a cena, imagem, GIF ou vídeo na camada de fundo do
 egui; `src/wallpaper/effects.rs` imprime dither, ASCII, retícula ou scanlines
 no quadro antes da textura; `src/wallpaper/glass.rs` desenha o material Liquid
-Glass (lente, bisel, dispersão, sombra e rim) em um `PaintCallback` GLSL;
+Glass (lente, bisel, dispersão, sombra e rim) em um `PaintCallback` GLSL, e
+`src/wallpaper/liquid.rs` usa o crate `liquid-rust` (wgpu 30) para os painéis
+grandes: captura o framebuffer, renderiza com `Renderer`/`Scene` e devolve por
+um blit GL;
 `src/wallpaper/scene.rs` tem as cenas desenhadas à mão; `src/wallpaper/video.rs`
 e `native/wallpaper_video.m` decodificam vídeo no macOS, com ffmpeg nos outros
 sistemas. O layout `column` dissolve o centro no fundo com `glass_veil`.

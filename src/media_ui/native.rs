@@ -24,7 +24,49 @@ mod platform {
         fn ateliet_inline_status(handle: *mut c_void) -> c_int;
         fn ateliet_inline_size(handle: *mut c_void, w: *mut c_double, h: *mut c_double, seconds: *mut c_double);
         fn ateliet_inline_pause(handle: *mut c_void);
+        fn ateliet_inline_toggle(handle: *mut c_void);
+        fn ateliet_inline_seek(handle: *mut c_void, seconds: f64);
+        fn ateliet_inline_state(handle: *mut c_void, position: *mut c_double, duration: *mut c_double, playing: *mut c_int);
         fn ateliet_inline_destroy(handle: *mut c_void);
+        fn ateliet_video_info(path: *const c_char, width: *mut f64, height: *mut f64, seconds: *mut f64) -> bool;
+        fn ateliet_trim_start(path: *const c_char, start: f64, end: f64, dst: *const c_char) -> *mut c_void;
+        fn ateliet_trim_status(handle: *mut c_void) -> c_int;
+        fn ateliet_trim_free(handle: *mut c_void);
+    }
+
+    /// Size (with rotation) and length of a video on disk.
+    pub fn video_info(path: &Path) -> Option<(f64, f64, f64)> {
+        let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+        let (mut w, mut h, mut seconds) = (0.0, 0.0, 0.0);
+        let ok = unsafe { ateliet_video_info(path.as_ptr(), &mut w, &mut h, &mut seconds) };
+        (ok && w > 0.0 && h > 0.0).then_some((w, h, seconds))
+    }
+
+    /// A trim running in AVFoundation; poll [`TrimJob::status`].
+    pub struct TrimJob {
+        handle: std::ptr::NonNull<c_void>,
+    }
+
+    impl TrimJob {
+        /// 0 running, 1 finished, -1 failed.
+        pub fn status(&self) -> i32 {
+            unsafe { ateliet_trim_status(self.handle.as_ptr()) as i32 }
+        }
+    }
+
+    impl Drop for TrimJob {
+        fn drop(&mut self) {
+            unsafe { ateliet_trim_free(self.handle.as_ptr()) };
+        }
+    }
+
+    /// Cuts `[start, end)` of `src` into a new MP4 at `dst`, without
+    /// re-encoding (passthrough). The source is untouched.
+    pub fn trim_start(src: &Path, start: f64, end: f64, dst: &Path) -> Option<TrimJob> {
+        let src = CString::new(src.to_string_lossy().as_bytes()).ok()?;
+        let dst = CString::new(dst.to_string_lossy().as_bytes()).ok()?;
+        let handle = std::ptr::NonNull::new(unsafe { ateliet_trim_start(src.as_ptr(), start, end, dst.as_ptr()) })?;
+        Some(TrimJob { handle })
     }
 
     /// A video's readiness, size and length, once AVFoundation knows them.
@@ -76,6 +118,18 @@ mod platform {
 
         fn pause(&mut self) { unsafe { ateliet_inline_pause(self.handle.as_ptr()) }; }
 
+        fn toggle(&mut self) { unsafe { ateliet_inline_toggle(self.handle.as_ptr()) }; }
+
+        fn seek(&mut self, seconds: f64) { unsafe { ateliet_inline_seek(self.handle.as_ptr(), seconds) }; }
+
+        fn playback(&self) -> (f64, f64, bool) {
+            let mut position = 0.0;
+            let mut duration = 0.0;
+            let mut playing = 0;
+            unsafe { ateliet_inline_state(self.handle.as_ptr(), &mut position, &mut duration, &mut playing) };
+            (position, duration, playing != 0)
+        }
+
         fn probe(&self) -> Probe {
             let mut w = 0.0;
             let mut h = 0.0;
@@ -123,6 +177,24 @@ mod platform {
     /// frame: whether it loaded, its picture shape and its length.
     pub fn probe(path: &Path) -> Option<Probe> {
         STATE.with(|s| s.borrow().players.get(path).map(Player::probe))
+    }
+
+    /// Play/pause the surface of `path`, if it is on screen.
+    pub fn toggle(path: &Path) {
+        STATE.with(|s| {
+            if let Some(player) = s.borrow_mut().players.get_mut(path) { player.toggle(); }
+        });
+    }
+
+    pub fn seek(path: &Path, seconds: f64) {
+        STATE.with(|s| {
+            if let Some(player) = s.borrow_mut().players.get_mut(path) { player.seek(seconds); }
+        });
+    }
+
+    /// (position, duration, playing) of the surface of `path`.
+    pub fn playback(path: &Path) -> Option<(f64, f64, bool)> {
+        STATE.with(|s| s.borrow().players.get(path).map(Player::playback))
     }
 
     /// Places every video requested this frame and hides the rest. Runs at
@@ -191,12 +263,19 @@ mod platform {
 
     pub fn request(_: &Path, _: egui::Rect, _: egui::Rect, _: f32) {}
     pub fn probe(_: &Path) -> Option<Probe> { None }
+    pub fn toggle(_: &Path) {}
+    pub fn seek(_: &Path, _: f64) {}
+    pub fn playback(_: &Path) -> Option<(f64, f64, bool)> { None }
+    pub fn video_info(_: &Path) -> Option<(f64, f64, f64)> { None }
+    pub struct TrimJob;
+    impl TrimJob { pub fn status(&self) -> i32 { -1 } }
+    pub fn trim_start(_: &Path, _: f64, _: f64, _: &Path) -> Option<TrimJob> { None }
     pub fn sync(_: &egui::Context, _: &eframe::Frame) {}
     pub fn shutdown() {}
     pub fn on_main_thread() -> bool { false }
 }
 
-pub use platform::{on_main_thread, probe, request, shutdown, sync};
+pub use platform::{on_main_thread, playback, probe, request, seek, shutdown, sync, toggle, trim_start, video_info, TrimJob};
 
 /// Whether notes can play a video without ffmpeg (the native macOS surface,
 /// only from AppKit's main thread; a headless test keeps the fallback card).

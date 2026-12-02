@@ -109,3 +109,28 @@ fn sheet_with_a_failed_write_can_be_saved_after_retry() {
     assert!(fs::read_to_string(root.join("Nota.md")).unwrap().contains("canto"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn renaming_a_video_updates_the_embed_in_the_note() {
+    let ctx = egui::Context::default();
+    let root = std::env::temp_dir().join(format!("ateliet-video-rename-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Nota.md"), "# Nota\n\n![[clipe.mp4]]\n").unwrap();
+    fs::write(root.join("clipe.mp4"), b"video").unwrap();
+    let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    app.vault = Some(Vault::open(&root, ctx));
+    app.open("Nota.md", true);
+    // the vault indexes in the background; wait for the note to be there
+    for _ in 0..100 {
+        let ready = app.vault.as_ref().unwrap().index.read().unwrap().page("Nota.md").is_some();
+        if ready { break; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    app.rename("clipe.mp4", "novo.mp4");
+    assert!(root.join("novo.mp4").exists());
+    assert!(!root.join("clipe.mp4").exists());
+    let text = fs::read_to_string(root.join("Nota.md")).unwrap();
+    assert!(text.contains("![[novo.mp4]]"), "the embed follows the rename: {text}");
+    fs::remove_dir_all(root).unwrap();
+}

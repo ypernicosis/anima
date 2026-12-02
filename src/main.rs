@@ -37,6 +37,7 @@ mod tracker_ui;
 mod typo;
 mod update;
 mod vault;
+mod video_tools;
 #[cfg(feature = "clip")]
 mod vision;
 mod wallpaper;
