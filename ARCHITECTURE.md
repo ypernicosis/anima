@@ -2,7 +2,7 @@
 
 ```
 ┌──────────────────────────────── src/ (crate `ateliet`, interface em egui) ────────────────────────────────┐
-│ main.rs     janela (eframe/glow), ícone, vault inicial                                                    │
+│ main.rs     janela (eframe 0.38/wgpu), ícone, vault inicial                                                    │
 │ app.rs      estado: vault, abas, painéis, histórico, salvamento, ações, arrastar/colar, modelos            │
 │ panes.rs    a árvore de painéis do centro: lado a lado ou empilhados, divisórias, encaixe ao arrastar      │
 │ editor.rs · live.rs · markdown.rs   editor com realce, Live Preview por bloco, árvore e desenho do Markdown│
@@ -53,11 +53,13 @@ O repositório é um workspace com dois crates, mais um terceiro vazio:
 O projeto e o estudo estão em [docs/WALLPAPER.md](docs/WALLPAPER.md).
 `src/wallpaper.rs` pinta a cena, imagem, GIF ou vídeo na camada de fundo do
 egui; `src/wallpaper/effects.rs` imprime dither, ASCII, retícula ou scanlines
-no quadro antes da textura; `src/wallpaper/glass.rs` desenha o material Liquid
-Glass (lente, bisel, dispersão, sombra e rim) em um `PaintCallback` GLSL, e
-`src/wallpaper/liquid.rs` usa o crate `liquid-rust` (wgpu 30) para os painéis
-grandes: captura o framebuffer, renderiza com `Renderer`/`Scene` e devolve por
-um blit GL;
+no quadro antes da textura; `src/wallpaper/liquid.rs` usa o crate
+`liquid-rust` (wgpu 30) para todos os painéis: uma `Scene` com as lentes de
+cada painel e uma pirâmide de blur, composta por `render_many_tinted`.
+`src/wallpaper/wgpu_glass.rs` leva esse composto ao device do egui num
+`egui_wgpu::CallbackTrait` e o `paint` amostra a textura no viewport do painel,
+sem OpenGL e sem readback por painel. O `src/wallpaper/glass.rs` antigo fica
+atrás da feature `glow-glass`, só para builds 0.31/glow;
 `src/wallpaper/scene.rs` tem as cenas desenhadas à mão; `src/wallpaper/video.rs`
 e `native/wallpaper_video.m` decodificam vídeo no macOS, com ffmpeg nos outros
 sistemas. O layout `column` dissolve o centro no fundo com `glass_veil`.

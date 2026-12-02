@@ -25,7 +25,8 @@ para `NSVisualEffectView` em sistemas anteriores. Ele é uma **view** por cima
 do renderer, com controles nativos: ótimo para uma toolbar nativa, mas cobriria
 o texto e os widgets que o egui desenha. Por isso o Ateliet **estuda a
 semântica** desse material (regular/clear, raio, tint, acessibilidade) e o
-implementa no próprio renderer, em GLSL, dentro de um `PaintCallback`.
+implementa no próprio renderer, com o compositor wgpu do `liquid-rust` dentro
+de um `egui_wgpu::CallbackTrait` — sem OpenGL e sem shader GLSL próprio.
 
 ## Os repositórios usados
 
@@ -39,19 +40,21 @@ Esta implementação parte dos repositórios estudados, não de uma imitação s
   `ds/effects.luau` (dither, ASCII, retícula, scanlines).
 - **`MasterKPG/rust-glass` (Apache-2.0/MIT)**: os shaders `glass.wgsl` e
   `common.wgsl` e os presets de `material.rs` estão em
-  `third_party/rust-glass`; `src/wallpaper/glass.rs` é o porto GLSL 150 para o
-  `PaintCallback` do egui. O vidro agora **captura o framebuffer atrás de cada
-  painel** e gera a cadeia de mipmaps na GPU, então refrata e desfoca o
-  próprio texto e os painéis do app, como os passes do rust-glass.
+  `third_party/rust-glass`. Ele **não é um crate linkável** (é um framework de
+  UI completo, e o subconjunto vendorizado não tem `Cargo.toml` nem API
+  pública); o material que ele descreve é o que o `liquid-rust` renderiza. O
+  `src/wallpaper/glass.rs` antigo sobrevive apenas atrás da feature
+  `glow-glass`, para builds 0.31/glow.
 - **`al1h3n/liquid-rust` (MIT/Apache-2.0)**: o crate é uma dependência real
   (`liquid-rust 0.2.6` + `wgpu 30`), com a fonte em
-  `third_party/liquid-rust`. `src/wallpaper/liquid.rs` captura o framebuffer
-  de trás de cada painel grande, entrega ao `liquid_rust::Renderer`/`Scene`,
-  lê o composto de volta e o blita no OpenGL. Todos os painéis de vidro
-  (página, barras, abas, status e diálogos) passam pela biblioteca; o shader
-  GLSL fica só como fallback quando não há adaptador wgpu. Cada tamanho de
-  painel tem seu `Renderer` e sua pirâmide; o resultado é cacheado por
-  retângulo por 110 ms e renderizado em meia resolução.
+  `third_party/liquid-rust`. `src/wallpaper/liquid.rs` entrega o papel de
+  parede e **todos os painéis do frame** a
+  `liquid_rust::Renderer::render_many_tinted`: uma `Scene`, um `Container`,
+  uma pirâmide de blur e um composto, com tint por painel. O callback nativo
+  (`src/wallpaper/wgpu_glass.rs`) roda esse composto no `prepare` do primeiro
+  painel, sobe uma única textura no device do egui e o `paint` a amostra pela
+  posição do framebuffer. O composto só é refeito quando o papel de parede ou
+  o conjunto de painéis muda.
 - **Claude Desktop `theme-examples` (Apache-2.0)**: além de inspirar a
   composição do Condado, a cena oficial `halftone-dawn` foi vendorizada
   (`third_party/theme-examples`, SVG em `assets/theme-examples`) e é rasterizada
@@ -133,8 +136,10 @@ elaborada.
 
 ### O que não foi usado
 
-- `rust-glass` e `cranpose-liquid` são frameworks inteiros (wgpu) e não cabem
-  no egui/glow do Ateliet.
+- `rust-glass` não é um crate: o que existe é um framework de UI inteiro e
+  alguns shaders WGSL, sem API pública para embutir. `cranpose-liquid` também
+  é um framework de UI, não um material isolado. O `liquid-rust` é o único
+  desses projetos desenhado como biblioteca embutível, e é o que o app usa.
 - `liquid-glass` é uma view nativa por cima do renderer; cobriria o conteúdo.
 - Um blur de framebuffer (screen-space) não é necessário: o fundo é conhecido
   (o papel de parede), então ele é pré-desfocado em CPU e a lente amostra a
@@ -161,9 +166,12 @@ de qualquer painel. As fontes:
 
 ### O vidro
 
-`src/wallpaper/glass.rs` é um shader GLSL 150 desenhado por um
-`egui::PaintCallback` (egui/glow). O painel pede `glass_at`/`glass_card`; o
-shader cobre o retângulo, e o conteúdo do painel é desenhado depois, nítido.
+`src/wallpaper/wgpu_glass.rs` registra um `egui_wgpu::CallbackTrait` por
+painel. O papel de parede é publicado como RGBA (640 px de largura); durante o
+UI, `glass_at`/`glass_card` registram o retângulo e o tint de cada painel. No
+`prepare` do primeiro painel do frame, `liquid-rust` compõe todos eles numa
+cena só; o `paint` desenha o composto no viewport do painel. O conteúdo do
+painel é desenhado depois, nítido.
 
 Cada painel recebe:
 
@@ -199,9 +207,10 @@ flutuar sobre a cena nítida; o raio de 18 px é um squircle.
 
 ### Fallback
 
-Se o renderer não for o glow (testes, outro backend) ou o shader não compilar,
-`glass_rect` usa o caminho de CPU anterior (malha de textura desfocada + tint +
-sheen). O app avisa no stderr quando o shader falha.
+O caminho padrão é o callback wgpu. Em testes e no backend sem adaptador
+wgpu, `glass_rect` usa o frost de CPU (malha de textura desfocada + tint +
+sheen). A feature `glow-glass` mantém o shader GLSL antigo apenas para builds
+0.31/glow; ela não é ligada por padrão.
 
 ## Cenas e temas
 
@@ -314,8 +323,8 @@ conhece (`VaultConfig::merge`), preservando o resto.
   largura.
 - A cena é 12 fps e o shader é uma passada por painel; o custo é baixo mesmo
   em vidro grande.
-- O shader usa GLSL 150; se o driver/renderer não o aceitar, o fallback de CPU
-  mantém o app funcionando.
+- O vidro roda no callback wgpu; sem adaptador, o frost de CPU mantém o app
+  funcionando.
 - A coluna difusa esconde a arte atrás do véu central, mas deixa as margens
   nítidas; abrir as barras laterais volta a cobrir parte da cena (agora com
   vidro).
@@ -324,9 +333,9 @@ conhece (`VaultConfig::merge`), preservando o resto.
   nos painéis. O Storyboard e as vistas do Scriptorium usam a largura toda
   (a coluna estreita é só para notas). O restante pode ser levado ao mesmo
   material sem mudar o documento.
-- O caminho do liquid-rust faz ida e volta GPU→CPU→GPU para atravessar
-  OpenGL e wgpu; ele roda em meia resolução, com cache por hash e no máximo
-  a cada 80 ms. Se o adaptador wgpu não existir, o shader GLSL continua
+- O `liquid-rust` renderiza numa textura própria e o composto é copiado uma
+  vez para o device do egui por frame em que o fundo muda; não há mais ida e
+  volta por painel. Se o adaptador wgpu não existir, o frost de CPU continua
   valendo.
 
 ## Referências
