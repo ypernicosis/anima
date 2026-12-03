@@ -180,7 +180,8 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
 
 pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::Panel::left("ribbon").exact_size(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ui, |ui| {
+    let rail = if app.left_open { 48.0 } else { 64.0 };
+    egui::Panel::left("ribbon").exact_size(rail).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ui, |ui| {
         if p.wallpaper {
             let card = ui.clip_rect().shrink2(egui::vec2(4.0, 6.0));
             app.surface_card(ui, card, p.bg_secondary, 0.12, 20.0);
@@ -189,33 +190,7 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.vertical_centered(|ui| {
-            #[cfg(target_os = "macos")]
-            {
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    let ctx = ui.ctx().clone();
-                    for (color, cmd) in [
-                        (egui::Color32::from_rgb(0xff, 0x5f, 0x57), 0u8),
-                        (egui::Color32::from_rgb(0xfe, 0xbc, 0x2e), 1),
-                        (egui::Color32::from_rgb(0x28, 0xc8, 0x40), 2),
-                    ] {
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::click());
-                        ui.painter().circle_filled(r.center(), 3.5, color);
-                        if resp.clicked() {
-                            match cmd {
-                                0 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                                1 => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-                                _ => {
-                                    let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
-                                }
-                            }
-                        }
-                    }
-                });
-                ui.add_space(8.0);
-            }
+            ui.add_space(24.0);
             if icon_button(ui, icons::FOLDER_CLOSED, "Arquivos", app.left_open && app.left_tab == LeftTab::Files, p).clicked() {
                 toggle_left(app, LeftTab::Files);
             }
@@ -332,9 +307,11 @@ fn header_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, tabs: &[
 
 pub fn left(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    let margin = if p.islands { 16 } else { 10 };
-    egui::Panel::left("left").resizable(true).show_separator_line(false).default_size(264.0).size_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
+    let margin = if p.islands { 10 } else { 6 };
+    let max_w = (ui.ctx().input(|i| i.viewport_rect().width()) * 0.30).clamp(180.0, 520.0);
+    egui::Panel::left("left").resizable(true).show_separator_line(false).default_size(264.0_f32.min(max_w)).size_range(180.0..=max_w).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.surface_at(ui, p.bg_secondary, 0.09);
+        ui.add_space(20.0);
         match app.left_tab {
             LeftTab::Files => files(app, ui),
             LeftTab::Search => search_panel(app, ui),
@@ -846,9 +823,9 @@ pub fn right(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let video_here = app.video.docked() && app.side_reader.is_none();
     let min = if video_here { 260.0 } else { 220.0 };
-    let max = (ui.available_rect_before_wrap().width() - 320.0).clamp(min, 520.0);
-    let margin = if p.islands { 16 } else { 10 };
-    egui::Panel::right("right").resizable(true).show_separator_line(false).default_size(if video_here { 340.0 } else { 290.0 }).size_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
+    let max: f32 = (ui.available_rect_before_wrap().width() - 360.0).clamp(min, 520.0);
+    let margin = if p.islands { 10 } else { 6 };
+    egui::Panel::right("right").resizable(true).show_separator_line(false).default_size((if video_here { 340.0_f32 } else { 290.0 }).min(max)).size_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.surface_at(ui, p.bg_secondary, 0.09);
         if video_here { app.video.dock(ui, p); }
         if !app.right_open { return; }

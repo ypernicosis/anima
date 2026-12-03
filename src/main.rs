@@ -61,7 +61,7 @@ fn main() -> eframe::Result<()> {
         .with_app_id("ateliet");
     #[cfg(target_os = "macos")]
     {
-        viewport = viewport.with_decorations(false);
+        viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false);
     }
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
         viewport = viewport.with_icon(icon);
