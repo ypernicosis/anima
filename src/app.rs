@@ -217,6 +217,13 @@ pub struct App {
     pub wallpaper: crate::wallpaper::Wallpaper,
     /// The centre divided in panes (`None`: one pane, the active tab).
     pub panes: Option<crate::panes::Node>,
+    /// Tabs living in windows of their own (each one left the main window).
+    pub windows: Vec<crate::windows::NoteWindow>,
+    /// The tab being drawn in its window right now: session saves keep it
+    /// with the windows although it is briefly among `tabs` for the drawing.
+    pub window_in_flight: Option<u64>,
+    /// The OS window icon, for the windows opened later.
+    pub icon: Option<egui::IconData>,
     /// The tab of the pane in use last frame.
     pane_focus: u64,
     /// A pane (or a tab from the bar) being dragged to another place.
@@ -298,6 +305,9 @@ impl App {
             theme_browser: crate::settings_pages::ThemeBrowser::new(),
             wallpaper: Default::default(),
             panes: None,
+            windows: Vec::new(),
+            window_in_flight: None,
+            icon: eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).ok(),
             pane_focus: 0,
             pane_drag: None,
             templater: Templater::default(),
@@ -348,9 +358,11 @@ impl App {
 
     pub fn open_vault(&mut self, ctx: &egui::Context, root: PathBuf) {
         self.save_all();
-        if self.tabs.iter().any(Tab::dirty) {
+        if self.tabs.iter().any(Tab::dirty) || self.windows.iter().filter_map(|w| w.tab.as_ref()).any(Tab::dirty) {
             return;
         }
+        self.windows.clear();
+        self.window_in_flight = None;
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
@@ -406,6 +418,13 @@ impl App {
                 }
                 uids.push(uid);
             }
+            // the tabs that were in windows of their own
+            let win_paths: Vec<String> = session["windows"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            for p in win_paths {
+                if !p.is_empty() && (self.vault.as_ref().unwrap().abs(&p).is_file() || crate::sc::View::from_path(&p).is_some() || p == crate::reader_ui::SHELF) {
+                    self.open_in_window(&p);
+                }
+            }
             let saved_active = session["active"].as_u64().unwrap_or(0) as usize;
             let by_uid = |u: Option<u64>, tabs: &[Tab]| u.and_then(|u| tabs.iter().position(|t| t.uid == u));
             self.active = by_uid(uids.get(saved_active).copied().flatten(), &self.tabs).unwrap_or(self.tabs.len().saturating_sub(1));
@@ -451,13 +470,22 @@ impl App {
 
     pub fn save_session(&self) {
         if let Some(cfg) = &self.cfg {
-            let tabs: Vec<&str> = self.tabs.iter().map(|t| t.path.as_str()).collect();
+            // the tab being drawn in a window is among `tabs` for the frame,
+            // but belongs to the windows in the session
+            let tabs: Vec<&str> = self.tabs.iter().filter(|t| Some(t.uid) != self.window_in_flight).map(|t| t.path.as_str()).collect();
+            let mut windows: Vec<&str> = self.windows.iter().filter_map(|w| w.tab.as_ref().map(|t| t.path.as_str())).collect();
+            if let Some(uid) = self.window_in_flight {
+                if let Some(t) = self.tabs.iter().find(|t| t.uid == uid) {
+                    windows.push(&t.path);
+                }
+            }
             let path = cfg.dir.join("ateliet/native-session.json");
             if let Some(d) = path.parent() {
                 let _ = std::fs::create_dir_all(d);
             }
             let panes = self.panes.as_ref().map(|n| n.to_json(&|u| self.tabs.iter().position(|t| t.uid == u).map(|i| serde_json::json!(i)))).unwrap_or(serde_json::Value::Null);
-            let _ = std::fs::write(path, serde_json::json!({ "tabs": tabs, "active": self.active, "recent": self.recent, "panes": panes }).to_string());
+            let active = if self.window_in_flight.is_some() { self.active.min(tabs.len().saturating_sub(1)) } else { self.active };
+            let _ = std::fs::write(path, serde_json::json!({ "tabs": tabs, "windows": windows, "active": active, "recent": self.recent, "panes": panes }).to_string());
         }
     }
 
@@ -725,6 +753,77 @@ impl App {
         self.tabs.iter().position(|t| t.uid == uid)
     }
 
+    // ── windows of their own ───────────────────────────────────────────────
+
+    /// Move tab `i` out of the main window into a window of its own. The
+    /// note (or board, book, view) keeps being saved and remembers where it
+    /// was when the app reopens.
+    pub fn detach_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        let uid = self.tabs[i].uid;
+        if self.windows.iter().any(|w| w.key == uid) {
+            return;
+        }
+        // the pane of that tab goes with it
+        if let Some(n) = self.panes.take() {
+            self.panes = n.remove(uid);
+        }
+        let tab = self.tabs.remove(i);
+        if self.active == i {
+            self.active = i.min(self.tabs.len().saturating_sub(1));
+        } else if i < self.active {
+            self.active -= 1;
+        }
+        self.pane_focus = self.tabs.get(self.active).map(|t| t.uid).unwrap_or(0);
+        self.fix_panes();
+        self.windows.push(crate::windows::NoteWindow::new(tab));
+        self.save_session();
+    }
+
+    /// The active tab in a window of its own.
+    pub fn detach_active(&mut self) {
+        if self.tabs.is_empty() {
+            self.toast("Abra uma nota para pô-la numa janela.");
+            return;
+        }
+        self.detach_tab(self.active);
+    }
+
+    /// Open `path` (or another tab of the same note) in a window of its own.
+    pub fn open_in_window(&mut self, path: &str) {
+        // a note already open in the main window opens as its twin
+        if let Some(i) = self.tabs.iter().position(|t| t.path == path && t.is_note()) {
+            if let Some(j) = self.clone_tab(i) {
+                self.detach_tab(j);
+            }
+            return;
+        }
+        let before = self.tabs.len();
+        self.open(path, true);
+        if self.tabs.len() > before || self.tabs.get(self.active).is_some_and(|t| t.path == path) {
+            self.detach_tab(self.active);
+        }
+    }
+
+    /// The window's tab, saved as if it were the active one. The tab is put
+    /// back among `tabs` for `save_tab`, which knows every kind of tab.
+    pub fn save_window_tab(&mut self, key: u64) {
+        let Some(w) = self.windows.iter_mut().find(|w| w.key == key) else { return };
+        let Some(tab) = w.tab.take() else { return };
+        let prev = self.active;
+        self.tabs.push(tab);
+        let i = self.tabs.len() - 1;
+        self.active = i;
+        self.save_tab(i);
+        let tab = self.tabs.remove(i);
+        if let Some(w) = self.windows.iter_mut().find(|w| w.key == key) {
+            w.tab = Some(tab);
+        }
+        self.active = prev.min(self.tabs.len().saturating_sub(1));
+    }
+
     /// The panes kept in line with the tabs: closed tabs leave their pane, the
     /// active tab is in one (in the pane in use, when it was elsewhere), and a
     /// single pane left is no division at all.
@@ -774,24 +873,56 @@ impl App {
     /// Tabs of the same note keep the same text: what changed in one (typing,
     /// a template, a save) goes to the others.
     pub fn sync_clones(&mut self) {
-        let n = self.tabs.len();
-        for i in 0..n {
-            if !self.tabs[i].is_note() || self.tabs[..i].iter().any(|t| t.path == self.tabs[i].path && t.is_note()) {
+        // (is in a window, index): the same note can live in the main window
+        // and in windows of its own.
+        fn get(app: &App, s: (bool, usize)) -> Option<&Tab> {
+            if s.0 {
+                app.windows.get(s.1).and_then(|w| w.tab.as_ref())
+            } else {
+                app.tabs.get(s.1)
+            }
+        }
+        fn get_mut(app: &mut App, s: (bool, usize)) -> Option<&mut Tab> {
+            if s.0 {
+                app.windows.get_mut(s.1).and_then(|w| w.tab.as_mut())
+            } else {
+                app.tabs.get_mut(s.1)
+            }
+        }
+        let slots: Vec<(bool, usize)> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].is_note())
+            .map(|i| (false, i))
+            .chain((0..self.windows.len()).filter(|&i| self.windows[i].tab.as_ref().is_some_and(Tab::is_note)).map(|i| (true, i)))
+            .collect();
+        let mut seen: Vec<String> = Vec::new();
+        for &slot in &slots {
+            let Some(first) = get(self, slot) else { continue };
+            let path = first.path.clone();
+            if seen.contains(&path) {
                 continue;
             }
-            let group: Vec<usize> = (i..n).filter(|&j| self.tabs[j].is_note() && self.tabs[j].path == self.tabs[i].path).collect();
+            seen.push(path.clone());
+            let group: Vec<(bool, usize)> = slots.iter().copied().filter(|&s| get(self, s).is_some_and(|t| t.path == path)).collect();
             if group.len() < 2 {
                 continue;
             }
-            let hashes: Vec<u64> = group.iter().map(|&j| self.tabs[j].text_hash()).collect();
-            let changed = |k: usize| hashes[k] != self.tabs[group[k]].sync;
-            // the tab in use wins when several changed
-            let src = group.iter().position(|&j| j == self.active).filter(|&k| changed(k)).or_else(|| (0..group.len()).find(|&k| changed(k)));
+            let hashes: Vec<u64> = group.iter().map(|&s| get(self, s).map(Tab::text_hash).unwrap_or(0)).collect();
+            let changed = |app: &App, k: usize| -> bool { get(app, group[k]).is_none_or(|t| t.sync != hashes[k]) };
+            // the tab in use in the main window wins when several changed
+            let src = group
+                .iter()
+                .enumerate()
+                .find(|(k, s)| !s.0 && s.1 == self.active && changed(self, *k))
+                .map(|(k, _)| k)
+                .or_else(|| (0..group.len()).find(|&k| changed(self, k)));
             let Some(k) = src else { continue };
-            let last_edit = self.tabs[group[k]].last_edit;
-            let (text, saved, h) = (self.tabs[group[k]].text.clone(), self.tabs[group[k]].saved.clone(), hashes[k]);
-            for (m, &j) in group.iter().enumerate() {
-                let t = &mut self.tabs[j];
+            let Some(src_tab) = get(self, group[k]) else { continue };
+            let text = src_tab.text.clone();
+            let saved = src_tab.saved.clone();
+            let last_edit = src_tab.last_edit;
+            let h = hashes[k];
+            for (m, &s) in group.iter().enumerate() {
+                let Some(t) = get_mut(self, s) else { continue };
                 if m != k {
                     t.text = text.clone();
                     t.saved = saved.clone();
@@ -1085,6 +1216,10 @@ impl App {
         for i in 0..self.tabs.len() {
             self.save_tab(i);
         }
+        let keys: Vec<u64> = self.windows.iter().map(|w| w.key).collect();
+        for key in keys {
+            self.save_window_tab(key);
+        }
         self.journal.save_all();
     }
 
@@ -1261,9 +1396,41 @@ impl App {
 
     /// Rename/move a file or folder; the open tabs and the links to it in
     /// other notes follow.
+    fn follow_move(t: &mut Tab, from: &str, to: &str, prefix: &str, moves: &[(String, String)], v: &Vault) {
+        if let Some(crate::sc::View::Enredo(e)) = t.view.as_mut() {
+            e.moved(moves);
+        }
+        if t.path == from {
+            t.path = to.to_string();
+        } else if let Some(rest) = t.path.strip_prefix(prefix) {
+            t.path = format!("{to}/{rest}");
+        }
+        if let Some(b) = t.board.as_mut() {
+            b.moved(&t.path, v.abs(&t.path));
+        }
+        match t.view.as_mut() {
+            Some(crate::sc::View::Sheet(sheet)) if sheet.path != t.path => sheet.moved(&t.path),
+            Some(crate::sc::View::Pagina(page)) => {
+                if let Some((_, new)) = moves.iter().find(|(old, _)| *old == page.note) {
+                    page.moved(new);
+                    t.path = format!("scriptorium:pagina:{}#{}", page.note, page.id);
+                }
+            }
+            Some(crate::sc::View::Mapa(map)) => {
+                if let Some((_, new)) = moves.iter().find(|(old, _)| *old == map.path) {
+                    map.path.clone_from(new);
+                }
+            }
+            _ => {}
+        }
+        if let Some(q) = t.quadro.as_mut() {
+            q.moved(&t.path, v.abs(&t.path));
+        }
+    }
+
     pub fn rename(&mut self, from: &str, new_name: &str) {
         self.save_all();
-        if self.tabs.iter().any(Tab::dirty) {
+        if self.tabs.iter().any(Tab::dirty) || self.windows.iter().filter_map(|w| w.tab.as_ref()).any(Tab::dirty) {
             return;
         }
         let Some(v) = &self.vault else { return };
@@ -1309,7 +1476,7 @@ impl App {
                 if let Some(new_text) = ateliet_core::relink::rewrite(&text, &moved) {
                     if v.write(&now, &new_text).is_ok() {
                         relinked += 1;
-                        for t in &mut self.tabs {
+                        for t in self.tabs.iter_mut().chain(self.windows.iter_mut().filter_map(|w| w.tab.as_mut())) {
                             if t.path == now || t.path == src {
                                 t.text = new_text.clone();
                                 t.saved = new_text.clone();
@@ -1341,34 +1508,11 @@ impl App {
             }
         }
         for t in &mut self.tabs {
-            if let Some(crate::sc::View::Enredo(e)) = t.view.as_mut() {
-                e.moved(&moves);
-            }
-            if t.path == from {
-                t.path = to.clone();
-            } else if let Some(rest) = t.path.strip_prefix(&prefix) {
-                t.path = format!("{to}/{rest}");
-            }
-            if let Some(b) = t.board.as_mut() {
-                b.moved(&t.path, v.abs(&t.path));
-            }
-            match t.view.as_mut() {
-                Some(crate::sc::View::Sheet(sheet)) if sheet.path != t.path => sheet.moved(&t.path),
-                Some(crate::sc::View::Pagina(page)) => {
-                    if let Some((_, new)) = moves.iter().find(|(old, _)| *old == page.note) {
-                        page.moved(new);
-                        t.path = format!("scriptorium:pagina:{}#{}", page.note, page.id);
-                    }
-                }
-                Some(crate::sc::View::Mapa(map)) => {
-                    if let Some((_, new)) = moves.iter().find(|(old, _)| *old == map.path) {
-                        map.path.clone_from(new);
-                    }
-                }
-                _ => {}
-            }
-            if let Some(q) = t.quadro.as_mut() {
-                q.moved(&t.path, v.abs(&t.path));
+            Self::follow_move(t, from, &to, &prefix, &moves, v);
+        }
+        for w in &mut self.windows {
+            if let Some(t) = w.tab.as_mut() {
+                Self::follow_move(t, from, &to, &prefix, &moves, v);
             }
         }
         let mut touched: Vec<String> = moves.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
@@ -1399,10 +1543,17 @@ impl App {
     pub fn delete(&mut self, path: &str) {
         let prefix = format!("{path}/");
         let open: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.path == path || t.path.starts_with(&prefix)).map(|(i, _)| i).rev().collect();
+        let win_open: Vec<u64> = self.windows.iter().filter(|w| w.tab.as_ref().is_some_and(|t| t.path == path || t.path.starts_with(&prefix))).map(|w| w.key).collect();
         // The copy in the trash should include even the last keystroke.
         for &i in &open {
             self.save_tab(i);
             if self.tabs[i].dirty() {
+                return;
+            }
+        }
+        for &key in &win_open {
+            self.save_window_tab(key);
+            if self.windows.iter().find(|w| w.key == key).and_then(|w| w.tab.as_ref()).is_some_and(Tab::dirty) {
                 return;
             }
         }
@@ -1433,6 +1584,10 @@ impl App {
         for i in open {
             self.remove_tab(i);
         }
+        for key in win_open {
+            self.windows.retain(|w| w.key != key);
+        }
+        self.save_session();
         index.write().unwrap().update(&[path.to_string()]);
         self.vault.as_mut().unwrap().rescan();
     }
@@ -2123,7 +2278,7 @@ impl App {
     }
 
     /// Files dropped on the window, and an image pasted into a note.
-    fn drops_and_paste(&mut self, ctx: &egui::Context) {
+    pub(crate) fn drops_and_paste(&mut self, ctx: &egui::Context) {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() && self.video.captures_drop(ctx) { return; }
         let board = self.tabs.get(self.active).is_some_and(|t| t.board.is_some());
@@ -2255,7 +2410,7 @@ impl App {
 
     /// One pane of the centre: the active tab (a Scriptorium screen, a
     /// storyboard or a note).
-    fn pane_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, sc_actions: &mut Vec<crate::sc::Action>, open_board: &mut Option<String>, centered: bool) {
+    pub(crate) fn pane_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, sc_actions: &mut Vec<crate::sc::Action>, open_board: &mut Option<String>, centered: bool) {
         let p = self.palette;
         if self.tabs.get(self.active).is_some_and(|t| t.reader.is_some()) {
             self.reader_pane(ui);

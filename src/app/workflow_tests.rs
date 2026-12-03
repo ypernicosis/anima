@@ -13,6 +13,90 @@ fn workspace(name: &str) -> (App, PathBuf) {
 }
 
 #[test]
+fn detaching_a_tab_moves_it_into_its_own_window() {
+    let (mut app, root) = workspace("window");
+    app.tabs[0].text.push_str(" na janela");
+    app.detach_tab(0);
+    assert!(app.tabs.is_empty());
+    assert_eq!(app.windows.len(), 1);
+    assert_eq!(app.windows[0].tab.as_ref().unwrap().path, "Nota.md");
+    app.save_all();
+    assert_eq!(fs::read_to_string(root.join("Nota.md")).unwrap(), "início na janela");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_window_and_the_main_window_keep_twins_in_step() {
+    let (mut app, root) = workspace("window-sync");
+    let twin = app.clone_tab(0).unwrap();
+    app.detach_tab(twin);
+    // typing in the window reaches the copy in the main window
+    {
+        let t = app.windows[0].tab.as_mut().unwrap();
+        t.text.push_str(" janela");
+        t.last_edit = Some(Instant::now());
+    }
+    app.sync_clones();
+    assert_eq!(app.tabs[0].text, "início janela");
+    // and the other way round
+    app.active = 0;
+    app.tabs[0].text.push_str(" principal");
+    app.tabs[0].last_edit = Some(Instant::now());
+    app.sync_clones();
+    assert_eq!(app.windows[0].tab.as_ref().unwrap().text, "início janela principal");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn renaming_a_note_follows_into_its_window() {
+    let (mut app, root) = workspace("window-rename");
+    app.detach_tab(0);
+    app.rename("Nota.md", "Outra");
+    assert_eq!(app.windows[0].tab.as_ref().unwrap().path, "Outra.md");
+    assert!(root.join("Outra.md").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn deleting_a_note_closes_its_window() {
+    let (mut app, root) = workspace("window-delete");
+    let cfg = VaultConfig::new(&root);
+    cfg.merge("app.json", serde_json::json!({"trashOption":"local"}));
+    app.cfg = Some(cfg);
+    app.detach_tab(0);
+    app.delete("Nota.md");
+    assert!(app.windows.is_empty());
+    assert!(!root.join("Nota.md").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn session_keeps_the_paths_of_the_windows() {
+    let (mut app, root) = workspace("window-session");
+    app.cfg = Some(VaultConfig::new(&root));
+    app.detach_tab(0);
+    let path = root.join(".obsidian/ateliet/native-session.json");
+    let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(saved["tabs"].as_array().unwrap().len(), 0);
+    assert_eq!(saved["windows"], serde_json::json!(["Nota.md"]));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_window_reopens_with_the_session() {
+    let (mut app, root) = workspace("window-restore");
+    app.cfg = Some(VaultConfig::new(&root));
+    app.detach_tab(0);
+    let ctx = egui::Context::default();
+    let mut reopened = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    reopened.open_vault(&ctx, root.clone());
+    assert!(reopened.tabs.is_empty());
+    assert_eq!(reopened.windows.len(), 1);
+    assert_eq!(reopened.windows[0].tab.as_ref().unwrap().path, "Nota.md");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn closing_one_pane_flushes_the_latest_edit_from_either_copy() {
     let (mut app, root) = workspace("panes");
     let other = app.clone_tab(0).unwrap();

@@ -1,7 +1,7 @@
 //! The wallpaper's print effects: ordered dither, ASCII, halftone and
 //! scanlines. They are applied to each frame of the picture before it becomes
-//! a texture, so they travel into the frosted panes as well as showing on the
-//! clear margins. The recipes follow Zeron's `ds/effects.luau`: Bayer's 8 by 8
+//! a texture, so they show through the paper and on the clear margins. The
+//! recipes follow Zeron's `ds/effects.luau`: Bayer's 8 by 8
 //! screen, glyphs of a 5 by 7 font, a screen of rounded squares and a CRT's
 //! rows, mixed with the original by the strength, with a vertical fade.
 

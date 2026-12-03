@@ -203,6 +203,11 @@ impl App {
                 r.save_state(&cx);
             }
         }
+        for w in &mut self.windows {
+            if let Some(r) = w.tab.as_mut().and_then(|t| t.reader.as_mut()) {
+                r.save_state(&cx);
+            }
+        }
         if let Some(r) = self.side_reader.as_mut() {
             r.save_state(&cx);
         }

@@ -6,6 +6,7 @@ mod app;
 mod find;
 mod board_ui;
 mod commands;
+mod color_ui;
 mod config;
 mod daily;
 mod dv;
@@ -43,6 +44,7 @@ mod video_tools;
 #[cfg(feature = "clip")]
 mod vision;
 mod wallpaper;
+mod windows;
 mod writing;
 mod work_video;
 
