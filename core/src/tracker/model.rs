@@ -572,7 +572,7 @@ pub fn parse_value(text: &str) -> Option<Entry> {
 
 // ── frontmatter ─────────────────────────────────────────────────────────────
 
-fn frontmatter_yaml(text: &str) -> Option<&str> {
+pub(crate) fn frontmatter_yaml(text: &str) -> Option<&str> {
     let fm = crate::syntax::frontmatter(text)?;
     Some(&text[fm.yaml])
 }
@@ -588,7 +588,7 @@ fn fm_get<'a>(map: &'a serde_yaml::Mapping, keys: &[&str]) -> Option<&'a serde_y
     })
 }
 
-fn fm_str(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<String> {
+pub(crate) fn fm_str(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<String> {
     let v = fm_get(map, keys)?;
     match v {
         serde_yaml::Value::String(s) => Some(s.clone()),
@@ -599,7 +599,7 @@ fn fm_str(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<String> {
     }
 }
 
-fn fm_f32(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<f32> {
+pub(crate) fn fm_f32(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<f32> {
     let v = fm_get(map, keys)?;
     match v {
         serde_yaml::Value::Number(n) => n.as_f64().map(|f| f as f32),
@@ -608,7 +608,7 @@ fn fm_f32(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<f32> {
     }
 }
 
-fn fm_bool(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<bool> {
+pub(crate) fn fm_bool(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<bool> {
     let v = fm_get(map, keys)?;
     match v {
         serde_yaml::Value::Bool(b) => Some(*b),
@@ -622,7 +622,7 @@ fn fm_bool(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<bool> {
     }
 }
 
-fn fm_date(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<NaiveDate> {
+pub(crate) fn fm_date(map: &serde_yaml::Mapping, keys: &[&str]) -> Option<NaiveDate> {
     let v = fm_get(map, keys)?;
     let text = match v {
         serde_yaml::Value::String(s) => s.clone(),
@@ -693,7 +693,7 @@ pub fn set_frontmatter(text: &str, pairs: &[(&str, String)]) -> String {
     format!("---\n{yaml}---{rest}")
 }
 
-fn set_first_heading(text: &str, name: &str) -> String {
+pub(crate) fn set_first_heading(text: &str, name: &str) -> String {
     let body_start = crate::syntax::frontmatter(text).map(|f| f.block.end).unwrap_or(0);
     let body = &text[body_start..];
     let re = Regex::new(r"(?m)^#\s+.*$").unwrap();

@@ -102,6 +102,10 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
     });
 
     ui.add_space(18.0);
+    // The day is not only habits: a project with a next step is the other
+    // half of the cockpit.
+    super::projetos::today_strip(t, ui, vault, p, today, out);
+    ui.add_space(18.0);
     if t.habits.iter().filter(|h| !h.archived).count() == 0 {
         onboarding(t, ui, vault, p, day);
         return;

@@ -101,7 +101,7 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::ChangeVault, "app:open-vault", "Abrir outro cofre"),
     (Cmd::ImageMode, "images:toggle-mode", "Imagens: Alternar modo imagem"),
     (Cmd::JournalMode, "journal:toggle-mode", "Journal: Abrir os cadernos"),
-    (Cmd::TrackerMode, "tracker:open", "Rotina: Abrir os hábitos e as tarefas"),
+    (Cmd::TrackerMode, "tracker:open", "Ateliê: abrir os projetos, os hábitos e as tarefas"),
     (Cmd::SendToJournal, "journal:send-selection", "Journal: Mandar a seleção ao Journal"),
     (Cmd::ReaderShelf, "leitor:estante", "Leitor: Abrir a estante (EPUB, PDF, quadrinhos)"),
     (Cmd::ReaderBeside, "leitor:ler-ao-lado", "Leitor: Ler ao lado do Journal"),

@@ -9,6 +9,7 @@ use crate::theme::{mix, Palette};
 use crate::vault::Vault;
 use ateliet_core::datefmt::Locale;
 use ateliet_core::tracker::model::{month_start, week_start, Habit};
+use ateliet_core::tracker::projects;
 use ateliet_core::tracker::stats;
 use chrono::{Datelike, Duration, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke};
@@ -17,9 +18,9 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
     let active: Vec<Habit> = t.habits.iter().filter(|h| !h.archived && h.start <= today).cloned().collect();
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new("Insights").font(kit::bold(23.0)).color(p.text));
+            ui.label(RichText::new("Ritmo").font(kit::bold(23.0)).color(p.text));
             ui.add_space(2.0);
-            ui.label(RichText::new("O que a rotina mostra quando se olha para trás.").font(FontId::proportional(11.5)).color(p.muted));
+            ui.label(RichText::new("O que o trabalho mostra quando se olha para trás.").font(FontId::proportional(11.5)).color(p.muted));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if kit::button(ui, Some(icons::DOWNLOAD), "Exportar CSV", p).clicked() {
@@ -34,6 +35,13 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
         });
     });
     ui.add_space(16.0);
+
+    if !t.projects.is_empty() {
+        project_overview(t, ui, p, today);
+        ui.add_space(20.0);
+        crate::kit::hairline(ui, p);
+        ui.add_space(16.0);
+    }
 
     if active.is_empty() {
         egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(12).inner_margin(egui::Margin::symmetric(22, 26)).show(ui, |ui| {
@@ -176,6 +184,67 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
             }
         });
     });
+}
+
+fn project_overview(t: &Tracker, ui: &mut egui::Ui, p: Palette, today: NaiveDate) {
+    let active = t.projects.iter().filter(|x| x.stage.is_active() && !x.archived).count();
+    let minutes: u32 = t.projects.iter().map(|x| x.minutes_recent(today, 30)).sum();
+    let areas = t.project_areas().len();
+    let attention = t.projects.iter().filter(|x| x.needs_attention(today)).count();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+        widgets::stat_tile(ui, icons::LAYOUT_DASHBOARD, &format!("{active}"), if active == 1 { "projeto ativo" } else { "projetos ativos" }, p);
+        widgets::stat_tile(ui, icons::TIMER, &super::projetos::minutes_label(minutes), "tempo em 30 dias", p);
+        widgets::stat_tile(ui, icons::LAYERS, &format!("{areas}"), if areas == 1 { "frente" } else { "frentes" }, p);
+        widgets::stat_tile(ui, icons::HISTORY, &format!("{attention}"), "pedindo atenção", p);
+    });
+    ui.add_space(16.0);
+    section_title(ui, "Pulso do ateliê", "minutos por frente nas últimas 12 semanas", p);
+    super::projetos::pulse_chart(ui, &t.projects, today, 12, p);
+    ui.add_space(14.0);
+    section_title(ui, "Tempo por frente", "últimos 30 dias", p);
+    let from = today - Duration::days(29);
+    let mut totals: Vec<(String, u32)> = projects::minutes_by_area(&t.projects, from, today).into_iter().collect();
+    totals.sort_by(|a, b| b.1.cmp(&a.1));
+    let max = totals.iter().map(|(_, m)| *m).max().unwrap_or(0).max(1) as f32;
+    if totals.is_empty() {
+        ui.label(RichText::new("Nenhuma sessão registrada neste mês.").font(FontId::proportional(11.0)).color(p.faint));
+    }
+    for (area, mins) in totals.iter().take(8) {
+        let color = widgets::color(&projects::area_color(area), p.accent);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 4.0, color);
+            ui.label(RichText::new(area).font(FontId::proportional(11.0)).color(p.text));
+            let w = (ui.available_width() - 100.0).clamp(60.0, 320.0);
+            super::projetos::progress_bar(ui, w, 5.0, *mins as f32 / max, color, p);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(super::projetos::minutes_label(*mins)).font(FontId::proportional(10.0)).color(p.muted));
+            });
+        });
+        ui.add_space(3.0);
+    }
+    ui.add_space(14.0);
+    section_title(ui, "Projetos em movimento", "progresso e última sessão", p);
+    let mut list: Vec<&ateliet_core::tracker::projects::Project> = t.projects.iter().filter(|x| !x.archived && x.stage.is_active()).collect();
+    list.sort_by_key(|x| std::cmp::Reverse(x.quiet_days(today)));
+    for pr in list.into_iter().take(7) {
+        let color = widgets::color(&pr.color, p.accent);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 11.0, widgets::tone(color, p, 0.2));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, widgets::project_icon(&pr.icon), kit::icon_font(10.5), color);
+            ui.add(egui::Label::new(RichText::new(&pr.name).font(kit::medium(11.0)).color(p.text)).truncate());
+            let w = (ui.available_width() - 170.0).clamp(60.0, 260.0);
+            super::projetos::progress_bar(ui, w, 4.0, pr.progress(), color, p);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("{}%", pr.progress_percent())).font(kit::medium(10.0)).color(p.muted));
+                let last = pr.last_worked().map(|d| widgets::relative(d, today)).unwrap_or_else(|| "sem sessões".into());
+                ui.label(RichText::new(last).font(FontId::proportional(9.5)).color(p.faint));
+            });
+        });
+        ui.add_space(4.0);
+    }
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str, caption: &str, p: Palette) {

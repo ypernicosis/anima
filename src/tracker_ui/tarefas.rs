@@ -297,7 +297,7 @@ fn empty(ui: &mut egui::Ui, t: &mut Tracker, p: Palette, today: NaiveDate) {
             ui.add_space(8.0);
             ui.label(RichText::new(title).font(kit::medium(15.0)).color(p.text));
             ui.add_space(3.0);
-            ui.label(RichText::new(format!("A nota {} está vazia. Escreva uma acima: a Rotina não lê as tarefas do resto do cofre.", t.task_note)).font(FontId::proportional(11.0)).color(p.muted));
+            ui.label(RichText::new(format!("A nota {} está vazia. Escreva uma acima: o Ateliê não lê as tarefas do resto do cofre.", t.task_note)).font(FontId::proportional(11.0)).color(p.muted));
             let _ = today;
         });
     });

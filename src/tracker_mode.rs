@@ -14,7 +14,7 @@ impl App {
     pub fn open_tracker(&mut self) {
         self.save_all();
         if self.tabs.iter().any(crate::app::Tab::dirty) {
-            self.toast("Não foi possível salvar todas as notas; a Rotina não foi aberta.");
+            self.toast("Não foi possível salvar todas as notas; o Ateliê não foi aberto.");
             return;
         }
         self.images_mode = false;
@@ -30,11 +30,12 @@ impl App {
         }
         if let Ok(tab) = std::env::var("ATELIET_TRACKER_TAB") {
             self.tracker.tab = match tab.to_lowercase().as_str() {
+                "hoje" | "today" => crate::tracker_ui::Tab::Today,
                 "semana" | "week" => crate::tracker_ui::Tab::Week,
                 "tarefas" | "tasks" => crate::tracker_ui::Tab::Tasks,
-                "insights" => crate::tracker_ui::Tab::Insights,
+                "ritmo" | "insights" => crate::tracker_ui::Tab::Insights,
                 "habitos" | "hábitos" | "habits" => crate::tracker_ui::Tab::Habits,
-                _ => crate::tracker_ui::Tab::Today,
+                _ => crate::tracker_ui::Tab::Panorama,
             };
         }
         if std::env::var("ATELIET_TRACKER_TASK_VIEW").as_deref() == Ok("matriz") {
@@ -43,6 +44,27 @@ impl App {
         if std::env::var("ATELIET_TRACKER_EDIT").as_deref() == Ok("1") {
             self.tracker.new_habit(datefmt::today().date());
         }
+        if std::env::var("ATELIET_TRACKER_NEW").as_deref() == Ok("1") {
+            self.tracker.new_project(datefmt::today().date());
+        }
+        if std::env::var("ATELIET_TRACKER_SHEET").as_deref() == Ok("1") {
+            self.tracker.project_sheet = true;
+            self.tracker.show_inspector = false;
+        }
+        if std::env::var("ATELIET_TRACKER_VIEW").as_deref() == Ok("list") {
+            self.tracker.project_view = crate::tracker_ui::ProjectView::List;
+        }
+        if let Ok(lens) = std::env::var("ATELIET_TRACKER_LENS") {
+            self.tracker.project_lens = match lens.to_lowercase().as_str() {
+                "retomar" | "attention" => crate::tracker_ui::ProjectLens::Attention,
+                "quase" | "nearly" => crate::tracker_ui::ProjectLens::Nearly,
+                "pausados" | "paused" => crate::tracker_ui::ProjectLens::Paused,
+                "concluidos" | "done" => crate::tracker_ui::ProjectLens::Done,
+                "tudo" | "all" => crate::tracker_ui::ProjectLens::All,
+                "arquivados" | "archived" => crate::tracker_ui::ProjectLens::Archived,
+                _ => crate::tracker_ui::ProjectLens::Active,
+            };
+        }
     }
 
     /// Leave the tracker, recording a timer that is still running.
@@ -50,6 +72,7 @@ impl App {
         if self.tracker_mode {
             if let Some(v) = &self.vault {
                 self.tracker.stop_timer(v);
+                self.tracker.stop_project_timer(v);
             }
             if let Some((text, _)) = self.tracker.notice.take() {
                 self.toast(text);
@@ -119,7 +142,7 @@ impl App {
     /// A compact button for the ribbon (the tracker's own icon).
     pub fn tracker_ribbon_button(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
-        if kit::icon_button(ui, icons::TARGET, "Rotina: hábitos e tarefas (Ctrl+Shift+T)", self.tracker_mode, p).clicked() {
+        if kit::icon_button(ui, icons::TARGET, "Ateliê: projetos, hábitos e tarefas (Ctrl+Shift+T)", self.tracker_mode, p).clicked() {
             if self.tracker_mode {
                 self.close_tracker();
             } else {

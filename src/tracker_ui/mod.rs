@@ -1,15 +1,17 @@
 //! The tracker as the app's fourth mode, beside writing, pictures and the
-//! Journal: a day cockpit for habits and tasks.
+//! Journal: the atelier, a day cockpit for projects, habits and tasks.
 //!
-//! Habits are markdown notes (`tracker: hábito`) with a log table; tasks are
-//! the lines already written in the vault. The core (`ateliet_core::tracker`)
-//! owns the format and the arithmetic; this module owns the state, the editing
-//! and the screens.
+//! A project is a markdown note (`tracker: projeto`) with a milestone
+//! checklist and a session log; a habit is a note with a log table; tasks are
+//! the lines already written in the tracker's own note. The core
+//! (`ateliet_core::tracker`) owns the formats and the arithmetic; this module
+//! owns the state, the editing and the screens.
 
 mod editor;
 mod habitos;
 mod hoje;
 mod insights;
+mod projetos;
 mod semana;
 mod tarefas;
 pub mod widgets;
@@ -18,6 +20,7 @@ use crate::theme::Palette;
 use crate::vault::Vault;
 use ateliet_core::datefmt::{self, Locale};
 use ateliet_core::tracker::model::{self, Cadence, Entry, Habit};
+use ateliet_core::tracker::projects::{self, Project, Stage};
 use ateliet_core::tracker::stats;
 use ateliet_core::tracker::tasks::{self, Priority, Smart, Task};
 use chrono::{Datelike, Duration, NaiveDate};
@@ -28,6 +31,7 @@ use std::time::{Duration as StdDuration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
+    Panorama,
     Today,
     Week,
     Tasks,
@@ -39,6 +43,59 @@ pub enum Tab {
 pub enum TaskView {
     List,
     Matrix,
+}
+
+/// The saved lenses of the project board. They answer the questions a
+/// polymath actually asks: what is moving, what stopped, what is nearly done.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProjectLens {
+    Active,
+    Attention,
+    Nearly,
+    Paused,
+    Done,
+    All,
+    Archived,
+}
+
+impl ProjectLens {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProjectLens::Active => "Panorama",
+            ProjectLens::Attention => "Retomar",
+            ProjectLens::Nearly => "Quase lá",
+            ProjectLens::Paused => "Pausados",
+            ProjectLens::Done => "Concluídos",
+            ProjectLens::All => "Tudo",
+            ProjectLens::Archived => "Arquivados",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            ProjectLens::Active => crate::icons::LAYOUT_DASHBOARD,
+            ProjectLens::Attention => crate::icons::HISTORY,
+            ProjectLens::Nearly => crate::icons::MILESTONE,
+            ProjectLens::Paused => crate::icons::PAUSE,
+            ProjectLens::Done => crate::icons::CHECK,
+            ProjectLens::All => crate::icons::LAYERS,
+            ProjectLens::Archived => crate::icons::ARCHIVE,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProjectView {
+    Board,
+    List,
+}
+
+/// The card being dragged between stages, with the grab offset so the ghost
+/// stays under the pointer.
+#[derive(Clone, Debug)]
+pub struct ProjectDrag {
+    pub id: String,
+    pub offset: egui::Vec2,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,6 +143,13 @@ pub enum Out {
 struct Undo {
     path: String,
     source: String,
+    kind: UndoKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UndoKind {
+    Habit,
+    Project,
 }
 
 /// A running timer for a time habit.
@@ -94,6 +158,12 @@ struct Timer {
     date: NaiveDate,
     started: Instant,
     base: f32,
+}
+
+/// A running focus timer for a project. Stopping it writes a session.
+struct ProjectTimer {
+    project: String,
+    started: Instant,
 }
 
 pub struct Tracker {
@@ -126,13 +196,30 @@ pub struct Tracker {
     tasks_gen: Option<u64>,
     pub notice: Option<(String, Instant)>,
     pub collapsed: std::collections::HashSet<String>,
+
+    // ── the atelier ────────────────────────────────────────────────────────
+    pub projects: Vec<Project>,
+    pub selected_project: Option<String>,
+    pub project_area: Option<String>,
+    pub project_lens: ProjectLens,
+    pub project_view: ProjectView,
+    pub project_query: String,
+    pub project_folder: String,
+    pub project_editor: Option<editor::ProjectEditor>,
+    pub session_editor: Option<editor::SessionEditor>,
+    pub project_drag: Option<ProjectDrag>,
+    /// The stage under the pointer while dragging, for the drop highlight.
+    pub project_drop: Option<Stage>,
+    pub new_milestone: String,
+    pub project_sheet: bool,
+    project_timer: Option<ProjectTimer>,
 }
 
 impl Default for Tracker {
     fn default() -> Self {
         Tracker {
             habits: Vec::new(),
-            tab: Tab::Today,
+            tab: Tab::Panorama,
             day: datefmt::today().date(),
             selected: None,
             group: None,
@@ -157,6 +244,20 @@ impl Default for Tracker {
             tasks_gen: None,
             notice: None,
             collapsed: Default::default(),
+            projects: Vec::new(),
+            selected_project: None,
+            project_area: None,
+            project_lens: ProjectLens::Active,
+            project_view: ProjectView::Board,
+            project_query: String::new(),
+            project_folder: projects::PROJECT_FOLDER.to_string(),
+            project_editor: None,
+            session_editor: None,
+            project_drag: None,
+            project_drop: None,
+            new_milestone: String::new(),
+            project_sheet: false,
+            project_timer: None,
         }
     }
 }
@@ -173,6 +274,7 @@ impl Tracker {
 
     pub fn reload(&mut self, vault: &Vault) {
         let mut paths: BTreeSet<String> = BTreeSet::new();
+        let mut project_paths: BTreeSet<String> = BTreeSet::new();
         {
             let ix = vault.index.read().unwrap();
             for path in ix.page_paths() {
@@ -180,15 +282,24 @@ impl Tracker {
                     if ateliet_core::tracker::is_habit_page(&page.yaml) {
                         paths.insert(path.clone());
                     }
+                    if ateliet_core::tracker::is_project_page(&page.yaml) {
+                        project_paths.insert(path.clone());
+                    }
                 }
             }
         }
-        // New notes may not have reached the index yet: the default folder is
-        // read directly as well.
+        // New notes may not have reached the index yet: the default folders
+        // are read directly as well.
         let prefix = format!("{}/", self.folder.trim_matches('/'));
         for e in &vault.files {
             if !e.folder && e.path.to_lowercase().ends_with(".md") && e.path.starts_with(&prefix) {
                 paths.insert(e.path.clone());
+            }
+        }
+        let project_prefix = format!("{}/", self.project_folder.trim_matches('/'));
+        for e in &vault.files {
+            if !e.folder && e.path.to_lowercase().ends_with(".md") && e.path.starts_with(&project_prefix) {
+                project_paths.insert(e.path.clone());
             }
         }
         let mut habits: Vec<Habit> = Vec::new();
@@ -203,14 +314,56 @@ impl Tracker {
             self.selected = habits.iter().find(|h| !h.archived).map(|h| h.id.clone());
         }
         self.habits = habits;
+
+        let mut projects: Vec<Project> = Vec::new();
+        let mut project_ids: BTreeSet<String> = BTreeSet::new();
+        for path in project_paths {
+            let Ok(text) = std::fs::read_to_string(vault.abs(&path)) else { continue };
+            if let Some(mut p) = Project::parse(path.clone(), &text) {
+                // A copied note can carry the same id. The path is still the
+                // identity on disk, so make the in-memory id unique.
+                if !project_ids.insert(p.id.clone()) {
+                    let base = p.id.clone();
+                    let mut n = 2;
+                    while !project_ids.insert(format!("{base}-{n}")) {
+                        n += 1;
+                    }
+                    p.id = format!("{base}-{n}");
+                }
+                projects.push(p);
+            }
+        }
+        Self::sort_projects(&mut projects);
+        if self.selected_project.as_ref().is_none_or(|id| !projects.iter().any(|p| &p.id == id)) {
+            self.selected_project = projects
+                .iter()
+                .filter(|p| p.stage.is_active() && !p.archived)
+                .max_by_key(|p| p.last_worked())
+                .or_else(|| projects.iter().find(|p| p.stage.is_active() && !p.archived))
+                .map(|p| p.id.clone());
+        }
+        self.projects = projects;
+        self.project_drag = None;
+        self.project_drop = None;
+
         self.loaded = true;
         self.tasks_gen = None;
         self.undo.clear();
     }
 
+    fn sort_projects(projects: &mut [Project]) {
+        projects.sort_by(|a, b| {
+            a.archived
+                .cmp(&b.archived)
+                .then(a.stage.order().cmp(&b.stage.order()))
+                .then(b.priority.cmp(&a.priority))
+                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+    }
+
     fn push_undo(&mut self, id: &str) {
         if let Some(i) = self.index_habit_ro(id) {
-            self.undo.push(Undo { path: self.habits[i].path.clone(), source: self.habits[i].source.clone() });
+            self.undo.push(Undo { path: self.habits[i].path.clone(), source: self.habits[i].source.clone(), kind: UndoKind::Habit });
             if self.undo.len() > 40 {
                 self.undo.remove(0);
             }
@@ -250,9 +403,20 @@ impl Tracker {
         if let Some(ix) = vault.index.write().ok().as_mut() {
             ix.update(&[snapshot.path.clone()]);
         }
-        if let Some(h) = self.habits.iter_mut().find(|h| h.path == snapshot.path) {
-            if let Some(parsed) = Habit::parse(snapshot.path.clone(), &snapshot.source) {
-                *h = parsed;
+        match snapshot.kind {
+            UndoKind::Habit => {
+                if let Some(h) = self.habits.iter_mut().find(|h| h.path == snapshot.path) {
+                    if let Some(parsed) = Habit::parse(snapshot.path.clone(), &snapshot.source) {
+                        *h = parsed;
+                    }
+                }
+            }
+            UndoKind::Project => {
+                if let Some(p) = self.projects.iter_mut().find(|p| p.path == snapshot.path) {
+                    if let Some(parsed) = Project::parse(snapshot.path.clone(), &snapshot.source) {
+                        *p = parsed;
+                    }
+                }
             }
         }
     }
@@ -315,6 +479,361 @@ impl Tracker {
 
     pub fn select(&mut self, id: &str) {
         self.selected = Some(id.to_string());
+    }
+
+    // ── projects ───────────────────────────────────────────────────────────
+
+    fn index_project_ro(&self, id: &str) -> Option<usize> {
+        self.projects.iter().position(|p| p.id == id)
+    }
+
+    pub fn project(&self, id: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| p.id == id)
+    }
+
+    fn push_project_undo(&mut self, id: &str) {
+        if let Some(i) = self.index_project_ro(id) {
+            self.undo.push(Undo { path: self.projects[i].path.clone(), source: self.projects[i].source.clone(), kind: UndoKind::Project });
+            if self.undo.len() > 60 {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    /// Write one project's note and keep its in-memory source in step.
+    fn save_project(&mut self, vault: &Vault, id: &str) -> bool {
+        let Some(i) = self.index_project_ro(id) else { return false };
+        let project = self.projects[i].clone();
+        let text = project.render();
+        match vault.write(&project.path, &text) {
+            Ok(()) => {
+                self.projects[i].source = text;
+                if let Some(ix) = vault.index.write().ok().as_mut() {
+                    ix.update(&[project.path.clone()]);
+                }
+                true
+            }
+            Err(e) => {
+                self.notice = Some((format!("Não foi possível salvar {}: {e}", project.name), Instant::now()));
+                false
+            }
+        }
+    }
+
+    pub fn select_project(&mut self, id: &str) {
+        self.selected_project = Some(id.to_string());
+    }
+
+    pub fn move_project(&mut self, vault: &Vault, id: &str, stage: Stage) {
+        let Some(i) = self.index_project_ro(id) else { return };
+        if self.projects[i].stage == stage {
+            return;
+        }
+        self.push_project_undo(id);
+        self.projects[i].stage = stage;
+        let name = self.projects[i].name.clone();
+        if self.save_project(vault, id) {
+            if stage == Stage::Done {
+                self.notice = Some((format!("{name} está no mundo."), Instant::now()));
+            } else if stage == Stage::Paused {
+                self.notice = Some((format!("{name} guardado para depois."), Instant::now()));
+            } else {
+                self.notice = Some((format!("{name} → {}.", stage.label()), Instant::now()));
+            }
+        }
+    }
+
+    pub fn toggle_milestone(&mut self, vault: &Vault, id: &str, index: usize) {
+        self.push_project_undo(id);
+        if let Some(i) = self.index_project_ro(id) {
+            self.projects[i].toggle_milestone(index);
+            self.save_project(vault, id);
+        }
+    }
+
+    /// Mark the next unfinished milestone and move the eye to the next one.
+    pub fn finish_step(&mut self, vault: &Vault, id: &str) {
+        let Some(i) = self.index_project_ro(id) else { return };
+        let Some((index, _)) = self.projects[i].next_step() else { return };
+        self.push_project_undo(id);
+        let next = self.projects[i].complete_step(index);
+        let name = self.projects[i].name.clone();
+        self.save_project(vault, id);
+        if let Some(next) = next {
+            self.notice = Some((format!("{name}: agora, {next}."), Instant::now()));
+        } else {
+            self.notice = Some((format!("{name} cumpriu todas as etapas."), Instant::now()));
+        }
+    }
+
+    pub fn add_milestone(&mut self, vault: &Vault, id: &str, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.push_project_undo(id);
+        if let Some(i) = self.index_project_ro(id) {
+            self.projects[i].add_milestone(text);
+            self.save_project(vault, id);
+        }
+    }
+
+    pub fn remove_milestone(&mut self, vault: &Vault, id: &str, index: usize) {
+        self.push_project_undo(id);
+        if let Some(i) = self.index_project_ro(id) {
+            self.projects[i].remove_milestone(index);
+            self.save_project(vault, id);
+        }
+    }
+
+    pub fn add_session(&mut self, vault: &Vault, id: &str, date: NaiveDate, minutes: u32, note: &str) {
+        if minutes == 0 {
+            return;
+        }
+        self.push_project_undo(id);
+        if let Some(i) = self.index_project_ro(id) {
+            self.projects[i].add_session(date, minutes, note);
+            let name = self.projects[i].name.clone();
+            self.save_project(vault, id);
+            self.notice = Some((format!("{minutes} min em {name}."), Instant::now()));
+        }
+    }
+
+    pub fn remove_session(&mut self, vault: &Vault, id: &str, index: usize) {
+        self.push_project_undo(id);
+        if let Some(i) = self.index_project_ro(id) {
+            self.projects[i].remove_session(index);
+            self.save_project(vault, id);
+        }
+    }
+
+    pub fn archive_project(&mut self, vault: &Vault, id: &str) {
+        let Some(i) = self.index_project_ro(id) else { return };
+        self.push_project_undo(id);
+        self.projects[i].archived = !self.projects[i].archived;
+        let name = self.projects[i].name.clone();
+        let archived = self.projects[i].archived;
+        self.save_project(vault, id);
+        self.notice = Some((if archived { format!("{name} arquivado.") } else { format!("{name} está de volta.") }, Instant::now()));
+    }
+
+    // ── project timer ──────────────────────────────────────────────────────
+
+    pub fn project_timer_running(&self, id: &str) -> bool {
+        self.project_timer.as_ref().is_some_and(|t| t.project == id)
+    }
+
+    pub fn project_timer_seconds(&self) -> Option<f32> {
+        self.project_timer.as_ref().map(|t| t.started.elapsed().as_secs_f32())
+    }
+
+    pub fn toggle_project_timer(&mut self, vault: &Vault, id: &str) {
+        if self.project_timer_running(id) {
+            self.stop_project_timer(vault);
+            return;
+        }
+        if self.timer.is_some() {
+            self.stop_timer(vault);
+        }
+        self.stop_project_timer(vault);
+        if self.index_project_ro(id).is_none() {
+            return;
+        }
+        self.project_timer = Some(ProjectTimer { project: id.to_string(), started: Instant::now() });
+    }
+
+    pub fn stop_project_timer(&mut self, vault: &Vault) {
+        let Some(t) = self.project_timer.take() else { return };
+        let secs = t.started.elapsed().as_secs_f32();
+        if secs < 5.0 {
+            return;
+        }
+        let id = t.project;
+        let minutes = (secs / 60.0).round().max(1.0) as u32;
+        self.add_session(vault, &id, datefmt::today().date(), minutes, "Sessão cronometrada");
+    }
+
+    // ── project views ──────────────────────────────────────────────────────
+
+    pub fn project_areas(&self) -> Vec<(String, egui::Color32, usize)> {
+        let mut areas: Vec<(String, egui::Color32, usize)> = Vec::new();
+        for p in self.projects.iter().filter(|p| !p.archived) {
+            let color = widgets::color(&projects::area_color(&p.area), egui::Color32::GRAY);
+            match areas.iter_mut().find(|(name, _, _)| name == &p.area) {
+                Some((_, _, n)) => *n += 1,
+                None => areas.push((p.area.clone(), color, 1)),
+            }
+        }
+        areas.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        areas
+    }
+
+    pub fn filtered_projects(&self, today: NaiveDate) -> Vec<String> {
+        let q = model::normalize(self.project_query.trim());
+        let mut list: Vec<String> = self
+            .projects
+            .iter()
+            .filter(|p| {
+                let lens = match self.project_lens {
+                    ProjectLens::Active => p.stage.is_active() && !p.archived,
+                    ProjectLens::Attention => p.needs_attention(today) && !p.archived,
+                    ProjectLens::Nearly => p.stage.is_active() && !p.archived && p.progress() >= 0.7,
+                    ProjectLens::Paused => p.stage == Stage::Paused && !p.archived,
+                    ProjectLens::Done => p.stage == Stage::Done && !p.archived,
+                    ProjectLens::All => !p.archived,
+                    ProjectLens::Archived => p.archived,
+                };
+                let area = self.project_area.as_ref().is_none_or(|a| &p.area == a);
+                let query = q.is_empty()
+                    || model::normalize(&p.name).contains(&q)
+                    || model::normalize(&p.area).contains(&q)
+                    || p.milestones.iter().any(|m| model::normalize(&m.text).contains(&q));
+                lens && area && query
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        list.sort_by_key(|id| {
+            self.projects
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| (p.stage.order(), std::cmp::Reverse(p.priority.rank()), p.name.to_lowercase()))
+                .unwrap_or((0, std::cmp::Reverse(0), String::new()))
+        });
+        list
+    }
+
+    /// Projects that deserve a line in today's cockpit: the ones that have
+    /// been waiting longest, weighted by priority.
+    pub fn project_focus(&self, today: NaiveDate, limit: usize) -> Vec<String> {
+        let mut list: Vec<&Project> = self
+            .projects
+            .iter()
+            .filter(|p| !p.archived && p.stage.is_active())
+            .collect();
+        list.sort_by_key(|p| {
+            let quiet = p.quiet_days(today).min(60);
+            let due = p.due.map(|d| (d - today).num_days()).unwrap_or(90);
+            let overdue = if due < 0 { 100 } else { 0 };
+            let no_step = if p.next_step().is_none() { 28 } else { 0 };
+            (std::cmp::Reverse(quiet * 2 + p.priority.rank() as i64 * 12 + overdue - due.min(30) / 3 + no_step), p.name.to_lowercase())
+        });
+        list.into_iter().take(limit.max(1)).map(|p| p.id.clone()).collect()
+    }
+
+    // ── creating and editing projects ──────────────────────────────────────
+
+    pub fn new_project(&mut self, today: NaiveDate) {
+        self.project_editor = Some(editor::ProjectEditor::new(today));
+    }
+
+    pub fn new_project_from_template(&mut self, today: NaiveDate, key: &str) {
+        self.project_editor = Some(editor::ProjectEditor::from_template(today, key));
+    }
+
+    pub fn edit_project(&mut self, id: &str) {
+        if let Some(p) = self.project(id) {
+            self.project_editor = Some(editor::ProjectEditor::from_project(p));
+        }
+    }
+
+    fn unique_project_path(&self, vault: &Vault, name: &str) -> String {
+        let safe: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }).collect();
+        let safe = safe.trim().trim_matches('.').trim();
+        let stem = if safe.is_empty() { "Projeto" } else { safe };
+        vault.available_path(&format!("{}/{stem}", self.project_folder.trim_matches('/')), "md")
+    }
+
+    /// Save the project form: a new note or an edited one.
+    pub fn save_project_editor(&mut self, vault: &Vault) -> bool {
+        let Some(mut ed) = self.project_editor.take() else { return false };
+        if !ed.valid() {
+            self.project_editor = Some(ed);
+            return false;
+        }
+        if let Some(id) = ed.editing.clone() {
+            if let Some(i) = self.index_project_ro(&id) {
+                self.push_project_undo(&id);
+                let p = &mut self.projects[i];
+                p.name = ed.name.trim().to_string();
+                p.area = if ed.area.trim().is_empty() { "Geral".into() } else { ed.area.trim().to_string() };
+                p.stage = ed.stage;
+                p.priority = ed.priority;
+                p.due = ed.due_date();
+                p.description = ed.description.trim().to_string();
+                p.explicit_progress = ed.progress_value();
+                p.color = ed.color.clone();
+                p.icon = ed.icon.clone();
+                self.save_project(vault, &id);
+                self.selected_project = Some(id);
+                return true;
+            }
+            return false;
+        }
+        let name = ed.name.trim().to_string();
+        let path = self.unique_project_path(vault, &name);
+        let mut p = if let Some(key) = ed.template.as_deref() {
+            projects::template(key)
+                .map(|t| Project::from_template(path.clone(), &name, t, ed.created))
+                .unwrap_or_else(|| Project::new(path.clone(), &name, &ed.area, ed.created))
+        } else {
+            Project::new(path.clone(), &name, &ed.area, ed.created)
+        };
+        // The form wins over the template's defaults.
+        p.area = if ed.area.trim().is_empty() { "Geral".into() } else { ed.area.trim().to_string() };
+        p.stage = ed.stage;
+        p.priority = ed.priority;
+        p.due = ed.due_date();
+        p.description = ed.description.trim().to_string();
+        p.explicit_progress = ed.progress_value();
+        p.color = ed.color.clone();
+        p.icon = ed.icon.clone();
+        // Two projects can share a name; their ids cannot.
+        if self.projects.iter().any(|x| x.id == p.id) {
+            let base = p.id.clone();
+            let mut n = 2;
+            while self.projects.iter().any(|x| x.id == format!("{base}-{n}")) {
+                n += 1;
+            }
+            p.id = format!("{base}-{n}");
+        }
+        let text = p.render();
+        if let Err(e) = vault.write(&path, &text) {
+            ed.error = Some(format!("Não foi possível criar a nota: {e}"));
+            self.project_editor = Some(ed);
+            return false;
+        }
+        p.source = text;
+        self.selected_project = Some(p.id.clone());
+        self.projects.push(p);
+        Self::sort_projects(&mut self.projects);
+        if let Some(ix) = vault.index.write().ok().as_mut() {
+            ix.update(&[path]);
+        }
+        self.tasks_gen = None;
+        self.notice = Some((format!("{name} entrou no ateliê."), Instant::now()));
+        true
+    }
+
+    pub fn export_projects_csv(&mut self, vault: &Vault) -> Result<String, String> {
+        let text = projects::csv(&self.projects);
+        let path = format!("{}/projetos.csv", self.folder.trim_matches('/'));
+        vault.write(&path, &text).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    /// Write this month's atelier review, or return the existing one.
+    pub fn write_project_review(&mut self, vault: &Vault, today: NaiveDate) -> Option<String> {
+        let text = projects::review_note(&self.projects, today);
+        let path = format!("{}/Revisões/{}-{:02}-atelie.md", self.folder.trim_matches('/'), today.year(), today.month());
+        if !vault.abs(&path).is_file() {
+            if let Err(e) = vault.write(&path, &text) {
+                self.notice = Some((format!("Não foi possível escrever a revisão: {e}"), Instant::now()));
+                return None;
+            }
+            if let Some(ix) = vault.index.write().ok().as_mut() {
+                ix.update(&[path.clone()]);
+            }
+        }
+        Some(path)
     }
 
     // ── the timer ──────────────────────────────────────────────────────────
@@ -666,10 +1185,13 @@ impl Tracker {
                 ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, crate::icons::TARGET, crate::kit::icon_font(16.0), p.accent_strong);
                 ui.add_space(2.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Rotina").font(crate::kit::bold(16.0)).color(p.text));
-                    ui.label(RichText::new("hábitos e tarefas").font(crate::kit::medium(9.5)).color(p.faint));
+                    ui.label(RichText::new("Ateliê").font(crate::kit::bold(16.0)).color(p.text));
+                    ui.label(RichText::new("projetos, hábitos e tarefas").font(crate::kit::medium(9.5)).color(p.faint));
                 });
                 ui.add_space(18.0);
+                if widgets::tab(ui, crate::icons::LAYOUT_DASHBOARD, "Panorama", self.tab == Tab::Panorama, p).clicked() {
+                    self.tab = Tab::Panorama;
+                }
                 if widgets::tab(ui, crate::icons::SUN, "Hoje", self.tab == Tab::Today, p).clicked() {
                     self.tab = Tab::Today;
                     self.day = today;
@@ -680,7 +1202,7 @@ impl Tracker {
                 if widgets::tab(ui, crate::icons::SQUARE_CHECK, "Tarefas", self.tab == Tab::Tasks, p).clicked() {
                     self.tab = Tab::Tasks;
                 }
-                if widgets::tab(ui, crate::icons::TRENDING_UP, "Insights", self.tab == Tab::Insights, p).clicked() {
+                if widgets::tab(ui, crate::icons::TRENDING_UP, "Ritmo", self.tab == Tab::Insights, p).clicked() {
                     self.tab = Tab::Insights;
                 }
                 if widgets::tab(ui, crate::icons::LIST_CHECKS, "Hábitos", self.tab == Tab::Habits, p).clicked() {
@@ -712,8 +1234,16 @@ impl Tracker {
                             self.stop_timer(vault);
                         }
                         ctx.request_repaint_after(StdDuration::from_millis(500));
+                    } else if let Some(secs) = self.project_timer_seconds() {
+                        let name = self.project_timer.as_ref().and_then(|t| self.project(&t.project)).map(|p| p.name.clone()).unwrap_or_default();
+                        let label = format!("{}  {}  {}", crate::icons::FOCUS, widgets::duration_label(secs), name);
+                        let r = ui.add(egui::Button::new(RichText::new(label).font(crate::kit::medium(12.0)).color(p.text)).fill(p.accent_soft).stroke(Stroke::new(1.0_f32, p.accent_strong)).corner_radius(16.0).min_size(egui::vec2(0.0, 26.0)));
+                        if r.clicked() {
+                            self.stop_project_timer(vault);
+                        }
+                        ctx.request_repaint_after(StdDuration::from_millis(500));
                     }
-                    if self.day != today && self.tab != Tab::Week {
+                    if self.day != today && matches!(self.tab, Tab::Today | Tab::Week) {
                         if crate::kit::button(ui, Some(crate::icons::CALENDAR_CHECK), "Hoje", p).clicked() {
                             self.day = today;
                         }
@@ -731,19 +1261,50 @@ impl Tracker {
             self.show_inspector = !self.show_inspector;
         }
 
-        if self.show_side && wide {
+        let width = ctx.input(|i| i.viewport_rect()).width();
+        let inspector_visible = if self.tab == Tab::Panorama {
+            self.show_inspector && width >= 1380.0
+        } else {
+            self.show_inspector && very_wide
+        };
+        // On the board, the left panel gives way to the project inspector on
+        // medium windows; both only fit comfortably on a very wide one.
+        let side_visible = if self.tab == Tab::Panorama {
+            self.show_side && wide && (!inspector_visible || width >= 1620.0)
+        } else {
+            self.show_side && wide
+        };
+        let force_sheet = std::env::var("ATELIET_TRACKER_SHEET").as_deref() == Ok("1");
+        if self.tab == Tab::Panorama && width >= 1380.0 && !force_sheet {
+            self.project_sheet = false;
+        }
+        if side_visible {
             egui::Panel::left("tracker-side").exact_size(238.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.right() - 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
-                self.side_ui(ui, vault, p, today, &mut out);
+                if self.tab == Tab::Panorama {
+                    projetos::side_ui(self, ui, vault, p, today, &mut out);
+                } else {
+                    self.side_ui(ui, vault, p, today, &mut out);
+                }
             });
         }
 
-        if self.tab == Tab::Today && self.show_inspector && very_wide {
-            egui::Panel::right("tracker-inspector").exact_size(288.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
+        if matches!(self.tab, Tab::Today | Tab::Panorama) && inspector_visible {
+            egui::Panel::right("tracker-inspector").exact_size(296.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.left() + 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
-                self.inspector_ui(ui, vault, p, loc, &mut out);
+                if self.tab == Tab::Panorama {
+                    projetos::inspector_ui(self, ui, vault, p, today, &mut out);
+                } else {
+                    self.inspector_ui(ui, vault, p, loc, &mut out);
+                }
+            });
+        } else if self.tab == Tab::Panorama && self.project_sheet && self.selected_project.is_some() {
+            egui::Panel::right("tracker-project-sheet").exact_size(324.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
+                let clip = ui.clip_rect();
+                ui.painter().vline(clip.left() + 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
+                projetos::inspector_ui(self, ui, vault, p, today, &mut out);
             });
         }
 
@@ -751,7 +1312,8 @@ impl Tracker {
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
                 let avail = ui.available_width();
-                let w = (avail - 32.0).clamp(320.0, 1060.0);
+                let max_w = if self.tab == Tab::Panorama { 1560.0 } else { 1060.0 };
+                let w = (avail - 32.0).clamp(320.0, max_w);
                 let side = ((avail - w) / 2.0).max(0.0);
                 ui.horizontal_top(|ui| {
                     ui.add_space(side);
@@ -760,6 +1322,7 @@ impl Tracker {
                         ui.set_max_width(w);
                         ui.add_space(18.0);
                         match self.tab {
+                            Tab::Panorama => projetos::ui(self, ui, vault, p, loc, today, &mut out),
                             Tab::Today => hoje::ui(self, ui, vault, p, loc, today, &mut out),
                             Tab::Week => semana::ui(self, ui, vault, p, loc, today, &mut out),
                             Tab::Tasks => tarefas::ui(self, ui, vault, p, loc, today, &mut out),
@@ -775,6 +1338,8 @@ impl Tracker {
         // editors float above the screens
         editor::habit_editor(ctx, self, vault, p, loc, &mut out);
         editor::entry_editor(ctx, self, vault, p, loc, &mut out);
+        editor::project_editor(ctx, self, vault, p, loc, &mut out);
+        editor::session_editor(ctx, self, vault, p, loc, &mut out);
 
         if let Some((text, _)) = self.notice.take() {
             out.push(Out::Toast(text));
@@ -785,10 +1350,12 @@ impl Tracker {
     }
 
     fn keys(&mut self, ctx: &egui::Context, vault: &Vault, today: NaiveDate, out: &mut Vec<Out>) {
-        if self.editor.is_some() || self.entry_editor.is_some() || ctx.egui_wants_keyboard_input() {
+        if self.editor.is_some() || self.entry_editor.is_some() || self.project_editor.is_some() || self.session_editor.is_some() || ctx.egui_wants_keyboard_input() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.editor = None;
                 self.entry_editor = None;
+                self.project_editor = None;
+                self.session_editor = None;
             }
             return;
         }
@@ -801,6 +1368,17 @@ impl Tracker {
             return;
         }
         match self.tab {
+            Tab::Panorama => {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::N)) {
+                    self.new_project(today);
+                }
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::B)) {
+                    self.project_view = ProjectView::Board;
+                }
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::L)) {
+                    self.project_view = ProjectView::List;
+                }
+            }
             Tab::Today | Tab::Week => {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
                     self.day -= Duration::days(1);
@@ -1057,10 +1635,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_state_is_today() {
+    fn default_state_is_the_atelier() {
         let t = Tracker::default();
-        assert_eq!(t.tab, Tab::Today);
+        assert_eq!(t.tab, Tab::Panorama);
         assert_eq!(t.folder, "Rotina");
+        assert_eq!(t.project_folder, "Rotina/Projetos");
         assert!(!t.loaded);
     }
 
@@ -1119,5 +1698,109 @@ mod tests {
         let tasks = t.tasks(&vault);
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].text, "real");
+    }
+
+    #[test]
+    fn a_project_moves_logs_time_and_advances() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Rotina/Projetos")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let mut p = Project::new("Rotina/Projetos/Teste.md", "Teste", "Música", today);
+        p.add_milestone("Primeira");
+        p.add_milestone("Segunda");
+        std::fs::write(dir.path().join("Rotina/Projetos/Teste.md"), p.render()).unwrap();
+        let vault = crate::vault::Vault::open(dir.path(), egui::Context::default());
+        let mut t = Tracker::default();
+        t.open(&vault);
+        assert_eq!(t.projects.len(), 1);
+        assert_eq!(t.selected_project.as_deref(), Some("teste"));
+
+        t.move_project(&vault, "teste", Stage::Building);
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        assert!(text.contains("construindo"));
+        assert_eq!(t.project("teste").unwrap().stage, Stage::Building);
+
+        t.add_session(&vault, "teste", today, 45, "Uma sessão");
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        assert!(text.contains("| 2026-12-03 | 45 | Uma sessão |"));
+        assert_eq!(t.project("teste").unwrap().minutes_total(), 45);
+
+        t.finish_step(&vault, "teste");
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        assert!(text.contains("- [x] Primeira"));
+        assert_eq!(t.project("teste").unwrap().progress_percent(), 50);
+
+        t.add_milestone(&vault, "teste", "Terceira");
+        assert_eq!(t.project("teste").unwrap().milestones.len(), 3);
+
+        let csv = t.export_projects_csv(&vault).unwrap();
+        assert_eq!(csv, "Rotina/projetos.csv");
+        let data = std::fs::read_to_string(dir.path().join(&csv)).unwrap();
+        assert!(data.contains("Teste"));
+        assert!(data.contains("Música"));
+
+        let review = t.write_project_review(&vault, today).unwrap();
+        assert_eq!(review, "Rotina/Revisões/2026-12-atelie.md");
+        let review_text = std::fs::read_to_string(dir.path().join(&review)).unwrap();
+        assert!(review_text.contains("tracker: revisão"));
+        assert!(review_text.contains("| Teste | Música |"));
+        assert!(review_text.contains("Segunda"));
+    }
+
+    #[test]
+    fn a_template_project_is_created_from_the_form() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Rotina/Projetos")).unwrap();
+        let vault = crate::vault::Vault::open(dir.path(), egui::Context::default());
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let mut t = Tracker::default();
+        t.open(&vault);
+        t.new_project_from_template(today, "pcb");
+        {
+            let ed = t.project_editor.as_mut().unwrap();
+            ed.name = "Placa do Sintetizador".into();
+            ed.description = "Uma voz para o modular.".into();
+        }
+        assert!(t.save_project_editor(&vault));
+        assert!(dir.path().join("Rotina/Projetos/Placa do Sintetizador.md").is_file());
+        assert_eq!(t.projects.len(), 1);
+        let p = t.project("placa-do-sintetizador").unwrap();
+        assert_eq!(p.area, "Eletrônica");
+        assert_eq!(p.milestones.len(), 8);
+        assert_eq!(p.stage, Stage::Idea);
+        assert_eq!(p.description, "Uma voz para o modular.");
+    }
+
+    #[test]
+    fn the_lenses_answer_the_portfolio_questions() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let mut a = Project::new("Rotina/Projetos/A.md", "A", "Música", today - Duration::days(30));
+        a.stage = Stage::Building;
+        for text in ["um", "dois", "três", "quatro"] {
+            a.add_milestone(text);
+        }
+        for m in a.milestones.iter_mut().take(3) {
+            m.done = true;
+        }
+        a.add_session(today - Duration::days(20), 60, "");
+        let mut b = Project::new("Rotina/Projetos/B.md", "B", "Jogos", today);
+        b.stage = Stage::Shipping;
+        b.explicit_progress = Some(90.0);
+        let mut c = Project::new("Rotina/Projetos/C.md", "C", "Escrita", today);
+        c.stage = Stage::Paused;
+        let mut t = Tracker::default();
+        t.projects = vec![a, b, c];
+        t.project_lens = ProjectLens::Active;
+        let active = t.filtered_projects(today);
+        assert_eq!(active.len(), 2);
+        t.project_lens = ProjectLens::Nearly;
+        assert_eq!(t.filtered_projects(today), vec!["a".to_string(), "b".to_string()]);
+        t.project_lens = ProjectLens::Paused;
+        assert_eq!(t.filtered_projects(today), vec!["c".to_string()]);
+        assert!(t.project("a").unwrap().needs_attention(today));
+        // the focus list puts the stale, nearly finished project first
+        t.project_lens = ProjectLens::Active;
+        let focus = t.project_focus(today, 2);
+        assert_eq!(focus.first().map(String::as_str), Some("a"));
     }
 }

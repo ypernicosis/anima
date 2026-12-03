@@ -39,6 +39,28 @@ pub fn habit_icon(key: &str) -> &'static str {
     HABIT_ICONS.iter().find(|(k, _, _)| *k == key).map(|(_, _, g)| *g).unwrap_or(icons::CIRCLE_DOT)
 }
 
+/// The icons a project can wear. The note stores the semantic key, so the
+/// glyph set can change without touching the vault.
+pub const PROJECT_ICONS: &[(&str, &str, &str)] = &[
+    ("musica", "Música", icons::MUSIC),
+    ("jogo", "Jogo", icons::PUZZLE),
+    ("eletronica", "Eletrônica", icons::COMPONENT),
+    ("escrita", "Escrita", icons::PEN_LINE),
+    ("software", "Software", icons::CODE),
+    ("pesquisa", "Pesquisa", icons::SEARCH),
+    ("arte", "Arte", icons::PALETTE),
+    ("video", "Vídeo", icons::FILM),
+    ("curso", "Curso", icons::GRADUATION_CAP),
+    ("negocio", "Negócio", icons::LANDMARK),
+    ("casa", "Pessoal", icons::HOUSE),
+    ("alvo", "Outro", icons::TARGET),
+];
+
+pub fn project_icon(key: &str) -> &'static str {
+    let key = ateliet_core::tracker::model::normalize(key);
+    PROJECT_ICONS.iter().find(|(k, _, _)| *k == key).map(|(_, _, g)| *g).unwrap_or(icons::TARGET)
+}
+
 pub fn color(hex: &str, fallback: Color32) -> Color32 {
     let h = hex.trim().trim_start_matches('#');
     if h.len() == 6 {

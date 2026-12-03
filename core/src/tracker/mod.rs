@@ -1,15 +1,18 @@
-//! The tracker: habits as notes, tasks as the lines already in the vault,
-//! and the numbers that make the two readable over time.
+//! The atelier: projects, habits and tasks as notes, with the numbers that
+//! make a portfolio readable over time.
 //!
+//! - `projects` — a project note, its stages, milestones, sessions and review.
 //! - `model` — a habit note, its cadence and its log table.
 //! - `stats` — streaks, consistency, strength, heatmap and the weekly review.
 //! - `tasks` — the vault's markdown tasks, smart lists and quick capture.
 
 pub mod model;
+pub mod projects;
 pub mod stats;
 pub mod tasks;
 
 pub use model::{Cadence, Entry, Habit, HABIT_KIND, REVIEW_KIND};
+pub use projects::{Milestone, Project, ProjectTemplate, Session, Stage, PROJECT_KIND};
 pub use stats::HabitStats;
 pub use tasks::{Priority, Quadrant, Smart, Task};
 
@@ -30,4 +33,8 @@ pub fn is_habit_page(yaml: &serde_json::Value) -> bool {
 
 pub fn is_review_page(yaml: &serde_json::Value) -> bool {
     matches!(kind_of(yaml).as_deref(), Some("revisao") | Some("revisão") | Some("review"))
+}
+
+pub fn is_project_page(yaml: &serde_json::Value) -> bool {
+    matches!(kind_of(yaml).as_deref(), Some("projeto") | Some("projetos") | Some("project"))
 }

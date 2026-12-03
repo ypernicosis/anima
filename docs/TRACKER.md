@@ -1,80 +1,222 @@
-# Rotina: hábitos e tarefas no Ateliet
+# Ateliê: projetos, hábitos e tarefas no Ateliet
 
-Este documento registra o estudo dos apps de hábitos e de tarefas que serviu
-de base para a Rotina, as decisões de desenho, o formato dos dados e o que
-ficou de fora. A funcionalidade é uma quarta visão de janela inteira, ao lado
-da escrita, das imagens e do Journal (`Ctrl+Shift+T`).
+O Ateliê é a quarta visão de janela inteira do Ateliet, ao lado da escrita,
+das imagens e do Journal (`Ctrl+Shift+T`). Ele nasceu da Rotina — o tracker de
+hábitos — e cresceu para o problema que um polimata realmente tem: **muitos
+projetos diferentes ao mesmo tempo**, cada um num estágio, cada um pedindo um
+tipo de atenção.
 
-## 1. O que foi estudado
+Um álbum, um jogo, uma placa, um livro, um app, uma pesquisa. O Ateliê não
+transforma isso numa lista de tarefas sem fim. Ele mostra o que está em obra,
+o que parou, o que está quase pronto e quanto tempo cada frente recebeu.
 
-Não foi copiado o produto de ninguém; foram tiradas as ideias que resistem ao
-uso diário e descartadas as que transformam a rotina em cobrança.
+## 1. As decisões
 
-### Hábitos
+1. **O projeto é a unidade.** Uma tarefa é um passo; um hábito é um ritmo; um
+   projeto é uma obra que leva semanas ou meses. O Panorama é a primeira tela
+   do modo, não a lista de hábitos.
+2. **O cofre é a fonte da verdade.** Cada projeto é uma nota markdown. Cada
+   etapa é uma linha `- [ ]`; cada sessão é uma linha de uma tabela. Nada
+   fica num banco paralelo. A nota abre no Obsidian e o Dataview pode
+   consultá-la.
+3. **Progresso é uma lista curta, não uma nota de satisfação.** As etapas de um
+   projeto são marcos de verdade. O progresso sai delas. Só quando um projeto
+   não tem etapas é que um número manual é usado.
+4. **Tempo é sinal, não cobrança.** As sessões registram minutos. Elas viram
+   pulso, última sessão e tempo por frente. Não há XP, moedas, badges nem
+   sequência que quebra por um dia ruim.
+5. **O quadro é espacial.** Arrastar um cartão de "Em obra" para "Polindo" é
+   a edição de estágio. As lentes (Retomar, Quase lá, Pausados, Concluídos)
+   respondem às perguntas de um portfólio, sem virar filtros escondidos.
+6. **A tela não briga com a escrita.** O Ateliê é um modo separado, fecha com
+   `Esc`, e abrir uma nota sai dele. O cronômetro de foco continua no
+   cabeçalho enquanto o modo está aberto.
+7. **Sem conta, sem nuvem, sem notificação.** O app é local. A revisão mensal
+   e o CSV são a saída; o arquivo é a entrada.
 
-| App | O que ele faz bem | O que entrou | O que ficou de fora |
-|---|---|---|---|
-| **Loop Habit Tracker** | Interface mínima, agendas flexíveis (3x por semana, dia sim/dia não) e um *habit score* que pesa o recente sem apagar uma sequência longa por um dia ruim. Exporta os dados. | Cadências por dias da semana, por cota semanal/mensal e por intervalo; **força** com peso exponencial de meia-vida de 14 dias; exportação CSV. | A fórmula exata do score do Loop, notificações e widgets. |
-| **Streaks** | Marcar em um toque, pular um dia sem quebrar a corrente, sequências visíveis. | **Pular** como registro neutro; o toque no círculo conclui; a sequência aparece em cada linha. | Integração com Saúde e Apple Watch. |
-| **Habitica** | Gamificação (XP, ouro, masmorras) e o valor social de manter a corrente. | Nada de XP ou moeda. A única recompensa é o registro honesto e o mapa. | Gamificação extrínseca, que costuma virar dívida. |
-| **Habitify / HabitKit / Everyday** | Visão do dia, notas por registro, gráficos limpos, widgets. | Cockpit do dia, nota por dia, heatmap e painel de detalhe. | Contas, sincronização em nuvem e lembretes. |
-| **Way of Life** | Cor e intensidade para medir "quanto", não só "sim/não". | Meta numérica com unidade (páginas, minutos, litros), passo configurável e progresso parcial. | Escalas subjetivas de humor. |
-| **GitHub contributions** | O heatmap torna um ano legível de relance. | Mapa de 26 semanas no resumo e mapa por hábito, com o dia clicável. | Métricas de "commits" sem sentido para hábitos. |
+## 2. O projeto
+
+`Rotina/Projetos/Noite Clara.md`:
+
+```markdown
+---
+tracker: projeto
+id: noite-clara
+nome: "Noite Clara"
+frente: "Música"
+estagio: construindo
+cor: "#b07a7a"
+icone: musica
+prioridade: alta
+prazo: 2027-03-01
+progresso:
+criado: 2026-10-12
+arquivado: false
+descricao: "Um disco sobre o que fica depois que a noite passa."
+---
+
+# Noite Clara
+
+Um disco sobre o que fica depois que a noite passa.
+
+## Etapas
+
+- [x] Definir o conceito
+- [x] Compor o repertório
+- [x] Pré-produção
+- [ ] Gravar as bases
+- [ ] Mixar as faixas
+- [ ] Masterizar
+- [ ] Lançar
+
+## Sessões
+
+| Data | Min | Nota |
+| --- | --- | --- |
+| 2026-12-03 | 95 | Bases da faixa 3 |
+| 2026-11-28 | 60 | Referências |
+```
+
+- `tracker: projeto` (ou `project`) identifica a nota. `id` é estável quando o
+  nome muda.
+- `frente` é a área: Música, Jogos, Eletrônica, Escrita, Software, Pesquisa,
+  Arte, Vídeo, Curso, Pessoal — ou qualquer outra. A cor e o ícone padrão vêm
+  da frente; o projeto pode trocar os dois.
+- `estagio`: `ideia`, `explorando`, `construindo`, `polindo`, `publicando`,
+  `pausado`, `concluido`. Também são aceitos os nomes em inglês e os rótulos
+  da tela ("Em obra", "Quase lá"…).
+- `prioridade`: `alta`, `media`, `baixa`, `nenhuma`.
+- `prazo` é opcional e aparece no cartão quando chega perto.
+- `progresso` só é usado quando não há etapas; é um número de 0 a 100.
+- `arquivado: true` tira o projeto do panorama sem apagar nada.
+
+### 2.1 Etapas e progresso
+
+A seção `## Etapas` aceita uma lista de checkboxes. O progresso é
+`feitas ÷ total`. A primeira etapa aberta é o **próximo passo** mostrado no
+cartão, no painel e no Hoje; concluí-la avança o olho para a seguinte.
+
+Outros títulos aceitos: `## Marcos`, `## Milestones`, `## Passos`,
+`## Checklist`. O restante do texto da seção é preservado.
+
+### 2.2 Sessões e ritmo
+
+A seção `## Sessões` aceita `| Data | Min | Nota |` (também `Sessões de
+trabalho`, `Trabalho`, `Horas`, `Log`). Várias sessões no mesmo dia são
+mantidas. A nota é livre e usa `\|` para a barra vertical.
+
+- **Última sessão** e **há quantos dias** saem do maior dia registrado.
+- **Pulso**: minutos por semana nas últimas 12 semanas.
+- **Tempo por frente**: minutos por área nos últimos 30 dias.
+- **Pedindo atenção**: projeto ativo sem sessão há 14 dias ou mais.
+- **Foco**: o botão de play no cartão ou no painel inicia um cronômetro. Ao
+  parar, os minutos entram como sessão do dia.
+
+### 2.3 Estágios
+
+| Estágio | O que significa | Coluna do quadro |
+| --- | --- | --- |
+| Ideia | ainda uma semente | sim |
+| Explorando | referências e protótipo | sim |
+| Em obra | o corpo do trabalho | sim |
+| Polindo | fechando as pontas | sim |
+| Lançando | quase no mundo | sim |
+| Pausado | guardado com carinho | lente própria |
+| Concluído | no mundo | lente própria |
+
+### 2.4 Modelos
+
+Ao criar um projeto, seis modelos preenchem as etapas iniciais:
+
+| Modelo | Frente | Etapas |
+| --- | --- | --- |
+| Álbum | Música | conceito, repertório, pré-produção, gravação, mixagem, masterização, lançamento |
+| Jogo | Jogos | conceito, protótipo, sistemas, arte e som, níveis, polimento, demo |
+| Placa (PCB) | Eletrônica | esquema, componentes, layout, revisão, fabricação, montagem, firmware, teste |
+| Livro | Escrita | estrutura, primeiro rascunho, revisão, edição, leitura crítica, capa, publicação |
+| Software | Software | problema, protótipo, núcleo, interface, testes, documentação, publicação |
+| Pesquisa | Pesquisa | pergunta, levantamento, método, coleta, análise, escrita, publicação |
+
+"Em branco" cria um projeto sem etapas; o progresso passa a ser manual.
+
+## 3. As telas
+
+### Panorama
+
+A tela inicial do Ateliê.
+
+- Cabeçalho com o total de projetos, os que estão em obra, as frentes e
+  quantos pedem atenção.
+- Busca por nome, frente ou etapa.
+- Lentes: **Panorama** (ativos), **Retomar** (sem sessão há duas semanas),
+  **Quase lá** (70% ou mais), **Pausados**, **Concluídos**, **Tudo** e
+  **Arquivados**.
+- Filtro por frente (Música, Jogos, Eletrônica…), com contagem.
+- **Quadro** em cinco colunas (Ideia, Explorando, Em obra, Polindo,
+  Lançando) e **Lista** alinhada em colunas. `B` e `L` alternam.
+- O cartão traz ícone, nome, frente, prazo, progresso, próximo passo,
+  última sessão, tempo total e etapas feitas. Ele é arrastável entre colunas;
+  o menu de contexto permite mover, editar, abrir a nota, iniciar o foco,
+  registrar 30 min, pausar, concluir e arquivar.
+- Abaixo de cada coluna, **Projeto nesta etapa** cria um projeto já com
+  aquele estágio e a frente filtrada.
+- O botão de livro no cabeçalho escreve a **revisão do mês**.
+
+### Projeto (painel)
+
+Em janelas largas, o painel direito mostra o projeto selecionado; em janelas
+estreitas, clicar num cartão abre o mesmo painel ao lado do quadro.
+
+- Anel de progresso, etapas feitas, tempo total e última sessão.
+- **Próximo passo** em destaque: clicar conclui e avança.
+- **Registrar** +15, +30 ou +60 min, outro tempo com nota, e **Focar**.
+- Pulso de 12 semanas e aviso de projeto parado.
+- Checklist de etapas (clique marca; menu remove) e campo para nova etapa.
+- Sessões recentes (menu remove), editar, abrir a nota, pausar/retomar e
+  arquivar.
+- Cada projeto tem uma nota normal: nada é copiado para um banco.
+
+### Hoje
+
+O dia por extenso, anel de progresso e tira da semana continuam. Abaixo do
+anel, a faixa **Projetos** mostra até três projetos que merecem o dia, com o
+próximo passo, o progresso, o botão de foco e **+30 min**. O resto da tela
+continua sendo o cockpit de hábitos e tarefas.
+
+### Semana
+
+A grade hábitos × sete dias, com feito, parcial, pendente, pulado e fora da
+cadência. O resumo tem o anel da semana, o CSV e a revisão semanal dos
+hábitos. Clicar num dia leva ao dia.
 
 ### Tarefas
 
-| App | O que ele faz bem | O que entrou | O que ficou de fora |
-|---|---|---|---|
-| **Things 3** | A lista **Hoje** é uma decisão editorial, não um filtro burro; **Upcoming**, **Anytime**, **Someday**; entrada rápida; tipografia e espaçamento. | Hoje inclui atrasadas; amanhã, próximas e sem data; captura rápida numa nota de tarefas própria; agrupamento por quando. | Projetos, áreas, checklists e horários. |
-| **Todoist / TickTick** | Listas inteligentes (Hoje, Próximos 7 dias, Caixa de entrada), prioridades, etiquetas, filtros. | Seis listas inteligentes, busca por texto/nota/tag, prioridades e matriz de Eisenhower. | Recorrência de tarefas, colaboração e notificações. |
-| **Todoist Karma** | Feedback de progresso. | Métricas no painel, sem pontos arbitrários. | Karma e níveis. |
-| **Sunsama / revisão semanal** | Fechar a semana olhando o que funcionou, o que atrapalhou e o que ajustar. | **Revisão da semana** em uma nota gerada, com a tabela de números e espaço para escrever. | Ritual diário guiado e time blocking. |
-| **GTD** | Capturar tudo, decidir depois; separar o que é urgente do que é importante. | Captura rápida para a nota de tarefas e matriz importância × urgência. | O sistema completo de contextos e revisões. |
-| **Beeminder** | Contratos de compromisso com dinheiro. | Nada. | Penalidades financeiras. |
+As tarefas do Ateliê vivem numa nota própria, `Rotina/Tarefas.md`; o tracker
+não varre o resto do cofre. Listas inteligentes: Hoje (inclui atrasadas),
+Atrasadas, Próximas, Sem data, Em aberto e Concluídas. A visão Matriz cruza
+importância e urgência. A captura rápida cria a nota e grava
+`[due:: AAAA-MM-DD]`; marcar grava a linha.
 
-### Métodos
+### Ritmo
 
-- **Atomic Habits** (Clear): começar pequeno, ancorar no horário e no lugar,
-  empilhar hábitos. Entrou como grupos livres (Manhã, Tarde, Noite), sugestões
-  de dois minutos e a possibilidade de descrever o gatilho na nota do hábito.
-- **Don't break the chain**: entrou como sequência, mas com pulo explícito e
-  cota, para não punir uma vida real.
-- **Implementation intentions**: o campo de descrição do hábito guarda o
-  "quando, onde e como".
-- **Loop's habit strength**: a força aqui é uma média ponderada das últimas
-  12 semanas; não é uma probabilidade nem um diagnóstico.
+O painel do portfólio e dos hábitos:
 
-## 2. Decisões de desenho
+- Projetos ativos, tempo em 30 dias, frentes e quantos pedem atenção.
+- **Pulso do ateliê**: minutos por frente nas últimas 12 semanas (barras
+  empilhadas por área).
+- **Tempo por frente** nos últimos 30 dias.
+- **Projetos em movimento**: progresso e última sessão.
+- Em seguida, os números dos hábitos: consistência, sequência, recorde,
+  registros no mês, mapa do ano, 12 semanas e o detalhe por hábito.
 
-1. **O cofre é a fonte da verdade.** Nenhum banco de dados paralelo. Cada
-   hábito é uma nota markdown; cada registro é uma linha de uma tabela. As
-   tarefas da Rotina ficam numa nota própria, `Rotina/Tarefas.md`, e o tracker
-   **não varre o resto do cofre** em busca de `- [ ]`: numa vault grande, isso
-   transformaria listas de leitura e projetos em centenas de tarefas falsas.
-   A nota de tarefas e as notas de hábito continuam legíveis no Obsidian, mas
-   a Rotina não depende de um plugin nem de uma convenção global de tarefas.
-2. **Uma nota por hábito, não um arquivo gigante.** O hábito pode ser movido,
-   renomeado e consultado pelo Dataview. O tracker descobre pelo frontmatter,
-   não pela pasta, então uma nota pode morar em qualquer lugar.
-3. **A nota continua sendo do usuário.** A gravação troca apenas as chaves do
-   tracker no frontmatter, o título do hábito e a tabela `## Registros`; o
-   resto do texto, comentários e chaves desconhecidas ficam como estavam.
-4. **O dia não é uma dívida.** O dia em curso não quebra a sequência antes de
-   terminar; pular é neutro; a cota semanal é medida na semana, não no dia.
-5. **Ícones, não emojis.** A interface usa o conjunto Lucide que o app já
-   embute. O formato dos tarefas aceita a sintaxe de emoji do plugin Tasks
-   para ler o que já existe, mas **escreve** campos inline sem emoji.
-6. **Sem conta, sem nuvem, sem notificação.** É um app local. A revisão da
-   semana e o CSV são a saída; o arquivo é a entrada.
-7. **Nada de gamificação.** Sem XP, moedas, badges ou "streak freeze" pago.
-   Os números são descritivos.
-8. **A tela não briga com a escrita.** A Rotina é um modo separado, fecha com
-   `Esc`, e abrir uma nota sai dele. O timer de um hábito de tempo fica no
-   cabeçalho enquanto o modo está aberto.
+### Hábitos
 
-## 3. O formato
+A lista completa por grupo, com editar, arquivar, abrir a nota, exportar CSV
+e a explicação do formato. O formulário tem nome, grupo, ícone Lucide, cor,
+cadência (diária, dias da semana, 3× por semana, 8× por mês, a cada N dias),
+meta, unidade, passo, início e intenção.
 
-### 3.1 Um hábito
+## 4. O hábito
 
 `Rotina/Leitura.md`:
 
@@ -102,174 +244,76 @@ descricao: Vinte páginas antes de dormir.
 | Data | Valor | Nota |
 | --- | --- | --- |
 | 2026-12-01 | 20 | Terminei o capítulo |
-| 2026-11-30 | 15 |  |
-| 2026-11-29 | pular | Viagem |
+| 2026-11-30 | pular | Viagem |
 ```
 
-- `tracker: hábito` é o que identifica a nota. `habit` e `habito` também são
-  aceitos na leitura.
-- `id` é estável quando o nome muda. `nome`, `grupo`, `cor` (`#rrggbb`),
-  `icone` (nome semântico: `livro`, `agua`, `caminhada`, `meditacao`…),
-  `meta`, `unidade`, `passo` e `inicio` são os campos do formulário.
-- `arquivado` tira o hábito do dia sem apagar o histórico.
-- `descricao` é o "quando, onde e como"; aparece no painel e na lista.
-- A tabela é ordenada do dia mais recente para o mais antigo. `Valor` aceita
-  número inteiro ou decimal (vírgula ou ponto), `pular`/`skip`, `feito`/`sim`.
-  A coluna `Nota` é livre e usa `\|` para a barra vertical.
-- A seção pode se chamar `## Registros`, `## Histórico`, `## Log` ou
-  `## History`; a gravação usa `## Registros`.
+- Cadências: `diaria`, `dias:1,3,5`, `dias úteis`, `semanal:3`, `mensal:8`,
+  `intervalo:2`. A cota semanal é uma semana ISO (segunda a domingo).
+- **Sequência atual** e recorde; **consistência** (feitos ÷ esperados, pulos
+  fora do denominador); **força** com peso exponencial de meia-vida de 14
+  dias; mapa de 26 semanas; melhor dia da semana.
+- Pular é neutro: não conta e não quebra. O dia em curso não quebra a
+  sequência antes de terminar.
+- Hábitos de tempo (`min`, `horas`) ganham um cronômetro no cabeçalho.
+- A gravação troca só as chaves do tracker e a tabela; o resto da nota e as
+  chaves desconhecidas ficam como estavam.
 
-### 3.2 Cadências
+## 5. A revisão
 
-| Campo | Significado | Exemplo |
-|---|---|---|
-| `diaria` | todos os dias | |
-| `dias:1,3,5` | dias da semana ISO (1 = segunda … 7 = domingo) | seg/qua/sex |
-| `dias úteis` | atalho para `dias:1,2,3,4,5` | |
-| `semanal:3` | três dias quaisquer na semana | |
-| `mensal:8` | oito dias quaisquer no mês | |
-| `intervalo:2` | a cada dois dias, ancorado em `inicio` | |
+- **Revisão do mês do ateliê**: `Rotina/Revisões/AAAA-MM-atelie.md`, com
+  frontmatter (`tracker: revisão`, `tipo: ateliê`), o retrato do mês (tabela
+  por projeto com frente, estágio, progresso, tempo e última sessão), o que
+  avançou, o que está parado (inclui pausados), o próximo passo de cada
+  projeto e as seções "O que entra no próximo mês" e "O que sai da fila".
+  Se a nota já existe, ela é aberta e não é sobrescrita.
+- **Revisão da semana dos hábitos**: `Rotina/Revisões/AAAA-Www.md`, com a
+  tabela por hábito e as seções "O que funcionou", "O que atrapalhou" e
+  "Ajustes para a próxima semana".
 
-A cota semanal é uma **semana ISO** (segunda a domingo). A cota mensal é o mês
-do calendário. O dia em curso nunca quebra a sequência antes de acabar.
+## 6. Integração e atalhos
 
-### 3.3 Sequência, consistência e força
+- `Ctrl+Shift+T` (ou `Cmd+Shift+T`): abre/fecha o Ateliê.
+- `Esc`: fecha o modo; com um formulário aberto, fecha o formulário.
+- `B` / `L`: quadro / lista no Panorama.
+- `N`: novo projeto no Panorama.
+- `←` / `→`: dia anterior/próximo em Hoje e Semana.
+- `Ctrl+Z`: desfaz a última mudança feita pelo tracker, seja num projeto ou
+  num hábito.
+- O botão do alvo na barra lateral, ao lado do Journal e das Imagens.
+- Cada projeto e cada hábito é uma nota normal: abre no editor, aparece no
+  explorador, nos backlinks, na busca e no Dataview.
+- O cronômetro do projeto fica no cabeçalho do modo. Sair do modo encerra o
+  cronômetro e registra os minutos.
 
-- **Sequência atual**: dias (ou semanas/meses) consecutivos em que a meta foi
-  atingida. Um dia pulado é neutro. O dia de hoje, ainda incompleto, não
-  quebra a sequência.
-- **Recorde**: a maior sequência desde `inicio`.
-- **Consistência**: registros feitos ÷ períodos esperados na janela (30 dias,
-  4 semanas ou 3 meses, conforme a cadência). Pulos saem do denominador; o
-  período em curso só entra quando é atingido.
-- **Força**: média ponderada das últimas 12 semanas, com peso que cai pela
-  metade a cada 14 dias. Uma semana ruim pesa menos que a média do trimestre,
-  mas não é apagada.
-
-### 3.4 Tarefas
-
-A Rotina tem uma nota de tarefas própria, `Rotina/Tarefas.md`. Só ela é
-lida. Uma lista de leitura, um projeto com checkboxes ou uma nota diária cheia
-de `- [ ]` não entram no tracker, mesmo que existam no cofre.
-
-A tarefa é uma linha dessa nota:
-
-```markdown
-- [ ] Ligar para Ana [due:: 2026-12-01] [priority:: alta] #pessoal
-```
-
-O tracker lê:
-
-- `due`, `vencimento` ou `prazo` (data ISO) e a sintaxe de data com emoji
-  do plugin Tasks (apenas para ler; o tracker não escreve emoji);
-- `scheduled`/`agendado`, `start`/`inicio`, `completion`/`concluido`;
-- `priority`/`prioridade` como `alta`, `media`, `baixa` ou `1`, `2`, `3`;
-- tags `#p1`, `#p2`, `#p3`, `#importante` como prioridade;
-- o caminho da nota e a seção em que a tarefa está.
-
-Listas inteligentes: **Hoje** (inclui atrasadas), **Atrasadas**, **Próximas**
-(sete dias), **Sem data**, **Em aberto** e **Concluídas**. A visão **Matriz**
-cruza importância (prioridade média/alta ou `#importante`) com urgência (vence
-em até dois dias ou já atrasou).
-
-A captura rápida grava em `Rotina/Tarefas.md`, criando a nota quando ela ainda
-não existe, com `[due:: AAAA-MM-DD]` e `[created:: AAAA-MM-DD]`.
-
-### 3.5 Revisão
-
-O botão **Escrever revisão** cria `Rotina/Revisões/2026-W49.md` com:
-
-- frontmatter (`tracker: revisão`, semana, início, fim);
-- a tabela por hábito (feitos, esperado, consistência, sequência);
-- as seções **O que funcionou**, **O que atrapalhou** e **Ajustes para a
-  próxima semana**.
-
-Se a nota já existe, ela é aberta e não é sobrescrita.
-
-## 4. As telas
-
-### Hoje
-
-- Data por extenso, navegação por dia, botão **Hoje**.
-- Anel de progresso do dia e uma tira com os sete dias da semana.
-- Grupos (Manhã, Tarde, Noite, Geral…) recolhíveis, com contagem.
-- Linha do hábito: círculo de conclusão com progresso parcial, ícone, nome,
-  cadência/meta, sequência (ou cota da semana), passos `-`/`+`, cronômetro
-  para hábitos de tempo, menu de contexto.
-- Pular, registrar valor exato, limpar o dia, editar e abrir a nota.
-- Estado vazio com sugestões reais (Leitura, Água, Caminhada, Meditação,
-  Escrita, Alongamento), cada uma vira uma nota.
-
-### Semana
-
-- Grade hábitos × sete dias. Cada célula mostra feito, parcial, pendente,
-  pulado ou fora da cadência; o dia de hoje fica contornado.
-- Clique marca; clique direito registra valor/observação; o cabeçalho do dia
-  leva ao dia.
-- Resumo com anel de consistência da semana, exportação CSV e revisão.
-
-### Tarefas
-
-- A nota `Rotina/Tarefas.md` é a única fonte; o resto do cofre não é varrido.
-- Listas inteligentes com contagem, busca, captura rápida.
-- Lista agrupada por atrasadas, hoje, amanhã, esta semana, depois e sem data.
-- Matriz 2×2 para decidir o que fazer agora, agendar, delegar ou deixar para
-  quando sobrar.
-- O texto é o da nota de tarefas; abrir leva à linha e marcar grava a linha.
-
-### Insights
-
-- Consistência média, sequência atual, recorde, registros no mês e força.
-- Mapa do ano com todos os hábitos que venciam no dia.
-- Doze semanas de ritmo em barras.
-- Por hábito: mapa de 26 semanas, sequência, consistência, força, melhor dia
-  da semana e total.
-
-### Hábitos
-
-- Lista completa por grupo, com sequência, consistência, editar, arquivar e
-  abrir a nota.
-- Exportação CSV e explicação do formato.
-- O formulário permite nome, grupo, ícone, cor, cadência, meta, unidade,
-  passo, data de início e descrição.
-
-## 5. Atalhos e integração
-
-- `Ctrl+Shift+T` (ou `Cmd+Shift+T`): abre/fecha a Rotina.
-- `Esc`: fecha a Rotina.
-- `←`/`→`: dia anterior/próximo (Hoje e Semana).
-- `Ctrl+Z`: desfaz a última mudança feita pelo tracker.
-- O botão de alvo na barra lateral, ao lado do Journal e das Imagens.
-- A nota do hábito é uma nota normal: abre no editor, aparece no explorador,
-  nos backlinks, na busca e no Dataview.
-- O timer de um hábito com unidade `min`/`horas` fica no cabeçalho do modo.
-  Sair do modo encerra o timer e registra os minutos.
-
-## 6. O que ficou de fora
+## 7. O que ficou de fora
 
 - Notificações e lembretes do sistema.
 - Sincronização, contas e colaboração.
 - Integração com Apple Health, Google Fit ou sensores.
-- Metas de longo prazo, badges e gamificação.
-- Hábitos negativos ("não fazer") e escalas subjetivas.
-- Recorrência de tarefas dentro do tracker (o plugin Tasks continua sendo o
-  lugar disso; o tracker lê o resultado).
+- Dependências entre projetos e gráficos de Gantt.
+- Gamificação (XP, moedas, badges) e hábitos negativos.
+- Recorrência de tarefas dentro do tracker; o plugin Tasks continua sendo o
+  lugar disso, e o tracker lê o resultado.
 
-## 7. Verificação
+## 8. Verificação
 
-Os testes do núcleo (`cargo test -p ateliet_core tracker`) cobrem:
+Os testes do núcleo (`cargo test -p ateliet_core --no-default-features
+tracker`) cobrem:
 
-- ida e volta do frontmatter preservando chaves desconhecidas e o corpo;
+- ida e volta do frontmatter de hábito e de projeto preservando chaves
+  desconhecidas e o corpo;
 - tabela de registros, valores com vírgula, pulos e notas;
 - todas as cadências, dias devidos e âncoras;
 - sequência diária, semanal, mensal, pulos e o dia em curso;
 - consistência e força;
-- leitura de tarefas pelo índice (campos inline e emoji), listas
-  inteligentes, quadrantes, ordenação e captura na seção `## Tarefas`;
-- geração da revisão semanal e exportação CSV.
+- projeto: parsing, etapas, progresso por etapas e manual, sessões no mesmo
+  dia, pulso semanal, tempo por frente, projeto parado, estágios, modelos e
+  revisão mensal;
+- leitura de tarefas pelo índice, listas inteligentes, quadrantes, ordenação
+  e captura na seção `## Tarefas`;
+- geração da revisão semanal de hábitos e exportação CSV.
 
-A interface foi compilada com `cargo check --bin ateliet --no-default-features`
-e inspecionada com um cofre de exemplo (`ATELIET_TRACKER=1`). Na última
-verificação, `cargo test -p ateliet_core --no-default-features` passou 239
-testes e `cargo test --bin ateliet --no-default-features` passou 115, além do
-teste de integração que grava um check-in e cria um hábito no cofre.
+A interface é compilada com `cargo check --bin ateliet --no-default-features`
+e inspecionada com um cofre de exemplo (`ATELIET_TRACKER=1`). Os testes da
+interface cobrem criar um projeto por modelo, mover de estágio, registrar
+sessão, concluir etapa, exportar CSV e escrever a revisão mensal.

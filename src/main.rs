@@ -54,9 +54,15 @@ fn main() -> eframe::Result<()> {
     // `ateliet <vault>` opens that vault; otherwise the last one
     let arg = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_dir()).map(|p| std::fs::canonicalize(&p).unwrap_or(p));
     let vault = arg.or_else(config::last_vault);
+    // A fixed starting size is useful for screenshots and for testing the
+    // narrow layouts without touching the saved window state.
+    let size = std::env::var("ATELIET_WINDOW").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some([w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?])
+    });
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("")
-        .with_inner_size([1280.0, 820.0])
+        .with_inner_size(size.unwrap_or([1280.0, 820.0]))
         .with_min_inner_size([640.0, 400.0])
         .with_app_id("ateliet");
     #[cfg(target_os = "macos")]
