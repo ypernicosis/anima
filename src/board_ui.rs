@@ -940,7 +940,9 @@ impl BoardEditor {
             })
         });
         let Some(trigger) = color_button else { return };
-        let popup = trigger.id;
+        // A distinct id: using the trigger response id here makes egui think
+        // the popup was already open on the click frame and close it again.
+        let popup = ui.make_persistent_id("board-colour");
         let open_before = egui::Popup::is_id_open(ui.ctx(), popup);
         let was_open = ui.data(|d| d.get_temp::<bool>(popup.with("was-open"))).unwrap_or(false);
         if was_open && !open_before {
