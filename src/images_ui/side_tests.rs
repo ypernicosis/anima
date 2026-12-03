@@ -62,7 +62,7 @@ impl W {
 
     /// The first square of the grid: the panel's right part, below the search.
     fn first_square(&mut self) -> egui::Pos2 {
-        for y in (60..260).step_by(8) {
+        for y in (80..360).step_by(8) {
             let q = egui::pos2(1280.0 - 250.0, y as f32);
             self.click(q);
             if self.app.images.side_view.is_some() {

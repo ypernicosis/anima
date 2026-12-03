@@ -1859,6 +1859,11 @@ impl eframe::App for App {
             self.palette = theme::apply(ctx, &self.appearance);
             self.themed = true;
         }
+        #[cfg(target_os = "macos")]
+        {
+            // The native traffic lights need a little air above the cards.
+            egui::Panel::top("native-top-margin").show_separator_line(false).exact_size(20.0).frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT).inner_margin(egui::Margin::ZERO)).show(ui, |_| {});
+        }
         if self.vault.is_some() {
             if !self.tracker_mode && self.tracker.timer_active() {
                 if let Some(v) = &self.vault {

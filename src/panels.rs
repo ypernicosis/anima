@@ -824,7 +824,7 @@ pub fn right(app: &mut App, ui: &mut egui::Ui) {
     let video_here = app.video.docked() && app.side_reader.is_none();
     let min = if video_here { 260.0 } else { 220.0 };
     let max: f32 = (ui.available_rect_before_wrap().width() - 360.0).clamp(min, 520.0);
-    let margin = if p.islands { 10 } else { 6 };
+    let margin = if p.islands { 12 } else { 10 };
     egui::Panel::right("right").resizable(true).show_separator_line(false).default_size((if video_here { 340.0_f32 } else { 290.0 }).min(max)).size_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.surface_at(ui, p.bg_secondary, 0.09);
         if video_here { app.video.dock(ui, p); }
@@ -1169,11 +1169,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         let compact_tools = app.video.docked() && ui.available_width() < 430.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let (g, tip) = if app.left_open { (icons::PANEL_LEFT_CLOSE, "Esconder barra lateral") } else { (icons::PANEL_LEFT_OPEN, "Mostrar barra lateral") };
-            if icon_button(ui, g, tip, false, p).clicked() {
-                app.left_open = !app.left_open;
-            }
-            ui.add_space(4.0);
+            ui.add_space(8.0);
             let right_w = if compact_tools { 34.0 } else { 176.0 };
             let avail = (ui.available_width() - right_w).max(100.0);
             let n = app.tabs.len().max(1) as f32;
@@ -2280,7 +2276,7 @@ mod video_panel_tests {
         frame(&mut app, &ctx, 1.0, vec![]);
         assert!(app.vault.as_ref().unwrap().files.iter().any(|e| e.path == "clipe.mp4"));
         // The first row sits under the panel's header, inside the last 290 points.
-        let row = egui::pos2(1100.0, 90.0);
+        let row = egui::pos2(1100.0, 112.0);
         frame(&mut app, &ctx, 1.1, vec![egui::Event::PointerMoved(row)]);
         frame(&mut app, &ctx, 1.2, vec![egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
         frame(&mut app, &ctx, 1.3, vec![egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
