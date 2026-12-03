@@ -41,7 +41,7 @@ pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: P
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 8.0, fill);
+        ui.painter().rect_filled(rect, rect.width().min(rect.height()) * 0.5, fill);
         let color = if active || r.hovered() { p.text } else { p.muted };
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, icon_font(size), color);
     }

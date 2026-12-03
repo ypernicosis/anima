@@ -189,6 +189,33 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.vertical_centered(|ui| {
+            #[cfg(target_os = "macos")]
+            {
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let ctx = ui.ctx().clone();
+                    for (color, cmd) in [
+                        (egui::Color32::from_rgb(0xff, 0x5f, 0x57), 0u8),
+                        (egui::Color32::from_rgb(0xfe, 0xbc, 0x2e), 1),
+                        (egui::Color32::from_rgb(0x28, 0xc8, 0x40), 2),
+                    ] {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::click());
+                        ui.painter().circle_filled(r.center(), 3.5, color);
+                        if resp.clicked() {
+                            match cmd {
+                                0 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                                1 => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+                                _ => {
+                                    let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+                                }
+                            }
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
             if icon_button(ui, icons::FOLDER_CLOSED, "Arquivos", app.left_open && app.left_tab == LeftTab::Files, p).clicked() {
                 toggle_left(app, LeftTab::Files);
             }
@@ -308,8 +335,6 @@ pub fn left(app: &mut App, ui: &mut egui::Ui) {
     let margin = if p.islands { 16 } else { 10 };
     egui::Panel::left("left").resizable(true).show_separator_line(false).default_size(264.0).size_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.surface_at(ui, p.bg_secondary, 0.09);
-        let clip = ui.clip_rect();
-        ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
         match app.left_tab {
             LeftTab::Files => files(app, ui),
             LeftTab::Search => search_panel(app, ui),
@@ -825,8 +850,6 @@ pub fn right(app: &mut App, ui: &mut egui::Ui) {
     let margin = if p.islands { 16 } else { 10 };
     egui::Panel::right("right").resizable(true).show_separator_line(false).default_size(if video_here { 340.0 } else { 290.0 }).size_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ui, |ui| {
         app.surface_at(ui, p.bg_secondary, 0.09);
-        let clip = ui.clip_rect();
-        ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
         if video_here { app.video.dock(ui, p); }
         if !app.right_open { return; }
         let mut tab = app.right_tab;

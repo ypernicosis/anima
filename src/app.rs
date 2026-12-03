@@ -2083,8 +2083,6 @@ impl App {
             if p.wallpaper {
                 self.surface_at(ui, p.bg_secondary, 0.09);
             }
-            let clip = ui.clip_rect();
-            ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
             if let Some(crate::images_ui::ImageAction::MoveTo(keys, folder)) = self.images.collections_ui(ui, p) {
                 moves = Some((keys, folder));
             }
@@ -2105,8 +2103,6 @@ impl App {
             if p.wallpaper {
                 self.surface_at(ui, p.bg, 0.0);
             }
-            let clip = ui.clip_rect();
-            ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
             if self.video.docked() { egui::Frame::new().inner_margin(10).show(ui, |ui| self.video.dock(ui, p)); }
             if !self.images.panels[1] { return; }
             if self.tabs.is_empty() {

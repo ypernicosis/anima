@@ -59,6 +59,10 @@ fn main() -> eframe::Result<()> {
         .with_inner_size([1280.0, 820.0])
         .with_min_inner_size([640.0, 400.0])
         .with_app_id("ateliet");
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport.with_decorations(false);
+    }
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
         viewport = viewport.with_icon(icon);
     }
