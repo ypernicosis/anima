@@ -1167,19 +1167,30 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         let mut first_x = 0.0;
         let mut tab_step = 0.0;
         let compact_tools = app.video.docked() && ui.available_width() < 430.0;
+        let active_memory = egui::Id::new("ateliet-tab-active-seen");
+        let active_changed = ui.data(|d| d.get_temp::<usize>(active_memory)) != Some(app.active);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space(8.0);
-            let right_w = if compact_tools { 34.0 } else { 176.0 };
-            let avail = (ui.available_width() - right_w).max(100.0);
+            // The tools are outside the tab strip, so their real width must
+            // be reserved before the tabs are sized. When there are many
+            // notes, the tabs get narrower instead of running under the tools.
+            let tools_w = if compact_tools { 34.0 } else { 214.0 };
             let n = app.tabs.len().max(1) as f32;
-            let tab_w = (avail / n - 2.0).clamp(100.0, 190.0);
-            egui::ScrollArea::horizontal().max_width(avail).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            let base_avail = (ui.available_width() - tools_w - 8.0).max(100.0);
+            let tentative = (((base_avail - 32.0) / n - 2.0).clamp(72.0, 190.0));
+            let overflow = tentative * n + 32.0 > base_avail;
+            let right_w = tools_w + if overflow { 30.0 } else { 0.0 };
+            let avail = (ui.available_width() - right_w - 8.0).max(100.0);
+            let tab_space = (avail - 32.0).max(60.0);
+            let tab_w = (tab_space / n - 2.0).clamp(72.0, 190.0);
+            egui::ScrollArea::horizontal().max_width(avail).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for (i, t) in app.tabs.iter().enumerate() {
                         let active = i == app.active;
-                        let (rect, r) = ui.allocate_exact_size(egui::vec2(tab_w, 32.0), Sense::click_and_drag());
+                        let w = tab_w + if active { 40.0 } else { 0.0 };
+                        let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click_and_drag());
                         if i == 0 {
                             first_x = rect.left();
                             tab_step = tab_w + 2.0;
@@ -1233,11 +1244,13 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                         // shown in a pane of the divided centre
                         let shown = app.panes.as_ref().is_some_and(|n| n.contains(t.uid));
                         let color = if active || shown { p.text } else { p.muted };
+                        let range = if hovered { 58.0 } else { 42.0 };
+                        let title_text = title.clone();
                         let mut job = egui::text::LayoutJob::single_section(title, egui::TextFormat { font_id: if active { kit::medium(12.5) } else { egui::FontId::proportional(12.5) }, color, ..Default::default() });
-                        job.wrap = egui::text::TextWrapping::truncate_at_width(tab_w - if active || hovered { 58.0 } else { 38.0 });
+                        job.wrap = egui::text::TextWrapping::truncate_at_width((w - range).max(12.0));
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
                         ui.painter().galley(egui::pos2(rect.left() + 29.0, cy - galley.size().y / 2.0), galley, color);
-                        if active || hovered {
+                        if (active || hovered) && w >= 96.0 {
                             let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, cy), egui::vec2(20.0, 20.0));
                             let xresp = ui.interact(xr, ui.id().with(("close-tab", i)), Sense::click());
                             if xresp.hovered() {
@@ -1248,12 +1261,16 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                                 close = Some(i);
                             }
                         }
+                        if i == app.active && active_changed {
+                            r.scroll_to_me(Some(egui::Align::Center));
+                        }
                         if r.clicked() && close.is_none() {
                             select = Some(i);
                         }
                         if r.middle_clicked() {
                             close = Some(i);
                         }
+                        let _ = r.clone().on_hover_text(title_text);
                         let is_file = !t.path.starts_with("scriptorium:");
                         r.context_menu(|ui| {
                             if kit::menu_entry(ui, icons::X, "Fechar", "Ctrl+W", true, false, p) {
@@ -1318,6 +1335,30 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
             });
+            if app.tabs.get(app.active).is_some() {
+                ui.data_mut(|d| d.insert_temp(active_memory, app.active));
+            }
+            if overflow {
+                let mut pick = None;
+                ui.menu_button(kit::icon(icons::CHEVRON_DOWN, 14.0), |ui| {
+                    ui.set_min_width(240.0);
+                    ui.label(RichText::new("Abas abertas").font(kit::medium(10.0)).color(p.faint));
+                    for (i, t) in app.tabs.iter().enumerate() {
+                        let active = i == app.active;
+                        let title = t.title();
+                        if ui.selectable_label(active, title).clicked() {
+                            pick = Some(i);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Todas as abas abertas");
+                if let Some(i) = pick {
+                    select = Some(i);
+                }
+            }
+            ui.add_space(4.0);
             let mut tools = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let (g, tip) = if app.left_open { (icons::PANEL_LEFT_CLOSE, "Esconder painel esquerdo") } else { (icons::PANEL_LEFT_OPEN, "Mostrar painel esquerdo") };
