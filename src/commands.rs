@@ -385,7 +385,6 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             let names = crate::wallpaper::effects::NAMES;
             let i = names.iter().position(|e| e.0 == app.wallpaper.settings.effect).unwrap_or(0);
             app.wallpaper.settings.effect = names[(i + 1) % names.len()].0.to_string();
-            app.wallpaper.settings.preset.clear();
             app.wallpaper.dirty = true;
             app.toast(format!("Fundo: {}", names[(i + 1) % names.len()].1));
         }
@@ -395,7 +394,6 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             let s = &mut app.wallpaper.settings;
             s.kind = crate::wallpaper::Kind::Scene;
             s.scene = list[(i + 1) % list.len()].0.to_string();
-            s.preset.clear();
             app.wallpaper.dirty = true;
             app.toast(format!("Fundo: {}", list[(i + 1) % list.len()].1));
         }

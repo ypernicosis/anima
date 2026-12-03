@@ -87,8 +87,6 @@ pub struct Settings {
     /// "continuous", "islands" (floating panes) or "column" (a feathered
     /// reading veil over the scene).
     pub layout: String,
-    /// The preset last applied, for the settings page to mark it.
-    pub preset: String,
 }
 
 impl Default for Settings {
@@ -110,7 +108,6 @@ impl Default for Settings {
             pan_y: 0.5,
             zoom: 1.0,
             layout: "continuous".into(),
-            preset: String::new(),
         }
     }
 }
@@ -142,12 +139,6 @@ impl Settings {
             pan_y: f("pan_y", d.pan_y).clamp(0.0, 1.0),
             zoom: f("zoom", d.zoom).clamp(1.0, 4.0),
             layout: v["layout"].as_str().filter(|x| matches!(*x, "continuous" | "islands" | "column")).unwrap_or(&d.layout).to_string(),
-            preset: match v["preset"].as_str().unwrap_or("") {
-                "vidro" => "zeron-violeta",
-                "noite" => "zeron-farol",
-                x => x,
-            }
-            .to_string(),
         };
         if s.kind == Kind::Image || s.kind == Kind::Video {
             if s.path.is_empty() {
@@ -177,11 +168,10 @@ impl Settings {
                 "pan_y": self.pan_y,
                 "zoom": self.zoom,
                 "layout": self.layout,
-                "preset": self.preset,
             }),
         );
         // A vault written by an earlier version loses those keys for good.
-        for old in ["glass", "veil", "blur", "detail", "bend"] {
+        for old in ["glass", "veil", "blur", "detail", "bend", "preset"] {
             cfg.remove("ateliet/wallpaper.json", old);
         }
     }
@@ -817,62 +807,6 @@ impl Wallpaper {
         }
     }
 }
-/// The presets offered in Aparência. They set both the theme and the backdrop;
-/// the settings page applies the appearance part.
-pub const PRESETS: [(&str, &str, bool, &str, &str); 10] = [
-    ("papel", "Papel", false, "", "O Ateliet como ele nasceu: papel claro, sem fundo."),
-    ("shire", "Condado", false, "shire", "A toca na colina e a árvore do balanço, sob um véu de leitura."),
-    ("shire-noite", "Condado, noite", true, "shire", "O Condado à noite: estrelas, vaga-lumes e janelas acesas."),
-    ("koi", "Lago de carpas", false, "koi", "Um lago visto de cima, com ondulações e carpas."),
-    ("dunas", "Dunas", false, "dunes", "Dunas em dither sob um sol terracota."),
-    ("zeron-violeta", "Crepúsculo", false, "z-violet-dusk", "As camadas do Zeron sob um céu violeta."),
-    ("zeron-farol", "Farol", true, "z-lighthouse", "O farol do Zeron em camadas, à noite."),
-    ("aurora", "Aurora", true, "z-aurora", "A aurora do Zeron sob o papel escuro."),
-    ("reticula", "Alvorada em retícula", false, "theme-halftone-dawn", "A cena oficial Halftone Dawn do theme-examples do Claude."),
-    ("reticula-noite", "Crepúsculo em retícula", true, "theme-halftone-dusk", "A versão noturna oficial do theme-examples."),
-];
-
-pub fn preset(id: &str) -> Option<(bool, String, Settings, Option<[u8; 3]>)> {
-    let id = match id {
-        "vidro" => "zeron-violeta",
-        "noite" => "zeron-farol",
-        x => x,
-    };
-    let (_, _, dark, scene, _) = PRESETS.iter().find(|p| p.0 == id)?;
-    let mut s = Settings::default();
-    s.preset = id.to_string();
-    let accent = match id {
-        "shire" | "shire-noite" => Some([0xb0, 0x86, 0x4c]),
-        "koi" => Some([0x2f, 0x7a, 0x72]),
-        "dunas" => Some([0xb5, 0x5b, 0x3c]),
-        "aurora" => Some([0x8d, 0x9c, 0xf2]),
-        "zeron-violeta" => Some([0x8a, 0x6f, 0xd6]),
-        "zeron-farol" => Some([0x4f, 0x8f, 0xa8]),
-        "reticula" => Some([0xd4, 0x5c, 0x3d]),
-        "reticula-noite" => Some([0x7f, 0x90, 0xba]),
-        _ => None,
-    };
-    if scene.is_empty() {
-        s.kind = Kind::None;
-    } else {
-        s.kind = Kind::Scene;
-        s.scene = scene.to_string();
-        s.paper = if *dark { 0.90 } else { 0.88 };
-        s.dim = if *dark { 0.14 } else { 0.03 };
-        s.layout = match *scene {
-            "shire" | "koi" | "dunes" | "z-violet-dusk" | "z-lighthouse" | "theme-halftone-dawn" | "theme-halftone-dusk" => "column".to_string(),
-            _ => "continuous".to_string(),
-        };
-        if *scene == "shire" {
-            s.effect = "dither".to_string();
-            s.intensity = "subtle".to_string();
-            s.fade = false;
-            s.paper = if *dark { 0.86 } else { 0.82 };
-        }
-    }
-    Some((*dark, scene.to_string(), s, accent))
-}
-
 /// The list of scenes for the settings page.
 pub fn scenes() -> &'static [(&'static str, &'static str, &'static str)] {
     &scene::SCENES

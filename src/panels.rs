@@ -1156,8 +1156,6 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         } else {
             app.surface_at(ui, p.bg_secondary, 0.06);
         }
-        let clip = ui.clip_rect();
-        ui.painter().hline(clip.x_range(), clip.bottom() - 0.5, egui::Stroke::new(1.0_f32, p.border));
         let mut close = None;
         let mut tab_cmd: Option<(usize, TabCmd)> = None;
         let n_tabs = app.tabs.len();
@@ -1181,7 +1179,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             let right_w = if compact_tools { 34.0 } else { 176.0 };
             let avail = (ui.available_width() - right_w).max(100.0);
             let n = app.tabs.len().max(1) as f32;
-            let tab_w = (avail / n - 2.0).clamp(110.0, 220.0);
+            let tab_w = (avail / n - 2.0).clamp(100.0, 190.0);
             egui::ScrollArea::horizontal().max_width(avail).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -1211,15 +1209,12 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                         // the pointer over the tab, its close button included (that
                         // button takes the hover from the tab when under the pointer)
                         let hovered = ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
-                        let shape = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y + 1.0));
+                        let tab_fill = if active { p.bg } else if hovered { p.bg_hover } else { egui::Color32::TRANSPARENT };
+                        let shape = rect.shrink2(egui::vec2(1.0, 2.0));
                         if active {
-                            let tab_fill = p.bg;
-                            ui.painter().rect(shape, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, tab_fill, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
-                            // the active tab opens onto the page
-                            let edge = p.bg;
-                            ui.painter().hline(shape.x_range().shrink(1.0), shape.bottom() - 0.5, egui::Stroke::new(2.0_f32, edge));
+                            ui.painter().rect(shape, egui::CornerRadius::same(10), tab_fill, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
                         } else if hovered {
-                            ui.painter().rect_filled(shape.shrink2(egui::vec2(0.0, 3.0)).translate(egui::vec2(0.0, -2.0)), 7.0, p.bg_hover);
+                            ui.painter().rect_filled(shape, 10.0, tab_fill);
                         }
                         let glyph = match &t.view {
                             Some(crate::sc::View::Sheet(_)) => icons::CONTACT,
@@ -1753,9 +1748,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                         0 => {
-                            if crate::settings_pages::wallpaper_page(app, ui, &cfg, p) {
-                                retheme = true;
-                            }
+                            crate::settings_pages::wallpaper_page(app, ui, &cfg, p);
                             ui.add_space(6.0);
                             kit::section(ui, "Cores e tipografia", p);
                             if kit::setting(ui, "Tema escuro", "Interface e notas em fundo escuro.", p, |ui| kit::toggle(ui, &mut app.appearance.dark, p).changed()) {

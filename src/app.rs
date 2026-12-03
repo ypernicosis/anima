@@ -1265,7 +1265,7 @@ impl App {
         let (rect, radius) = if p.islands {
             (ui.clip_rect().shrink2(egui::vec2(6.0, 6.0)), 14.0)
         } else {
-            (ui.clip_rect(), 0.0)
+            (ui.clip_rect().shrink2(egui::vec2(4.0, 4.0)), 12.0)
         };
         self.paper_rect(ui.painter(), rect, p.paper_tint, (p.paper + delta).clamp(0.0, 1.0), radius, p.islands);
     }

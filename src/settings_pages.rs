@@ -261,50 +261,13 @@ pub fn copy_library_ui(app: &mut App, ui: &mut egui::Ui, root: &std::path::Path,
     rescan
 }
 
-/// "Estilo" and "Fundo" in Aparência. Returns true when the appearance
-/// (light/dark) changed and the palette has to be rebuilt.
-pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Palette) -> bool {
-    let mut retheme = false;
+/// "Fundo" in Aparência.
+pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Palette) {
     let mut s = app.wallpaper.settings.clone();
     let before = s.clone();
 
-    kit::section(ui, "Estilo do Ateliet", p);
-    let current = match s.preset.as_str() {
-        "shire" if app.appearance.dark => "shire-noite".to_string(),
-        "shire-noite" if !app.appearance.dark => "shire".to_string(),
-        p => p.to_string(),
-    };
-    let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.spacing_mut().item_spacing.y = 6.0;
-        for (id, title, _, _, _) in wall::PRESETS {
-            if preset_card(ui, id, title, current == id, p).clicked() {
-                picked = Some(id);
-            }
-        }
-    });
-    ui.label(RichText::new("Um atalho para o papel de sempre ou para um fundo com papel por cima. As cores continuam vindo do tema e do destaque.").size(11.5).color(p.faint));
-    if let Some(id) = picked {
-        if let Some((dark, _, preset, accent)) = wall::preset(id) {
-            app.appearance.dark = dark;
-            if let Some(a) = accent {
-                app.appearance.accent = a;
-            }
-            if preset.layout == "column" {
-                app.left_open = false;
-                app.right_open = false;
-            }
-            app.wallpaper.settings = preset;
-            app.wallpaper.save(cfg);
-            app.appearance.save(cfg);
-            app.sync_surface();
-            retheme = true;
-        }
-    }
-
-    ui.add_space(18.0);
     kit::section(ui, "Fundo", p);
+
     let mut chose: Option<wall::Kind> = None;
     let mut changed = false;
     let mut layout_changed = false;
@@ -492,9 +455,6 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), size)).corner_radius(9.0));
     }
 
-    if changed {
-        s.preset.clear();
-    }
     if layout_changed && s.layout == "column" {
         app.left_open = false;
         app.right_open = false;
@@ -508,87 +468,6 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
     }
     if let Some(kind) = chose {
         app.wallpaper.choose(ui.ctx(), kind);
-    }
-    retheme
-}
-
-fn preset_card(ui: &mut egui::Ui, id: &str, title: &str, selected: bool, p: Palette) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(112.0, 76.0), egui::Sense::click());
-    let fill = if selected {
-        p.accent_soft
-    } else if r.hovered() {
-        p.bg_hover
-    } else {
-        p.bg
-    };
-    let stroke = if selected { egui::Stroke::new(1.5_f32, p.accent_strong) } else { egui::Stroke::new(1.0_f32, p.border) };
-    ui.painter().rect(rect, 9.0, fill, stroke, egui::StrokeKind::Inside);
-    let sw = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 6.0), egui::pos2(rect.max.x - 6.0, rect.min.y + 49.0));
-    swatch(ui.painter(), sw, id, p);
-    ui.painter().text(egui::pos2(rect.center().x, rect.max.y - 13.0), egui::Align2::CENTER_CENTER, title, kit::medium(11.5), p.text);
-    if r.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    r
-}
-
-fn swatch(painter: &egui::Painter, r: egui::Rect, id: &str, p: Palette) {
-    let (sky, low, ink) = match id {
-        "zeron-violeta" => (egui::Color32::from_rgb(0xae, 0xcc, 0xd8), egui::Color32::from_rgb(0x88, 0xb0, 0x8a), egui::Color32::from_rgb(0x24, 0x33, 0x31)),
-        "zeron-farol" => (egui::Color32::from_rgb(0x13, 0x1d, 0x3c), egui::Color32::from_rgb(0x2a, 0x3b, 0x50), egui::Color32::from_rgb(0xdc, 0xe6, 0xea)),
-        "aurora" => (egui::Color32::from_rgb(0x07, 0x12, 0x27), egui::Color32::from_rgb(0x14, 0x2b, 0x3b), egui::Color32::from_rgb(0xe6, 0xef, 0xf2)),
-        _ => (egui::Color32::from_rgb(0xfa, 0xf8, 0xf1), egui::Color32::from_rgb(0xee, 0xe9, 0xdc), egui::Color32::from_rgb(0x4a, 0x47, 0x3f)),
-    };
-    for i in 0..9 {
-        let t = i as f32 / 8.0;
-        let c = theme::mix(sky, low, t);
-        let band = egui::Rect::from_min_max(egui::pos2(r.min.x + 1.0, r.min.y + r.height() * i as f32 / 9.0), egui::pos2(r.max.x - 1.0, r.min.y + r.height() * (i + 1) as f32 / 9.0));
-        painter.rect_filled(band, 0.0, c);
-    }
-    // the scene's own shapes, just enough to read as a backdrop
-    if id != "papel" {
-        let ground = egui::Color32::from_rgb(0x4f, 0x72, 0x54);
-        painter.add(egui::Shape::convex_polygon(vec![
-            egui::pos2(r.left(), r.bottom()),
-            egui::pos2(r.left() + r.width() * 0.18, r.bottom() - r.height() * 0.34),
-            egui::pos2(r.left() + r.width() * 0.38, r.bottom() - r.height() * 0.18),
-            egui::pos2(r.left() + r.width() * 0.62, r.bottom() - r.height() * 0.42),
-            egui::pos2(r.right(), r.bottom()),
-        ], ground, egui::Stroke::NONE));
-    }
-    match id {
-        "zeron-farol" => {
-            painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.2, r.height() * 0.25), r.height() * 0.09, egui::Color32::from_rgb(0xf0, 0xea, 0xcb));
-        }
-        "zeron-violeta" => {
-            painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.18, r.height() * 0.22), r.height() * 0.10, egui::Color32::from_rgb(0xff, 0xee, 0xbe));
-        }
-        "aurora" => {
-            painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.18, r.height() * 0.22), r.height() * 0.08, egui::Color32::from_rgb(0xf0, 0xea, 0xcb));
-            for i in 0..3 {
-                let c = [egui::Color32::from_rgba_unmultiplied(0x58, 0xf5, 0xb4, 90), egui::Color32::from_rgba_unmultiplied(0x6c, 0xc8, 0xff, 70), egui::Color32::from_rgba_unmultiplied(0xb0, 0x8c, 0xff, 60)][i];
-                let y = r.top() + r.height() * (0.20 + i as f32 * 0.11);
-                painter.line_segment([egui::pos2(r.left() + r.width() * 0.08, y), egui::pos2(r.right() - r.width() * 0.05, y + r.height() * 0.07)], egui::Stroke::new(2.0_f32, c));
-            }
-        }
-        _ => {
-            for i in 0..3 {
-                let y = r.top() + r.height() * (0.35 + i as f32 * 0.11);
-                painter.hline(r.shrink(7.0).x_range(), y, egui::Stroke::new(1.0_f32, theme::mix(ink, sky, 0.65)));
-            }
-        }
-    }
-    if id == "papel" {
-        return;
-    }
-    // a small sheet of paper over the picture, as the app draws its surfaces
-    let card = egui::Rect::from_center_size(r.center() + egui::vec2(0.0, r.height() * 0.06), egui::vec2(r.width() * 0.52, r.height() * 0.38));
-    let paper = if p.dark { egui::Color32::from_rgb(0x22, 0x22, 0x22) } else { egui::Color32::from_rgb(0xfb, 0xfa, 0xf7) };
-    painter.rect(card, 4.0, paper, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
-    for i in 0..3 {
-        let y = card.top() + card.height() * (0.30 + i as f32 * 0.17);
-        let w = card.width() * if i == 2 { 0.44 } else { 0.72 };
-        painter.hline(card.left() + 8.0..=card.left() + w, y, egui::Stroke::new(1.0_f32, theme::mix(paper, ink, 0.22)));
     }
 }
 

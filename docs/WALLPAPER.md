@@ -102,23 +102,6 @@ a imagem. Em 100% o papel é sólido; abaixo disso, a cena aparece através de u
 lavagem uniforme. As barras usam um pouco mais de papel que a página, para o
 texto miúdo continuar legível.
 
-## Presets
-
-Os presets de Aparência juntam tema, cena, papel e layout:
-
-| Preset | Tema | Cena |
-| --- | --- | --- |
-| Papel | claro | nenhuma |
-| Condado | claro | `shire`, coluna, dither sutil |
-| Condado, noite | escuro | `shire`, coluna, dither sutil |
-| Lago de carpas | claro | `koi`, coluna |
-| Dunas | claro | `dunes`, coluna |
-| Crepúsculo | claro | `z-violet-dusk`, coluna |
-| Farol | escuro | `z-lighthouse`, coluna |
-| Aurora | escuro | `z-aurora`, coluna |
-| Alvorada em retícula | claro | `theme-halftone-dawn`, coluna |
-| Crepúsculo em retícula | escuro | `theme-halftone-dusk`, coluna |
-
 ## Onde ficam as configurações
 
 `.obsidian/ateliet/wallpaper.json`:
@@ -140,8 +123,7 @@ Os presets de Aparência juntam tema, cena, papel e layout:
   "pan_x": 0.5,
   "pan_y": 0.5,
   "zoom": 1.0,
-  "layout": "continuous",
-  "preset": ""
+  "layout": "continuous"
 }
 ```
 
@@ -164,14 +146,13 @@ equivalente e, ao salvar, essas chaves são apagadas.
 ## Como usar
 
 1. Abra **Configurações → Aparência**.
-2. Em **Estilo do Ateliet**, escolha um preset.
-3. Em **Fundo da janela**, escolha uma cena, imagem, GIF ou vídeo.
-4. Em **Tratamento da imagem**, escolha o efeito e sua intensidade.
-5. Em **Janela**, escolha **Contínuo**, **Ilhas** ou **Coluna**.
-6. Ajuste **Papel sobre o fundo**, **Escurecer o fundo**, **Mover com o
+2. Em **Fundo da janela**, escolha uma cena, imagem, GIF ou vídeo.
+3. Em **Tratamento da imagem**, escolha o efeito e sua intensidade.
+4. Em **Janela**, escolha **Contínuo**, **Ilhas** ou **Coluna**.
+5. Ajuste **Papel sobre o fundo**, **Escurecer o fundo**, **Mover com o
    ponteiro** e **Animar o fundo**. Para imagens e vídeos, **Ajustar…**
    enquadra.
-7. Na paleta de comandos: `Aparência: Alternar o efeito de impressão do fundo`
+6. Na paleta de comandos: `Aparência: Alternar o efeito de impressão do fundo`
    e `Aparência: Próxima cena de fundo`.
 
 ## Limites e custo

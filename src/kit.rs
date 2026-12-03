@@ -41,7 +41,7 @@ pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: P
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter().rect_filled(rect, 8.0, fill);
         let color = if active || r.hovered() { p.text } else { p.muted };
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, icon_font(size), color);
     }
@@ -174,7 +174,7 @@ impl<'a> Row<'a> {
         } else {
             Color32::TRANSPARENT
         };
-        painter.rect_filled(rect, CornerRadius::same(6), fill);
+        painter.rect_filled(rect, CornerRadius::same(8), fill);
         let mut x = rect.left() + 8.0 + self.depth as f32 * 14.0;
         let cy = rect.center().y;
         if let Some(open) = self.chevron {
@@ -370,7 +370,7 @@ pub fn menu_entry(ui: &mut Ui, glyph: &str, label: &str, keys: &str, enabled: bo
     let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     let rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right().max(ui.min_rect().right()), rect.bottom()));
     if r.hovered() && enabled {
-        ui.painter().rect_filled(rect, 5.0, p.bg_hover);
+        ui.painter().rect_filled(rect, 8.0, p.bg_hover);
     }
     let fg = if !enabled { p.faint } else if danger { p.error } else { p.text };
     let cy = rect.center().y;
