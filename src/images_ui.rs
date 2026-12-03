@@ -810,20 +810,15 @@ impl ImagesState {
             return self.viewer_ui(ui, p, vault);
         }
         let mut action = None;
-        // the notes toggle sits at the right edge, the rest wraps before it
-        let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
-        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 38.0, bar.top()), bar.max);
-        // a child that doesn't move the cursor: the bar starts at the same top
-        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
-            action = Some(a);
-        }
-        let content = egui::Rect::from_min_max(bar.min, egui::pos2(bar.right() - 50.0, bar.bottom()));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
-            ui.set_width(content.width());
+        // Both panel buttons sit together at the start of the row; the size
+        // slider is the last control, so its track cannot reach a button.
+        ui.scope(|ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
+                    action = Some(a);
+                }
+                if let Some(a) = panel_toggle(ui, self.panels, false, p) {
                     action = Some(a);
                 }
                 #[cfg(feature = "clip")]
