@@ -29,6 +29,8 @@ enum FileCmd {
     OpenMany(Vec<String>),
     /// Open in a pane beside the one in use.
     Beside,
+    /// Open in a window of its own.
+    Window,
 }
 
 /// The explorer's selection: several files and folders picked with Shift
@@ -112,6 +114,8 @@ enum TabCmd {
     Beside,
     /// The same note in a second pane.
     Twin,
+    /// The tab in a window of its own.
+    Window,
     Reveal,
     OpenExternal,
 }
@@ -126,6 +130,7 @@ enum SplitCmd {
     Even,
     Close,
     Join,
+    Window,
 }
 use serde_json::Value;
 use std::sync::mpsc::{self, Receiver};
@@ -181,7 +186,7 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
 pub fn ribbon(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     egui::SidePanel::left("ribbon").exact_width(48.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 10, bottom: 10 })).show(ctx, |ui| {
-        app.glass_at(ui, p.bg_secondary, 0.12);
+        app.surface_at(ui, p.bg_secondary, 0.12);
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.vertical_centered(|ui| {
             if icon_button(ui, icons::FOLDER_CLOSED, "Arquivos", app.left_open && app.left_tab == LeftTab::Files, p).clicked() {
@@ -300,9 +305,9 @@ fn header_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, tabs: &[
 
 pub fn left(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
-    let margin = if p.glass_islands { 16 } else { 10 };
+    let margin = if p.islands { 16 } else { 10 };
     egui::SidePanel::left("left").resizable(true).show_separator_line(false).default_width(264.0).width_range(180.0..=520.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ctx, |ui| {
-        app.glass_at(ui, p.bg_secondary, 0.09);
+        app.surface_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
         match app.left_tab {
@@ -420,6 +425,7 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             FileCmd::Beside => app.open_beside(&path),
+            FileCmd::Window => app.open_in_window(&path),
             FileCmd::NewQuadro => app.new_quadro(&path, false),
             FileCmd::NewDrawing => app.new_quadro(&path, true),
             FileCmd::Similar => {
@@ -657,6 +663,7 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
     }
     for (name, full) in files {
         let is_md = name.to_lowercase().ends_with(".md");
+        let windowable = is_md || name.to_lowercase().ends_with(".storyboard") || ateliet_core::reader::format_of(name).is_some();
         let label = if is_md { &name[..name.len() - 3] } else { name.as_str() };
         let is_active = fx.active == Some(full.as_str());
         fx.drawn.push(full.clone());
@@ -682,6 +689,9 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
             }
             if kit::menu_item(ui, icons::SQUARE_SPLIT_HORIZONTAL, "Abrir ao lado", p) {
                 *cmd = Some((full.clone(), FileCmd::Beside));
+            }
+            if windowable && kit::menu_item(ui, icons::MONITOR, "Abrir em uma nova janela", p) {
+                *cmd = Some((full.clone(), FileCmd::Window));
             }
             let marked = marks.iter().any(|m| m == full);
             if kit::menu_item(ui, icons::BOOKMARK, if marked { "Remover dos favoritos" } else { "Favoritar" }, p) {
@@ -823,9 +833,9 @@ pub fn right(app: &mut App, ctx: &egui::Context) {
     let video_here = app.video.docked() && app.side_reader.is_none();
     let min = if video_here { 260.0 } else { 220.0 };
     let max = (ctx.available_rect().width() - 320.0).clamp(min, 520.0);
-    let margin = if p.glass_islands { 16 } else { 10 };
+    let margin = if p.islands { 16 } else { 10 };
     egui::SidePanel::right("right").resizable(true).show_separator_line(false).default_width(if video_here { 340.0 } else { 290.0 }).width_range(min..=max).frame(egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: margin })).show(ctx, |ui| {
-        app.glass_at(ui, p.bg_secondary, 0.09);
+        app.surface_at(ui, p.bg_secondary, 0.09);
         let clip = ui.clip_rect();
         ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
         if video_here { app.video.dock(ui, p); }
@@ -1139,7 +1149,7 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
 pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     egui::TopBottomPanel::top("tabs").show_separator_line(false).exact_height(42.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ctx, |ui| {
-        app.glass_at(ui, p.bg_secondary, 0.06);
+        app.surface_at(ui, p.bg_secondary, 0.06);
         let clip = ui.clip_rect();
         ui.painter().hline(clip.x_range(), clip.bottom() - 0.5, egui::Stroke::new(1.0_f32, p.border));
         let mut close = None;
@@ -1197,10 +1207,10 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                         let hovered = ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
                         let shape = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y + 1.0));
                         if active {
-                            let tab_fill = if p.glass { crate::theme::veil(p.bg, 0.62) } else { p.bg };
+                            let tab_fill = p.bg;
                             ui.painter().rect(shape, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, tab_fill, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
                             // the active tab opens onto the page
-                            let edge = if p.glass { crate::theme::veil(p.bg, 0.62) } else { p.bg };
+                            let edge = p.bg;
                             ui.painter().hline(shape.x_range().shrink(1.0), shape.bottom() - 0.5, egui::Stroke::new(2.0_f32, edge));
                         } else if hovered {
                             ui.painter().rect_filled(shape.shrink2(egui::vec2(0.0, 3.0)).translate(egui::vec2(0.0, -2.0)), 7.0, p.bg_hover);
@@ -1265,6 +1275,9 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                             }
                             if t.is_note() && kit::menu_entry(ui, icons::COPY, "Abrir a mesma nota ao lado", "", true, false, p) {
                                 tab_cmd = Some((i, TabCmd::Twin));
+                            }
+                            if kit::menu_entry(ui, icons::MONITOR, "Abrir em uma nova janela", "Ctrl+Shift+N", true, false, p) {
+                                tab_cmd = Some((i, TabCmd::Window));
                             }
                             if is_file {
                                 kit::menu_sep(ui, p);
@@ -1362,6 +1375,10 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                         }
                     }
                     kit::menu_sep(ui, p);
+                    if kit::menu_entry(ui, icons::MONITOR, "Abrir esta aba em uma nova janela", "Ctrl+Shift+N", true, false, p) {
+                        split_cmd = Some(SplitCmd::Window);
+                    }
+                    kit::menu_sep(ui, p);
                     ui.label(RichText::new("Arraste o topo de um painel, ou uma aba, para a borda de outro painel.").size(11.0).color(p.faint));
                 });
                 if let Some(t) = app.tabs.get_mut(app.active) {
@@ -1415,6 +1432,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                     }
                 }
                 SplitCmd::Join => app.join_panes(),
+                SplitCmd::Window => app.detach_active(),
             }
         }
         if let Some(i) = select {
@@ -1440,6 +1458,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
                     app.focus_tab(i);
                     app.split_pane(crate::panes::Side::Right, true);
                 }
+                TabCmd::Window => app.detach_tab(i),
                 TabCmd::Reveal | TabCmd::OpenExternal => {
                     if let (Some(v), Some(t)) = (&app.vault, app.tabs.get(i)) {
                         let abs = v.abs(&t.path);
@@ -1458,7 +1477,7 @@ pub fn tab_bar(app: &mut App, ctx: &egui::Context) {
 pub fn status_bar(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     egui::TopBottomPanel::bottom("status").show_separator_line(false).exact_height(26.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4))).show(ctx, |ui| {
-        app.glass_at(ui, p.bg, 0.06);
+        app.surface_at(ui, p.bg, 0.06);
         ui.horizontal(|ui| {
             let small = |s: String| RichText::new(s).size(11.5).color(p.faint_or());
             if app.vault.as_ref().is_some_and(|v| !v.indexed.load(std::sync::atomic::Ordering::SeqCst)) {
@@ -1702,26 +1721,16 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     let mut page: usize = ctx.data(|d| d.get_temp(page_id)).unwrap_or(0);
     kit::scrim(ctx, p);
     let pages = [(icons::PALETTE, "Aparência"), (icons::PEN_LINE, "Editor"), (icons::CALENDAR_DAYS, "Notas diárias"), (icons::LAYOUT_TEMPLATE, "Templater"), (icons::TABLE, "Dataview"), (icons::CALENDAR, "Calendário"), (icons::IMAGES, "Imagens"), (icons::FOLDER, "Arquivos e links"), (icons::COMMAND, "Atalhos"), (icons::INFO, "Sobre")];
-    let frame = if p.glass {
-        egui::Frame::window(&ctx.style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
-    } else {
-        egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
-    };
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0);
     let win = egui::Window::new("settings").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(frame).show(ctx, |ui| {
         let Some(cfg) = app.cfg.clone() else { return };
         ui.set_width(760.0);
         ui.set_height(520.0);
-        if p.glass {
-            let card = ui.max_rect();
-            let shadow = egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 120 } else { 40 }) };
-            ui.painter().add(shadow.as_shape(card, 16.0));
-            app.glass_card(ui, card, p.bg, 0.04, 14.0);
-        }
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
         ui.horizontal_top(|ui| {
             // categories
             let (side, _) = ui.allocate_exact_size(egui::vec2(200.0, 520.0), Sense::hover());
-            let side_fill = if p.glass { crate::theme::veil(p.bg_secondary, 0.55) } else { p.bg_secondary };
+            let side_fill = p.bg_secondary;
             ui.painter().rect_filled(side, egui::CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, side_fill);
             ui.painter().vline(side.right() - 0.5, side.y_range(), egui::Stroke::new(1.0_f32, p.border));
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(10.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
@@ -1759,9 +1768,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                         0 => {
-                            if crate::settings_pages::wallpaper_page(app, ui, &cfg, p) {
-                                retheme = true;
-                            }
+                            crate::settings_pages::wallpaper_page(app, ui, &cfg, p);
                             ui.add_space(6.0);
                             kit::section(ui, "Cores e tipografia", p);
                             if kit::setting(ui, "Tema escuro", "Interface e notas em fundo escuro.", p, |ui| kit::toggle(ui, &mut app.appearance.dark, p).changed()) {
@@ -2024,7 +2031,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
             app.appearance.save(cfg);
         }
         app.palette = crate::theme::apply(ctx, &app.appearance);
-        app.sync_glass();
+        app.sync_surface();
         app.caches.clear_queries();
     }
     if close {

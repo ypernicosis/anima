@@ -213,10 +213,17 @@ pub struct App {
     /// The shared library being copied (Settings → Images).
     pub copy_job: Option<crate::settings_pages::CopyJob>,
     pub theme_browser: crate::settings_pages::ThemeBrowser,
-    /// The animated or still backdrop and the glass material.
+    /// The animated or still backdrop behind the paper.
     pub wallpaper: crate::wallpaper::Wallpaper,
     /// The centre divided in panes (`None`: one pane, the active tab).
     pub panes: Option<crate::panes::Node>,
+    /// Tabs living in windows of their own (each one left the main window).
+    pub windows: Vec<crate::windows::NoteWindow>,
+    /// The tab being drawn in its window right now: session saves keep it
+    /// with the windows although it is briefly among `tabs` for the drawing.
+    pub window_in_flight: Option<u64>,
+    /// The OS window icon, for the windows opened later.
+    pub icon: Option<egui::IconData>,
     /// The tab of the pane in use last frame.
     pane_focus: u64,
     /// A pane (or a tab from the bar) being dragged to another place.
@@ -297,6 +304,9 @@ impl App {
             theme_browser: crate::settings_pages::ThemeBrowser::new(),
             wallpaper: Default::default(),
             panes: None,
+            windows: Vec::new(),
+            window_in_flight: None,
+            icon: eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).ok(),
             pane_focus: 0,
             pane_drag: None,
             templater: Templater::default(),
@@ -338,9 +348,6 @@ impl App {
             themed: false,
             last_generation: 0,
         };
-        if let Some(gl) = &cc.gl {
-            app.wallpaper.attach_gl(gl.clone());
-        }
         if let Some(v) = vault {
             app.open_vault(&cc.egui_ctx, v);
         }
@@ -349,9 +356,11 @@ impl App {
 
     pub fn open_vault(&mut self, ctx: &egui::Context, root: PathBuf) {
         self.save_all();
-        if self.tabs.iter().any(Tab::dirty) {
+        if self.tabs.iter().any(Tab::dirty) || self.windows.iter().filter_map(|w| w.tab.as_ref()).any(Tab::dirty) {
             return;
         }
+        self.windows.clear();
+        self.window_in_flight = None;
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
@@ -377,6 +386,8 @@ impl App {
         self.hotkeys = commands::load_hotkeys(&cfg);
         let session = cfg.read("ateliet/native-session.json");
         self.tabs.clear();
+        self.panes = None;
+        self.pane_focus = 0;
         self.caches = Caches::default();
         self.images = Default::default();
         self.images_mode = false;
@@ -407,6 +418,13 @@ impl App {
                 }
                 uids.push(uid);
             }
+            // the tabs that were in windows of their own
+            let win_paths: Vec<String> = session["windows"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            for p in win_paths {
+                if !p.is_empty() && (self.vault.as_ref().unwrap().abs(&p).is_file() || crate::sc::View::from_path(&p).is_some() || p == crate::reader_ui::SHELF) {
+                    self.open_in_window(&p);
+                }
+            }
             let saved_active = session["active"].as_u64().unwrap_or(0) as usize;
             let by_uid = |u: Option<u64>, tabs: &[Tab]| u.and_then(|u| tabs.iter().position(|t| t.uid == u));
             self.active = by_uid(uids.get(saved_active).copied().flatten(), &self.tabs).unwrap_or(self.tabs.len().saturating_sub(1));
@@ -434,6 +452,10 @@ impl App {
                 }
             }
         }
+        // for tests and screenshots: ATELIET_WINDOW=1 opens the note in a window of its own
+        if std::env::var("ATELIET_WINDOW").as_deref() == Ok("1") {
+            self.detach_active();
+        }
         self.recent = session["recent"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
         // reopening the tabs saved the session half restored
         self.save_session();
@@ -452,13 +474,22 @@ impl App {
 
     pub fn save_session(&self) {
         if let Some(cfg) = &self.cfg {
-            let tabs: Vec<&str> = self.tabs.iter().map(|t| t.path.as_str()).collect();
+            // the tab being drawn in a window is among `tabs` for the frame,
+            // but belongs to the windows in the session
+            let tabs: Vec<&str> = self.tabs.iter().filter(|t| Some(t.uid) != self.window_in_flight).map(|t| t.path.as_str()).collect();
+            let mut windows: Vec<&str> = self.windows.iter().filter_map(|w| w.tab.as_ref().map(|t| t.path.as_str())).collect();
+            if let Some(uid) = self.window_in_flight {
+                if let Some(t) = self.tabs.iter().find(|t| t.uid == uid) {
+                    windows.push(&t.path);
+                }
+            }
             let path = cfg.dir.join("ateliet/native-session.json");
             if let Some(d) = path.parent() {
                 let _ = std::fs::create_dir_all(d);
             }
             let panes = self.panes.as_ref().map(|n| n.to_json(&|u| self.tabs.iter().position(|t| t.uid == u).map(|i| serde_json::json!(i)))).unwrap_or(serde_json::Value::Null);
-            let _ = std::fs::write(path, serde_json::json!({ "tabs": tabs, "active": self.active, "recent": self.recent, "panes": panes }).to_string());
+            let active = if self.window_in_flight.is_some() { self.active.min(tabs.len().saturating_sub(1)) } else { self.active };
+            let _ = std::fs::write(path, serde_json::json!({ "tabs": tabs, "windows": windows, "active": active, "recent": self.recent, "panes": panes }).to_string());
         }
     }
 
@@ -726,6 +757,77 @@ impl App {
         self.tabs.iter().position(|t| t.uid == uid)
     }
 
+    // ── windows of their own ───────────────────────────────────────────────
+
+    /// Move tab `i` out of the main window into a window of its own. The
+    /// note (or board, book, view) keeps being saved and remembers where it
+    /// was when the app reopens.
+    pub fn detach_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        let uid = self.tabs[i].uid;
+        if self.windows.iter().any(|w| w.key == uid) {
+            return;
+        }
+        // the pane of that tab goes with it
+        if let Some(n) = self.panes.take() {
+            self.panes = n.remove(uid);
+        }
+        let tab = self.tabs.remove(i);
+        if self.active == i {
+            self.active = i.min(self.tabs.len().saturating_sub(1));
+        } else if i < self.active {
+            self.active -= 1;
+        }
+        self.pane_focus = self.tabs.get(self.active).map(|t| t.uid).unwrap_or(0);
+        self.fix_panes();
+        self.windows.push(crate::windows::NoteWindow::new(tab));
+        self.save_session();
+    }
+
+    /// The active tab in a window of its own.
+    pub fn detach_active(&mut self) {
+        if self.tabs.is_empty() {
+            self.toast("Abra uma nota para pô-la numa janela.");
+            return;
+        }
+        self.detach_tab(self.active);
+    }
+
+    /// Open `path` (or another tab of the same note) in a window of its own.
+    pub fn open_in_window(&mut self, path: &str) {
+        // a note already open in the main window opens as its twin
+        if let Some(i) = self.tabs.iter().position(|t| t.path == path && t.is_note()) {
+            if let Some(j) = self.clone_tab(i) {
+                self.detach_tab(j);
+            }
+            return;
+        }
+        let before = self.tabs.len();
+        self.open(path, true);
+        if self.tabs.len() > before || self.tabs.get(self.active).is_some_and(|t| t.path == path) {
+            self.detach_tab(self.active);
+        }
+    }
+
+    /// The window's tab, saved as if it were the active one. The tab is put
+    /// back among `tabs` for `save_tab`, which knows every kind of tab.
+    pub fn save_window_tab(&mut self, key: u64) {
+        let Some(w) = self.windows.iter_mut().find(|w| w.key == key) else { return };
+        let Some(tab) = w.tab.take() else { return };
+        let prev = self.active;
+        self.tabs.push(tab);
+        let i = self.tabs.len() - 1;
+        self.active = i;
+        self.save_tab(i);
+        let tab = self.tabs.remove(i);
+        if let Some(w) = self.windows.iter_mut().find(|w| w.key == key) {
+            w.tab = Some(tab);
+        }
+        self.active = prev.min(self.tabs.len().saturating_sub(1));
+    }
+
     /// The panes kept in line with the tabs: closed tabs leave their pane, the
     /// active tab is in one (in the pane in use, when it was elsewhere), and a
     /// single pane left is no division at all.
@@ -773,26 +875,59 @@ impl App {
     }
 
     /// Tabs of the same note keep the same text: what changed in one (typing,
-    /// a template, a save) goes to the others.
+    /// a template, a save) goes to the others, in the panes and in the
+    /// windows of their own.
     pub fn sync_clones(&mut self) {
-        let n = self.tabs.len();
-        for i in 0..n {
-            if !self.tabs[i].is_note() || self.tabs[..i].iter().any(|t| t.path == self.tabs[i].path && t.is_note()) {
+        // (is in a window, index): the same note can live in the main window
+        // and in windows of its own.
+        fn get(app: &App, s: (bool, usize)) -> Option<&Tab> {
+            if s.0 {
+                app.windows.get(s.1).and_then(|w| w.tab.as_ref())
+            } else {
+                app.tabs.get(s.1)
+            }
+        }
+        fn get_mut(app: &mut App, s: (bool, usize)) -> Option<&mut Tab> {
+            if s.0 {
+                app.windows.get_mut(s.1).and_then(|w| w.tab.as_mut())
+            } else {
+                app.tabs.get_mut(s.1)
+            }
+        }
+        let slots: Vec<(bool, usize)> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].is_note())
+            .map(|i| (false, i))
+            .chain((0..self.windows.len()).filter(|&i| self.windows[i].tab.as_ref().is_some_and(Tab::is_note)).map(|i| (true, i)))
+            .collect();
+        let mut seen: Vec<String> = Vec::new();
+        for &slot in &slots {
+            let Some(first) = get(self, slot) else { continue };
+            let path = first.path.clone();
+            if seen.contains(&path) {
                 continue;
             }
-            let group: Vec<usize> = (i..n).filter(|&j| self.tabs[j].is_note() && self.tabs[j].path == self.tabs[i].path).collect();
+            seen.push(path.clone());
+            let group: Vec<(bool, usize)> = slots.iter().copied().filter(|&s| get(self, s).is_some_and(|t| t.path == path)).collect();
             if group.len() < 2 {
                 continue;
             }
-            let hashes: Vec<u64> = group.iter().map(|&j| self.tabs[j].text_hash()).collect();
-            let changed = |k: usize| hashes[k] != self.tabs[group[k]].sync;
-            // the tab in use wins when several changed
-            let src = group.iter().position(|&j| j == self.active).filter(|&k| changed(k)).or_else(|| (0..group.len()).find(|&k| changed(k)));
+            let hashes: Vec<u64> = group.iter().map(|&s| get(self, s).map(Tab::text_hash).unwrap_or(0)).collect();
+            let changed = |app: &App, k: usize| -> bool { get(app, group[k]).is_none_or(|t| t.sync != hashes[k]) };
+            // the tab in use in the main window wins when several changed
+            let src = group
+                .iter()
+                .enumerate()
+                .find(|(k, s)| !s.0 && s.1 == self.active && changed(self, *k))
+                .map(|(k, _)| k)
+                .or_else(|| (0..group.len()).find(|&k| changed(self, k)));
             let Some(k) = src else { continue };
-            let last_edit = self.tabs[group[k]].last_edit;
-            let (text, saved, h) = (self.tabs[group[k]].text.clone(), self.tabs[group[k]].saved.clone(), hashes[k]);
-            for (m, &j) in group.iter().enumerate() {
-                let t = &mut self.tabs[j];
+            let Some(src_tab) = get(self, group[k]) else { continue };
+            let text = src_tab.text.clone();
+            let saved = src_tab.saved.clone();
+            let last_edit = src_tab.last_edit;
+            let h = hashes[k];
+            for (m, &s) in group.iter().enumerate() {
+                let Some(t) = get_mut(self, s) else { continue };
                 if m != k {
                     t.text = text.clone();
                     t.saved = saved.clone();
@@ -981,7 +1116,8 @@ impl App {
     pub fn save_tab(&mut self, i: usize) {
         // A shortcut or a close can save between the edit and the next frame's sync.
         let has_twins = self.tabs.get(i).is_some_and(|t| t.is_note()
-            && self.tabs.iter().any(|other| other.uid != t.uid && other.is_note() && other.path == t.path));
+            && (self.tabs.iter().any(|other| other.uid != t.uid && other.is_note() && other.path == t.path)
+                || self.windows.iter().filter_map(|w| w.tab.as_ref()).any(|other| other.uid != t.uid && other.is_note() && other.path == t.path)));
         if has_twins {
             self.sync_clones();
         }
@@ -1086,67 +1222,69 @@ impl App {
         for i in 0..self.tabs.len() {
             self.save_tab(i);
         }
+        let keys: Vec<u64> = self.windows.iter().map(|w| w.key).collect();
+        for key in keys {
+            self.save_window_tab(key);
+        }
         self.journal.save_all();
     }
 
-    /// Keep the palette's glass fields in step with the wallpaper settings.
-    pub fn sync_glass(&mut self) {
-        self.palette.glass = self.wallpaper.glass_on();
-        self.palette.veil = self.wallpaper.settings.veil;
-        self.palette.glass_islands = self.palette.glass && self.wallpaper.settings.layout == "islands";
-        self.palette.glass_feather = if self.palette.glass && self.wallpaper.settings.layout == "column" { 80.0 } else { 0.0 };
-        self.palette.glass_tint = if self.palette.glass {
-            let warm = match self.wallpaper.settings.scene.as_str() {
-                "shire" => true,
-                "koi" => false,
-                "dunes" => true,
-                _ => false,
-            };
-            if warm {
-                if self.palette.dark {
-                    egui::Color32::from_rgb(0x2b, 0x25, 0x1d)
-                } else {
-                    egui::Color32::from_rgb(0xf7, 0xf1, 0xe3)
-                }
-            } else {
-                self.palette.bg
-            }
-        } else {
-            self.palette.bg
-        };
-        // Over a scene the quietest text needs a step more ink to stay legible.
-        self.palette.faint = if self.palette.glass {
+    /// Keep the palette's paper in step with the wallpaper settings.
+    pub fn sync_surface(&mut self) {
+        let w = &self.wallpaper.settings;
+        self.palette.wallpaper = self.wallpaper.on();
+        self.palette.paper = w.paper;
+        self.palette.islands = self.palette.wallpaper && w.layout == "islands";
+        self.palette.column = self.palette.wallpaper && w.layout == "column";
+        self.palette.paper_tint = self.palette.bg;
+        // Over a picture the quietest text needs a step more ink to stay legible.
+        self.palette.faint = if self.palette.wallpaper {
             crate::theme::mix(self.palette.bg, self.palette.text, 0.40)
         } else {
             crate::theme::mix(self.palette.bg, self.palette.text, 0.38)
         };
     }
 
-    /// A main surface: paper when there is no wallpaper, frosted glass when
-    /// there is one. The frame around it must not paint its own fill.
-    pub fn glass_at(&mut self, ui: &egui::Ui, fill: egui::Color32, delta: f32) {
+    /// A flat paper rectangle, with a shadow when it floats as a card.
+    fn paper_rect(&self, painter: &egui::Painter, rect: egui::Rect, fill: egui::Color32, alpha: f32, radius: f32, shadow: bool) {
         let p = self.palette;
-        let fill = if p.glass { p.glass_tint } else { fill };
-        if p.glass_islands {
-            let card = ui.clip_rect().shrink2(egui::vec2(6.0, 6.0));
-            self.wallpaper.glass_card(ui, card, fill, p, delta, 14.0);
-        } else {
-            self.wallpaper.glass_at(ui, fill, p, delta);
+        if shadow && radius > 0.0 {
+            let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 100 } else { 28 }) };
+            painter.add(shadow.as_shape(rect, radius));
+        }
+        let color = if alpha >= 0.999 { fill } else { crate::theme::veil(fill, alpha) };
+        painter.rect_filled(rect, radius, color);
+        if radius > 0.0 {
+            painter.rect_stroke(rect, radius, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
         }
     }
 
-    pub fn glass_card(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
+    /// A main surface: solid paper when there is no wallpaper, a flat paper
+    /// wash over it when there is one. The frame around it must not paint its
+    /// own fill. `delta` makes the chrome a little more opaque than the page.
+    pub fn surface_at(&mut self, ui: &egui::Ui, fill: egui::Color32, delta: f32) {
         let p = self.palette;
-        let fill = if p.glass { p.glass_tint } else { fill };
-        self.wallpaper.glass_card(ui, rect, fill, p, delta, radius);
+        if !p.wallpaper {
+            ui.painter().rect_filled(ui.clip_rect(), 0.0, fill);
+            return;
+        }
+        let (rect, radius) = if p.islands {
+            (ui.clip_rect().shrink2(egui::vec2(6.0, 6.0)), 14.0)
+        } else {
+            (ui.clip_rect(), 0.0)
+        };
+        self.paper_rect(ui.painter(), rect, p.paper_tint, (p.paper + delta).clamp(0.0, 1.0), radius, p.islands);
     }
 
-    /// The reading veil: a pane whose left and right edges dissolve into the
-    /// scene instead of ending on a line.
-    pub fn glass_veil(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
+    /// A floating card: a solid paper card without a wallpaper, a flat paper
+    /// card with a shadow over one.
+    pub fn surface_card(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
         let p = self.palette;
-        let fill = if p.glass { p.glass_tint } else { fill };
-        self.wallpaper.glass_veil(ui, rect, fill, p, delta, radius, p.glass_feather);
+        if p.wallpaper {
+            self.paper_rect(ui.painter(), rect, p.paper_tint, (p.paper + delta).clamp(0.0, 1.0), radius, true);
+        } else {
+            ui.painter().rect_filled(rect, radius, fill);
+        }
     }
 
     pub fn new_note(&mut self, folder: &str) {
@@ -1264,9 +1402,43 @@ impl App {
 
     /// Rename/move a file or folder; the open tabs and the links to it in
     /// other notes follow.
+    /// A tab whose note (or folder) moved: its own path and the views that
+    /// keep paths (map, page, storyboard, quadro) follow it.
+    fn follow_move(t: &mut Tab, from: &str, to: &str, prefix: &str, moves: &[(String, String)], v: &Vault) {
+        if let Some(crate::sc::View::Enredo(e)) = t.view.as_mut() {
+            e.moved(moves);
+        }
+        if t.path == from {
+            t.path = to.to_string();
+        } else if let Some(rest) = t.path.strip_prefix(prefix) {
+            t.path = format!("{to}/{rest}");
+        }
+        if let Some(b) = t.board.as_mut() {
+            b.moved(&t.path, v.abs(&t.path));
+        }
+        match t.view.as_mut() {
+            Some(crate::sc::View::Sheet(sheet)) if sheet.path != t.path => sheet.moved(&t.path),
+            Some(crate::sc::View::Pagina(page)) => {
+                if let Some((_, new)) = moves.iter().find(|(old, _)| *old == page.note) {
+                    page.moved(new);
+                    t.path = format!("scriptorium:pagina:{}#{}", page.note, page.id);
+                }
+            }
+            Some(crate::sc::View::Mapa(map)) => {
+                if let Some((_, new)) = moves.iter().find(|(old, _)| *old == map.path) {
+                    map.path.clone_from(new);
+                }
+            }
+            _ => {}
+        }
+        if let Some(q) = t.quadro.as_mut() {
+            q.moved(&t.path, v.abs(&t.path));
+        }
+    }
+
     pub fn rename(&mut self, from: &str, new_name: &str) {
         self.save_all();
-        if self.tabs.iter().any(Tab::dirty) {
+        if self.tabs.iter().any(Tab::dirty) || self.windows.iter().filter_map(|w| w.tab.as_ref()).any(Tab::dirty) {
             return;
         }
         let Some(v) = &self.vault else { return };
@@ -1312,7 +1484,7 @@ impl App {
                 if let Some(new_text) = ateliet_core::relink::rewrite(&text, &moved) {
                     if v.write(&now, &new_text).is_ok() {
                         relinked += 1;
-                        for t in &mut self.tabs {
+                        for t in self.tabs.iter_mut().chain(self.windows.iter_mut().filter_map(|w| w.tab.as_mut())) {
                             if t.path == now || t.path == src {
                                 t.text = new_text.clone();
                                 t.saved = new_text.clone();
@@ -1344,34 +1516,11 @@ impl App {
             }
         }
         for t in &mut self.tabs {
-            if let Some(crate::sc::View::Enredo(e)) = t.view.as_mut() {
-                e.moved(&moves);
-            }
-            if t.path == from {
-                t.path = to.clone();
-            } else if let Some(rest) = t.path.strip_prefix(&prefix) {
-                t.path = format!("{to}/{rest}");
-            }
-            if let Some(b) = t.board.as_mut() {
-                b.moved(&t.path, v.abs(&t.path));
-            }
-            match t.view.as_mut() {
-                Some(crate::sc::View::Sheet(sheet)) if sheet.path != t.path => sheet.moved(&t.path),
-                Some(crate::sc::View::Pagina(page)) => {
-                    if let Some((_, new)) = moves.iter().find(|(old, _)| *old == page.note) {
-                        page.moved(new);
-                        t.path = format!("scriptorium:pagina:{}#{}", page.note, page.id);
-                    }
-                }
-                Some(crate::sc::View::Mapa(map)) => {
-                    if let Some((_, new)) = moves.iter().find(|(old, _)| *old == map.path) {
-                        map.path.clone_from(new);
-                    }
-                }
-                _ => {}
-            }
-            if let Some(q) = t.quadro.as_mut() {
-                q.moved(&t.path, v.abs(&t.path));
+            Self::follow_move(t, from, &to, &prefix, &moves, v);
+        }
+        for w in &mut self.windows {
+            if let Some(t) = w.tab.as_mut() {
+                Self::follow_move(t, from, &to, &prefix, &moves, v);
             }
         }
         let mut touched: Vec<String> = moves.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
@@ -1402,10 +1551,17 @@ impl App {
     pub fn delete(&mut self, path: &str) {
         let prefix = format!("{path}/");
         let open: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.path == path || t.path.starts_with(&prefix)).map(|(i, _)| i).rev().collect();
+        let win_open: Vec<u64> = self.windows.iter().filter(|w| w.tab.as_ref().is_some_and(|t| t.path == path || t.path.starts_with(&prefix))).map(|w| w.key).collect();
         // The copy in the trash should include even the last keystroke.
         for &i in &open {
             self.save_tab(i);
             if self.tabs[i].dirty() {
+                return;
+            }
+        }
+        for &key in &win_open {
+            self.save_window_tab(key);
+            if self.windows.iter().find(|w| w.key == key).and_then(|w| w.tab.as_ref()).is_some_and(Tab::dirty) {
                 return;
             }
         }
@@ -1436,6 +1592,10 @@ impl App {
         for i in open {
             self.remove_tab(i);
         }
+        for key in win_open {
+            self.windows.retain(|w| w.key != key);
+        }
+        self.save_session();
         index.write().unwrap().update(&[path.to_string()]);
         self.vault.as_mut().unwrap().rescan();
     }
@@ -1510,6 +1670,9 @@ impl App {
         if let Some(t) = self.tabs.iter_mut().find(|t| t.path == path) {
             t.text = flip(&t.text);
             t.last_edit = Some(Instant::now() - Duration::from_secs(5));
+        } else if let Some(t) = self.windows.iter_mut().filter_map(|w| w.tab.as_mut()).find(|t| t.path == path) {
+            t.text = flip(&t.text);
+            t.last_edit = Some(Instant::now() - Duration::from_secs(5));
         } else if let Some(v) = &self.vault {
             if let Ok(text) = std::fs::read_to_string(v.abs(path)) {
                 let _ = v.write(path, &flip(&text));
@@ -1519,6 +1682,10 @@ impl App {
         let idx: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.path == path).map(|(i, _)| i).collect();
         for i in idx {
             self.save_tab(i);
+        }
+        let keys: Vec<u64> = self.windows.iter().filter(|w| w.tab.as_ref().is_some_and(|t| t.path == path)).map(|w| w.key).collect();
+        for key in keys {
+            self.save_window_tab(key);
         }
         if let Some(v) = &self.vault {
             v.index.write().unwrap().update(&[path.to_string()]);
@@ -1698,6 +1865,10 @@ impl eframe::App for App {
             self.palette = theme::apply(ctx, &self.appearance);
             self.themed = true;
         }
+        // windows of their own, drawn from this frame's state
+        if self.vault.is_some() {
+            crate::windows::show(self, ctx);
+        }
         if self.vault.is_some() {
             if !self.tracker_mode && self.tracker.timer_active() {
                 if let Some(v) = &self.vault {
@@ -1708,7 +1879,7 @@ impl eframe::App for App {
                 }
             }
             self.wallpaper.tick(ctx);
-            self.sync_glass();
+            self.sync_surface();
             if self.wallpaper.dirty {
                 self.wallpaper.dirty = false;
                 if let Some(cfg) = &self.cfg {
@@ -1717,7 +1888,9 @@ impl eframe::App for App {
             }
             self.wallpaper.paint(ctx);
         } else {
-            self.palette.glass = false;
+            self.palette.wallpaper = false;
+            self.palette.islands = false;
+            self.palette.column = false;
         }
         if self.vault.is_none() {
             self.video.tick(ctx);
@@ -1743,6 +1916,18 @@ impl eframe::App for App {
                         if text != t.text {
                             t.text = text.clone();
                             t.saved = text;
+                        }
+                    }
+                }
+            }
+            for w in &mut self.windows {
+                if let Some(t) = w.tab.as_mut() {
+                    if t.is_note() && changed.contains(&t.path) && !t.dirty() {
+                        if let Ok(text) = std::fs::read_to_string(v.abs(&t.path)) {
+                            if text != t.text {
+                                t.text = text.clone();
+                                t.saved = text;
+                            }
                         }
                     }
                 }
@@ -1774,7 +1959,11 @@ impl eframe::App for App {
         for i in due {
             self.save_tab(i);
         }
-        if self.tabs.iter().any(|t| t.dirty()) {
+        let due_win: Vec<u64> = self.windows.iter().filter(|w| w.tab.as_ref().is_some_and(|t| t.dirty() && t.last_edit.is_some_and(|e| e.elapsed() > Duration::from_millis(900)))).map(|w| w.key).collect();
+        for key in due_win {
+            self.save_window_tab(key);
+        }
+        if self.tabs.iter().any(|t| t.dirty()) || self.windows.iter().filter_map(|w| w.tab.as_ref()).any(Tab::dirty) {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         self.finish_templates();
@@ -1901,9 +2090,9 @@ impl App {
             let root = v.root.clone();
             self.images.open(&root, ctx);
         }
-        egui::SidePanel::left("collections").resizable(true).show_separator_line(false).default_width(248.0).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_animated(ctx, self.images.panels[0] && !(self.video.docked() && ctx.screen_rect().width() < 960.0), |ui| {
-            if p.glass {
-                self.glass_at(ui, p.bg_secondary, 0.09);
+        egui::SidePanel::left("collections").resizable(true).show_separator_line(false).default_width(248.0).frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_animated(ctx, self.images.panels[0] && !(self.video.docked() && ctx.screen_rect().width() < 960.0), |ui| {
+            if p.wallpaper {
+                self.surface_at(ui, p.bg_secondary, 0.09);
             }
             let clip = ui.clip_rect();
             ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -1918,9 +2107,9 @@ impl App {
             ctx.animate_bool_with_time(egui::Id::new("image-notes").with("animation"), true, 0.0);
         }
         let notes_max = if self.video.docked() { (ctx.available_rect().width() - 320.0).clamp(260.0, 900.0) } else { 900.0 };
-        egui::SidePanel::right("image-notes").resizable(true).show_separator_line(false).default_width(420.0).width_range(260.0..=notes_max).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(egui::Margin::ZERO)).show_animated(ctx, self.images.panels[1] || self.video.docked(), |ui| {
-            if p.glass {
-                self.glass_at(ui, p.bg, 0.0);
+        egui::SidePanel::right("image-notes").resizable(true).show_separator_line(false).default_width(420.0).width_range(260.0..=notes_max).frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(egui::Margin::ZERO)).show_animated(ctx, self.images.panels[1] || self.video.docked(), |ui| {
+            if p.wallpaper {
+                self.surface_at(ui, p.bg, 0.0);
             }
             let clip = ui.clip_rect();
             ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -1980,13 +2169,12 @@ impl App {
         let mut act = None;
         // a moodboard runs to the edges; the mosaic has a margin
         let margin = if self.images.mb.open && self.images.mb.board_open() { egui::Margin::ZERO } else { egui::Margin { left: 18, right: 18, top: 14, bottom: 10 } };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ctx, |ui| {
-            if p.glass {
-                let card = ui.max_rect();
-                if p.glass_feather > 0.1 {
-                    self.glass_veil(ui, card, p.bg, -0.03, 16.0);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ctx, |ui| {
+            if p.wallpaper {
+                if p.column {
+                    self.surface_card(ui, ui.max_rect(), p.bg, -0.03, 16.0);
                 } else {
-                    self.glass_card(ui, card, p.bg, -0.03, 16.0);
+                    self.surface_at(ui, p.bg, -0.03);
                 }
             }
             if let Some(v) = &self.vault {
@@ -2090,7 +2278,7 @@ impl App {
     }
 
     /// Files dropped on the window, and an image pasted into a note.
-    fn drops_and_paste(&mut self, ctx: &egui::Context) {
+    pub(crate) fn drops_and_paste(&mut self, ctx: &egui::Context) {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if !dropped.is_empty() && self.video.captures_drop(ctx) { return; }
         let board = self.tabs.get(self.active).is_some_and(|t| t.board.is_some());
@@ -2222,7 +2410,7 @@ impl App {
 
     /// One pane of the centre: the active tab (a Scriptorium screen, a
     /// storyboard or a note).
-    fn pane_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, sc_actions: &mut Vec<crate::sc::Action>, open_board: &mut Option<String>, centered: bool) {
+    pub(crate) fn pane_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>, sc_actions: &mut Vec<crate::sc::Action>, open_board: &mut Option<String>, centered: bool) {
         let p = self.palette;
         if self.tabs.get(self.active).is_some_and(|t| t.reader.is_some()) {
             self.reader_pane(ui);
@@ -2339,9 +2527,15 @@ impl App {
 
     fn central(&mut self, ctx: &egui::Context) {
         let p = self.palette;
-        let frame = if p.glass {
-            let side = if p.glass_feather > 0.1 { (ctx.available_rect().width() * 0.16).clamp(30.0, 300.0) as i8 } else { 7 };
-            egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 7, bottom: 7 })
+        let frame = if p.wallpaper {
+            let (side, top) = if p.column {
+                ((ctx.available_rect().width() * 0.06).clamp(14.0, 48.0) as i8, 8)
+            } else if p.islands {
+                (7, 7)
+            } else {
+                (0, 0)
+            };
+            egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top, bottom: top })
         } else {
             egui::Frame::new().inner_margin(egui::Margin::ZERO)
         };
@@ -2350,14 +2544,11 @@ impl App {
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-            if p.glass {
-                let card = if p.glass_feather > 0.1 { ui.max_rect().expand2(egui::vec2(30.0, 12.0)) } else { ui.max_rect() };
-                let shadow = egui::Shadow { offset: [0, 8], blur: 26, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 110 } else { 32 }) };
-                ui.painter().add(shadow.as_shape(card, 20.0));
-                if p.glass_feather > 0.1 {
-                    self.glass_veil(ui, card, p.bg, -0.03, 18.0);
+            if p.wallpaper {
+                if p.column {
+                    self.surface_card(ui, ui.max_rect(), p.bg, -0.03, 18.0);
                 } else {
-                    self.glass_card(ui, card, p.bg, -0.03, 18.0);
+                    self.surface_at(ui, p.bg, -0.03);
                 }
             } else {
                 ui.painter().rect_filled(ui.clip_rect(), 0.0, p.bg);
@@ -2484,8 +2675,8 @@ impl App {
         let painter = ui.painter_at(rect);
         // One continuous page: focus lives in the title, not in a coloured
         // rule or a second shaded toolbar above the note. With a wallpaper the
-        // head stays part of the same pane of glass.
-        if !p.glass {
+        // head stays part of the same sheet of paper.
+        if !p.wallpaper {
             painter.rect_filled(rect, 0.0, p.bg);
         }
         let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), egui::vec2(24.0, 24.0));

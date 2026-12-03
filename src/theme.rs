@@ -33,16 +33,16 @@ pub struct Palette {
     pub highlight: Color32,
     pub error: Color32,
     pub dark: bool,
-    /// The main surfaces are frosted glass over the wallpaper instead of paper.
-    pub glass: bool,
-    /// The colour a glass pane is tinted with (warm on a pastoral scene).
-    pub glass_tint: Color32,
-    /// The panels float as separate islands of glass with a margin and a radius.
-    pub glass_islands: bool,
-    /// The centre dissolves into the scene at its left and right edges, in points.
-    pub glass_feather: f32,
-    /// How opaque that glass is (0..1); set from the wallpaper settings.
-    pub veil: f32,
+    /// A wallpaper stands behind the panels.
+    pub wallpaper: bool,
+    /// How opaque the paper over it is (0..1); from the wallpaper settings.
+    pub paper: f32,
+    /// The colour that paper is tinted with (the theme's page).
+    pub paper_tint: Color32,
+    /// The panels float as separate paper cards with a margin and a radius.
+    pub islands: bool,
+    /// The centre is a paper column with the wallpaper showing around it.
+    pub column: bool,
 }
 
 fn lum(c: Color32) -> f32 {
@@ -150,11 +150,11 @@ impl Palette {
                 highlight: Color32::from_rgba_unmultiplied(0xff, 0xd0, 0x00, 0x40),
                 error: Color32::from_rgb(0xf2, 0x6d, 0x6d),
                 dark: true,
-                glass: false,
-                glass_tint: bg,
-                glass_islands: false,
-                glass_feather: 0.0,
-                veil: 0.78,
+                wallpaper: false,
+                paper: 0.90,
+                paper_tint: bg,
+                islands: false,
+                column: false,
             }
         } else {
             let bg = Color32::WHITE;
@@ -177,11 +177,11 @@ impl Palette {
                 highlight: Color32::from_rgba_unmultiplied(0xff, 0xd0, 0x00, 0x55),
                 error: Color32::from_rgb(0xd9, 0x3f, 0x3f),
                 dark: false,
-                glass: false,
-                glass_tint: bg,
-                glass_islands: false,
-                glass_feather: 0.0,
-                veil: 0.78,
+                wallpaper: false,
+                paper: 0.90,
+                paper_tint: bg,
+                islands: false,
+                column: false,
             }
         }
     }
@@ -193,7 +193,7 @@ impl Palette {
 
     /// The quietest text, lifted a step when it sits on a scene.
     pub fn faint_or(&self) -> Color32 {
-        if self.glass { self.muted } else { self.faint }
+        if self.wallpaper { self.muted } else { self.faint }
     }
 }
 

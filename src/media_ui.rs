@@ -410,6 +410,24 @@ pub fn video_block(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) {
 /// surface is a child view of the window, so this only reserves the room and
 /// asks for it; [`sync`] positions it after the frame is drawn.
 fn native_video(ui: &mut egui::Ui, abs: &Path, name: &str, p: Palette) -> bool {
+    // The AVKit surface is a child view of the main window; a detached window
+    // shows the card and offers the file to the system player instead.
+    if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
+        let mut open = false;
+        egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(10).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(kit::icon(icons::FILM, 13.0).color(p.muted));
+                ui.label(egui::RichText::new(name).size(12.0).color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::icon_button(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", false, p).clicked() {
+                        open = true;
+                    }
+                });
+            });
+            ui.label(egui::RichText::new("O vídeo toca na janela principal do Ateliet.").size(11.0).color(p.muted));
+        });
+        return open;
+    }
     let ctx = ui.ctx().clone();
     let probe = native::probe(abs);
     let mut open = false;

@@ -1,6 +1,6 @@
 //! A video wallpaper: AVFoundation decodes the file on a background queue and
 //! publishes the latest frame as BGRA. Rust copies it at its own pace, which
-//! keeps the egui thread free and lets the wallpaper be blurred and clipped
+//! keeps the egui thread free and lets the wallpaper be printed and clipped
 //! like any other image.
 
 #[cfg(target_os = "macos")]

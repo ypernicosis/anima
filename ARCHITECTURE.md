@@ -5,6 +5,7 @@
 │ main.rs     janela (eframe/glow), ícone, vault inicial                                                    │
 │ app.rs      estado: vault, abas, painéis, histórico, salvamento, ações, arrastar/colar, modelos            │
 │ panes.rs    a árvore de painéis do centro: lado a lado ou empilhados, divisórias, encaixe ao arrastar      │
+│ windows.rs  abas em janelas do sistema (viewport do egui), título, modo, foco, voltar à janela principal   │
 │ editor.rs · live.rs · markdown.rs   editor com realce, Live Preview por bloco, árvore e desenho do Markdown│
 │ align.rs · typo.rs · media_ui.rs    alinhamento por nota, tipografia do tema, players e PDF nas notas      │
 │ media_ui/native.rs                vídeos das notas desenhados pelo AVKit, encaixados no retângulo do embed  │
@@ -48,16 +49,17 @@ O repositório é um workspace com dois crates, mais um terceiro vazio:
 2. **Escrita mínima e cirúrgica nos arquivos compartilhados.** As configurações de `.obsidian/` são gravadas com *merge* das chaves alteradas, preservando as desconhecidas. O que é só do Ateliet fica em `.obsidian/ateliet/`.
 3. **Nada de trabalho pesado na thread da janela.** Índices, imagens, composição de páginas, scripts e a atualização rodam em threads e entregam o resultado por canais; a janela redesenha quando ele chega.
 
-## Fundo e vidro
+## Fundo e papel
 
 O projeto e o estudo estão em [docs/WALLPAPER.md](docs/WALLPAPER.md).
-`src/wallpaper.rs` pinta a cena, imagem, GIF ou vídeo na camada de fundo do
-egui; `src/wallpaper/effects.rs` imprime dither, ASCII, retícula ou scanlines
-no quadro antes da textura; `src/wallpaper/glass.rs` desenha o material Liquid
-Glass (lente, bisel, dispersão, sombra e rim) em um `PaintCallback` GLSL;
-`src/wallpaper/scene.rs` tem as cenas desenhadas à mão; `src/wallpaper/video.rs`
-e `native/wallpaper_video.m` decodificam vídeo no macOS, com ffmpeg nos outros
-sistemas. O layout `column` dissolve o centro no fundo com `glass_veil`.
+`src/wallpaper.rs` pinta a imagem, GIF ou vídeo na camada de fundo do egui e
+faz a transição entre fundos e efeitos; `src/wallpaper/effects.rs` imprime
+dither, ASCII, retícula ou scanlines no quadro antes da textura;
+`src/wallpaper/video.rs` e `native/wallpaper_video.m` decodificam vídeo no
+macOS, com ffmpeg nos outros sistemas. Os painéis são papel sólido ou uma
+lavagem uniforme da cor do tema por cima do fundo
+(`surface_at`/`surface_card`), sem desfoque nem refração. O layout `column`
+deixa a arte nítida em volta de uma coluna de papel.
 
 ## Vídeo durante o trabalho
 

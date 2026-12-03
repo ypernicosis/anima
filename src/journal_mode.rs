@@ -107,6 +107,13 @@ impl App {
                 t.path = to.clone();
             }
         }
+        for w in &mut self.windows {
+            if let Some(t) = w.tab.as_mut() {
+                if let Some((_, to)) = moves.iter().find(|(f, _)| *f == t.path) {
+                    t.path = to.clone();
+                }
+            }
+        }
         let touched: Vec<String> = moves.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
         v.index.write().unwrap().update(&touched);
         self.vault.as_mut().unwrap().rescan();

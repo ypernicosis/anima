@@ -11,11 +11,17 @@ use std::collections::HashMap;
 impl App {
     /// Change a note's text: in its tab when it is open, else on disk.
     pub fn edit_file(&mut self, path: &str, f: impl FnOnce(&str) -> String) {
+        let mut window = None;
         if let Some(i) = self.tabs.iter().position(|t| t.path == path && t.view.is_none()) {
             let t = &mut self.tabs[i];
             t.text = f(&t.text);
             t.live.close();
             self.save_tab(i);
+        } else if let Some(w) = self.windows.iter_mut().find(|w| w.tab.as_ref().is_some_and(|t| t.path == path && t.view.is_none())) {
+            let t = w.tab.as_mut().unwrap();
+            t.text = f(&t.text);
+            t.live.close();
+            window = Some(w.key);
         } else if let Some(v) = &self.vault {
             match std::fs::read_to_string(v.abs(path)) {
                 Ok(text) => {
@@ -25,6 +31,9 @@ impl App {
                 }
                 Err(e) => self.toast(format!("Não foi possível ler {path}: {e}")),
             }
+        }
+        if let Some(key) = window {
+            self.save_window_tab(key);
         }
         if let Some(v) = &self.vault {
             v.index.write().unwrap().update(&[path.to_string()]);
@@ -188,7 +197,7 @@ impl App {
                 self.save_all();
                 self.rename(&p, &name);
                 let to = format!("{}{name}.md", p.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default());
-                if let Some(t) = self.tabs.iter_mut().find(|t| t.path == to) {
+                if let Some(t) = self.tabs.iter_mut().chain(self.windows.iter_mut().filter_map(|w| w.tab.as_mut())).find(|t| t.path == to) {
                     if let Some(crate::sc::View::Sheet(s)) = t.view.as_mut() {
                         s.moved(&to);
                     }
@@ -244,7 +253,7 @@ impl App {
                     Some(Ok(path)) => {
                         self.written(std::slice::from_ref(&path));
                         let base = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".md").to_string();
-                        if let Some(crate::sc::View::Sheet(s)) = self.tabs.iter_mut().find(|t| t.path == sheet).and_then(|t| t.view.as_mut()) {
+                        if let Some(crate::sc::View::Sheet(s)) = self.tabs.iter_mut().chain(self.windows.iter_mut().filter_map(|w| w.tab.as_mut())).find(|t| t.path == sheet).and_then(|t| t.view.as_mut()) {
                             let mut l = s.sheet.list(&list);
                             if idx < l.len() {
                                 l[idx] = json!(format!("[[{base}]]"));
@@ -489,7 +498,7 @@ impl App {
                         return;
                     }
                 };
-                if let Some(crate::sc::View::Sheet(s)) = self.tabs.iter_mut().find(|t| t.path == target).and_then(|t| t.view.as_mut()) {
+                if let Some(crate::sc::View::Sheet(s)) = self.tabs.iter_mut().chain(self.windows.iter_mut().filter_map(|w| w.tab.as_mut())).find(|t| t.path == target).and_then(|t| t.view.as_mut()) {
                     s.picked(&pk.purpose, &v);
                 }
             }
@@ -624,6 +633,16 @@ impl App {
                                     }
                                 }
                             }
+                            for t in self.windows.iter_mut().filter_map(|w| w.tab.as_mut()) {
+                                if let Some(crate::sc::View::Sheet(s)) = t.view.as_mut() {
+                                    if all.contains(&s.path) {
+                                        if s.sheet.apply_model(&model) {
+                                            s.changed();
+                                        }
+                                        open.push(s.path.clone());
+                                    }
+                                }
+                            }
                             let rest: Vec<String> = all.iter().filter(|p| !open.contains(p)).cloned().collect();
                             book::apply_character_model(&root, &ix, &bk, &rest).map(|w| (w, open.len()))
                         }
@@ -654,6 +673,9 @@ impl App {
             if let Some(t) = self.tabs.iter().find(|t| t.is_note() && t.path == path && t.dirty()) {
                 return Ok(Some(t.text.clone()));
             }
+            if let Some(t) = self.windows.iter().filter_map(|w| w.tab.as_ref()).find(|t| t.is_note() && t.path == path && t.dirty()) {
+                return Ok(Some(t.text.clone()));
+            }
             match std::fs::read_to_string(v.abs(path)) {
                 Ok(text) => Ok(Some(text)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -681,6 +703,11 @@ impl App {
         };
         v.write(&path, &text).map_err(|e| e.to_string())?;
         for t in self.tabs.iter_mut().filter(|t| t.is_note() && t.path == path) {
+            t.text.clone_from(&text);
+            t.saved.clone_from(&text);
+            t.last_edit = None;
+        }
+        for t in self.windows.iter_mut().filter_map(|w| w.tab.as_mut()).filter(|t| t.is_note() && t.path == path) {
             t.text.clone_from(&text);
             t.saved.clone_from(&text);
             t.last_edit = None;

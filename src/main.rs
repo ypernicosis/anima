@@ -41,6 +41,7 @@ mod vault;
 #[cfg(feature = "clip")]
 mod vision;
 mod wallpaper;
+mod windows;
 mod writing;
 mod work_video;
 
