@@ -19,9 +19,23 @@ impl App {
         if self.side_reader.is_none() { self.video.rail(ui, self.palette); }
         self.side_reader_ui(ui);
         let Some(v) = self.vault.as_ref() else { return };
+        // The Journal sits on a rounded paper island, like the notes; the
+        // panels inside are transparent so the card is the only surface.
+        let p = self.palette;
+        let full = ui.available_rect_before_wrap();
+        let card = if p.wallpaper && !self.journal.immersive { full.shrink2(egui::vec2(6.0, 6.0)) } else { full };
+        if p.wallpaper && !self.journal.immersive {
+            let painter = ui.painter();
+            let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 100 } else { 28 }) };
+            painter.add(shadow.as_shape(card, 16.0));
+            let paper = p.paper_tint;
+            painter.rect_filled(card, 16.0, paper);
+            painter.rect_stroke(card, 16.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(if p.wallpaper && !self.journal.immersive { card.shrink(1.0) } else { full }));
         let outs = {
-            let mut cx = Cx { vault: v, caches: &mut self.caches, palette: self.palette, images: &mut self.images, config_dir: self.cfg.as_ref().map(|c| c.dir.clone()), attach };
-            self.journal.ui(ui, &mut cx)
+            let mut cx = Cx { vault: v, caches: &mut self.caches, palette: p, images: &mut self.images, config_dir: self.cfg.as_ref().map(|c| c.dir.clone()), attach };
+            self.journal.ui(&mut child, &mut cx)
         };
         for o in outs {
             match o {

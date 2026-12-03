@@ -889,16 +889,11 @@ impl BoardEditor {
 
     /// The colour well, the quick palette and the full picker.
     fn color_controls(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) {
-        let popup = ui.make_persistent_id("board-colour");
-        let open_before = egui::Popup::is_id_open(ui.ctx(), popup);
-        let was_open = ui.data(|d| d.get_temp::<bool>(popup.with("was-open"))).unwrap_or(false);
-        if was_open && !open_before {
-            self.remember_color(&self.color_hex());
-        }
         let palette = self.doc.palette();
         let recent = self.recent_colors();
         let current = Color32::from_rgb(self.color[0], self.color[1], self.color[2]);
-        let mut toggle = false;
+        let mut color_button: Option<egui::Response> = None;
+        let mut toggle_palette = false;
         let mut picked: Option<String> = None;
         let mut add = false;
         let mut removed: Option<String> = None;
@@ -916,14 +911,13 @@ impl BoardEditor {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     // The colour in hand.
                     let (rect, r) = ui.allocate_exact_size(egui::vec2(30.0, 28.0), Sense::click());
-                    if open_before || r.hovered() {
-                        ui.painter().rect_filled(rect, 7.0, if open_before { p.bg_active } else { p.bg_hover });
+                    if r.hovered() {
+                        ui.painter().rect_filled(rect, 7.0, p.bg_hover);
                     }
                     ui.painter().circle_filled(rect.center(), 9.5, current);
                     ui.painter().circle_stroke(rect.center(), 11.5, egui::Stroke::new(1.0_f32, p.border_strong));
-                    if r.on_hover_text("Cor e paleta · abre o seletor").clicked() {
-                        toggle = true;
-                    }
+                    let r = r.on_hover_text("Cor e paleta · abre o seletor");
+                    color_button = Some(r.clone());
                     // The first twelve colours, one click away; the rest live in
                     // the picker.
                     for sw in palette.iter().take(12) {
@@ -939,17 +933,24 @@ impl BoardEditor {
                         }
                     }
                     ui.add_space(2.0);
-                    if kit::icon_button_sized(ui, icons::PALETTE, &format!("Todas as cores · {} na paleta", palette.len()), open_before, p, 26.0, 14.0).clicked() {
-                        toggle = true;
+                    if kit::icon_button_sized(ui, icons::PALETTE, &format!("Todas as cores · {} na paleta", palette.len()), false, p, 26.0, 14.0).clicked() {
+                        toggle_palette = true;
                     }
                 });
             })
         });
-        if toggle {
+        let Some(trigger) = color_button else { return };
+        let popup = trigger.id;
+        let open_before = egui::Popup::is_id_open(ui.ctx(), popup);
+        let was_open = ui.data(|d| d.get_temp::<bool>(popup.with("was-open"))).unwrap_or(false);
+        if was_open && !open_before {
+            self.remember_color(&self.color_hex());
+        }
+        if toggle_palette || trigger.clicked() {
             egui::Popup::toggle_id(ui.ctx(), popup);
         }
         if egui::Popup::is_id_open(ui.ctx(), popup) {
-            egui::Popup::from_toggle_button_response(&group.response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            egui::Popup::from_response(&trigger).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_width(color_ui::WIDTH);
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 7.0);
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -1488,11 +1489,23 @@ impl BoardEditor {
             }
             return toast;
         }
+        // The editor is a paper island: rounded, inset from the window, with
+        // the wallpaper around it — the same surface language as the notes.
+        let outer = ui.available_rect_before_wrap();
+        let full = if p.wallpaper { outer.shrink2(egui::vec2(6.0, 6.0)) } else { outer };
+        if p.wallpaper {
+            let painter = ui.painter();
+            let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 100 } else { 28 }) };
+            painter.add(shadow.as_shape(full, 16.0));
+            painter.rect_filled(full, 16.0, p.paper_tint);
+            painter.rect_stroke(full, 16.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+        }
+        let chrome_fill = if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg_secondary };
+        let page_fill = if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg };
         // the toolbar wraps inside the panel; the rest is laid out from the panel's own rect
-        let full = ui.available_rect_before_wrap();
         let bar = ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
             ui.set_max_width(full.width());
-            egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 }).show(ui, |ui| {
+            egui::Frame::new().fill(page_fill).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 }).show(ui, |ui| {
                 ui.set_width(full.width() - 24.0);
                 self.toolbar(ui, p)
             });
@@ -1506,11 +1519,11 @@ impl BoardEditor {
         let right = egui::Rect::from_min_max(egui::pos2(avail.max.x - right_w, avail.min.y), avail.max);
         let center = egui::Rect::from_min_max(egui::pos2(left.max.x, avail.min.y), egui::pos2(right.min.x, avail.max.y));
         if left_w > 0.0 {
-            ui.painter().rect_filled(left, 0.0, p.bg_secondary);
+            ui.painter().rect_filled(left, 0.0, chrome_fill);
             ui.painter().vline(left.right() - 0.5, left.y_range(), egui::Stroke::new(1.0_f32, p.border));
             ui.scope_builder(egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(12.0, 12.0))), |ui| self.frames_ui(ui, p));
         }
-        ui.painter().rect_filled(right, 0.0, p.bg_secondary);
+        ui.painter().rect_filled(right, 0.0, chrome_fill);
         ui.painter().vline(right.left() + 0.5, right.y_range(), egui::Stroke::new(1.0_f32, p.border));
         ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(12.0, 12.0))), |ui| {
             egui::ScrollArea::vertical().id_salt("layers").show(ui, |ui| {
@@ -1537,7 +1550,7 @@ impl BoardEditor {
             }
         });
         if let Some(s) = strip {
-            ui.painter().rect_filled(s, 0.0, p.bg);
+            ui.painter().rect_filled(s, 0.0, page_fill);
             ui.painter().hline(s.x_range(), s.top() + 0.5, egui::Stroke::new(1.0_f32, p.border));
             ui.scope_builder(egui::UiBuilder::new().max_rect(s.shrink2(egui::vec2(10.0, 6.0))), |ui| self.timeline_ui(ui, p));
         }

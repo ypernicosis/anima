@@ -1170,6 +1170,10 @@ impl Tracker {
         }
         let today = datefmt::today().date();
         let width = ctx.input(|i| i.viewport_rect()).width();
+        // With a wallpaper, the mode's rounded paper card is drawn behind
+        // these panels; they stay transparent so there is only one surface.
+        let chrome_fill = if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg_secondary };
+        let page_fill = if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg };
         let wide = width >= 1040.0;
         let very_wide = width >= 1240.0;
         // Only show a panel toggle when the panel can actually appear: the
@@ -1182,7 +1186,7 @@ impl Tracker {
         let mut close = false;
         let mut toggle_side = false;
         let mut toggle_inspector = false;
-        egui::Panel::top("tracker-head").exact_size(54.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ui, |ui| {
+        egui::Panel::top("tracker-head").exact_size(54.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ui, |ui| {
             let clip = ui.clip_rect();
             ui.painter().hline(clip.x_range(), clip.bottom() - 0.5, Stroke::new(1.0_f32, p.border));
             ui.horizontal_centered(|ui| {
@@ -1284,7 +1288,7 @@ impl Tracker {
             self.project_sheet = false;
         }
         if side_visible {
-            egui::Panel::left("tracker-side").exact_size(238.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 10 })).show(ui, |ui| {
+            egui::Panel::left("tracker-side").exact_size(238.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 12, right: 12, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.right() - 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
                 if self.tab == Tab::Panorama {
@@ -1296,7 +1300,7 @@ impl Tracker {
         }
 
         if matches!(self.tab, Tab::Today | Tab::Panorama) && inspector_visible {
-            egui::Panel::right("tracker-inspector").exact_size(296.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
+            egui::Panel::right("tracker-inspector").exact_size(296.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.left() + 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
                 if self.tab == Tab::Panorama {
@@ -1306,14 +1310,14 @@ impl Tracker {
                 }
             });
         } else if self.tab == Tab::Panorama && self.project_sheet && self.selected_project.is_some() {
-            egui::Panel::right("tracker-project-sheet").exact_size(324.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
+            egui::Panel::right("tracker-project-sheet").exact_size(324.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.left() + 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
                 projetos::inspector_ui(self, ui, vault, p, today, &mut out);
             });
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(page_fill)).show(ui, |ui| {
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
                 let avail = ui.available_width();

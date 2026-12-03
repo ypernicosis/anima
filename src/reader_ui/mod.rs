@@ -451,8 +451,13 @@ impl Reader {
         b.poll(ui.ctx(), cx, &mut self.out);
         b.watch_note(cx);
         let full = ui.max_rect();
+        let page_rect = if self.immersive { full.shrink2(egui::vec2(10.0, 10.0)) } else { full };
         let (paper, ink) = b.prefs.colors(p);
-        ui.painter().rect_filled(full, 0.0, paper);
+        if self.immersive {
+            let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 110 } else { 32 }) };
+            ui.painter().add(shadow.as_shape(page_rect, 16.0));
+        }
+        ui.painter().rect_filled(page_rect, if self.immersive { 16.0 } else { 0.0 }, paper);
         if let Some(e) = b.error.clone() {
             ui.painter().text(full.center(), egui::Align2::CENTER_CENTER, format!("Não foi possível abrir o livro: {e}"), egui::FontId::proportional(14.0), ink);
             let close = self.chrome_bar(ui, &mut b, cx, full, true);
@@ -469,13 +474,13 @@ impl Reader {
             self.book = Some(b);
             return std::mem::take(&mut self.out);
         }
-        let area = Rect::from_min_max(full.min + vec2(18.0, 30.0), full.max - vec2(18.0, 26.0));
+        let area = Rect::from_min_max(page_rect.min + vec2(18.0, 30.0), page_rect.max - vec2(18.0, 26.0));
         b.set_view(ui, area, p);
         b.views = b.layout(ui, area);
-        let resp = ui.interact(full, ui.id().with(("leitor", &b.file)), Sense::click_and_drag());
+        let resp = ui.interact(page_rect, ui.id().with(("leitor", &b.file)), Sense::click_and_drag());
         b.draw(ui, cx, area);
         b.input(ui, cx, &resp, area, &mut self.out, &mut self.immersive);
-        let close = self.chrome_bar(ui, &mut b, cx, full, false);
+        let close = self.chrome_bar(ui, &mut b, cx, page_rect, false);
         b.overlays(ui, cx, &mut self.out);
         if b.state_dirty && b.saved_at.elapsed() > Duration::from_secs(3) {
             self.book = Some(b);

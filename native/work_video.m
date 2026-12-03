@@ -10,6 +10,10 @@
 
 @class ATWorkVideo;
 
+@protocol ATLocalControls <NSObject>
+- (void)localControlsVisible:(BOOL)visible;
+@end
+
 // A borderless PiP window still needs to become key so AVKit's controls and
 // keyboard shortcuts work.
 @interface ATPipPanel : NSPanel
@@ -66,11 +70,45 @@
 }
 @end
 
+// A local AVPlayerView that hides its floating controls as soon as the
+// pointer leaves the picture. AVKit's own auto-hide delay is too long for a
+// panel that shares the window with the note, and the controls end up over
+// the text after the pointer has moved away.
+@class ATWorkVideo;
+@interface ATLocalPlayerView : AVPlayerView
+@property(nonatomic, weak) id<ATLocalControls> owner;
+@property(nonatomic, strong) NSTrackingArea *hoverTracking;
+@property(nonatomic) NSUInteger hoverGeneration;
+@end
+
+@implementation ATLocalPlayerView
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.hoverTracking) [self removeTrackingArea:self.hoverTracking];
+    self.hoverTracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+        owner:self userInfo:nil];
+    [self addTrackingArea:self.hoverTracking];
+}
+- (void)mouseEntered:(NSEvent *)event { self.hoverGeneration++; [self.owner localControlsVisible:YES]; }
+- (void)mouseMoved:(NSEvent *)event { self.hoverGeneration++; [self.owner localControlsVisible:YES]; }
+- (void)mouseExited:(NSEvent *)event {
+    // Give the pointer a moment to reach AVKit's volume popover, but hide
+    // much faster than AVKit's own floating-controls delay.
+    NSUInteger generation = ++self.hoverGeneration;
+    __weak ATLocalPlayerView *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ATLocalPlayerView *strongSelf = weakSelf;
+        if (strongSelf && strongSelf.hoverGeneration == generation) [strongSelf.owner localControlsVisible:NO];
+    });
+}
+@end
+
 @interface ATVideoMessages : NSObject <WKScriptMessageHandler>
 @property(nonatomic, weak) ATWorkVideo *owner;
 @end
 
-@interface ATWorkVideo : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, NSGestureRecognizerDelegate>
+@interface ATWorkVideo : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, NSGestureRecognizerDelegate, ATLocalControls>
 @property(nonatomic, strong) ATPipPanel *panel;
 @property(nonatomic, strong) NSView *chrome;
 @property(nonatomic, strong) NSTextField *chromeTitle;
@@ -117,6 +155,11 @@
 @end
 
 @implementation ATWorkVideo
+- (void)localControlsVisible:(BOOL)visible {
+    if (!self.localView) return;
+    self.localView.controlsStyle = visible ? AVPlayerViewControlsStyleFloating : AVPlayerViewControlsStyleNone;
+}
+
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _title = @"Vídeo"; _error = @""; _external = @""; _videoID = @"";
@@ -463,7 +506,9 @@
         NSURL *url = [NSURL fileURLWithPath:media[@"path"]];
         self.external = url.absoluteString;
         self.player = [AVPlayer playerWithURL:url];
-        self.localView = [[AVPlayerView alloc] initWithFrame:self.surface.bounds];
+        ATLocalPlayerView *local = [[ATLocalPlayerView alloc] initWithFrame:self.surface.bounds];
+        local.owner = self;
+        self.localView = local;
         self.localView.controlsStyle = AVPlayerViewControlsStyleFloating;
         self.localView.videoGravity = AVLayerVideoGravityResizeAspect;
         self.localView.allowsPictureInPicturePlayback = YES;

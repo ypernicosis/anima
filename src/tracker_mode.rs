@@ -92,7 +92,21 @@ impl App {
         };
         let palette = self.palette;
         let locale = self.locale.clone();
-        let outs = self.tracker.ui(ui, v, palette, &locale);
+        // The mode is a paper island like the rest of the app: a rounded card
+        // inset from the window, with the wallpaper around it. Inside, the
+        // panels are transparent so the card is the only surface.
+        let full = ui.available_rect_before_wrap();
+        let card = if palette.wallpaper { full.shrink2(egui::vec2(6.0, 6.0)) } else { full };
+        if palette.wallpaper {
+            let painter = ui.painter();
+            let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if palette.dark { 100 } else { 28 }) };
+            painter.add(shadow.as_shape(card, 16.0));
+            let paper = palette.paper_tint;
+            painter.rect_filled(card, 16.0, paper);
+            painter.rect_stroke(card, 16.0, egui::Stroke::new(1.0_f32, palette.border), egui::StrokeKind::Inside);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(if palette.wallpaper { card.shrink(1.0) } else { full }));
+        let outs = self.tracker.ui(&mut child, v, palette, &locale);
         for o in outs {
             match o {
                 Out::Toast(t) => self.toast(t),
