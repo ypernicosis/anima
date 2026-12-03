@@ -400,7 +400,6 @@ impl App {
         self.sc = Some(crate::sc::Sc::load(&cfg.dir));
         self.cfg = Some(cfg);
         self.themed = false;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — Ateliet", self.vault.as_ref().unwrap().name)));
         // reopen the tabs of the last session
         if let Some(tabs) = session["tabs"].as_array() {
             // the saved tab at each place, by uid (a note open twice comes back twice)

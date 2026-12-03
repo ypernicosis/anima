@@ -1149,9 +1149,9 @@ fn calendar_panel(app: &mut App, ui: &mut egui::Ui) {
 
 pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::Panel::top("tabs").show_separator_line(false).exact_size(42.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 7, bottom: 0 })).show(ui, |ui| {
+    egui::Panel::top("tabs").show_separator_line(false).exact_size(44.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 6 })).show(ui, |ui| {
         if p.wallpaper {
-            let card = ui.clip_rect().shrink2(egui::vec2(8.0, 2.0));
+            let card = ui.clip_rect().shrink2(egui::vec2(8.0, 0.0));
             app.surface_card(ui, card, p.bg_secondary, 0.06, 14.0);
         } else {
             app.surface_at(ui, p.bg_secondary, 0.06);
@@ -1185,7 +1185,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for (i, t) in app.tabs.iter().enumerate() {
                         let active = i == app.active;
-                        let (rect, r) = ui.allocate_exact_size(egui::vec2(tab_w, 35.0), Sense::click_and_drag());
+                        let (rect, r) = ui.allocate_exact_size(egui::vec2(tab_w, 32.0), Sense::click_and_drag());
                         if i == 0 {
                             first_x = rect.left();
                             tab_step = tab_w + 2.0;
@@ -1210,7 +1210,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                         // button takes the hover from the tab when under the pointer)
                         let hovered = ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
                         let tab_fill = if active { p.bg } else if hovered { p.bg_hover } else { egui::Color32::TRANSPARENT };
-                        let shape = rect.shrink2(egui::vec2(1.0, 2.0));
+                        let shape = rect.shrink2(egui::vec2(1.0, 1.0));
                         if active {
                             ui.painter().rect(shape, egui::CornerRadius::same(10), tab_fill, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
                         } else if hovered {
@@ -1460,8 +1460,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
 
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    egui::Panel::bottom("status").show_separator_line(false).exact_size(26.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4))).show(ui, |ui| {
-        app.surface_at(ui, p.bg, 0.06);
+    egui::Panel::bottom("status").show_separator_line(false).exact_size(22.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 3))).show(ui, |ui| {
         ui.horizontal(|ui| {
             let small = |s: String| RichText::new(s).size(11.5).color(p.faint_or());
             if app.vault.as_ref().is_some_and(|v| !v.indexed.load(std::sync::atomic::Ordering::SeqCst)) {
