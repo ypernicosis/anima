@@ -15,10 +15,10 @@ scripts/ateliet-worktree.sh wgpu
 Ou diretamente:
 
 ```sh
-cd ~/Developer/ateliet        # main (eframe 0.38/wgpu + liquid-rust nativo)
+cd ~/Developer/ateliet        # main (eframe 0.38/wgpu)
 cd ~/Developer/ateliet-wgpu   # wgpu/native (worktree de experimentos)
 git -C ~/Developer/ateliet worktree list
 ```
 
 A migração foi mesclada na `main` em `c945422`; `cargo test` passa (126
-testes) e o vidro nativo wgpu foi instalado em `/Applications/Ateliet.app`.
+testes) e o build foi instalado em `/Applications/Ateliet.app`.

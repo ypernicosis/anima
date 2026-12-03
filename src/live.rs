@@ -301,7 +301,7 @@ fn properties(ui: &mut egui::Ui, text: &str, host: &dyn Host) -> Option<PropEdit
     let o = data.as_object().unwrap_or(&empty);
     let mut edit: Option<PropEdit> = None;
     let fs = 13.0;
-    let prop_fill = if p.glass { crate::theme::veil(p.glass_tint, 0.52) } else { p.bg_secondary };
+    let prop_fill = if p.wallpaper { crate::theme::veil(p.paper_tint, 0.52) } else { p.bg_secondary };
     egui::Frame::new().fill(prop_fill).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(8.0).inner_margin(egui::Margin { left: 14, right: 10, top: 10, bottom: 8 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 6.0;

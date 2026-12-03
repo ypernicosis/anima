@@ -74,7 +74,6 @@ pub enum Cmd {
     ReaderShelf,
     ReaderBeside,
     ReaderBesideNotes,
-    Glass,
     Effect,
     NextScene,
 }
@@ -146,7 +145,6 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::ClosePane, "ateliet:close-pane", "Painéis: fechar o painel em uso"),
     (Cmd::JoinPanes, "ateliet:join-panes", "Painéis: juntar todos"),
     (Cmd::ReplaceTemplates, "templater-obsidian:replace-in-file-templater", "Templater: Substituir templates na nota"),
-    (Cmd::Glass, "ateliet:glass", "Aparência: Alternar o vidro líquido"),
     (Cmd::Effect, "ateliet:effect", "Aparência: Alternar o efeito de impressão do fundo"),
     (Cmd::NextScene, "ateliet:next-scene", "Aparência: Próxima cena de fundo"),
 ];
@@ -383,20 +381,6 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         Cmd::ToggleLeft => app.left_open = !app.left_open,
         Cmd::ToggleRight => app.right_open = !app.right_open,
         Cmd::Settings => app.settings_open = !app.settings_open,
-        Cmd::Glass => {
-            let s = &mut app.wallpaper.settings;
-            s.glass = !s.glass;
-            if s.glass && !s.enabled() {
-                s.kind = crate::wallpaper::Kind::Scene;
-                if s.scene.is_empty() {
-                    s.scene = "shire".into();
-                }
-            }
-            app.wallpaper.dirty = true;
-            let on = app.wallpaper.settings.glass;
-            app.sync_glass();
-            app.toast(if on { "Vidro líquido ligado" } else { "Vidro líquido desligado" });
-        }
         Cmd::Effect => {
             let names = crate::wallpaper::effects::NAMES;
             let i = names.iter().position(|e| e.0 == app.wallpaper.settings.effect).unwrap_or(0);
@@ -667,11 +651,7 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
     };
     let p = app.palette;
     kit::scrim(ctx, p);
-    let frame = if p.glass {
-        egui::Frame::window(&ctx.global_style()).fill(egui::Color32::TRANSPARENT).stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE).inner_margin(egui::Margin::ZERO).corner_radius(14.0)
-    } else {
-        egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(12.0)
-    };
+    let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(12.0);
     egui::Window::new("palette")
         .title_bar(false)
         .resizable(false)
@@ -679,12 +659,6 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(600.0);
-            if p.glass {
-                let card = ui.max_rect();
-                let shadow = egui::Shadow { offset: [0, 14], blur: 44, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 130 } else { 44 }) };
-                ui.painter().add(shadow.as_shape(card, 16.0));
-                app.glass_card(ui, card, p.bg, 0.0, 14.0);
-            }
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 14 }).show(ui, |ui| {
                 ui.horizontal(|ui| {

@@ -757,7 +757,7 @@ fn tree(c: &mut Canvas, x: f32, base: f32, height: f32, color: Color32, phase: f
 /// The Shire of the reference themes: the hill with the round green door and
 /// the lit window at the left, the big tree with its swing at the right, and a
 /// quiet sky of blocky clouds between them, printed on a faint lattice. The
-/// reading column keeps the middle empty, so the glass veil over it has only
+/// reading column keeps the middle empty, so the paper over it has only
 /// the sky behind.
 fn shire(c: &mut Canvas, time: f32, hour: f32, par: [f32; 2]) {
     let (w, h) = (c.w as f32, c.h as f32);
@@ -839,9 +839,9 @@ fn shire(c: &mut Canvas, time: f32, hour: f32, par: [f32; 2]) {
     let wx = bx - w * 0.062;
     let wy = ground - h * 0.093;
     let lit = (1.0 - day).clamp(0.0, 1.0);
-    let glass = mix(Color32::from_rgb(0x46, 0x64, 0x4e), Color32::from_rgb(0xff, 0xd0, 0x7e), lit);
+    let pane = mix(Color32::from_rgb(0x46, 0x64, 0x4e), Color32::from_rgb(0xff, 0xd0, 0x7e), lit);
     c.disc(wx, wy, w * 0.030, shade(door, 0.8));
-    c.disc(wx, wy, w * 0.026, glass);
+    c.disc(wx, wy, w * 0.026, pane);
     c.line(wx - w * 0.026, wy, wx + w * 0.026, wy, shade(door, 0.65));
     c.line(wx, wy - w * 0.026, wx, wy + w * 0.026, shade(door, 0.65));
     c.ring(wx, wy, w * 0.026, 1.0, shade(door, 1.2), 0.4);

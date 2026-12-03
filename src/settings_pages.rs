@@ -261,7 +261,7 @@ pub fn copy_library_ui(app: &mut App, ui: &mut egui::Ui, root: &std::path::Path,
     rescan
 }
 
-/// "Estilo" and "Fundo e vidro" in Aparência. Returns true when the appearance
+/// "Estilo" and "Fundo" in Aparência. Returns true when the appearance
 /// (light/dark) changed and the palette has to be rebuilt.
 pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Palette) -> bool {
     let mut retheme = false;
@@ -284,7 +284,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             }
         }
     });
-    ui.label(RichText::new("Um atalho para o papel de sempre ou para um fundo com vidro. As cores continuam vindo do tema e do destaque.").size(11.5).color(p.faint));
+    ui.label(RichText::new("Um atalho para o papel de sempre ou para um fundo com papel por cima. As cores continuam vindo do tema e do destaque.").size(11.5).color(p.faint));
     if let Some(id) = picked {
         if let Some((dark, _, preset, accent)) = wall::preset(id) {
             app.appearance.dark = dark;
@@ -298,25 +298,16 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             app.wallpaper.settings = preset;
             app.wallpaper.save(cfg);
             app.appearance.save(cfg);
-            app.sync_glass();
+            app.sync_surface();
             retheme = true;
         }
     }
 
     ui.add_space(18.0);
-    kit::section(ui, "Fundo e vidro", p);
+    kit::section(ui, "Fundo", p);
     let mut chose: Option<wall::Kind> = None;
     let mut changed = false;
     let mut layout_changed = false;
-    changed |= kit::setting(ui, "Vidro líquido", "A página, as barras e as abas viram vidro fosco sobre o fundo. Sem fundo, a opção escolhe a Colina.", p, |ui| {
-        let r = kit::toggle(ui, &mut s.glass, p);
-        if r.changed() && s.glass && s.kind == wall::Kind::None {
-            s.kind = wall::Kind::Scene;
-            s.scene = "colina".to_string();
-        }
-        r.changed()
-    });
-
     let kinds = [("", "Nenhum"), (icons::SPARKLES, "Cena"), (icons::IMAGE, "Imagem"), (icons::FILM, "Vídeo")];
     let selected = match s.kind {
         wall::Kind::None => 0,
@@ -454,11 +445,11 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             }
             changed |= kit::setting(ui, "Esmaecer até a base", "A imagem some no rodapé da janela, como uma impressão.", p, |ui| kit::toggle(ui, &mut s.fade, p).changed());
         }
-        let layout = [("continuous", "Contínuo"), ("islands", "Ilhas de vidro"), ("column", "Coluna difusa")];
+        let layout = [("continuous", "Contínuo"), ("islands", "Ilhas"), ("column", "Coluna")];
         let li = layout.iter().position(|l| l.0 == s.layout).unwrap_or(0);
-        kit::setting(ui, "Janela", "Contínuo preenche a janela; Ilhas de vidro separa os painéis; Coluna difusa dissolve o centro na cena.", p, |ui| {
+        kit::setting(ui, "Janela", "Contínuo cobre a janela; Ilhas separa os painéis em cartões de papel; Coluna deixa o fundo nítido em volta da página.", p, |ui| {
             let mut idx = li;
-            egui::ComboBox::from_id_salt("glass-layout").width(170.0).selected_text(layout[idx].1).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("wallpaper-layout").width(170.0).selected_text(layout[idx].1).show_ui(ui, |ui| {
                 for (k, (id, name)) in layout.iter().enumerate() {
                     if ui.selectable_label(idx == k, *name).clicked() {
                         idx = k;
@@ -473,30 +464,12 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
 
     if s.kind != wall::Kind::None {
         ui.add_space(4.0);
-        let mut veil = (s.veil * 100.0).round() as u32;
-        changed |= kit::setting(ui, "Véu do vidro", "Quanto da cor do tema cobre o fundo. Em 0 o vidro fica cristalino.", p, |ui| {
+        let mut paper = (s.paper * 100.0).round() as u32;
+        changed |= kit::setting(ui, "Papel sobre o fundo", "Quanto da cor do tema cobre o fundo. Em 100% o papel é sólido; em 0% a imagem aparece inteira. Sem desfoque: uma lavagem uniforme.", p, |ui| {
             ui.spacing_mut().slider_width = 150.0;
-            let r = ui.add(egui::Slider::new(&mut veil, 0..=60).suffix("%"));
+            let r = ui.add(egui::Slider::new(&mut paper, 0..=100).suffix("%"));
             if r.changed() {
-                s.veil = veil as f32 / 100.0;
-            }
-            r.changed()
-        });
-        let mut blur = s.blur.round() as u32;
-        changed |= kit::setting(ui, "Desfoque", "O raio do vidro fosco, em pixels.", p, |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            let r = ui.add(egui::Slider::new(&mut blur, 0..=60).suffix(" px"));
-            if r.changed() {
-                s.blur = blur as f32;
-            }
-            r.changed()
-        });
-        let mut detail = (s.detail * 100.0).round() as u32;
-        changed |= kit::setting(ui, "Detalhe", "Uma pincelada da cena nítida por cima do vidro: devolve textura ao pixel art.", p, |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            let r = ui.add(egui::Slider::new(&mut detail, 0..=55).suffix("%"));
-            if r.changed() {
-                s.detail = detail as f32 / 100.0;
+                s.paper = paper as f32 / 100.0;
             }
             r.changed()
         });
@@ -506,15 +479,6 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             let r = ui.add(egui::Slider::new(&mut dim, 0..=70).suffix("%"));
             if r.changed() {
                 s.dim = dim as f32 / 100.0;
-            }
-            r.changed()
-        });
-        let mut bend = (s.bend * 100.0).round() as u32;
-        changed |= kit::setting(ui, "Curvatura do vidro", "A lente suave nas bordas de cada painel.", p, |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            let r = ui.add(egui::Slider::new(&mut bend, 0..=100).suffix("%"));
-            if r.changed() {
-                s.bend = bend as f32 / 100.0;
             }
             r.changed()
         });
@@ -538,7 +502,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
     if s != before || changed {
         app.wallpaper.settings = s;
         app.wallpaper.save(cfg);
-        app.sync_glass();
+        app.sync_surface();
         app.wallpaper.dirty = false;
         ui.ctx().request_repaint();
     }
@@ -570,8 +534,8 @@ fn preset_card(ui: &mut egui::Ui, id: &str, title: &str, selected: bool, p: Pale
 
 fn swatch(painter: &egui::Painter, r: egui::Rect, id: &str, p: Palette) {
     let (sky, low, ink) = match id {
-        "vidro" => (egui::Color32::from_rgb(0xae, 0xcc, 0xd8), egui::Color32::from_rgb(0x88, 0xb0, 0x8a), egui::Color32::from_rgb(0x24, 0x33, 0x31)),
-        "noite" => (egui::Color32::from_rgb(0x13, 0x1d, 0x3c), egui::Color32::from_rgb(0x2a, 0x3b, 0x50), egui::Color32::from_rgb(0xdc, 0xe6, 0xea)),
+        "zeron-violeta" => (egui::Color32::from_rgb(0xae, 0xcc, 0xd8), egui::Color32::from_rgb(0x88, 0xb0, 0x8a), egui::Color32::from_rgb(0x24, 0x33, 0x31)),
+        "zeron-farol" => (egui::Color32::from_rgb(0x13, 0x1d, 0x3c), egui::Color32::from_rgb(0x2a, 0x3b, 0x50), egui::Color32::from_rgb(0xdc, 0xe6, 0xea)),
         "aurora" => (egui::Color32::from_rgb(0x07, 0x12, 0x27), egui::Color32::from_rgb(0x14, 0x2b, 0x3b), egui::Color32::from_rgb(0xe6, 0xef, 0xf2)),
         _ => (egui::Color32::from_rgb(0xfa, 0xf8, 0xf1), egui::Color32::from_rgb(0xee, 0xe9, 0xdc), egui::Color32::from_rgb(0x4a, 0x47, 0x3f)),
     };
@@ -593,10 +557,10 @@ fn swatch(painter: &egui::Painter, r: egui::Rect, id: &str, p: Palette) {
         ], ground, egui::Stroke::NONE));
     }
     match id {
-        "noite" => {
+        "zeron-farol" => {
             painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.2, r.height() * 0.25), r.height() * 0.09, egui::Color32::from_rgb(0xf0, 0xea, 0xcb));
         }
-        "vidro" => {
+        "zeron-violeta" => {
             painter.circle_filled(r.right_top() + egui::vec2(-r.width() * 0.18, r.height() * 0.22), r.height() * 0.10, egui::Color32::from_rgb(0xff, 0xee, 0xbe));
         }
         "aurora" => {
@@ -617,9 +581,15 @@ fn swatch(painter: &egui::Painter, r: egui::Rect, id: &str, p: Palette) {
     if id == "papel" {
         return;
     }
-    // a small pane of frosted glass floating over the scene
-    let glass = egui::Rect::from_center_size(r.center() + egui::vec2(0.0, r.height() * 0.06), egui::vec2(r.width() * 0.52, r.height() * 0.38));
-    painter.rect(glass, 4.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if p.dark { 34 } else { 96 }), egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(45)), egui::StrokeKind::Inside);
+    // a small sheet of paper over the picture, as the app draws its surfaces
+    let card = egui::Rect::from_center_size(r.center() + egui::vec2(0.0, r.height() * 0.06), egui::vec2(r.width() * 0.52, r.height() * 0.38));
+    let paper = if p.dark { egui::Color32::from_rgb(0x22, 0x22, 0x22) } else { egui::Color32::from_rgb(0xfb, 0xfa, 0xf7) };
+    painter.rect(card, 4.0, paper, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+    for i in 0..3 {
+        let y = card.top() + card.height() * (0.30 + i as f32 * 0.17);
+        let w = card.width() * if i == 2 { 0.44 } else { 0.72 };
+        painter.hline(card.left() + 8.0..=card.left() + w, y, egui::Stroke::new(1.0_f32, theme::mix(paper, ink, 0.22)));
+    }
 }
 
 enum ThemeMsg {

@@ -213,11 +213,8 @@ pub struct App {
     /// The shared library being copied (Settings → Images).
     pub copy_job: Option<crate::settings_pages::CopyJob>,
     pub theme_browser: crate::settings_pages::ThemeBrowser,
-    /// The animated or still backdrop and the glass material.
+    /// The animated or still backdrop behind the paper.
     pub wallpaper: crate::wallpaper::Wallpaper,
-    /// eframe 0.38's wgpu state, kept so a vault opened later can rebuild
-    /// the native glass on the same device.
-    pub wgpu_state: Option<eframe::egui_wgpu::RenderState>,
     /// The centre divided in panes (`None`: one pane, the active tab).
     pub panes: Option<crate::panes::Node>,
     /// The tab of the pane in use last frame.
@@ -300,7 +297,6 @@ impl App {
             copy_job: None,
             theme_browser: crate::settings_pages::ThemeBrowser::new(),
             wallpaper: Default::default(),
-            wgpu_state: cc.wgpu_render_state.clone(),
             panes: None,
             pane_focus: 0,
             pane_drag: None,
@@ -344,13 +340,6 @@ impl App {
             themed: false,
             last_generation: 0,
         };
-        if let Some(state) = &cc.wgpu_render_state {
-            app.wallpaper.attach_wgpu(state);
-        }
-        #[cfg(feature = "glow-glass")]
-        if let Some(gl) = &cc.gl {
-            app.wallpaper.attach_gl(gl.clone());
-        }
         if let Some(v) = vault {
             app.open_vault(&cc.egui_ctx, v);
         }
@@ -365,18 +354,7 @@ impl App {
         config::remember_vault(&root);
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
-        // The GL context was attached before the first vault opened; keep it
-        // for the wallpaper built for this vault.
-        #[cfg(feature = "glow-glass")]
-        let gl = self.wallpaper.gl.clone();
         self.wallpaper = crate::wallpaper::Wallpaper::load(&cfg);
-        if let Some(state) = &self.wgpu_state {
-            self.wallpaper.attach_wgpu(state);
-        }
-        #[cfg(feature = "glow-glass")]
-        if let Some(gl) = gl {
-            self.wallpaper.attach_gl(gl);
-        }
         self.daily = DailySettings::load(&cfg);
         self.templater_settings = TemplaterSettings::load(&cfg);
         let dv = cfg.tool("dataview", "dataview");
@@ -1110,64 +1088,62 @@ impl App {
         self.journal.save_all();
     }
 
-    /// Keep the palette's glass fields in step with the wallpaper settings.
-    pub fn sync_glass(&mut self) {
-        self.palette.glass = self.wallpaper.glass_on();
-        self.palette.veil = self.wallpaper.settings.veil;
-        self.palette.glass_islands = self.palette.glass && self.wallpaper.settings.layout == "islands";
-        self.palette.glass_feather = if self.palette.glass && self.wallpaper.settings.layout == "column" { 8.0 } else { 0.0 };
-        self.palette.glass_tint = if self.palette.glass {
-            let warm = match self.wallpaper.settings.scene.as_str() {
-                "shire" => true,
-                "koi" => false,
-                "dunes" => true,
-                _ => false,
-            };
-            if warm {
-                if self.palette.dark {
-                    egui::Color32::from_rgb(0x2b, 0x25, 0x1d)
-                } else {
-                    egui::Color32::from_rgb(0xf7, 0xf1, 0xe3)
-                }
-            } else {
-                self.palette.bg
-            }
-        } else {
-            self.palette.bg
-        };
-        // Over a scene the quietest text needs a step more ink to stay legible.
-        self.palette.faint = if self.palette.glass {
+    /// Keep the palette's paper in step with the wallpaper settings.
+    pub fn sync_surface(&mut self) {
+        let w = &self.wallpaper.settings;
+        self.palette.wallpaper = self.wallpaper.on();
+        self.palette.paper = w.paper;
+        self.palette.islands = self.palette.wallpaper && w.layout == "islands";
+        self.palette.column = self.palette.wallpaper && w.layout == "column";
+        self.palette.paper_tint = self.palette.bg;
+        // Over a picture the quietest text needs a step more ink to stay legible.
+        self.palette.faint = if self.palette.wallpaper {
             crate::theme::mix(self.palette.bg, self.palette.text, 0.40)
         } else {
             crate::theme::mix(self.palette.bg, self.palette.text, 0.38)
         };
     }
 
-    /// A main surface: paper when there is no wallpaper, frosted glass when
-    /// there is one. The frame around it must not paint its own fill.
-    pub fn glass_at(&mut self, ui: &egui::Ui, fill: egui::Color32, delta: f32) {
+    /// A flat paper rectangle, with a shadow when it floats as a card.
+    fn paper_rect(&self, painter: &egui::Painter, rect: egui::Rect, fill: egui::Color32, alpha: f32, radius: f32, shadow: bool) {
         let p = self.palette;
-        let fill = if p.glass { p.glass_tint } else { fill };
-        if p.glass_islands {
-            let card = ui.clip_rect().shrink2(egui::vec2(6.0, 6.0));
-            self.wallpaper.glass_card(ui, card, fill, p, delta, 14.0);
-        } else {
-            self.wallpaper.glass_at(ui, fill, p, delta);
+        if shadow && radius > 0.0 {
+            let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 100 } else { 28 }) };
+            painter.add(shadow.as_shape(rect, radius));
+        }
+        let color = if alpha >= 0.999 { fill } else { crate::theme::veil(fill, alpha) };
+        painter.rect_filled(rect, radius, color);
+        if radius > 0.0 {
+            painter.rect_stroke(rect, radius, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
         }
     }
 
-    pub fn glass_card(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
+    /// A main surface: solid paper when there is no wallpaper, a flat paper
+    /// wash over it when there is one. The frame around it must not paint its
+    /// own fill. `delta` makes the chrome a little more opaque than the page.
+    pub fn surface_at(&mut self, ui: &egui::Ui, fill: egui::Color32, delta: f32) {
         let p = self.palette;
-        let fill = if p.glass { p.glass_tint } else { fill };
-        self.wallpaper.glass_card(ui, rect, fill, p, delta, radius);
+        if !p.wallpaper {
+            ui.painter().rect_filled(ui.clip_rect(), 0.0, fill);
+            return;
+        }
+        let (rect, radius) = if p.islands {
+            (ui.clip_rect().shrink2(egui::vec2(6.0, 6.0)), 14.0)
+        } else {
+            (ui.clip_rect(), 0.0)
+        };
+        self.paper_rect(ui.painter(), rect, p.paper_tint, (p.paper + delta).clamp(0.0, 1.0), radius, p.islands);
     }
 
-    /// The reading veil: a pane whose left and right edges dissolve into the
-    /// scene instead of ending on a line.
-    pub fn glass_veil(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
+    /// A floating card: a solid paper card without a wallpaper, a flat paper
+    /// card with a shadow over one.
+    pub fn surface_card(&mut self, ui: &egui::Ui, rect: egui::Rect, fill: egui::Color32, delta: f32, radius: f32) {
         let p = self.palette;
-        let fill = if p.glass { p.glass_tint } else { fill };
-        self.wallpaper.glass_veil(ui, rect, fill, p, delta, radius, p.glass_feather);
+        if p.wallpaper {
+            self.paper_rect(ui.painter(), rect, p.paper_tint, (p.paper + delta).clamp(0.0, 1.0), radius, true);
+        } else {
+            ui.painter().rect_filled(rect, radius, fill);
+        }
     }
 
     pub fn new_note(&mut self, folder: &str) {
@@ -1739,7 +1715,7 @@ impl eframe::App for App {
                 }
             }
             self.wallpaper.tick(ctx);
-            self.sync_glass();
+            self.sync_surface();
             if self.wallpaper.dirty {
                 self.wallpaper.dirty = false;
                 if let Some(cfg) = &self.cfg {
@@ -1748,7 +1724,9 @@ impl eframe::App for App {
             }
             self.wallpaper.paint(ctx);
         } else {
-            self.palette.glass = false;
+            self.palette.wallpaper = false;
+            self.palette.islands = false;
+            self.palette.column = false;
         }
         if self.vault.is_none() {
             self.video.tick(ctx);
@@ -1947,9 +1925,9 @@ impl App {
         }
         let mut collections_shown = self.images.panels[0] && !(self.video.docked() && ctx.input(|i| i.viewport_rect()).width() < 960.0);
         let collections_wanted = collections_shown;
-        egui::Panel::left("collections").resizable(true).show_separator_line(false).default_size(248.0).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut collections_shown, |ui| {
-            if p.glass {
-                self.glass_at(ui, p.bg_secondary, 0.09);
+        egui::Panel::left("collections").resizable(true).show_separator_line(false).default_size(248.0).frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut collections_shown, |ui| {
+            if p.wallpaper {
+                self.surface_at(ui, p.bg_secondary, 0.09);
             }
             let clip = ui.clip_rect();
             ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -1969,9 +1947,9 @@ impl App {
         let notes_max = if self.video.docked() { (ui.available_rect_before_wrap().width() - 320.0).clamp(260.0, 900.0) } else { 900.0 };
         let mut notes_shown = self.images.panels[1] || self.video.docked();
         let notes_wanted = notes_shown;
-        egui::Panel::right("image-notes").resizable(true).show_separator_line(false).default_size(420.0).size_range(260.0..=notes_max).frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(egui::Margin::ZERO)).show_collapsible(ui, &mut notes_shown, |ui| {
-            if p.glass {
-                self.glass_at(ui, p.bg, 0.0);
+        egui::Panel::right("image-notes").resizable(true).show_separator_line(false).default_size(420.0).size_range(260.0..=notes_max).frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(egui::Margin::ZERO)).show_collapsible(ui, &mut notes_shown, |ui| {
+            if p.wallpaper {
+                self.surface_at(ui, p.bg, 0.0);
             }
             let clip = ui.clip_rect();
             ui.painter().vline(clip.left() + 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
@@ -2034,14 +2012,14 @@ impl App {
         let mut act = None;
         // a moodboard runs to the edges; the mosaic has a margin
         let margin = if self.images.mb.open && self.images.mb.board_open() { egui::Margin::ZERO } else { egui::Margin { left: 18, right: 18, top: 14, bottom: 10 } };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.glass { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ui, |ui| {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("ateliet-work-rect"), ui.max_rect()));
-            if p.glass {
+            if p.wallpaper {
                 let card = ui.max_rect();
-                if p.glass_feather > 0.1 {
-                    self.glass_veil(ui, card, p.bg, -0.03, 16.0);
+                if p.column {
+                    self.surface_card(ui, card, p.bg, -0.03, 16.0);
                 } else {
-                    self.glass_card(ui, card, p.bg, -0.03, 16.0);
+                    self.surface_card(ui, card, p.bg, -0.03, 16.0);
                 }
             }
             if let Some(v) = &self.vault {
@@ -2396,7 +2374,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         let p = self.palette;
-        let frame = if p.glass {
+        let frame = if p.wallpaper {
             egui::Frame::new().inner_margin(egui::Margin::same(7))
         } else {
             egui::Frame::new().inner_margin(egui::Margin::ZERO)
@@ -2409,24 +2387,24 @@ impl App {
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("ateliet-work-rect"), ui.max_rect()));
             let mut column = None;
-            if p.glass && p.glass_feather > 0.1 && column_ok {
+            if p.wallpaper && p.column && column_ok {
                 // A floating reading pane, narrower than the window, so the
-                // scene keeps its margins and the glass shows its edges.
+                // scene keeps its margins and the paper shows its edges.
                 let full = ui.max_rect();
                 let w = (full.width() * 0.62).clamp(420.0, 900.0).min((full.width() - 24.0).max(120.0));
                 let card = egui::Rect::from_center_size(full.center(), egui::vec2(w, (full.height() - 6.0).max(120.0)));
                 let shadow = egui::Shadow { offset: [0, 16], blur: 52, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 80 }) };
                 ui.painter().add(shadow.as_shape(card, 24.0));
-                self.glass_veil(ui, card, p.bg, -0.03, 24.0);
+                self.surface_card(ui, card, p.bg, -0.03, 24.0);
                 let inner = card.shrink2(egui::vec2(34.0, 14.0));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
                 child.set_clip_rect(inner.intersect(ui.clip_rect()));
                 column = Some(child);
-            } else if p.glass {
+            } else if p.wallpaper {
                 let card = ui.max_rect();
                 let shadow = egui::Shadow { offset: [0, 14], blur: 48, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 150 } else { 70 }) };
                 ui.painter().add(shadow.as_shape(card, 18.0));
-                self.glass_card(ui, card, p.bg, -0.03, 18.0);
+                self.surface_card(ui, card, p.bg, -0.03, 18.0);
             } else {
                 ui.painter().rect_filled(ui.clip_rect(), 0.0, p.bg);
             }
@@ -2553,8 +2531,8 @@ impl App {
         let painter = ui.painter_at(rect);
         // One continuous page: focus lives in the title, not in a coloured
         // rule or a second shaded toolbar above the note. With a wallpaper the
-        // head stays part of the same pane of glass.
-        if !p.glass {
+        // head stays part of the same sheet of paper.
+        if !p.wallpaper {
             painter.rect_filled(rect, 0.0, p.bg);
         }
         let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), egui::vec2(24.0, 24.0));
