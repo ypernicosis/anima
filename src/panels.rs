@@ -1320,6 +1320,10 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             });
             let mut tools = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                let (g, tip) = if app.left_open { (icons::PANEL_LEFT_CLOSE, "Esconder painel esquerdo") } else { (icons::PANEL_LEFT_OPEN, "Mostrar painel esquerdo") };
+                if icon_button(ui, g, tip, false, p).clicked() {
+                    app.left_open = !app.left_open;
+                }
                 let (g, tip) = if app.right_open { (icons::PANEL_RIGHT_CLOSE, "Esconder painel direito") } else { (icons::PANEL_RIGHT_OPEN, "Mostrar painel direito") };
                 if icon_button(ui, g, tip, false, p).clicked() {
                     app.right_open = !app.right_open;

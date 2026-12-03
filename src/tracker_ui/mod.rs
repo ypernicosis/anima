@@ -1169,8 +1169,14 @@ impl Tracker {
             self.reload(vault);
         }
         let today = datefmt::today().date();
-        let wide = ctx.input(|i| i.viewport_rect()).width() >= 1040.0;
-        let very_wide = ctx.input(|i| i.viewport_rect()).width() >= 1240.0;
+        let width = ctx.input(|i| i.viewport_rect()).width();
+        let wide = width >= 1040.0;
+        let very_wide = width >= 1240.0;
+        // Only show a panel toggle when the panel can actually appear: the
+        // board gives way to the inspector on medium windows, and both fit
+        // only on a very wide one.
+        let left_toggle = if self.tab == Tab::Panorama { wide && (width < 1380.0 || width >= 1620.0) } else { wide };
+        let right_toggle = if self.tab == Tab::Panorama { width >= 1380.0 } else { very_wide };
 
         // mode bar
         let mut close = false;
@@ -1213,13 +1219,13 @@ impl Tracker {
                     if crate::kit::icon_button(ui, crate::icons::X, "Voltar à escrita (Esc)", false, p).clicked() {
                         close = true;
                     }
-                    if very_wide {
-                        if crate::kit::icon_button(ui, crate::icons::PANEL_RIGHT, "Mostrar ou esconder o resumo", self.show_inspector, p).clicked() {
+                    if right_toggle {
+                        if crate::kit::icon_button(ui, crate::icons::PANEL_RIGHT, "Mostrar ou esconder o painel", self.show_inspector, p).clicked() {
                             toggle_inspector = true;
                         }
                     }
-                    if wide {
-                        if crate::kit::icon_button(ui, crate::icons::PANEL_LEFT, "Mostrar ou esconder os hábitos", self.show_side, p).clicked() {
+                    if left_toggle {
+                        if crate::kit::icon_button(ui, crate::icons::PANEL_LEFT, if self.tab == Tab::Panorama { "Mostrar ou esconder as frentes" } else { "Mostrar ou esconder os hábitos" }, self.show_side, p).clicked() {
                             toggle_side = true;
                         }
                     }
@@ -1261,7 +1267,6 @@ impl Tracker {
             self.show_inspector = !self.show_inspector;
         }
 
-        let width = ctx.input(|i| i.viewport_rect()).width();
         let inspector_visible = if self.tab == Tab::Panorama {
             self.show_inspector && width >= 1380.0
         } else {
