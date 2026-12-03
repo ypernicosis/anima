@@ -856,7 +856,7 @@ impl Wallpaper {
                 let pane = liquid::Pane { x: (rect.min.x - screen.min.x) * scale, y: (rect.min.y - screen.min.y) * scale, w: rect.width() * scale, h: rect.height() * scale, radius: radius.max(0.0) * scale };
                 let tint = [fill.r() as f32 / 255.0, fill.g() as f32 / 255.0, fill.b() as f32 / 255.0, alpha];
                 native.add_pane(pane, tint, p.dark, self.settings.blur, scale);
-                ui.painter().add(wgpu_glass::callback(native.clone(), rect));
+                ui.painter().add(wgpu_glass::callback(native.clone(), rect, radius.max(0.0)));
                 let r = radius.max(0.0);
                 ui.painter().rect_stroke(rect.shrink(0.5), r, egui::Stroke::new(1.0_f32, crate::theme::veil(egui::Color32::WHITE, if p.dark { 0.22 } else { 0.38 })), egui::StrokeKind::Inside);
                 ui.painter().rect_stroke(rect.shrink(1.6), (r - 1.0).max(0.0), egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(if p.dark { 38 } else { 16 })), egui::StrokeKind::Inside);

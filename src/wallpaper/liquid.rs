@@ -117,9 +117,16 @@ impl Liquid {
         // spacing) and distort the shapes away from the panel rectangles.
         for (pane, tint) in panes {
             let material = liquid_rust::Material {
-                frost,
+                frost: frost * 0.7,
                 tint: Some(liquid_rust::Color { r: tint[0], g: tint[1], b: tint[2], a: tint[3] }),
-                dim: 0.08,
+                dim: 0.16,
+                refraction: 0.9,
+                depth: 36.0,
+                dispersion: 0.28,
+                specular: 0.55,
+                rim: 0.22,
+                edge: 0.28,
+                shadow: liquid_rust::Shadow { offset_y: 10.0, blur: 20.0, opacity: 0.10 },
                 ..liquid_rust::Material::clear()
             };
             let glass = liquid_rust::Glass::new(liquid_rust::Rect::new(pane.x, pane.y, pane.w, pane.h))

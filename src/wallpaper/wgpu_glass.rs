@@ -126,14 +126,17 @@ impl Shared {
     }
 }
 
-pub fn callback(shared: Arc<Shared>, rect: egui::Rect) -> egui::PaintCallback {
-    egui_wgpu::Callback::new_paint_callback(rect, Callback { shared, rect })
+pub fn callback(shared: Arc<Shared>, rect: egui::Rect, radius: f32) -> egui::PaintCallback {
+    egui_wgpu::Callback::new_paint_callback(rect, Callback { shared, rect, radius })
 }
 
 struct Callback {
     shared: Arc<Shared>,
     /// The panel's place on screen (points), for the texture UV of its glass.
     rect: egui::Rect,
+    /// Corner radius in points, so the square callback is clipped to the
+    /// rounded glass instead of showing sharp wallpaper in the corners.
+    radius: f32,
 }
 
 fn pane_key(rect: egui::Rect) -> u64 {
@@ -188,12 +191,14 @@ impl egui_wgpu::CallbackTrait for Callback {
             self.rect.width() * ppp / sw,
             self.rect.height() * ppp / sh,
         ];
-        let pane_bytes: Vec<u8> = pane.iter().flat_map(|v| v.to_le_bytes()).collect();
+        // Radius in content pixels (the texture is content-sized).
+        let radius = self.radius.max(0.0) * ppp * (w as f32 / sw);
+        let pane_bytes: Vec<u8> = pane.iter().chain([radius, 0.0, 0.0, 0.0].iter()).flat_map(|v| v.to_le_bytes()).collect();
         let key = pane_key(self.rect);
         if let std::collections::hash_map::Entry::Vacant(slot) = g.panes.entry(key) {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("ateliet-wgpu-glass-pane"),
-                size: 16,
+                size: 32,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -290,7 +295,7 @@ fn create_gpu(device: &wgpu::Device, target: wgpu::TextureFormat, w: u32, h: u32
 }
 
 const BLIT: &str = r#"
-struct U { pane: vec4f };
+struct U { pane: vec4f, info: vec4f };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -303,8 +308,18 @@ fn vs(@builtin(vertex_index) i: u32) -> V {
     return V(vec4f(p * 2.0 - 1.0, 0.0, 1.0), p);
 }
 
+fn sd_round_box(p: vec2f, half: vec2f, r: f32) -> f32 {
+    let q = abs(p - half) - (half - vec2f(r));
+    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
 @fragment
 fn fs(v: V) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(tex)) * u.pane.zw;
+    let r = min(u.info.x, min(size.x, size.y) * 0.5);
+    if r > 0.0 && sd_round_box(v.uv * size, size * 0.5, r) > 0.0 {
+        discard;
+    }
     return textureSample(tex, samp, u.pane.xy + v.uv * u.pane.zw);
 }
 "#;
