@@ -810,15 +810,19 @@ impl ImagesState {
             return self.viewer_ui(ui, p, vault);
         }
         let mut action = None;
-        // Both panel buttons sit together at the start of the row; the size
-        // slider is the last control, so its track cannot reach a button.
+        // the notes toggle sits at the right edge, the rest wraps before it
+        let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
+        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 50.0, bar.top()), bar.max);
+        // a child that doesn't move the cursor: the bar starts at the same top
+        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
+            action = Some(a);
+        }
         ui.scope(|ui| {
+            ui.set_max_width(ui.available_width() - 58.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
-                    action = Some(a);
-                }
-                if let Some(a) = panel_toggle(ui, self.panels, false, p) {
                     action = Some(a);
                 }
                 #[cfg(feature = "clip")]
@@ -836,7 +840,7 @@ impl ImagesState {
                 }
                 ui.add_space(4.0);
                 ui.label(kit::icon(icons::LAYOUT_GRID, 13.0).color(p.faint));
-                ui.spacing_mut().slider_width = 90.0;
+                ui.spacing_mut().slider_width = 70.0;
                 ui.add(egui::Slider::new(&mut self.cell, 90.0..=320.0).show_value(false)).on_hover_text("Tamanho das miniaturas");
                 ui.add_space(4.0);
                 // the order: by when they were saved, or shuffled

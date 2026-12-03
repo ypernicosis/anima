@@ -2184,7 +2184,7 @@ impl App {
                     // A little air around the toolbar and the mosaic; the
                     // card should not start with icons against its corners.
                     egui::Frame::new()
-                        .inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 6 })
+                        .inner_margin(egui::Margin { left: 6, right: 6, top: 6, bottom: 4 })
                         .show(ui, |ui| act = self.images.center_ui(ui, p, v));
                 }
             }
