@@ -818,8 +818,9 @@ impl ImagesState {
         if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
             action = Some(a);
         }
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width() - 50.0);
+        let content = egui::Rect::from_min_max(bar.min, egui::pos2(bar.right() - 50.0, bar.bottom()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
+            ui.set_width(content.width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
