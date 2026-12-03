@@ -33,7 +33,7 @@ impl Journal {
     pub fn shelf_ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let p = cx.palette;
         let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 16.0, draw::desk_color(p));
+        ui.painter().rect_filled(full, 0.0, draw::desk_color(p));
         let mut open: Option<String> = None;
         egui::ScrollArea::vertical().id_salt("journal-shelf").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin { left: 48, right: 48, top: 36, bottom: 36 }).show(ui, |ui| {
