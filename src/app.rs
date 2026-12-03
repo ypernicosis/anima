@@ -2178,7 +2178,15 @@ impl App {
                 }
             }
             if let Some(v) = &self.vault {
-                act = self.images.center_ui(ui, p, v);
+                if self.images.mb.open && self.images.mb.board_open() {
+                    act = self.images.center_ui(ui, p, v);
+                } else {
+                    // A little air around the toolbar and the mosaic; the
+                    // card should not start with icons against its corners.
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 6 })
+                        .show(ui, |ui| act = self.images.center_ui(ui, p, v));
+                }
             }
         });
         match act {
