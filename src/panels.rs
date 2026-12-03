@@ -321,9 +321,7 @@ pub fn left(app: &mut App, ui: &mut egui::Ui) {
 fn files(app: &mut App, ui: &mut egui::Ui) {
     let Some(v) = &app.vault else { return };
     let p = app.palette;
-    let name = v.name.clone();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(&name).font(kit::medium(theme::UI)).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             if kit::icon_button_sized(ui, icons::FOLDER_PLUS, "Nova pasta", false, p, 24.0, 14.0).clicked() {
