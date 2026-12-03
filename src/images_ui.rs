@@ -812,14 +812,14 @@ impl ImagesState {
         let mut action = None;
         // the notes toggle sits at the right edge, the rest wraps before it
         let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
-        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 30.0, bar.top()), bar.max);
+        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 38.0, bar.top()), bar.max);
         // a child that doesn't move the cursor: the bar starts at the same top
         let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
         if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
             action = Some(a);
         }
         ui.scope(|ui| {
-            ui.set_max_width(ui.available_width() - 36.0);
+            ui.set_max_width(ui.available_width() - 50.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
@@ -1318,7 +1318,12 @@ impl ImagesState {
                 v.full = false;
             }
             ui.add_space(4.0);
-            ui.label(RichText::new(&e.name).font(kit::medium(14.0)).color(p.text));
+            let name_w = (ui.available_width() - 420.0).max(80.0);
+            let name = ui.add_sized(
+                [name_w, 22.0],
+                egui::Label::new(RichText::new(&e.name).font(kit::medium(14.0)).color(p.text)).truncate(),
+            );
+            name.on_hover_text(&e.name);
             // the size only where the buttons on the right leave room for it
             if ui.available_width() > 380.0 {
                 ui.label(RichText::new(format!("{} × {}", e.width, e.height)).size(12.0).color(p.faint));
