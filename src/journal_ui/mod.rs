@@ -1279,11 +1279,15 @@ impl Journal {
             }
         }
         let p = cx.palette;
+        // On a wallpaper the app draws one rounded paper card behind the
+        // mode; the panels stay transparent so there is a single surface.
+        let chrome_fill = if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg_secondary };
+        let page_fill = if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg };
         // the material slides in from the left
         let mut panel = self.panel;
         if self.book.is_some() {
             let mut shown = panel.is_some() && !self.immersive;
-            egui::Panel::left("journal-material").resizable(true).show_separator_line(false).default_size(300.0).size_range(220.0..=520.0).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut shown, |ui| {
+            egui::Panel::left("journal-material").resizable(true).show_separator_line(false).default_size(300.0).size_range(220.0..=520.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 12, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut shown, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.right() - 0.5, clip.y_range(), egui::Stroke::new(1.0_f32, p.border));
                 self.material(ui, cx, &mut panel);
@@ -1293,7 +1297,7 @@ impl Journal {
             }
         }
         self.panel = panel;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(page_fill).inner_margin(egui::Margin::ZERO)).show(ui, |ui| {
             if self.book.is_some() {
                 self.notebook_ui(ui, cx);
             } else {

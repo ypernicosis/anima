@@ -940,19 +940,23 @@ impl BoardEditor {
             })
         });
         let Some(trigger) = color_button else { return };
-        // A distinct id: using the trigger response id here makes egui think
-        // the popup was already open on the click frame and close it again.
-        let popup = ui.make_persistent_id("board-colour");
+        // egui's own id for a toggle-button popup is the button id plus
+        // "popup". Using another id (or the button's bare id) makes the click
+        // that opens the picker close it again on the same frame.
+        let popup = trigger.id.with("popup");
         let open_before = egui::Popup::is_id_open(ui.ctx(), popup);
         let was_open = ui.data(|d| d.get_temp::<bool>(popup.with("was-open"))).unwrap_or(false);
         if was_open && !open_before {
             self.remember_color(&self.color_hex());
         }
-        if toggle_palette || trigger.clicked() {
-            egui::Popup::toggle_id(ui.ctx(), popup);
+        if toggle_palette {
+            if open_before {
+                egui::Popup::close_id(ui.ctx(), popup);
+            } else {
+                egui::Popup::open_id(ui.ctx(), popup);
+            }
         }
-        if egui::Popup::is_id_open(ui.ctx(), popup) {
-            egui::Popup::from_response(&trigger).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        egui::Popup::from_toggle_button_response(&trigger).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_width(color_ui::WIDTH);
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 7.0);
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -990,7 +994,6 @@ impl BoardEditor {
                     egui::Popup::close_all(ui.ctx());
                 }
             });
-        }
         if hsv_changed {
             self.set_hsv(hsv);
         }
