@@ -1976,7 +1976,8 @@ fn caret_span(galley: &egui::Galley, cursor: egui::text::CCursor, fonts: &mut eg
         before.or_else(|| r.glyphs.iter().filter(|g| g.pos.x >= x - 0.01).find(seen))
     });
     let (top, bottom) = match (glyph, glyph.is_none().then(format).flatten()) {
-        (Some(g), _) => (g.pos.y - g.font_ascent, g.pos.y - g.font_ascent + g.font_height),
+        // Glyph.pos is relative to its row; the caret is in galley space.
+        (Some(g), _) => (at.min.y + g.pos.y - g.font_ascent, at.min.y + g.pos.y - g.font_ascent + g.font_height),
         (None, Some(format)) => {
             // a space of the line's format, laid out alone: where its box sits in its row
             let mut probe = LayoutJob::default();
@@ -2552,6 +2553,21 @@ mod tests {
         let (_, lines) = highlight_lines("- a\n- b", &st, Reveal(Some((1, 1))));
         assert_eq!(lines[0].deco, Deco::None);
         assert_eq!(lines[1].deco, Deco::Bullet(0));
+    }
+
+    #[test]
+    fn the_caret_has_height_on_rows_with_text() {
+        let st = styles();
+        let mut fonts = egui::text::Fonts::new(egui::epaint::TextOptions { max_texture_side: 2048, ..Default::default() }, crate::fonts::definitions());
+        let mut view = fonts.with_pixels_per_point(1.0);
+        let mut cache = HighlightCache::default();
+        let text = "primeira linha\nsegunda linha";
+        let (g, _) = cache.live(&mut view, 1.0, text, &st, Reveal(None), 300.0);
+        let at = text.chars().position(|c| c == '\n').unwrap() + 3;
+        let cursor = egui::text::CCursor::new(at);
+        assert_eq!(g.layout_from_cursor(cursor).row, 1);
+        let (_, top, bottom) = caret_span(&g, cursor, &mut view, || None);
+        assert!(bottom > top + 1.0, "caret must not collapse on a row with text: {top}..{bottom}");
     }
 
     #[test]
