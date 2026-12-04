@@ -1851,6 +1851,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        // A mode can leave a grab/resize cursor behind when it switches;
+        // start every frame from the arrow and let the widgets ask for theirs.
+        ctx.set_cursor_icon(egui::CursorIcon::Default);
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
