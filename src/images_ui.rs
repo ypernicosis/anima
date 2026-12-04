@@ -810,17 +810,19 @@ impl ImagesState {
             return self.viewer_ui(ui, p, vault);
         }
         let mut action = None;
-        // the notes toggle sits at the right edge, the rest wraps before it
+        // A single, deliberate row: both panel buttons on the left, a
+        // flexible search field, the thumbnail size and the order. The notes
+        // toggle is reserved at the right edge, outside the row's flow.
         let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
-        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 50.0, bar.top()), bar.max);
-        // a child that doesn't move the cursor: the bar starts at the same top
+        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 38.0, bar.top()), bar.max);
         let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
         if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
             action = Some(a);
         }
+        let mut pick = None;
         ui.scope(|ui| {
-            ui.set_max_width(ui.available_width() - 58.0);
-            ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(ui.available_width() - 46.0);
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
                     action = Some(a);
@@ -829,20 +831,21 @@ impl ImagesState {
                 let hint = if self.vision.ready() { "Descreva uma imagem" } else { "Buscar imagens pelo nome" };
                 #[cfg(not(feature = "clip"))]
                 let hint = "Buscar imagens pelo nome";
-                ui.allocate_ui(egui::vec2(320.0, 30.0), |ui| {
+                // The fixed controls need about 170 px; everything else goes
+                // to the search field, which never forces the row to wrap.
+                let search_w = (ui.available_width() - 210.0).clamp(120.0, 330.0);
+                ui.allocate_ui(egui::vec2(search_w, 30.0), |ui| {
                     let r = kit::search_field(ui, &mut self.query, hint, p);
                     if r.changed() {
                         self.similar_to = None;
                     }
                 });
-                if self.similar_to.is_some() && kit::button(ui, Some(icons::X), "Semelhantes", p).on_hover_text("Voltar a todas as imagens").clicked() {
+                if self.similar_to.is_some() && kit::icon_button(ui, icons::X, "Voltar a todas as imagens", true, p).clicked() {
                     self.similar_to = None;
                 }
-                ui.add_space(4.0);
                 ui.label(kit::icon(icons::LAYOUT_GRID, 13.0).color(p.faint));
                 ui.spacing_mut().slider_width = 70.0;
                 ui.add(egui::Slider::new(&mut self.cell, 90.0..=320.0).show_value(false)).on_hover_text("Tamanho das miniaturas");
-                ui.add_space(4.0);
                 // the order: by when they were saved, or shuffled
                 let (glyph, tip) = match self.order {
                     Order::Newest => (icons::CALENDAR_CLOCK, "Salvas por último primeiro"),
@@ -850,24 +853,26 @@ impl ImagesState {
                     Order::Shuffled(_) => (icons::SHUFFLE, "Embaralhadas"),
                 };
                 let or = kit::icon_button_sized(ui, glyph, tip, false, p, 26.0, 14.0);
-                let mut pick = None;
                 egui::Popup::from_toggle_button_response(&or).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
-                    ui.set_min_width(220.0);
+                    ui.set_min_width(230.0);
                     for (o, g, l) in [(Order::Newest, icons::CALENDAR_CLOCK, "Salvas por último primeiro"), (Order::Oldest, icons::CALENDAR_RANGE, "Na ordem em que foram salvas"), (Order::Shuffled(0), icons::SHUFFLE, "Embaralhar")] {
                         let on = std::mem::discriminant(&o) == std::mem::discriminant(&self.order);
                         if kit::menu_entry(ui, g, l, if on { "atual" } else { "" }, true, false, p) {
                             pick = Some(o);
                         }
                     }
+                    if matches!(self.order, Order::Shuffled(_)) && kit::menu_item(ui, icons::REFRESH_CW, "Embaralhar de novo", p) {
+                        pick = Some(Order::Shuffled(0));
+                    }
                 });
-                if matches!(self.order, Order::Shuffled(_)) && kit::icon_button_sized(ui, icons::REFRESH_CW, "Embaralhar de novo", false, p, 26.0, 14.0).clicked() {
-                    pick = Some(Order::Shuffled(0));
-                }
-                if let Some(o) = pick {
-                    self.set_order(if let Order::Shuffled(_) = o { Order::Shuffled(new_seed()) } else { o });
-                }
-                if !self.selection.is_empty() {
-                    ui.add_space(8.0);
+            });
+            // Selection and collection actions get their own quiet row, so
+            // they never squeeze the search or the size control.
+            let folder_note = self.folder.clone().filter(|f| !f.is_empty() && !Path::new(f).is_absolute());
+            if !self.selection.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(RichText::new(format!("{} {}", self.selection.len(), if self.selection.len() == 1 { "selecionada" } else { "selecionadas" })).color(p.muted));
                     if kit::primary(ui, "Inserir na nota", p).clicked() {
                         let keys = self.selected_keys();
@@ -879,23 +884,27 @@ impl ImagesState {
                     if kit::quiet(ui, None, "Limpar", p).clicked() {
                         self.selection.clear();
                     }
+                });
+            } else if let Some(f) = folder_note {
+                ui.add_space(6.0);
+                let name = f.rsplit('/').next().unwrap_or(&f).to_string();
+                if kit::button(ui, Some(icons::FILE_TEXT), "Nota da coleção", p).on_hover_text(format!("{f}/{name}.md: o que esta pasta reúne")).clicked() {
+                    action = Some(ImageAction::CollectionNote(f));
                 }
-                if let Some(f) = self.folder.clone().filter(|f| !f.is_empty() && !Path::new(f).is_absolute()) {
-                    if self.selection.is_empty() {
-                        ui.add_space(8.0);
-                        let name = f.rsplit('/').next().unwrap_or(&f).to_string();
-                        if kit::button(ui, Some(icons::FILE_TEXT), "Nota da coleção", p).on_hover_text(format!("{f}/{name}.md: o que esta pasta reúne")).clicked() {
-                            action = Some(ImageAction::CollectionNote(f));
-                        }
-                    }
-                }
-                if self.scanning.is_some() {
+            }
+            if self.scanning.is_some() {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
                     ui.spinner();
-                }
-                #[cfg(feature = "clip")]
-                self.vision_bar(ui, p);
-            });
+                    ui.label(RichText::new("Procurando imagens…").size(11.0).color(p.faint));
+                });
+            }
+            #[cfg(feature = "clip")]
+            self.vision_bar(ui, p);
         });
+        if let Some(o) = pick {
+            self.set_order(if let Order::Shuffled(_) = o { Order::Shuffled(new_seed()) } else { o });
+        }
         ui.add_space(14.0);
         self.refresh_shown();
         if self.shown.is_empty() {
