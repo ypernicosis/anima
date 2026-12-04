@@ -264,7 +264,7 @@ impl Journal {
         let canvas = ui.available_rect_before_wrap();
         let p = cx.palette;
         let desk = if self.immersive { crate::theme::mix(draw::desk_color(p), Color32::BLACK, if p.dark { 0.35 } else { 0.12 }) } else { draw::desk_color(p) };
-        ui.painter().rect_filled(canvas, 0.0, desk);
+        ui.painter().rect_filled(canvas, 16.0, desk);
         if b.look == Look::Thumbs {
             self.thumbs_ui(ui, &mut b, cx, canvas);
             self.book = Some(b);
