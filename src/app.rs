@@ -275,6 +275,9 @@ pub struct App {
     pub focus_restore: (bool, bool),
     themed: bool,
     last_generation: u64,
+    /// A screenshot requested by `ATELIET_SCREENSHOT`, for layout work.
+    screenshot_started: Option<Instant>,
+    screenshot_taken: bool,
 }
 
 fn system_locale() -> String {
@@ -349,6 +352,8 @@ impl App {
             focus_restore: (true, true),
             themed: false,
             last_generation: 0,
+            screenshot_started: None,
+            screenshot_taken: false,
         };
         if let Some(v) = vault {
             app.open_vault(&cc.egui_ctx, v);
@@ -1813,6 +1818,47 @@ impl App {
     /// The old 0.31 test entry point: one UI pass on the root `Ui`.
     pub fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         ctx.root_ui(|ui| eframe::App::ui(self, ui, frame));
+        self.screenshot_if_requested(ctx);
+    }
+}
+
+impl App {
+    /// A layout screenshot, opt-in through `ATELIET_SCREENSHOT`. It costs
+    /// nothing unless the variable is set.
+    fn screenshot_if_requested(&mut self, ctx: &egui::Context) {
+        let Ok(path) = std::env::var("ATELIET_SCREENSHOT") else { return };
+        if self.screenshot_taken {
+            return;
+        }
+        if self.screenshot_started.is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            eprintln!("[screenshot] waiting");
+        }
+        let started = *self.screenshot_started.get_or_insert_with(Instant::now);
+        let delay = std::env::var("ATELIET_SCREENSHOT_DELAY").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(1600);
+        if started.elapsed() < Duration::from_millis(delay) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        self.screenshot_taken = true;
+        let path = std::path::PathBuf::from(path);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        eprintln!("[screenshot] requested {} screen {:?}", path.display(), ctx.content_rect());
+        ctx.request_screenshot(move |image| {
+            let w = image.resolution()[0] as u32;
+            let h = image.resolution()[1] as u32;
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for px in image.pixels().iter() {
+                rgba.extend_from_slice(&[px.r(), px.g(), px.b(), px.a()]);
+            }
+            match image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8) {
+                Ok(()) => eprintln!("[screenshot] saved {} ({}x{})", path.display(), w, h),
+                Err(e) => eprintln!("[screenshot] failed {}: {e}", path.display()),
+            }
+        });
+        ctx.request_repaint_after(Duration::from_millis(100));
     }
 }
 
@@ -1851,6 +1897,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        self.screenshot_if_requested(ctx);
         // A mode can leave a grab/resize cursor behind when it switches;
         // start every frame from the arrow and let the widgets ask for theirs.
         ctx.set_cursor_icon(egui::CursorIcon::Default);

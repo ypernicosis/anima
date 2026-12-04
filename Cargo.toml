@@ -24,6 +24,9 @@ audio = ["dep:rodio"]
 clip = ["dep:ureq"]
 vision = ["clip", "ateliet_core/ort-bundled"]
 vision-dynamic = ["clip", "ateliet_core/ort-dynamic"]
+# Layout screenshots for development (`ATELIET_SCREENSHOT`). eframe keeps
+# this behind a hidden feature; it is not part of the normal build.
+screenshot = ["eframe/__screenshot"]
 
 [dependencies]
 ateliet_core = { path = "core" }

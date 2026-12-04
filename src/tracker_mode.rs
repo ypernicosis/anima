@@ -54,6 +54,41 @@ impl App {
         if std::env::var("ATELIET_TRACKER_VIEW").as_deref() == Ok("list") {
             self.tracker.project_view = crate::tracker_ui::ProjectView::List;
         }
+        if let Ok(id) = std::env::var("ATELIET_TRACKER_PROJECT") {
+            if let Some(v) = &self.vault {
+                self.tracker.open_obra(v, &id);
+                if let Ok(stage) = std::env::var("ATELIET_TRACKER_STAGE") {
+                    self.tracker.obra_open_stage(v, &stage);
+                }
+                if let Ok(section) = std::env::var("ATELIET_TRACKER_SECTION") {
+                    match section.to_lowercase().as_str() {
+                        "brief" => self.tracker.obra_open_brief(v),
+                        "tasks" | "tarefas" => self.tracker.obra_open_section(v, crate::tracker_ui::obra::Section::Tasks),
+                        "materials" | "materiais" => self.tracker.obra_open_section(v, crate::tracker_ui::obra::Section::Materials),
+                        "decisions" | "decisoes" | "decisões" => self.tracker.obra_open_section(v, crate::tracker_ui::obra::Section::Decisions),
+                        "questions" | "questoes" | "questões" => self.tracker.obra_open_section(v, crate::tracker_ui::obra::Section::Questions),
+                        "sessions" | "sessoes" | "sessões" => self.tracker.obra_open_section(v, crate::tracker_ui::obra::Section::Sessions),
+                        _ => {}
+                    }
+                }
+                if std::env::var("ATELIET_TRACKER_FOCUS").as_deref() == Ok("1") {
+                    if let Some(pr) = self.tracker.obra_project() {
+                        let stage = pr.next_step().map(|(_, m)| m.text.clone());
+                        let intention = pr.next_action().and_then(|(_, _, task)| task.map(|t| t.text.clone())).or_else(|| stage.clone()).unwrap_or_default();
+                        if let Some(o) = &mut self.tracker.obra {
+                            o.focus_stage = stage;
+                            o.focus_intention = intention;
+                            o.focus_open = true;
+                        }
+                    }
+                }
+                if std::env::var("ATELIET_TRACKER_CHECKIN").as_deref() == Ok("1") {
+                    if let Some(o) = &mut self.tracker.obra {
+                        o.checkin_open = true;
+                    }
+                }
+            }
+        }
         if let Ok(lens) = std::env::var("ATELIET_TRACKER_LENS") {
             self.tracker.project_lens = match lens.to_lowercase().as_str() {
                 "retomar" | "attention" => crate::tracker_ui::ProjectLens::Attention,
@@ -71,6 +106,7 @@ impl App {
     pub fn close_tracker(&mut self) {
         if self.tracker_mode {
             if let Some(v) = &self.vault {
+                self.tracker.flush_obra(v);
                 self.tracker.stop_timer(v);
                 self.tracker.stop_project_timer(v);
             }
@@ -79,13 +115,12 @@ impl App {
             }
             self.tracker.editor = None;
             self.tracker.entry_editor = None;
+            self.tracker.obra = None;
         }
         self.tracker_mode = false;
     }
 
     pub fn tracker_mode_ui(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let ctx = &ctx;
         let Some(v) = &self.vault else {
             self.tracker_mode = false;
             return;
@@ -113,6 +148,9 @@ impl App {
                 Out::Open(path) => {
                     self.close_tracker();
                     self.open(&path, false);
+                }
+                Out::OpenUrl(url) => {
+                    let _ = open::that(url);
                 }
                 Out::OpenTask(path, line) => {
                     self.close_tracker();

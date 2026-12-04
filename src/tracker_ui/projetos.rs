@@ -335,13 +335,14 @@ fn card(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, today: Na
     }
     ui.painter().text(egui::pos2(right, bar.center().y), Align2::RIGHT_CENTER, format!("{}%", pr.progress_percent()), kit::medium(9.5), p.muted);
 
-    // next step
-    let step = match pr.next_step() {
-        Some((_, m)) => m.text.clone(),
+    // next step, with the first open task of that stage when there is one
+    let next = pr.next_action();
+    let step = match &next {
+        Some((_, m, task)) => task.map(|t| t.text.clone()).unwrap_or_else(|| m.text.clone()),
         None if pr.milestones.is_empty() => "Definir as etapas".to_string(),
         None => "Tudo cumprido".to_string(),
     };
-    let has_step = pr.next_step().is_some();
+    let has_step = next.is_some();
     ui.painter().text(egui::pos2(left, rect.top() + 74.0), Align2::LEFT_CENTER, icons::ARROW_RIGHT, kit::icon_font(9.5), if has_step { color } else { p.faint });
     let galley = ui.painter().layout(step, FontId::proportional(10.5), if has_step { p.text } else { p.faint }, (right - left - 14.0).max(20.0));
     ui.painter().galley(egui::pos2(left + 14.0, rect.top() + 68.0), galley, if has_step { p.text } else { p.faint });
@@ -358,11 +359,8 @@ fn card(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, today: Na
     }
 
     let resp = ui.interact(rect, ui.id().with(("project-card", id)), Sense::click_and_drag());
-    if resp.clicked() {
-        t.select_project(id);
-        if ui.input(|i| i.viewport_rect().width()) < 1380.0 {
-            t.project_sheet = true;
-        }
+    if resp.clicked() && !resp.dragged() {
+        t.open_obra(vault, id);
     }
     if resp.drag_started() {
         if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
@@ -374,6 +372,10 @@ fn card(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, today: Na
 
 fn card_menu(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, id: &str, out: &mut Vec<Out>) {
     let Some(pr) = t.project(id).cloned() else { return };
+    if kit::menu_item(ui, icons::NOTEBOOK_PEN, "Entrar na obra", p) {
+        t.open_obra(vault, id);
+        ui.close();
+    }
     if kit::menu_item(ui, icons::PEN_LINE, "Editar projeto…", p) {
         t.edit_project(id);
         ui.close();
@@ -439,7 +441,8 @@ fn ghost(ui: &egui::Ui, t: &Tracker, p: Palette, drag: &super::ProjectDrag, pos:
     let bar = egui::Rect::from_min_size(rect.min + egui::vec2(14.0, 60.0), egui::vec2(rect.width() - 28.0, 4.0));
     painter.rect_filled(bar, 2.0, p.bg_active);
     painter.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * pr.progress(), 4.0)), 2.0, color);
-    painter.text(rect.min + egui::vec2(14.0, 72.0), Align2::LEFT_TOP, pr.next_step().map(|(_, m)| m.text.clone()).unwrap_or_else(|| "sem próximo passo".into()), FontId::proportional(10.0), p.muted);
+    let step = pr.next_action().map(|(_, m, task)| task.map(|t| t.text.clone()).unwrap_or_else(|| m.text.clone())).unwrap_or_else(|| "sem próximo passo".into());
+    painter.text(rect.min + egui::vec2(14.0, 72.0), Align2::LEFT_TOP, step, FontId::proportional(10.0), p.muted);
 }
 
 // ── list ────────────────────────────────────────────────────────────────────
@@ -519,8 +522,8 @@ fn list_row(
     child.allocate_ui_with_layout(egui::vec2(name_w, 40.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_width(name_w);
         ui.add(egui::Label::new(RichText::new(&pr.name).font(kit::medium(12.5)).color(p.text)).truncate());
-        let step = match pr.next_step() {
-            Some((_, m)) => m.text.clone(),
+        let step = match pr.next_action() {
+            Some((_, m, task)) => task.map(|t| t.text.clone()).unwrap_or_else(|| m.text.clone()),
             None if pr.milestones.is_empty() => "Sem etapas".into(),
             None => "Tudo cumprido".into(),
         };
@@ -550,10 +553,7 @@ fn list_row(
     });
     let resp = ui.interact(rect, ui.id().with(("project-row", &pr.id)), Sense::click());
     if resp.clicked() {
-        t.select_project(&pr.id);
-        if ui.input(|i| i.viewport_rect().width()) < 1380.0 {
-            t.project_sheet = true;
-        }
+        t.open_obra(vault, &pr.id);
     }
     if resp.double_clicked() {
         out.push(Out::Open(pr.path.clone()));
@@ -931,12 +931,12 @@ pub fn today_strip(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, widgets::project_icon(&pr.icon), kit::icon_font(12.0), color);
                     let name = ui.add(egui::Label::new(RichText::new(&pr.name).font(kit::medium(11.5)).color(p.text)).truncate().sense(Sense::click()));
                     if name.clicked() {
-                        t.select_project(&id);
-                        t.project_sheet = true;
                         t.tab = super::Tab::Panorama;
+                        t.open_obra(vault, &id);
                     }
-                    if let Some((_, step)) = pr.next_step() {
-                        ui.add(egui::Label::new(RichText::new(format!("· {}", step.text)).font(FontId::proportional(10.0)).color(p.faint)).truncate());
+                    if let Some((_, _, task)) = pr.next_action() {
+                        let step = task.map(|t| t.text.clone()).unwrap_or_else(|| pr.next_step().map(|(_, m)| m.text.clone()).unwrap_or_default());
+                        ui.add(egui::Label::new(RichText::new(format!("· {step}")).font(FontId::proportional(10.0)).color(p.faint)).truncate());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::chip(ui, "+30", false, p).clicked() {

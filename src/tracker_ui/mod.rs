@@ -11,6 +11,7 @@ mod editor;
 mod habitos;
 mod hoje;
 mod insights;
+pub mod obra;
 mod projetos;
 mod semana;
 mod tarefas;
@@ -127,6 +128,8 @@ pub enum Out {
     Toast(String),
     /// Leave the mode and open a note.
     Open(String),
+    /// Open an external URL in the system browser.
+    OpenUrl(String),
     /// Leave the mode and open a note at a line (a task).
     OpenTask(String, usize),
     /// Append a task to the tracker's own task note (created when missing).
@@ -163,6 +166,8 @@ struct Timer {
 /// A running focus timer for a project. Stopping it writes a session.
 struct ProjectTimer {
     project: String,
+    stage: Option<String>,
+    intention: String,
     started: Instant,
 }
 
@@ -213,6 +218,9 @@ pub struct Tracker {
     pub new_milestone: String,
     pub project_sheet: bool,
     project_timer: Option<ProjectTimer>,
+    /// The project the person has entered, with the section open and the
+    /// buffers being written. `None` on the portfolio.
+    pub obra: Option<obra::Obra>,
 }
 
 impl Default for Tracker {
@@ -258,6 +266,7 @@ impl Default for Tracker {
             new_milestone: String::new(),
             project_sheet: false,
             project_timer: None,
+            obra: None,
         }
     }
 }
@@ -269,6 +278,7 @@ impl Tracker {
         self.loaded = false;
         self.root = Some(vault.root.clone());
         self.day = datefmt::today().date();
+        self.obra = None;
         self.reload(vault);
     }
 
@@ -341,6 +351,9 @@ impl Tracker {
                 .max_by_key(|p| p.last_worked())
                 .or_else(|| projects.iter().find(|p| p.stage.is_active() && !p.archived))
                 .map(|p| p.id.clone());
+        }
+        if self.obra.as_ref().is_some_and(|o| !projects.iter().any(|p| p.id == o.project)) {
+            self.obra = None;
         }
         self.projects = projects;
         self.project_drag = None;
@@ -586,12 +599,16 @@ impl Tracker {
     }
 
     pub fn add_session(&mut self, vault: &Vault, id: &str, date: NaiveDate, minutes: u32, note: &str) {
+        self.add_session_on(vault, id, date, minutes, None, note);
+    }
+
+    pub fn add_session_on(&mut self, vault: &Vault, id: &str, date: NaiveDate, minutes: u32, stage: Option<&str>, note: &str) {
         if minutes == 0 {
             return;
         }
         self.push_project_undo(id);
         if let Some(i) = self.index_project_ro(id) {
-            self.projects[i].add_session(date, minutes, note);
+            self.projects[i].add_session_on(date, minutes, stage, note);
             let name = self.projects[i].name.clone();
             self.save_project(vault, id);
             self.notice = Some((format!("{minutes} min em {name}."), Instant::now()));
@@ -631,6 +648,12 @@ impl Tracker {
             self.stop_project_timer(vault);
             return;
         }
+        self.start_project_timer(vault, id, None, "");
+    }
+
+    /// Start a focus session on a project, optionally on a stage and with an
+    /// intention. Any other timer is closed first, recording its time.
+    pub fn start_project_timer(&mut self, vault: &Vault, id: &str, stage: Option<&str>, intention: &str) {
         if self.timer.is_some() {
             self.stop_timer(vault);
         }
@@ -638,7 +661,20 @@ impl Tracker {
         if self.index_project_ro(id).is_none() {
             return;
         }
-        self.project_timer = Some(ProjectTimer { project: id.to_string(), started: Instant::now() });
+        self.project_timer = Some(ProjectTimer {
+            project: id.to_string(),
+            stage: stage.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            intention: intention.trim().to_string(),
+            started: Instant::now(),
+        });
+    }
+
+    pub fn project_timer_stage(&self) -> Option<&str> {
+        self.project_timer.as_ref().and_then(|t| t.stage.as_deref())
+    }
+
+    pub fn project_timer_intention(&self) -> Option<&str> {
+        self.project_timer.as_ref().map(|t| t.intention.as_str()).filter(|s| !s.is_empty())
     }
 
     pub fn stop_project_timer(&mut self, vault: &Vault) {
@@ -649,7 +685,8 @@ impl Tracker {
         }
         let id = t.project;
         let minutes = (secs / 60.0).round().max(1.0) as u32;
-        self.add_session(vault, &id, datefmt::today().date(), minutes, "Sessão cronometrada");
+        let note = if t.intention.trim().is_empty() { "Sessão cronometrada".to_string() } else { t.intention.clone() };
+        self.add_session_on(vault, &id, datefmt::today().date(), minutes, t.stage.as_deref(), &note);
     }
 
     // ── project views ──────────────────────────────────────────────────────
@@ -1184,6 +1221,7 @@ impl Tracker {
 
         // mode bar
         let mut close = false;
+        let mut back_obra = false;
         let mut toggle_side = false;
         let mut toggle_inspector = false;
         egui::Panel::top("tracker-head").exact_size(54.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ui, |ui| {
@@ -1198,6 +1236,12 @@ impl Tracker {
                     ui.label(RichText::new("Ateliê").font(crate::kit::bold(16.0)).color(p.text));
                     ui.label(RichText::new("projetos, hábitos e tarefas").font(crate::kit::medium(9.5)).color(p.faint));
                 });
+                if self.obra.is_some() {
+                    if crate::kit::icon_button(ui, crate::icons::ARROW_LEFT, "Voltar ao panorama (Esc)", false, p).clicked() {
+                        back_obra = true;
+                    }
+                    ui.add_space(2.0);
+                }
                 ui.add_space(18.0);
                 if widgets::tab(ui, crate::icons::LAYOUT_DASHBOARD, "Panorama", self.tab == Tab::Panorama, p).clicked() {
                     self.tab = Tab::Panorama;
@@ -1264,6 +1308,9 @@ impl Tracker {
         if close {
             out.push(Out::Close);
         }
+        if back_obra {
+            self.close_obra(vault);
+        }
         if toggle_side {
             self.show_side = !self.show_side;
         }
@@ -1271,14 +1318,19 @@ impl Tracker {
             self.show_inspector = !self.show_inspector;
         }
 
-        let inspector_visible = if self.tab == Tab::Panorama {
+        let in_obra = self.obra.is_some() && self.tab == Tab::Panorama;
+        let inspector_visible = if in_obra {
+            false
+        } else if self.tab == Tab::Panorama {
             self.show_inspector && width >= 1380.0
         } else {
             self.show_inspector && very_wide
         };
         // On the board, the left panel gives way to the project inspector on
         // medium windows; both only fit comfortably on a very wide one.
-        let side_visible = if self.tab == Tab::Panorama {
+        let side_visible = if in_obra {
+            false
+        } else if self.tab == Tab::Panorama {
             self.show_side && wide && (!inspector_visible || width >= 1620.0)
         } else {
             self.show_side && wide
@@ -1309,7 +1361,7 @@ impl Tracker {
                     self.inspector_ui(ui, vault, p, loc, &mut out);
                 }
             });
-        } else if self.tab == Tab::Panorama && self.project_sheet && self.selected_project.is_some() {
+        } else if self.tab == Tab::Panorama && !in_obra && self.project_sheet && self.selected_project.is_some() {
             egui::Panel::right("tracker-project-sheet").exact_size(324.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 10 })).show(ui, |ui| {
                 let clip = ui.clip_rect();
                 ui.painter().vline(clip.left() + 0.5, clip.y_range(), Stroke::new(1.0_f32, p.border));
@@ -1318,10 +1370,27 @@ impl Tracker {
         }
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(page_fill)).show(ui, |ui| {
-            let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            // The work has its own scroll, per section: entering it must not
+            // inherit the board's offset, and each chapter starts at its top.
+            let scroll_salt = if self.tab == Tab::Panorama {
+                match &self.obra {
+                    Some(o) => format!("obra:{}:{:?}", o.project, o.section),
+                    None => format!("tracker:{:?}", self.tab),
+                }
+            } else {
+                format!("tracker:{:?}", self.tab)
+            };
+            let reset_scroll = self.tab == Tab::Panorama && self.obra.as_ref().is_some_and(|o| o.scroll_top);
+            let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(scroll_salt);
+            if reset_scroll {
+                scroll = scroll.vertical_scroll_offset(0.0);
+                if let Some(o) = &mut self.obra {
+                    o.scroll_top = false;
+                }
+            }
             scroll.show(ui, |ui| {
                 let avail = ui.available_width();
-                let max_w = if self.tab == Tab::Panorama { 1560.0 } else { 1060.0 };
+                let max_w = if self.obra.is_some() && self.tab == Tab::Panorama { 1180.0 } else if self.tab == Tab::Panorama { 1560.0 } else { 1060.0 };
                 let w = (avail - 32.0).clamp(320.0, max_w);
                 let side = ((avail - w) / 2.0).max(0.0);
                 ui.horizontal_top(|ui| {
@@ -1331,6 +1400,7 @@ impl Tracker {
                         ui.set_max_width(w);
                         ui.add_space(18.0);
                         match self.tab {
+                            Tab::Panorama if self.obra.is_some() => obra::ui(self, ui, vault, p, today, &mut out),
                             Tab::Panorama => projetos::ui(self, ui, vault, p, loc, today, &mut out),
                             Tab::Today => hoje::ui(self, ui, vault, p, loc, today, &mut out),
                             Tab::Week => semana::ui(self, ui, vault, p, loc, today, &mut out),
@@ -1349,6 +1419,7 @@ impl Tracker {
         editor::entry_editor(ctx, self, vault, p, loc, &mut out);
         editor::project_editor(ctx, self, vault, p, loc, &mut out);
         editor::session_editor(ctx, self, vault, p, loc, &mut out);
+        self.obra_tick(vault);
 
         if let Some((text, _)) = self.notice.take() {
             out.push(Out::Toast(text));
@@ -1359,13 +1430,43 @@ impl Tracker {
     }
 
     fn keys(&mut self, ctx: &egui::Context, vault: &Vault, today: NaiveDate, out: &mut Vec<Out>) {
-        if self.editor.is_some() || self.entry_editor.is_some() || self.project_editor.is_some() || self.session_editor.is_some() || ctx.egui_wants_keyboard_input() {
+        if self.editor.is_some() || self.entry_editor.is_some() || self.project_editor.is_some() || self.session_editor.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.editor = None;
                 self.entry_editor = None;
                 self.project_editor = None;
                 self.session_editor = None;
             }
+            return;
+        }
+        if self.obra.is_some() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                let section = self.obra.as_ref().map(|o| o.section.clone()).unwrap_or(obra::Section::Home);
+                let mut close = false;
+                if let Some(o) = &mut self.obra {
+                    if o.link_open {
+                        o.link_open = false;
+                    } else if o.focus_open {
+                        o.focus_open = false;
+                    } else if o.checkin_open {
+                        o.checkin_open = false;
+                    } else if o.date_edit.is_some() {
+                        o.date_edit = None;
+                    } else if !matches!(section, obra::Section::Home) {
+                        o.section = obra::Section::Home;
+                    } else {
+                        close = true;
+                    }
+                }
+                if close {
+                    self.close_obra(vault);
+                } else {
+                    self.flush_obra(vault);
+                }
+                return;
+            }
+        }
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -1754,6 +1855,75 @@ mod tests {
         assert!(review_text.contains("tracker: revisão"));
         assert!(review_text.contains("| Teste | Música |"));
         assert!(review_text.contains("Segunda"));
+    }
+
+    #[test]
+    fn entering_a_work_writes_and_promotes_a_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Rotina/Projetos")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let mut p = Project::new("Rotina/Projetos/Teste.md", "Teste", "Música", today);
+        p.add_milestone("Primeira");
+        p.set_stage_body("Primeira", "Um texto sobre a etapa.");
+        std::fs::write(dir.path().join("Rotina/Projetos/Teste.md"), p.render()).unwrap();
+        let vault = crate::vault::Vault::open(dir.path(), egui::Context::default());
+        let mut t = Tracker::default();
+        t.open(&vault);
+        t.open_obra(&vault, "teste");
+        t.obra_open_stage(&vault, "Primeira");
+        assert_eq!(t.obra.as_ref().unwrap().stage_body, "Um texto sobre a etapa.");
+        t.obra.as_mut().unwrap().stage_body = "Um texto maior sobre a etapa.".into();
+        t.obra_stage_changed();
+        t.flush_obra(&vault);
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        assert!(text.contains("### Primeira"));
+        assert!(text.contains("Um texto maior"));
+
+        t.obra_promote_stage(&vault);
+        let stage_path = dir.path().join("Rotina/Projetos/Teste/Primeira.md");
+        assert!(stage_path.is_file());
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        assert!(text.contains("[[Rotina/Projetos/Teste/Primeira|Primeira]]"));
+        assert_eq!(std::fs::read_to_string(stage_path).unwrap(), "Um texto maior sobre a etapa.");
+
+        t.obra_open_stage(&vault, "Primeira");
+        assert!(t.obra.as_ref().unwrap().stage_note.is_some());
+        assert_eq!(t.obra.as_ref().unwrap().stage_body, "Um texto maior sobre a etapa.");
+        t.obra_add_task(&vault, Some("Primeira"), "Reservar o estúdio");
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        let parsed = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        assert_eq!(parsed.tasks.len(), 1);
+        assert_eq!(parsed.tasks[0].stage.as_deref(), Some("Primeira"));
+    }
+
+    #[test]
+    fn the_workspace_writes_tasks_materials_decisions_and_checkins() {
+        use ateliet_core::tracker::projects::{CheckInState, Material};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Rotina/Projetos")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let mut p = Project::new("Rotina/Projetos/Teste.md", "Teste", "Música", today);
+        p.add_milestone("Primeira");
+        std::fs::write(dir.path().join("Rotina/Projetos/Teste.md"), p.render()).unwrap();
+        let vault = crate::vault::Vault::open(dir.path(), egui::Context::default());
+        let mut t = Tracker::default();
+        t.open(&vault);
+        t.open_obra(&vault, "teste");
+        t.obra_add_task(&vault, Some("Primeira"), "Reservar o estúdio");
+        t.obra_add_material(&vault, Material::note("Referências/Noite", "Noite"));
+        t.obra_add_decision(&vault, "", "Gravar em fita", "O calor importa");
+        t.obra_add_question(&vault, "Fita ou digital?");
+        t.obra_add_checkin(&vault, CheckInState::Attention, "O estúdio atrasou");
+        t.flush_obra(&vault);
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        let parsed = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        assert_eq!(parsed.tasks.len(), 1);
+        assert_eq!(parsed.tasks[0].stage.as_deref(), Some("Primeira"));
+        assert_eq!(parsed.materials.len(), 1);
+        assert_eq!(parsed.decisions.len(), 1);
+        assert_eq!(parsed.questions, vec!["Fita ou digital?".to_string()]);
+        assert_eq!(parsed.checkins.len(), 1);
+        assert_eq!(parsed.checkins[0].state, CheckInState::Attention);
     }
 
     #[test]
