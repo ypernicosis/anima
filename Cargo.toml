@@ -30,7 +30,7 @@ screenshot = ["eframe/__screenshot"]
 
 [dependencies]
 ateliet_core = { path = "core" }
-eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard"] }
 raw-window-handle = "0.6"
 egui_extras = { version = "0.38", default-features = false }
 serde = { version = "1", features = ["derive"] }

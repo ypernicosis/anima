@@ -5,6 +5,7 @@ mod align;
 mod app;
 mod find;
 mod board_ui;
+mod clipboard;
 mod commands;
 mod color_ui;
 mod config;

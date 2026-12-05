@@ -894,6 +894,7 @@ impl QuadroEditor {
         // copy, cut, paste (the window turns Ctrl+C/X/V into these events)
         let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
         let mut pasted_text = false;
+        let mut pasted_image = false;
         for e in &events {
             match e {
                 egui::Event::Copy | egui::Event::Cut => {
@@ -909,17 +910,18 @@ impl QuadroEditor {
                     let at = self.paste_point();
                     self.paste_text(cx, &ctx, t, at);
                 }
+                egui::Event::PasteImage(image) => {
+                    pasted_image = true;
+                    let at = self.paste_point();
+                    self.paste_picture(cx, &ctx, crate::clipboard::png_from_color_image(image), at);
+                }
                 _ => {}
             }
         }
-        let paste_key = events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. } if modifiers.command) || matches!(e, egui::Event::Paste(t) if t.is_empty()));
-        if paste_key && !pasted_text {
-            if let Ok(mut cb) = arboard::Clipboard::new() {
-                if let Ok(img) = cb.get_image() {
-                    let png = ateliet_core::board::tile::encode_png(&img.bytes, img.width as u32, img.height as u32);
-                    let at = self.paste_point();
-                    self.paste_picture(cx, &ctx, png, at);
-                }
+        if !pasted_text && !pasted_image {
+            if let Some(png) = crate::clipboard::pasted_image_png(&ctx) {
+                let at = self.paste_point();
+                self.paste_picture(cx, &ctx, png, at);
             }
         }
         let plain = |k| ui.input(|i| i.key_pressed(k) && i.modifiers.is_none());

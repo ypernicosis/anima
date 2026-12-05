@@ -218,3 +218,27 @@ fn renaming_a_video_updates_the_embed_in_the_note() {
     assert!(text.contains("![[novo.mp4]]"), "the embed follows the rename: {text}");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn an_image_pasted_with_cmd_v_lands_in_the_note() {
+    let (mut app, root) = workspace("paste-image");
+    app.cfg = Some(VaultConfig::new(&root));
+    let ctx = egui::Context::default();
+    let image = egui::ColorImage::new(
+        [2, 1],
+        vec![egui::Color32::from_rgb(255, 0, 0), egui::Color32::from_rgb(0, 255, 0)],
+    );
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::PasteImage(std::sync::Arc::new(image)));
+    let _ = crate::testutil::run_pass(&ctx, input, |ctx| app.drops_and_paste(ctx));
+    assert!(app.tabs[0].text.contains("![[Pasted image "), "the image is embedded: {:?}", app.tabs[0].text);
+    let pasted: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("Pasted image ") && entry.path().extension().is_some_and(|ext| ext == "png"))
+        .collect();
+    assert_eq!(pasted.len(), 1, "one PNG attachment");
+    let bytes = fs::read(pasted[0].path()).unwrap();
+    assert!(image::load_from_memory(&bytes).is_ok(), "the attachment is a valid PNG");
+    fs::remove_dir_all(root).unwrap();
+}
