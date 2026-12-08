@@ -102,7 +102,7 @@ const SORTS: [(&str, &str); 6] = [("alphabetical", "Nome (A a Z)"), ("alphabetic
 
 struct Order<'a> {
     sort: &'a str,
-    times: &'a HashMap<String, (u64, u64)>,
+    times: &'a HashMap<&'a str, (u64, u64)>,
 }
 
 enum TabCmd {
@@ -321,8 +321,13 @@ pub fn left(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn files(app: &mut App, ui: &mut egui::Ui) {
-    let Some(v) = &app.vault else { return };
+    if app.vault.is_none() {
+        return;
+    }
     let p = app.palette;
+    // One read of the settings for the whole frame (the button and the sort).
+    let appj = app.cfg.as_ref().map(|c| c.read("app.json")).unwrap_or(Value::Null);
+    let mut cur = appj["fileSortOrder"].as_str().unwrap_or("alphabetical").to_string();
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -336,7 +341,6 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                 app.new_note("");
             }
             let sr = kit::icon_button_sized(ui, icons::ARROW_UP_DOWN, "Ordem", false, p, 24.0, 14.0);
-            let cur = app.cfg.as_ref().map(|c| c.read("app.json")["fileSortOrder"].as_str().unwrap_or("alphabetical").to_string()).unwrap_or_default();
             egui::Popup::from_toggle_button_response(&sr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                 ui.set_min_width(190.0);
                 for (k, l) in SORTS {
@@ -344,6 +348,7 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                         if let Some(c) = &app.cfg {
                             c.merge("app.json", serde_json::json!({ "fileSortOrder": k }));
                         }
+                        cur = k.to_string();
                     }
                 }
             });
@@ -356,12 +361,15 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
     let mut new_in: Option<String> = None;
     let marks = app.cfg.as_ref().map(|c| bookmarked(&c.read("bookmarks.json"))).unwrap_or_default();
     let mut cmd: Option<(String, FileCmd)> = None;
-    let sort = app.cfg.as_ref().map(|c| c.read("app.json")["fileSortOrder"].as_str().unwrap_or("alphabetical").to_string()).unwrap_or_default();
-    let times: HashMap<String, (u64, u64)> = match &app.vault {
-        Some(v) if !sort.starts_with("alpha") => v.files.iter().map(|e| (e.path.clone(), (e.mtime, e.ctime))).collect(),
-        _ => HashMap::new(),
-    };
+    let sort = cur;
     let Some(v) = &app.vault else { return };
+    // Borrowed, not cloned: a time-sorted vault used to copy every path once
+    // per frame just to look up two numbers.
+    let times: HashMap<&str, (u64, u64)> = if sort.starts_with("alpha") {
+        HashMap::new()
+    } else {
+        v.files.iter().map(|e| (e.path.as_str(), (e.mtime, e.ctime))).collect()
+    };
     let order = Order { sort: &sort, times: &times };
     let mut sel: Selection = ui.data(|d| d.get_temp(Selection::id())).unwrap_or_default();
     let mut drawn: Vec<String> = Vec::new();
@@ -650,10 +658,10 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
     let mut files: Vec<(&String, &String)> = f.files.iter().collect();
     match order.sort {
         "alphabeticalReverse" => files.reverse(),
-        "byModifiedTime" => files.sort_by_key(|(_, full)| std::cmp::Reverse(order.times.get(*full).map(|t| t.0).unwrap_or(0))),
-        "byModifiedTimeReverse" => files.sort_by_key(|(_, full)| order.times.get(*full).map(|t| t.0).unwrap_or(0)),
-        "byCreatedTime" => files.sort_by_key(|(_, full)| std::cmp::Reverse(order.times.get(*full).map(|t| t.1).unwrap_or(0))),
-        "byCreatedTimeReverse" => files.sort_by_key(|(_, full)| order.times.get(*full).map(|t| t.1).unwrap_or(0)),
+        "byModifiedTime" => files.sort_by_key(|(_, full)| std::cmp::Reverse(order.times.get(full.as_str()).map(|t| t.0).unwrap_or(0))),
+        "byModifiedTimeReverse" => files.sort_by_key(|(_, full)| order.times.get(full.as_str()).map(|t| t.0).unwrap_or(0)),
+        "byCreatedTime" => files.sort_by_key(|(_, full)| std::cmp::Reverse(order.times.get(full.as_str()).map(|t| t.1).unwrap_or(0))),
+        "byCreatedTimeReverse" => files.sort_by_key(|(_, full)| order.times.get(full.as_str()).map(|t| t.1).unwrap_or(0)),
         _ => {}
     }
     for (name, full) in files {

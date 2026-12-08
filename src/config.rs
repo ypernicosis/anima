@@ -69,18 +69,46 @@ pub fn known_vaults() -> Vec<PathBuf> {
 }
 
 /// One `.obsidian` folder.
+///
+/// `read` keeps the last parsed value, checked against the file's mtime: the
+/// file panel asks for `app.json` and `bookmarks.json` on every frame, and
+/// re-reading and re-parsing them there was pure disk work. The cache is
+/// shared by clones and updated by `merge`/`remove`, so the app sees its own
+/// writes at once and picks up external (Obsidian's) changes immediately.
 #[derive(Clone)]
 pub struct VaultConfig {
     pub dir: PathBuf,
+    cache: std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, (Option<std::time::SystemTime>, Value)>>>,
 }
 
 impl VaultConfig {
     pub fn new(root: &Path) -> Self {
-        VaultConfig { dir: root.join(".obsidian") }
+        VaultConfig { dir: root.join(".obsidian"), cache: Default::default() }
+    }
+
+    fn stamp(path: &Path) -> Option<std::time::SystemTime> {
+        fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    fn remember(&self, name: &str, path: &Path, value: &Value) {
+        if let Ok(mut cache) = self.cache.write() {
+            cache.insert(name.to_string(), (Self::stamp(path), value.clone()));
+        }
     }
 
     pub fn read(&self, name: &str) -> Value {
-        fs::read_to_string(self.dir.join(name)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+        let path = self.dir.join(name);
+        let stamp = Self::stamp(&path);
+        if let Ok(cache) = self.cache.read() {
+            if let Some((cached, value)) = cache.get(name) {
+                if *cached == stamp {
+                    return value.clone();
+                }
+            }
+        }
+        let value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+        self.remember(name, &path, &value);
+        value
     }
 
     /// Merge the given keys into a JSON file, keeping the keys we do not know.
@@ -98,7 +126,9 @@ impl VaultConfig {
         if let Some(d) = path.parent() {
             let _ = fs::create_dir_all(d);
         }
-        let _ = fs::write(path, serde_json::to_string_pretty(&cur).unwrap_or_default());
+        if fs::write(&path, serde_json::to_string_pretty(&cur).unwrap_or_default()).is_ok() {
+            self.remember(name, &path, &cur);
+        }
     }
 
     /// Remove one key from a JSON file, keeping the rest.
@@ -106,7 +136,10 @@ impl VaultConfig {
         let mut cur = self.read(name);
         if let Some(o) = cur.as_object_mut() {
             if o.remove(key).is_some() {
-                let _ = fs::write(self.dir.join(name), serde_json::to_string_pretty(&cur).unwrap_or_default());
+                let path = self.dir.join(name);
+                if fs::write(&path, serde_json::to_string_pretty(&cur).unwrap_or_default()).is_ok() {
+                    self.remember(name, &path, &cur);
+                }
             }
         }
     }
@@ -199,4 +232,48 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
     }
     let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
     Some([p(0)?, p(2)?, p(4)?])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "benchmark: cargo test --release -- --ignored --nocapture cached_config_reads"]
+    fn cached_config_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = VaultConfig::new(dir.path());
+        cfg.merge("app.json", json!({ "fileSortOrder": "byModifiedTime", "livePreview": true }));
+        let path = dir.path().join(".obsidian/app.json");
+        let n = 10_000;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(cfg.read("app.json"));
+        }
+        eprintln!("cached: {:?} for {n} reads", t.elapsed());
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            let v: Value = fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+            std::hint::black_box(v);
+        }
+        eprintln!("uncached: {:?} for {n} reads", t.elapsed());
+    }
+
+    #[test]
+    fn a_cached_config_sees_its_own_writes_and_other_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = VaultConfig::new(dir.path());
+        assert!(cfg.read("app.json").is_null());
+        cfg.merge("app.json", json!({ "fileSortOrder": "byModifiedTime" }));
+        assert_eq!(cfg.read("app.json")["fileSortOrder"], "byModifiedTime");
+        cfg.remove("app.json", "fileSortOrder");
+        assert!(cfg.read("app.json").get("fileSortOrder").is_none());
+        // another process (Obsidian) writes the same file
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(dir.path().join(".obsidian/app.json"), r#"{"fileSortOrder":"byCreatedTime"}"#).unwrap();
+        assert_eq!(cfg.read("app.json")["fileSortOrder"], "byCreatedTime");
+        // clones share the cache
+        let clone = cfg.clone();
+        assert_eq!(clone.read("app.json")["fileSortOrder"], "byCreatedTime");
+    }
 }
