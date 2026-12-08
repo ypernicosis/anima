@@ -2189,7 +2189,14 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
                         u.update();
                     }
                 }
-                State::Idle | State::Failed => {
+                State::Failed => {
+                    // A failed build must be retryable without restarting the
+                    // app; checking again alone would not rebuild the same commit.
+                    if kit::primary(ui, "Tentar novamente", p).clicked() {
+                        u.update();
+                    }
+                }
+                State::Idle => {
                     if kit::button(ui, Some(icons::ROTATE_CW), "Procurar de novo", p).clicked() {
                         u.state = State::Idle;
                         u.check();

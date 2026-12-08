@@ -245,7 +245,9 @@ fn run(tx: &Sender<Msg>, dir: &Path, step: &str, prog: &str, args: &[&str]) -> R
         let l = plain(&l);
         let _ = tx.send(Msg::Log(l.clone()));
         tail.push(l);
-        if tail.len() > 12 {
+        // The linker's command is a dozen lines by itself; keep enough of the
+        // end that the actual `ld:` error stays visible with it.
+        if tail.len() > 40 {
             tail.remove(0);
         }
     }
@@ -253,7 +255,11 @@ fn run(tx: &Sender<Msg>, dir: &Path, step: &str, prog: &str, args: &[&str]) -> R
     if child.wait().map_err(|e| e.to_string())?.success() {
         Ok(())
     } else {
-        Err(format!("{step} falhou:\n{}", tail.join("\n")))
+        let mut msg = format!("{step} falhou:\n{}", tail.join("\n"));
+        if tail.iter().any(|l| l.contains("No space left on device")) {
+            msg.push_str("\n\nO disco está cheio. Libere espaço e tente novamente.");
+        }
+        Err(msg)
     }
 }
 
