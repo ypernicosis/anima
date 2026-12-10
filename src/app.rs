@@ -522,6 +522,9 @@ impl App {
         if std::env::var("ATELIET_SETTINGS").as_deref() == Ok("1") {
             self.settings_open = true;
         }
+        if std::env::var("ATELIET_PALETTE").as_deref() == Ok("1") {
+            self.palette_ui = Some(commands::Palette::commands());
+        }
     }
 
     pub fn save_session(&self) {
@@ -587,7 +590,8 @@ impl App {
     // ── files and tabs ─────────────────────────────────────────────────────
 
     /// Open a note (or focus its tab), a book, or the work-session video.
-    /// Other non-markdown files open in the system app.
+    /// A `.storyboard` or `.clip` opens in the techne's visual studio;
+    /// other non-markdown files open in the system app.
     pub fn open(&mut self, path: &str, new_tab: bool) {
         let Some(v) = &self.vault else { return };
         self.tracker_mode = false;
@@ -603,6 +607,18 @@ impl App {
         }
         let is_quadro = lower.ends_with(".excalidraw")
             || (lower.ends_with(".md") && crate::quadro_ui::is_quadro(&v.abs(path)));
+        if crate::techne::is_visual_file(path) {
+            let (root, abs) = (v.root.clone(), v.abs(path));
+            match crate::techne::open_visual(&root, &abs) {
+                Ok(()) => self.toast("aberto no techne visual"),
+                Err(e) => {
+                    // the techne is optional: the system app is the fallback
+                    self.toast(format!("{e} — abrindo no app do sistema"));
+                    let _ = open::that(abs);
+                }
+            }
+            return;
+        }
         if !lower.ends_with(".md") && !is_quadro {
             let _ = open::that(v.abs(path));
             return;
@@ -668,6 +684,20 @@ impl App {
         self.recent.insert(0, path.to_string());
         self.recent.truncate(30);
         self.save_session();
+    }
+
+    /// Open the vault in a studio of the techne. The palette, the ribbon and
+    /// the status bar all come through here, and every failure is a toast.
+    pub fn open_techne(&mut self, studio: crate::techne::Studio) {
+        let Some(v) = &self.vault else {
+            self.toast("abra um cofre para usar o techne");
+            return;
+        };
+        let root = v.root.clone();
+        match crate::techne::open(&root, studio) {
+            Ok(()) => self.toast(format!("aberto no techne {}", studio.label())),
+            Err(e) => self.toast(e),
+        }
     }
 
     /// Show `tab` in place of the active one; the history moves along.
@@ -808,6 +838,17 @@ impl App {
         }
         self.active = i;
         self.fix_panes();
+    }
+
+    /// The next (or previous) tab, wrapping at the ends: one chord to change
+    /// notes without the quick switcher.
+    pub fn cycle_tab(&mut self, forward: bool) {
+        let n = self.tabs.len();
+        if n < 2 {
+            return;
+        }
+        let i = if forward { (self.active + 1) % n } else { (self.active + n - 1) % n };
+        self.focus_tab(i);
     }
 
     pub fn uid_index(&self, uid: u64) -> Option<usize> {
