@@ -1,6 +1,6 @@
-//! The Journal as the app's third mode (beside writing and pictures): what
-//! the app lends it each frame, and what it asks of the app back — a note
-//! to open, pages to rename with their links, a toast.
+//! The Journal as the app's third mode (beside writing): what the app lends
+//! it each frame, and what it asks of the app back — a note to open, pages
+//! to rename with their links, a toast.
 
 use crate::app::App;
 use crate::journal_ui::{Cx, Out};
@@ -13,7 +13,7 @@ impl App {
         let attach = self.attachment_folder();
         let Some(v) = self.vault.as_ref() else { return };
         let root = v.root.clone();
-        self.images.open(&root, ctx);
+        self.pictures.open(&root, ctx);
         // the reader beside takes the right of the window
         self.journal.reading_beside = self.side_reader.is_some();
         if self.side_reader.is_none() { self.video.rail(ui, self.palette); }
@@ -34,7 +34,7 @@ impl App {
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(if p.wallpaper && !self.journal.immersive { card.shrink(1.0) } else { full }));
         let outs = {
-            let mut cx = Cx { vault: v, caches: &mut self.caches, palette: p, images: &mut self.images, config_dir: self.cfg.as_ref().map(|c| c.dir.clone()), attach };
+            let mut cx = Cx { vault: v, caches: &mut self.caches, palette: p, images: &mut self.pictures, config_dir: self.cfg.as_ref().map(|c| c.dir.clone()), attach };
             self.journal.ui(&mut child, &mut cx)
         };
         for o in outs {
@@ -147,7 +147,7 @@ impl App {
         };
         let text: String = t.text.chars().skip(a).take(b - a).collect();
         let source = ateliet_core::capture::SourceRef { title: t.title(), book: Some(t.path.trim_end_matches(".md").to_string()), ..Default::default() };
-        let origin = if self.current_book().is_some() { "scriptorium" } else { "manual" };
+        let origin = "manual";
         let s = ateliet_core::capture::Snippet::new(&text, source, origin);
         let Some(v) = self.vault.as_ref() else { return };
         match ateliet_core::capture::save(&v.root, ateliet_core::capture::FOLDER, &s) {
@@ -156,7 +156,6 @@ impl App {
                 if self.journal.book.is_some() {
                     self.journal.arrived = Some((note, s));
                     self.journal_mode = true;
-                    self.images_mode = false;
                 } else {
                     self.toast(format!("Trecho guardado em {note}."));
                 }

@@ -317,7 +317,6 @@ dependencies = [
  "tauri-compat",
  "tempfile",
  "trash",
- "ureq 2.12.1",
  "winres",
 ]
 

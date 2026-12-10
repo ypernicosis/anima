@@ -17,7 +17,7 @@ fn main() {
         .unwrap_or_default();
     println!("cargo:rustc-env=ATELIET_GIT_COMMIT={commit}");
     println!("cargo:rustc-env=ATELIET_SOURCE_DIR={}", root.display());
-    let features: Vec<String> = ["vision", "vision-dynamic", "audio", "clip"]
+    let features: Vec<String> = ["audio"]
         .iter()
         .filter(|f| std::env::var_os(format!("CARGO_FEATURE_{}", f.to_uppercase().replace('-', "_"))).is_some())
         .map(|f| f.to_string())

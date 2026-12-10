@@ -14,18 +14,10 @@ name = "ateliet"
 path = "src/main.rs"
 
 [features]
-# Search pictures by description (CLIP on ONNX Runtime, fetched at build
-# time). `vision-dynamic` loads a system ONNX Runtime instead
-# (ORT_DYLIB_PATH); --no-default-features leaves image search by name only.
-default = ["vision", "audio"]
-# Play the vault's audio in the app (Trilha). On Linux it needs the ALSA
-# headers (libasound2-dev / alsa-lib-devel).
+default = ["audio"]
+# Play the vault's audio in the app. On Linux it needs the ALSA headers
+# (libasound2-dev / alsa-lib-devel).
 audio = ["dep:rodio"]
-clip = ["dep:ureq"]
-# `vision` and `vision-dynamic` are alternatives: bundled or system ONNX
-# Runtime, never both (`src/main.rs` refuses the combination).
-vision = ["clip", "ateliet_core/ort-bundled"]
-vision-dynamic = ["clip", "ateliet_core/ort-dynamic"]
 # Layout screenshots for development (`ATELIET_SCREENSHOT`). eframe keeps
 # this behind a hidden feature; it is not part of the normal build.
 screenshot = ["eframe/__screenshot"]
@@ -53,7 +45,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 open = "5"
-ureq = { version = "2", optional = true }
 trash = "5"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 ab_glyph = "0.2"

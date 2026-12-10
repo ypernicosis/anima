@@ -27,7 +27,7 @@ impl App {
         if path != SHELF {
             reader.request(path, at);
         }
-        let tab = Tab { uid: crate::app::next_uid(), sync: 0, path: path.to_string(), text: String::new(), saved: String::new(), mode: Mode::Read, doc: None, last_edit: None, cursor: 0, highlight: Default::default(), find: Default::default(), scroll_to: None, live: Default::default(), board: None, quadro: None, view: None, reader: Some(Box::new(reader)), back: Vec::new(), fwd: Vec::new() };
+        let tab = Tab { uid: crate::app::next_uid(), sync: 0, path: path.to_string(), text: String::new(), saved: String::new(), mode: Mode::Read, doc: None, last_edit: None, cursor: 0, highlight: Default::default(), find: Default::default(), scroll_to: None, live: Default::default(), quadro: None, reader: Some(Box::new(reader)), back: Vec::new(), fwd: Vec::new() };
         if new_tab || self.tabs.is_empty() || self.tabs.get(self.active).is_some_and(|t| t.dirty()) {
             self.tabs.push(tab);
             self.active = self.tabs.len() - 1;
@@ -116,7 +116,6 @@ impl App {
             (None, Some(_)) => {}
             (None, None) => self.side_reader = Some(Box::new(Reader::new(SHELF, true))),
         }
-        self.images_mode = false;
         self.journal_mode = true;
         if self.journal.book.is_none() {
             self.toast("Abra um caderno para pôr nele os trechos e recortes do livro.");
@@ -144,14 +143,10 @@ impl App {
             (None, Some(_)) => {}
             (None, None) => self.side_reader = Some(Box::new(Reader::new(SHELF, true))),
         }
-        self.images_mode = false;
         self.journal_mode = false;
         self.journal.save_all();
         // the book takes the place of the right sidebar
         self.right_open = false;
-        if self.focus.is_some() {
-            self.toggle_focus();
-        }
     }
 
     /// Close the reader beside, keeping where the book was left.

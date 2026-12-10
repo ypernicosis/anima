@@ -443,10 +443,8 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, host: &mut dyn Host, st: &editor::
         let before = actions.len();
         let rect = pass.piece(ui, seg.hash, || crate::heights::estimate(&seg.text, size, width), false, |ui| {
             if seg.frontmatter {
-                if !crate::sc::focus::ON.with(|f| f.get()) {
-                    if let Some(edit) = properties(ui, &seg.text, host) {
-                        prop_edit = Some(edit);
-                    }
+                if let Some(edit) = properties(ui, &seg.text, host) {
+                    prop_edit = Some(edit);
                 }
             } else {
                 let mut renderer = Renderer::new(host);
@@ -519,11 +517,6 @@ fn document_editor(ui: &mut egui::Ui, tab: &mut Tab, st: &editor::Styles) {
     if response.changed() {
         tab.last_edit = Some(std::time::Instant::now());
         ui.ctx().request_repaint();
-        if crate::sc::focus::TYPEWRITER.with(|t| t.get()) {
-            let (galley, origin) = tab.highlight.rendered.as_ref().unwrap();
-            let cursor = egui::text::CCursor::new(tab.cursor);
-            ui.scroll_to_rect(galley.pos_from_cursor(cursor).translate(origin.to_vec2()), Some(egui::Align::Center));
-        }
     }
     // Keep integrations in note coordinates; never splice an old block back into it.
     tab.live.active = Some(0);
@@ -586,8 +579,7 @@ mod editing_tests {
             uid: crate::app::next_uid(), sync: 0, path: "note.md".into(),
             text: text.into(), saved: text.into(), mode: Mode::Edit, doc: None,
             last_edit: None, cursor: 0, highlight: Default::default(), find: Default::default(),
-            scroll_to: None, live: Default::default(), board: None, quadro: None,
-            view: None, reader: None, back: Vec::new(), fwd: Vec::new(),
+            scroll_to: None, live: Default::default(), quadro: None, reader: None, back: Vec::new(), fwd: Vec::new(),
         }
     }
 

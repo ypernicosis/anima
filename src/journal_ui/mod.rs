@@ -61,7 +61,7 @@ pub struct Cx<'a> {
     pub vault: &'a Vault,
     pub caches: &'a mut Caches,
     pub palette: crate::theme::Palette,
-    pub images: &'a mut crate::images_ui::ImagesState,
+    pub images: &'a mut crate::pictures::Pictures,
     /// The vault's config folder (`.obsidian`).
     pub config_dir: Option<PathBuf>,
     /// Where pictures from outside the vault are copied.

@@ -17,7 +17,6 @@ enum FileCmd {
     Bookmark,
     Reveal,
     External,
-    Similar,
     /// Move into this folder ("" is the root).
     MoveTo(String),
     /// A new quadro (Kanban) or Excalidraw drawing in this folder.
@@ -201,28 +200,17 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
                 toggle_left(app, LeftTab::Bookmarks);
             }
             ui.add_space(10.0);
-            if icon_button(ui, icons::LIBRARY_BIG, "Biblioteca", app.active_tab().is_some_and(|t| t.path == "scriptorium:library"), p).clicked() {
-                app.open_view("library", None);
-            }
-            if icon_button(ui, icons::IMAGES, "Modo imagem (Ctrl+Shift+I)", app.images_mode, p).clicked() {
-                app.images_mode = !app.images_mode;
-                app.journal_mode = false;
-                app.tracker_mode = false;
-            }
             if icon_button(ui, icons::NOTEBOOK_PEN, "Journal (Ctrl+Shift+J)", app.journal_mode, p).clicked() {
                 app.journal_mode = !app.journal_mode;
-                app.images_mode = false;
                 app.tracker_mode = false;
             }
             app.tracker_ribbon_button(ui);
-            let reading = !app.images_mode && !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.reader.is_some());
+            let reading = !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.reader.is_some());
             if icon_button(ui, icons::BOOK_OPEN, "Leitor: estante de EPUB, PDF e quadrinhos", reading, p).clicked() {
-                app.images_mode = false;
                 app.journal_mode = false;
                 app.tracker_mode = false;
                 app.open_book(crate::reader_ui::SHELF, None, true);
             }
-            storyboards_button(app, ui, p);
             // The integrated work-video panel is AppKit/WebKit on macOS; the
             // other systems have no equivalent, so the button is not offered.
             #[cfg(target_os = "macos")]
@@ -269,17 +257,6 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     });
-}
-
-/// Storyboards: the screen to make one or open one of the vault's.
-fn storyboards_button(app: &mut App, ui: &mut egui::Ui, p: Palette) {
-    let on_board = !app.images_mode && !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.board.is_some() || t.path == crate::board_ui::home::PATH);
-    if icon_button(ui, icons::CLAPPERBOARD, "Storyboards", on_board, p).clicked() {
-        app.images_mode = false;
-        app.journal_mode = false;
-        app.tracker_mode = false;
-        app.open(crate::board_ui::home::PATH, true);
-    }
 }
 
 fn toggle_left(app: &mut App, tab: LeftTab) {
@@ -425,16 +402,6 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
             FileCmd::Beside => app.open_beside(&path),
             FileCmd::NewQuadro => app.new_quadro(&path, false),
             FileCmd::NewDrawing => app.new_quadro(&path, true),
-            FileCmd::Similar => {
-                if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
-                    if let Some(c) = app.ctx.clone() {
-                        app.images.open(&root, &c);
-                    }
-                }
-                app.images.show_similar(&path);
-                app.images_mode = true;
-                app.journal_mode = false;
-            }
             FileCmd::Reveal | FileCmd::External => {
                 if let Some(v) = &app.vault {
                     let abs = v.abs(&path);
@@ -703,9 +670,6 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
             if !is_md && kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", p) {
                 *cmd = Some((full.clone(), FileCmd::External));
             }
-            if ateliet_core::pictogrep::is_image_name(name) && kit::menu_item(ui, icons::SCAN_SEARCH, "Imagens semelhantes", p) {
-                *cmd = Some((full.clone(), FileCmd::Similar));
-            }
             kit::menu_sep(ui, p);
             if kit::menu_item(ui, icons::PENCIL, "Renomear", p) {
                 *ask = Some(Ask { title: "Renomear".into(), value: label.to_string(), kind: AskKind::Rename(full.clone()) });
@@ -832,33 +796,14 @@ pub fn right(app: &mut App, ui: &mut egui::Ui) {
         if video_here { app.video.dock(ui, p); }
         if !app.right_open { return; }
         let mut tab = app.right_tab;
-        header_tabs(ui, &mut tab, &[(RightTab::Calendar, icons::CALENDAR, "Calendário"), (RightTab::Backlinks, icons::LINK, "Backlinks"), (RightTab::Outline, icons::LIST, "Estrutura"), (RightTab::Tags, icons::HASH, "Tags"), (RightTab::Manuscript, icons::BOOK_TEXT, "Manuscrito"), (RightTab::Pictures, icons::IMAGES, "Imagens"), (RightTab::Videos, icons::FILM, "Vídeos")], p);
+        header_tabs(ui, &mut tab, &[(RightTab::Calendar, icons::CALENDAR, "Calendário"), (RightTab::Backlinks, icons::LINK, "Backlinks"), (RightTab::Outline, icons::LIST, "Estrutura"), (RightTab::Tags, icons::HASH, "Tags"), (RightTab::Videos, icons::FILM, "Vídeos")], p);
         app.right_tab = tab;
         match app.right_tab {
             RightTab::Backlinks => backlinks(app, ui),
             RightTab::Outline => outline(app, ui),
             RightTab::Tags => tags(app, ui),
             RightTab::Calendar => { egui::ScrollArea::vertical().id_salt("calendar-support").show(ui, |ui| calendar_panel(app, ui)); }
-            RightTab::Pictures => {
-                if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
-                    app.images.open(&root, ui.ctx());
-                }
-                if let Some(crate::images_ui::ImageAction::Insert(keys)) = app.images.side_ui(ui, app.palette) {
-                    app.insert_pictures(&keys);
-                }
-            }
             RightTab::Videos => videos(app, ui),
-            RightTab::Manuscript => {
-                let active = app.active_path();
-                let acts = {
-                    let (Some(v), Some(sc)) = (app.vault.as_ref(), app.sc.as_mut()) else { return };
-                    let mut cx = crate::sc::library::Cx { vault: v, sc, caches: &mut app.caches, palette: app.palette, dv: &app.dv_settings, music: &app.music };
-                    app.binder.ui(ui, &mut cx, active.as_deref())
-                };
-                for a in acts {
-                    app.sc_apply(a);
-                }
-            }
         }
     });
 }
@@ -1018,7 +963,7 @@ fn backlinks(app: &mut App, ui: &mut egui::Ui) {
 fn outline(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let Some(tab) = app.tabs.get_mut(app.active) else { return };
-    if tab.view.is_some() || tab.board.is_some() || tab.quadro.is_some() {
+    if tab.quadro.is_some() {
         ui.label(RichText::new("Sem títulos.").color(p.faint));
         return;
     }
@@ -1160,7 +1105,6 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         let mut tab_cmd: Option<(usize, TabCmd)> = None;
         let n_tabs = app.tabs.len();
         let mut select = None;
-        let mut focus = false;
         // dragging a tab: (from, pointer x, released)
         let mut drag: Option<(usize, f32, bool)> = None;
         // a tab dragged down out of the bar, onto the panes (or back up)
@@ -1223,22 +1167,12 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                         } else if hovered {
                             ui.painter().rect_filled(shape, 10.0, tab_fill);
                         }
-                        let glyph = match &t.view {
-                            Some(crate::sc::View::Sheet(_)) => icons::CONTACT,
-                            Some(crate::sc::View::Cast(_)) => icons::USERS,
-                            Some(crate::sc::View::Enredo(_)) => icons::WAYPOINTS,
-                            Some(crate::sc::View::Mundo(_)) => icons::GLOBE,
-                            Some(crate::sc::View::Mapa(_)) => icons::MAP,
-                            Some(crate::sc::View::Trilha(_)) => icons::MUSIC,
-                            Some(crate::sc::View::Diagramacao(_)) => icons::LAYOUT_TEMPLATE,
-                            Some(crate::sc::View::Capa(_)) => icons::BOOK_OPEN,
-                            Some(crate::sc::View::Pagina(_)) => icons::LAYERS,
-                            Some(crate::sc::View::Storyboards(_)) => icons::CLAPPERBOARD,
-                            Some(_) => icons::LIBRARY_BIG,
-                            None if t.board.is_some() => icons::CLAPPERBOARD,
-                            None if t.quadro.as_ref().is_some_and(|q| q.is_kanban()) => icons::SQUARE_KANBAN,
-                            None if t.quadro.is_some() => icons::PEN_TOOL,
-                            None => icons::FILE_TEXT,
+                        let glyph = if t.quadro.as_ref().is_some_and(|q| q.is_kanban()) {
+                            icons::SQUARE_KANBAN
+                        } else if t.quadro.is_some() {
+                            icons::PEN_TOOL
+                        } else {
+                            icons::FILE_TEXT
                         };
                         let cy = rect.center().y - 1.0;
                         ui.painter().text(egui::pos2(rect.left() + 16.0, cy), egui::Align2::CENTER_CENTER, glyph, kit::icon_font(13.0), if active { p.muted } else { p.faint });
@@ -1416,8 +1350,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(RichText::new("Arraste o topo de um painel, ou uma aba, para a borda de outro painel.").size(11.0).color(p.faint));
                 });
                 if let Some(t) = app.tabs.get_mut(app.active) {
-                    if t.view.is_none() && t.board.is_none() && t.quadro.is_none() {
-                        focus = kit::icon_button(ui, icons::FOCUS, "Modo foco", false, p).clicked();
+                    if t.quadro.is_none() {
                         // the note's alignment, kept in its frontmatter
                         let cur = crate::align::TextAlign::of_note(&t.text);
                         let ar = icon_button(ui, cur.icon(), "Alinhamento do texto", false, p);
@@ -1496,10 +1429,20 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         }
-        if focus {
-            app.toggle_focus();
-        }
     });
+}
+
+/// Thousands with a dot, as in pt-BR ("12.345").
+fn fmt_n(n: i64) -> String {
+    let s = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
 }
 
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
@@ -1514,98 +1457,19 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
             if app.templater.running > 0 {
                 ui.label(small("Executando modelo…".into()));
             }
-            mini_player(app, ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
-                if let Some(s) = app.sprint.as_ref() {
-                    let words = app.sc.as_ref().map(|s| s.settings.today_words(None)).unwrap_or(0);
-                    if crate::sc::focus::status_pill(ui, p, s, words).clicked() {
-                        if let Some(s) = app.sprint.as_mut() {
-                            s.toggle_pause();
-                        }
-                    }
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-                }
-                if let Some(t) = app.tabs.get(app.active).filter(|t| t.view.is_none() && t.board.is_none() && t.quadro.is_none()) {
+                if let Some(t) = app.tabs.get(app.active).filter(|t| t.quadro.is_none()) {
                     let words = t.words(ui.ctx());
                     let chars = t.text.chars().count();
                     let back = app.vault.as_ref().map(|v| v.index.read().map(|ix| ix.inlinks(&t.path).len()).unwrap_or(0)).unwrap_or(0);
                     ui.label(small(format!("{back} {}", if back == 1 { "backlink" } else { "backlinks" })));
-                    ui.label(small(format!("{} caracteres", ateliet_core::scriptorium::fmt_n(chars as i64))));
-                    ui.label(small(format!("{} palavras", ateliet_core::scriptorium::fmt_n(words as i64))));
-                    if let Some(sc) = app.sc.as_ref() {
-                        let today = sc.settings.today_words(None);
-                        if today > 0 {
-                            ui.label(RichText::new(format!("{} hoje", ateliet_core::scriptorium::fmt_n(today))).size(11.5).color(p.accent_strong));
-                        }
-                    }
+                    ui.label(small(format!("{} caracteres", fmt_n(chars as i64))));
+                    ui.label(small(format!("{} palavras", fmt_n(words as i64))));
                 }
             });
         });
     });
-}
-
-/// What plays, with play/pause and next; its menu writes with music or opens the soundtrack.
-fn mini_player(app: &mut App, ui: &mut egui::Ui) {
-    let p = app.palette;
-    let now = app.music.now.clone();
-    let mut cmd = None;
-    let mut write = false;
-    let mut open = false;
-    ui.spacing_mut().item_spacing.x = 4.0;
-    let menu = |ui: &mut egui::Ui, write: &mut bool, open: &mut bool| {
-        if kit::menu_item(ui, icons::PEN_LINE, "Escrever ouvindo…", p) {
-            *write = true;
-            ui.close();
-        }
-        if kit::menu_item(ui, icons::MUSIC, "Abrir a Trilha do livro", p) {
-            *open = true;
-            ui.close();
-        }
-    };
-    if now.some() {
-        if kit::icon_button_sized(ui, icons::SKIP_BACK, "Anterior", false, p, 20.0, 12.0).clicked() {
-            cmd = Some(crate::music::Cmd::Previous);
-        }
-        let g = if now.playing { icons::PAUSE } else { icons::PLAY };
-        if kit::icon_button_sized(ui, g, if now.playing { "Pausar" } else { "Tocar" }, false, p, 20.0, 12.0).clicked() {
-            cmd = Some(crate::music::Cmd::PlayPause);
-        }
-        if kit::icon_button_sized(ui, icons::SKIP_FORWARD, "Próxima", false, p, 20.0, 12.0).clicked() {
-            cmd = Some(crate::music::Cmd::Next);
-        }
-        let lab = if now.artist.is_empty() { now.name.clone() } else { format!("{} — {}", now.name, now.artist) };
-        let g = crate::sc::enredo_ui::truncated(ui, &lab, egui::FontId::proportional(11.5), if now.playing { p.text } else { p.faint }, 280.0);
-        let r = ui.add(egui::Label::new(g).sense(egui::Sense::click()));
-        if now.dur > 0.0 {
-            let f = (now.pos / now.dur).clamp(0.0, 1.0) as f32;
-            let y = r.rect.bottom() + 1.0;
-            ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], egui::Stroke::new(1.5_f32, p.border));
-            ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.left() + r.rect.width() * f, y)], egui::Stroke::new(1.5_f32, p.accent_strong));
-        }
-        r.context_menu(|ui| menu(ui, &mut write, &mut open));
-        if r.clicked() {
-            open = true;
-        }
-    } else {
-        let r = kit::icon_button_sized(ui, icons::MUSIC, "Música para escrever", false, p, 20.0, 12.0);
-        egui::Popup::from_toggle_button_response(&r).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
-            ui.set_min_width(220.0);
-            menu(ui, &mut write, &mut open);
-        });
-    }
-    if let Some(c) = cmd {
-        app.sc_apply(crate::sc::Action::Music(c));
-    }
-    if write {
-        app.write_with();
-    }
-    if open {
-        match app.current_book() {
-            Some(b) => app.open_view("trilha", Some(b.path)),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        }
-    }
 }
 
 pub fn empty_state(app: &mut App, ui: &mut egui::Ui) {
@@ -1620,18 +1484,18 @@ pub fn empty_state(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(22.0);
         ui.allocate_ui(egui::vec2(300.0, 200.0), |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            let rows = [(icons::SQUARE_PEN, "Nova nota", "Ctrl+N"), (icons::SEARCH, "Ir para arquivo", "Ctrl+O"), (icons::CALENDAR_DAYS, "Nota de hoje", ""), (icons::LIBRARY_BIG, "Biblioteca", "")];
+            let rows = [(icons::SQUARE_PEN, "Nova nota", "Ctrl+N"), (icons::SEARCH, "Ir para arquivo", "Ctrl+O"), (icons::CALENDAR_DAYS, "Nota de hoje", "")];
             for (i, (g, label, key)) in rows.into_iter().enumerate() {
                 if kit::Row::new(label).icon(g).trailing(key).show(ui, p).clicked() {
                     match i {
                         0 => app.new_note(""),
                         1 => app.palette_ui = Some(crate::commands::Palette::files()),
                         2 => app.open_daily(ateliet_core::datefmt::today().date()),
-                        _ => app.open_view("library", None),
+                        _ => {}
                     }
                 }
             }
-            let recent: Vec<String> = app.recent.iter().filter(|r| !r.starts_with("scriptorium:")).take(6).cloned().collect();
+            let recent: Vec<String> = app.recent.iter().take(6).cloned().collect();
             if !recent.is_empty() {
                 ui.add_space(18.0);
                 kit::section(ui, "Recentes", p);
@@ -1748,7 +1612,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     let page_id = egui::Id::new("settings-page");
     let mut page: usize = ctx.data(|d| d.get_temp(page_id)).unwrap_or(0);
     kit::scrim(ctx, p);
-    let pages = [(icons::PALETTE, "Aparência"), (icons::PEN_LINE, "Editor"), (icons::CALENDAR_DAYS, "Notas diárias"), (icons::LAYOUT_TEMPLATE, "Templater"), (icons::TABLE, "Dataview"), (icons::CALENDAR, "Calendário"), (icons::IMAGES, "Imagens"), (icons::FOLDER, "Arquivos e links"), (icons::COMMAND, "Atalhos"), (icons::INFO, "Sobre")];
+    let pages = [(icons::PALETTE, "Aparência"), (icons::PEN_LINE, "Editor"), (icons::CALENDAR_DAYS, "Notas diárias"), (icons::LAYOUT_TEMPLATE, "Templater"), (icons::TABLE, "Dataview"), (icons::CALENDAR, "Calendário"), (icons::FOLDER, "Arquivos e links"), (icons::COMMAND, "Atalhos"), (icons::INFO, "Sobre")];
     let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(14.0);
     let win = egui::Window::new("settings").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(frame).show(ctx, |ui| {
         let Some(cfg) = app.cfg.clone() else { return };
@@ -1940,96 +1804,8 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                                 cfg.merge("ateliet/calendar.json", serde_json::json!({ "wordsPerDot": c.words_per_dot }));
                             }
                         }
-                        6 => {
-                            let root = app.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
-                            // the library state (and its automatic detection) loaded once
-                            app.images.open(&root, ui.ctx());
-                            let st = crate::images_ui::ImagesState::settings(&root);
-                            let shared = st["shared"].as_str().unwrap_or("auto").to_string();
-                            let mut rescan = false;
-                            kit::setting(ui, "Biblioteca compartilhada", "A pasta de dados do Pictogrep: as mesmas imagens e coleções nos dois apps.", p, |ui| {
-                                let label = match shared.as_str() {
-                                    "auto" => "Automática".to_string(),
-                                    "" => "Desligada".to_string(),
-                                    path => path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
-                                };
-                                egui::ComboBox::from_id_salt("img-shared").width(170.0).selected_text(label).show_ui(ui, |ui| {
-                                    if ui.selectable_label(shared == "auto", "Automática (a do Pictogrep)").clicked() {
-                                        crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "shared": "auto" }));
-                                        rescan = true;
-                                    }
-                                    if ui.selectable_label(shared.is_empty(), "Desligada").clicked() {
-                                        crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "shared": "" }));
-                                        rescan = true;
-                                    }
-                                    if ui.selectable_label(false, "Escolher pasta…").clicked() {
-                                        if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                            crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "shared": d.to_string_lossy() }));
-                                            rescan = true;
-                                        }
-                                    }
-                                });
-                            });
-                            // the library the setting points at (image mode may not have loaded it yet)
-                            let in_use = match shared.trim() {
-                                "" => None,
-                                "auto" => app.images.shared.clone(),
-                                path => Some(ateliet_core::pictogrep::Home::new(std::path::PathBuf::from(path))).filter(|h| h.root.is_dir()),
-                            };
-                            match &in_use {
-                                Some(h) => ui.label(RichText::new(format!("Em uso: {}{}", h.root.display(), if ateliet_core::pictogrep::is_running(h) { " (o Pictogrep está aberto)" } else { "" })).size(11.5).color(p.faint)),
-                                None => ui.label(RichText::new("Nenhuma biblioteca compartilhada em uso.").size(11.5).color(p.faint)),
-                            };
-                            ui.add_space(6.0);
-                            let mut show_vault = st["show_vault"].as_bool().unwrap_or(false);
-                            kit::setting(ui, "Imagens do cofre no modo imagens", "Desligado, o modo imagens mostra só a biblioteca (os downloads do Pinterest) e as pastas de fora do cofre. O painel de imagens da escrita continua com todas.", p, |ui| {
-                                if kit::toggle(ui, &mut show_vault, p).changed() {
-                                    crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "show_vault": show_vault }));
-                                    app.images.show_vault = show_vault;
-                                }
-                            });
-                            ui.add_space(6.0);
-                            rescan |= crate::settings_pages::copy_library_ui(app, ui, &root, p);
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("Pastas de fora do cofre").font(kit::medium(13.0)).color(p.text));
-                            ui.label(RichText::new("As imagens ficam onde estão; só são copiadas para o cofre quando usadas numa nota.").size(11.5).color(p.faint));
-                            let external: Vec<String> = st["external"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-                            let mut remove = None;
-                            for e in &external {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(e).size(12.5).color(p.text));
-                                    if kit::icon_button_sized(ui, icons::X, "Tirar da biblioteca", false, p, 20.0, 11.0).clicked() {
-                                        remove = Some(e.clone());
-                                    }
-                                });
-                            }
-                            if kit::button(ui, Some(icons::FOLDER_CLOSED), "Adicionar pasta…", p).clicked() {
-                                if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                    let d = d.to_string_lossy().to_string();
-                                    if !d.starts_with(&root.to_string_lossy().to_string()) && !external.contains(&d) {
-                                        let mut list = external.clone();
-                                        list.push(d);
-                                        crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "external": list }));
-                                        rescan = true;
-                                    }
-                                }
-                            }
-                            if let Some(r) = remove {
-                                let list: Vec<String> = external.into_iter().filter(|x| *x != r).collect();
-                                crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "external": list }));
-                                rescan = true;
-                            }
-                            ui.add_space(10.0);
-                            let mut folder = st["importFolder"].as_str().unwrap_or("").to_string();
-                            if kit::setting(ui, "Pasta das imagens trazidas", "Onde ficam as cópias das imagens de fora usadas nas notas (vazio: a pasta da nota).", p, |ui| field(ui, &mut folder)) {
-                                crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "importFolder": folder.trim().trim_matches('/') }));
-                            }
-                            if rescan {
-                                app.images.rescan();
-                            }
-                        }
-                        7 => crate::settings_pages::files_page(ui, &cfg, p),
-                        8 => crate::settings_pages::hotkeys_page(app, ui, &cfg, p),
+                        6 => crate::settings_pages::files_page(ui, &cfg, p),
+                        7 => crate::settings_pages::hotkeys_page(app, ui, &cfg, p),
                         _ => {
                             ui.label(RichText::new("Ateliet").font(kit::bold(16.0)).color(p.text));
                             ui.add_space(4.0);
@@ -2277,7 +2053,6 @@ mod video_panel_tests {
         // The list only reads the file's name and size; the player comes later.
         std::fs::write(root.join("clipe.mp4"), b"video").unwrap();
         app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
-        app.sc = Some(crate::sc::Sc::load(&root.join(".obsidian")));
         app.open("Nota.md", true);
         app.tabs[0].mode = crate::app::Mode::Edit;
         app.right_open = true;
