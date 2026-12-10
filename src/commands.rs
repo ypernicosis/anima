@@ -818,9 +818,18 @@ mod find_shortcut_tests {
 
     #[test]
     fn every_techne_studio_is_in_the_palette() {
+        let techne: Vec<_> = COMMANDS.iter().filter(|(c, _, _)| matches!(c, Cmd::Techne(_))).collect();
+        assert_eq!(techne.len(), 5, "the five studios, no leftovers");
         for studio in Studio::ALL {
             assert!(COMMANDS.iter().any(|(c, id, name)| *c == Cmd::Techne(studio) && id.starts_with("techne:") && name.contains(studio.label())), "{}", studio.key());
+            assert!(techne.iter().any(|(c, _, _)| *c == Cmd::Techne(studio)));
         }
+        for (c, _, _) in techne {
+            assert_eq!(group(*c), Group::Techne, "{c:?} belongs to the techne group");
+        }
+        // only the visual has a direct key; the rest live in the palette
+        assert!(Studio::ALL.iter().filter(|s| default_shortcut(Cmd::Techne(**s)).is_some()).count() == 1);
+        assert_eq!(default_shortcut(Cmd::Techne(Studio::Visual)), Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::T)));
     }
 
     #[test]
