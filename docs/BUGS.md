@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | b1 | `cargo run` na raiz do workspace é ambíguo | alta | corrigido |
 | b2 | `dist/` fora do `.gitignore` | baixa | corrigido |
-| b3 | `--open` repassa vault que não existe mais | média | documentado |
-| b4 | `--vault` relativo é gravado relativo | média | documentado |
+| b3 | `--open` repassa vault que não existe mais | média | corrigido |
+| b4 | `--vault` relativo é gravado relativo | média | corrigido |
 | b5 | `vault_name` devolve o caminho inteiro para `..` | baixa | documentado |
-| b6 | `--studio` sem `--open` é ignorado em silêncio | baixa | documentado |
-| b7 | erros de `Config::save` são descartados | baixa | documentado |
+| b6 | `--studio` sem `--open` é ignorado em silêncio | baixa | corrigido |
+| b7 | erros de `Config::save` são descartados | baixa | corrigido no cli |
 
 ## corrigidos
 
@@ -49,7 +49,11 @@ diretório não rastreado; um `git add -A` distraído commitaria o app inteiro.
 
 **prova.** `git status --short` depois do bundle não mostra `dist/`.
 
-## documentados (não corrigidos nesta rodada)
+## documentados (o que ficou)
+
+b3, b4, b6 e b7 (no cli) foram corrigidos depois deste relatório; as seções
+abaixo mantêm a reprodução para não perder o rastro. b5 continua aberto.
+
 
 ### b3 — `--open` repassa um vault que não existe mais (média)
 

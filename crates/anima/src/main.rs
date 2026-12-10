@@ -96,6 +96,9 @@ fn main() -> eframe::Result {
                     eprintln!("anima: vault não encontrado: {}", path.display());
                     std::process::exit(2);
                 }
+                // Keep the config absolute: a relative path breaks the next
+                // launch from another working directory.
+                let path = std::fs::canonicalize(&path).unwrap_or(path);
                 cfg.remember(&path);
                 i += 2;
             }
@@ -106,9 +109,16 @@ fn main() -> eframe::Result {
         }
     }
 
+    if studio.is_some() && open.is_none() {
+        eprintln!("anima: --studio precisa de --open techne");
+        std::process::exit(2);
+    }
     if let Some(mode) = open {
         let install = discover(mode);
-        let vault = cfg.last_vault.clone();
+        let vault = cfg.last_vault.clone().filter(|p| p.is_dir());
+        if cfg.last_vault.is_some() && vault.is_none() {
+            eprintln!("anima: o último vault não existe mais; abrindo no seletor");
+        }
         let mut extra = Vec::new();
         if let Some(s) = studio {
             if mode != Mode::Techne {
@@ -120,7 +130,9 @@ fn main() -> eframe::Result {
         return match install.launch_with(vault.as_deref(), &extra) {
             Ok(()) => {
                 cfg.last_mode = Some(mode);
-                let _ = cfg.save();
+                if let Err(e) = cfg.save() {
+                    eprintln!("anima: aviso: não gravei a config: {e}");
+                }
                 println!(
                     "anima: {} aberto{}",
                     mode.id(),
@@ -240,7 +252,7 @@ impl Skin {
                 muted: Color32::from_rgb(0x5F, 0x5F, 0x66),
                 faint: Color32::from_rgb(0x8A, 0x86, 0x7C),
                 accent: rgb(anima_core::BLUE),
-                accent_text: Color32::from_rgb(0x2E, 0x7E, 0x9E),
+                accent_text: Color32::from_rgb(0x3F, 0x6B, 0x80),
                 accent_ink: rgb(anima_core::INK),
                 accent_soft: Color32::from_rgb(0xD8, 0xEC, 0xF4),
                 error: Color32::from_rgb(0xA8, 0x4A, 0x3A),
@@ -410,10 +422,15 @@ fn cog(painter: &egui::Painter, center: Pos2, radius: f32, bg: Color32, skin: Sk
         );
     }
     if gutters {
-        let a = 13.0_f32.to_radians();
-        for sign in [1.0_f32, -1.0] {
-            let d = Vec2::new(a.cos(), sign * a.sin()) * radius * 1.12;
-            painter.line_segment([center - d, center + d], Stroke::new(radius * 0.10, bg));
+        // Four keyways at 13°, stopping before the rim: the recess of the
+        // house mark, not a cut through the part.
+        for k in 0..4 {
+            let a = 13.0_f32.to_radians() + k as f32 * std::f32::consts::FRAC_PI_2;
+            let d = Vec2::new(a.cos(), a.sin());
+            painter.line_segment(
+                [center + d * (radius * 0.10), center + d * (radius * 0.58)],
+                Stroke::new(radius * 0.10, bg),
+            );
         }
     }
     painter.circle_filled(center, radius * 0.18, skin.accent);
@@ -450,7 +467,7 @@ fn page_icon(painter: &egui::Painter, center: Pos2, size: f32, skin: Skin) {
 }
 
 fn gear_icon(painter: &egui::Painter, center: Pos2, size: f32, skin: Skin) {
-    cog(painter, center, size * 0.46, skin.panel, skin, false);
+    cog(painter, center, size * 0.46, skin.panel, skin, true);
 }
 
 fn tracked(p: &egui::Painter, text: &str, size: f32, color: Color32) -> Arc<egui::Galley> {
