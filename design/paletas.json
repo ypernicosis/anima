@@ -1,0 +1,1281 @@
+{
+  "schema": "anima.inspiracao/1",
+  "gerado": "2026-12-09",
+  "amostra": {
+    "imagens": 16,
+    "acervos": {
+      "caderno de ilustração": 5,
+      "arte de jogo": 5,
+      "paisagem da casa": 6
+    },
+    "categorias": {
+      "ilustração": 5,
+      "textura": 3,
+      "arte de jogo": 2,
+      "paisagem": 6
+    },
+    "nota": "sem nomes de arquivo e sem caminhos; o moodboard fica fora do repositório"
+  },
+  "metodo": {
+    "paleta": "mediana de 64 cores por imagem; k-means ponderado em OKLab, k=5",
+    "saturacao": "HSV, média dos pixels amostrados",
+    "valor": "HSV, média dos pixels amostrados",
+    "contraste": "p95/p05 da luminância relativa (sRGB linear)",
+    "proporcao": "largura/altura"
+  },
+  "imagens": [
+    {
+      "id": "A1",
+      "categoria": "ilustração",
+      "descricao": "palco, luz quente, gesto em movimento",
+      "largura": 3840,
+      "altura": 2160,
+      "proporcao": 1.7778,
+      "orientacao": "paisagem",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#BD9A65",
+        "peso": 0.0265,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#FAE39F",
+          "peso": 0.2381,
+          "lab": [
+            0.9181,
+            -0.0022,
+            0.0895
+          ]
+        },
+        {
+          "hex": "#E8BF91",
+          "peso": 0.2024,
+          "lab": [
+            0.8308,
+            0.0261,
+            0.0724
+          ]
+        },
+        {
+          "hex": "#D89C68",
+          "peso": 0.1948,
+          "lab": [
+            0.7401,
+            0.0475,
+            0.0873
+          ]
+        },
+        {
+          "hex": "#B47C53",
+          "peso": 0.2153,
+          "lab": [
+            0.635,
+            0.0497,
+            0.0748
+          ]
+        },
+        {
+          "hex": "#351E10",
+          "peso": 0.1494,
+          "lab": [
+            0.2606,
+            0.027,
+            0.0328
+          ]
+        }
+      ],
+      "saturacao_media": 0.5103,
+      "valor_medio": 0.6959,
+      "saturacao_tinta": 0.5103,
+      "valor_tinta": 0.6959,
+      "contraste": 13.07,
+      "luminancia_p05": 0.0154,
+      "luminancia_p50": 0.3415,
+      "luminancia_p95": 0.8052,
+      "sombra": 0.2621,
+      "luz": 0.0297,
+      "proporcao_texto": "16:9",
+      "rotulo": "ilustração A1"
+    },
+    {
+      "id": "A2",
+      "categoria": "ilustração",
+      "descricao": "três figuras, fundo branco, contorno solto",
+      "largura": 3840,
+      "altura": 2160,
+      "proporcao": 1.7778,
+      "orientacao": "paisagem",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#FFFFFF",
+        "peso": 0.3632,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#FBE4C8",
+          "peso": 0.249,
+          "lab": [
+            0.93,
+            0.0142,
+            0.0422
+          ]
+        },
+        {
+          "hex": "#B7A09B",
+          "peso": 0.2604,
+          "lab": [
+            0.7257,
+            0.0233,
+            0.0162
+          ]
+        },
+        {
+          "hex": "#946F6A",
+          "peso": 0.1541,
+          "lab": [
+            0.5782,
+            0.0423,
+            0.0225
+          ]
+        },
+        {
+          "hex": "#595150",
+          "peso": 0.1901,
+          "lab": [
+            0.4434,
+            0.0096,
+            0.0055
+          ]
+        },
+        {
+          "hex": "#28201C",
+          "peso": 0.1463,
+          "lab": [
+            0.2504,
+            0.0094,
+            0.0103
+          ]
+        }
+      ],
+      "saturacao_media": 0.1525,
+      "valor_medio": 0.7206,
+      "saturacao_tinta": 0.2395,
+      "valor_tinta": 0.5613,
+      "contraste": 21.0,
+      "luminancia_p05": 0.0,
+      "luminancia_p50": 0.5977,
+      "luminancia_p95": 1.0,
+      "sombra": 0.22,
+      "luz": 0.3991,
+      "proporcao_texto": "16:9",
+      "rotulo": "ilustração A2"
+    },
+    {
+      "id": "A3",
+      "categoria": "ilustração",
+      "descricao": "figura única, muito papel, cor lavada",
+      "largura": 7680,
+      "altura": 4320,
+      "proporcao": 1.7778,
+      "orientacao": "paisagem",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#666666",
+        "peso": 0.6366,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#E4CBAE",
+          "peso": 0.1124,
+          "lab": [
+            0.8555,
+            0.0159,
+            0.0456
+          ]
+        },
+        {
+          "hex": "#966A56",
+          "peso": 0.1543,
+          "lab": [
+            0.5637,
+            0.045,
+            0.0458
+          ]
+        },
+        {
+          "hex": "#6F4D43",
+          "peso": 0.224,
+          "lab": [
+            0.4555,
+            0.0394,
+            0.0301
+          ]
+        },
+        {
+          "hex": "#473334",
+          "peso": 0.3327,
+          "lab": [
+            0.3443,
+            0.0279,
+            0.0075
+          ]
+        },
+        {
+          "hex": "#271C29",
+          "peso": 0.1766,
+          "lab": [
+            0.2456,
+            0.0223,
+            -0.0183
+          ]
+        }
+      ],
+      "saturacao_media": 0.1464,
+      "valor_medio": 0.4222,
+      "saturacao_tinta": 0.4029,
+      "valor_tinta": 0.4612,
+      "contraste": 5.21,
+      "luminancia_p05": 0.0238,
+      "luminancia_p50": 0.1329,
+      "luminancia_p95": 0.3344,
+      "sombra": 0.2195,
+      "luz": 0.005,
+      "proporcao_texto": "16:9",
+      "rotulo": "ilustração A3"
+    },
+    {
+      "id": "A4",
+      "categoria": "ilustração",
+      "descricao": "personagem sem rosto, azul sobre cinza",
+      "largura": 2160,
+      "altura": 3840,
+      "proporcao": 0.5625,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#A6A6A6",
+        "peso": 0.7106,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#FDEDE3",
+          "peso": 0.0384,
+          "lab": [
+            0.9556,
+            0.0131,
+            0.0183
+          ]
+        },
+        {
+          "hex": "#68906C",
+          "peso": 0.1435,
+          "lab": [
+            0.6135,
+            -0.0582,
+            0.0383
+          ]
+        },
+        {
+          "hex": "#4F5F8C",
+          "peso": 0.6628,
+          "lab": [
+            0.4918,
+            -0.0018,
+            -0.0751
+          ]
+        },
+        {
+          "hex": "#506261",
+          "peso": 0.0045,
+          "lab": [
+            0.481,
+            -0.0221,
+            -0.0045
+          ]
+        },
+        {
+          "hex": "#1C2029",
+          "peso": 0.1508,
+          "lab": [
+            0.2436,
+            -0.0012,
+            -0.0182
+          ]
+        }
+      ],
+      "saturacao_media": 0.1025,
+      "valor_medio": 0.6021,
+      "saturacao_tinta": 0.3543,
+      "valor_tinta": 0.4821,
+      "contraste": 6.54,
+      "luminancia_p05": 0.016,
+      "luminancia_p50": 0.3813,
+      "luminancia_p95": 0.3813,
+      "sombra": 0.0616,
+      "luz": 0.0099,
+      "proporcao_texto": "9:16",
+      "rotulo": "ilustração A4"
+    },
+    {
+      "id": "A5",
+      "categoria": "ilustração",
+      "descricao": "figura escura, espada diagonal, verde profundo",
+      "largura": 2160,
+      "altura": 3840,
+      "proporcao": 0.5625,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#A6A6A6",
+        "peso": 0.7284,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#3C7F5E",
+          "peso": 0.0803,
+          "lab": [
+            0.5435,
+            -0.082,
+            0.0303
+          ]
+        },
+        {
+          "hex": "#45617E",
+          "peso": 0.2889,
+          "lab": [
+            0.4827,
+            -0.0198,
+            -0.0541
+          ]
+        },
+        {
+          "hex": "#4E564D",
+          "peso": 0.0584,
+          "lab": [
+            0.4426,
+            -0.0133,
+            0.0112
+          ]
+        },
+        {
+          "hex": "#233535",
+          "peso": 0.0598,
+          "lab": [
+            0.3127,
+            -0.0213,
+            -0.0076
+          ]
+        },
+        {
+          "hex": "#1F2021",
+          "peso": 0.5126,
+          "lab": [
+            0.2439,
+            -0.0006,
+            -0.0022
+          ]
+        }
+      ],
+      "saturacao_media": 0.0623,
+      "valor_medio": 0.56,
+      "saturacao_tinta": 0.2292,
+      "valor_tinta": 0.3159,
+      "contraste": 6.69,
+      "luminancia_p05": 0.0144,
+      "luminancia_p50": 0.3813,
+      "luminancia_p95": 0.3813,
+      "sombra": 0.1594,
+      "luz": 0.0012,
+      "proporcao_texto": "9:16",
+      "rotulo": "ilustração A5"
+    },
+    {
+      "id": "A6",
+      "categoria": "textura",
+      "descricao": "atlas têxtil, marrom e creme, padrões densos",
+      "largura": 720,
+      "altura": 512,
+      "proporcao": 1.4062,
+      "orientacao": "paisagem",
+      "cobertura_opaca": 0.416,
+      "fundo": {
+        "hex": "#F4F2EC",
+        "peso": 0.6029,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#7B746A",
+          "peso": 0.2325,
+          "lab": [
+            0.5636,
+            0.0036,
+            0.017
+          ]
+        },
+        {
+          "hex": "#605755",
+          "peso": 0.2045,
+          "lab": [
+            0.4642,
+            0.0097,
+            0.0067
+          ]
+        },
+        {
+          "hex": "#4C3D27",
+          "peso": 0.144,
+          "lab": [
+            0.3692,
+            0.0094,
+            0.0383
+          ]
+        },
+        {
+          "hex": "#2E241E",
+          "peso": 0.2042,
+          "lab": [
+            0.2705,
+            0.012,
+            0.0153
+          ]
+        },
+        {
+          "hex": "#0D0C0E",
+          "peso": 0.2149,
+          "lab": [
+            0.1546,
+            0.0025,
+            -0.0034
+          ]
+        }
+      ],
+      "saturacao_media": 0.1654,
+      "valor_medio": 0.7361,
+      "saturacao_tinta": 0.3633,
+      "valor_tinta": 0.4007,
+      "contraste": 16.88,
+      "luminancia_p05": 0.0056,
+      "luminancia_p50": 0.8879,
+      "luminancia_p95": 0.8879,
+      "sombra": 0.2167,
+      "luz": 0.5962,
+      "proporcao_texto": "1.41:1",
+      "rotulo": "textura A6"
+    },
+    {
+      "id": "A7",
+      "categoria": "textura",
+      "descricao": "material granulado, creme e preto, dithering",
+      "largura": 512,
+      "altura": 512,
+      "proporcao": 1.0,
+      "orientacao": "quadrado",
+      "cobertura_opaca": 0.463,
+      "fundo": {
+        "hex": "#F4F2EC",
+        "peso": 0.5565,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#F9E4AA",
+          "peso": 0.1071,
+          "lab": [
+            0.9224,
+            -0.0004,
+            0.0778
+          ]
+        },
+        {
+          "hex": "#E8D0C8",
+          "peso": 0.2231,
+          "lab": [
+            0.8751,
+            0.0233,
+            0.0181
+          ]
+        },
+        {
+          "hex": "#6E5842",
+          "peso": 0.241,
+          "lab": [
+            0.4762,
+            0.0178,
+            0.0397
+          ]
+        },
+        {
+          "hex": "#382D2B",
+          "peso": 0.1097,
+          "lab": [
+            0.3084,
+            0.0155,
+            0.0083
+          ]
+        },
+        {
+          "hex": "#0F0E0E",
+          "peso": 0.3191,
+          "lab": [
+            0.1643,
+            0.0033,
+            -0.0001
+          ]
+        }
+      ],
+      "saturacao_media": 0.1412,
+      "valor_medio": 0.747,
+      "saturacao_tinta": 0.2753,
+      "valor_tinta": 0.4829,
+      "contraste": 17.42,
+      "luminancia_p05": 0.0038,
+      "luminancia_p50": 0.8879,
+      "luminancia_p95": 0.8879,
+      "sombra": 0.2029,
+      "luz": 0.5615,
+      "proporcao_texto": "1:1",
+      "rotulo": "textura A7"
+    },
+    {
+      "id": "A8",
+      "categoria": "textura",
+      "descricao": "rosto desenhado, traço fino, fundo vazio",
+      "largura": 512,
+      "altura": 512,
+      "proporcao": 1.0,
+      "orientacao": "quadrado",
+      "cobertura_opaca": 0.076,
+      "fundo": {
+        "hex": "#F4F2EC",
+        "peso": 0.9264,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#CCDCDD",
+          "peso": 0.2333,
+          "lab": [
+            0.8825,
+            -0.0163,
+            -0.0069
+          ]
+        },
+        {
+          "hex": "#B5BEC2",
+          "peso": 0.0539,
+          "lab": [
+            0.7961,
+            -0.0086,
+            -0.0087
+          ]
+        },
+        {
+          "hex": "#79224D",
+          "peso": 0.1142,
+          "lab": [
+            0.4034,
+            0.1266,
+            -0.0133
+          ]
+        },
+        {
+          "hex": "#3E1D3F",
+          "peso": 0.1385,
+          "lab": [
+            0.2922,
+            0.0619,
+            -0.0409
+          ]
+        },
+        {
+          "hex": "#191326",
+          "peso": 0.4602,
+          "lab": [
+            0.2046,
+            0.0176,
+            -0.0334
+          ]
+        }
+      ],
+      "saturacao_media": 0.0622,
+      "valor_medio": 0.917,
+      "saturacao_tinta": 0.4332,
+      "valor_tinta": 0.4171,
+      "contraste": 6.06,
+      "luminancia_p05": 0.1048,
+      "luminancia_p50": 0.8879,
+      "luminancia_p95": 0.8879,
+      "sombra": 0.0498,
+      "luz": 0.9233,
+      "proporcao_texto": "1:1",
+      "rotulo": "textura A8"
+    },
+    {
+      "id": "A9",
+      "categoria": "arte de jogo",
+      "descricao": "placa técnica, low-poly, dois estados",
+      "largura": 880,
+      "altura": 496,
+      "proporcao": 1.7742,
+      "orientacao": "paisagem",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#3C3735",
+        "peso": 0.172,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#BCB3AB",
+          "peso": 0.1235,
+          "lab": [
+            0.7715,
+            0.0059,
+            0.0141
+          ]
+        },
+        {
+          "hex": "#847B71",
+          "peso": 0.1283,
+          "lab": [
+            0.5876,
+            0.0073,
+            0.0166
+          ]
+        },
+        {
+          "hex": "#4D453D",
+          "peso": 0.3261,
+          "lab": [
+            0.3959,
+            0.0062,
+            0.0151
+          ]
+        },
+        {
+          "hex": "#3E3730",
+          "peso": 0.2146,
+          "lab": [
+            0.3411,
+            0.006,
+            0.0144
+          ]
+        },
+        {
+          "hex": "#21283C",
+          "peso": 0.2075,
+          "lab": [
+            0.2805,
+            -0.0017,
+            -0.0383
+          ]
+        }
+      ],
+      "saturacao_media": 0.2216,
+      "valor_medio": 0.3832,
+      "saturacao_tinta": 0.2216,
+      "valor_tinta": 0.3832,
+      "contraste": 7.39,
+      "luminancia_p05": 0.0179,
+      "luminancia_p50": 0.0628,
+      "luminancia_p95": 0.4518,
+      "sombra": 0.653,
+      "luz": 0.0002,
+      "proporcao_texto": "16:9",
+      "rotulo": "arte de jogo A9"
+    },
+    {
+      "id": "A10",
+      "categoria": "paisagem",
+      "descricao": "cânion, camadas de rocha, rosa em degradê",
+      "largura": 576,
+      "altura": 768,
+      "proporcao": 0.75,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#E4A296",
+        "peso": 0.0854,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#FBC2A1",
+          "peso": 0.2827,
+          "lab": [
+            0.8577,
+            0.0498,
+            0.0615
+          ]
+        },
+        {
+          "hex": "#EBAB9D",
+          "peso": 0.2431,
+          "lab": [
+            0.798,
+            0.0667,
+            0.0422
+          ]
+        },
+        {
+          "hex": "#C0838B",
+          "peso": 0.1448,
+          "lab": [
+            0.6733,
+            0.0743,
+            0.0135
+          ]
+        },
+        {
+          "hex": "#AE7079",
+          "peso": 0.1839,
+          "lab": [
+            0.6136,
+            0.0777,
+            0.0141
+          ]
+        },
+        {
+          "hex": "#9A5F69",
+          "peso": 0.1456,
+          "lab": [
+            0.5539,
+            0.0776,
+            0.012
+          ]
+        }
+      ],
+      "saturacao_media": 0.3578,
+      "valor_medio": 0.814,
+      "saturacao_tinta": 0.3578,
+      "valor_tinta": 0.814,
+      "contraste": 3.73,
+      "luminancia_p05": 0.1381,
+      "luminancia_p50": 0.3666,
+      "luminancia_p95": 0.6511,
+      "sombra": 0.0077,
+      "luz": 0.0,
+      "proporcao_texto": "3:4",
+      "rotulo": "paisagem A10"
+    },
+    {
+      "id": "A11",
+      "categoria": "paisagem",
+      "descricao": "gelo, azul alto, horizonte limpo",
+      "largura": 576,
+      "altura": 768,
+      "proporcao": 0.75,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#8295E7",
+        "peso": 0.0246,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#E1BED8",
+          "peso": 0.2447,
+          "lab": [
+            0.8399,
+            0.0472,
+            -0.0223
+          ]
+        },
+        {
+          "hex": "#A6B9E7",
+          "peso": 0.2701,
+          "lab": [
+            0.7874,
+            -0.0027,
+            -0.0692
+          ]
+        },
+        {
+          "hex": "#B79CD7",
+          "peso": 0.1458,
+          "lab": [
+            0.7377,
+            0.0512,
+            -0.0719
+          ]
+        },
+        {
+          "hex": "#80A3DD",
+          "peso": 0.1753,
+          "lab": [
+            0.7126,
+            -0.0153,
+            -0.0929
+          ]
+        },
+        {
+          "hex": "#7E7ED1",
+          "peso": 0.1641,
+          "lab": [
+            0.6295,
+            0.0258,
+            -0.1209
+          ]
+        }
+      ],
+      "saturacao_media": 0.3209,
+      "valor_medio": 0.8817,
+      "saturacao_tinta": 0.3209,
+      "valor_tinta": 0.8817,
+      "contraste": 3.86,
+      "luminancia_p05": 0.1576,
+      "luminancia_p50": 0.443,
+      "luminancia_p95": 0.7502,
+      "sombra": 0.0003,
+      "luz": 0.0163,
+      "proporcao_texto": "3:4",
+      "rotulo": "paisagem A11"
+    },
+    {
+      "id": "A12",
+      "categoria": "paisagem",
+      "descricao": "telhados, verde e rosa, detalhe denso",
+      "largura": 576,
+      "altura": 768,
+      "proporcao": 0.75,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#CD9BA7",
+        "peso": 0.0305,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#FAD3AD",
+          "peso": 0.1414,
+          "lab": [
+            0.8913,
+            0.0267,
+            0.061
+          ]
+        },
+        {
+          "hex": "#E2B7CD",
+          "peso": 0.3122,
+          "lab": [
+            0.8226,
+            0.0555,
+            -0.0136
+          ]
+        },
+        {
+          "hex": "#CB8E7F",
+          "peso": 0.1846,
+          "lab": [
+            0.703,
+            0.0637,
+            0.044
+          ]
+        },
+        {
+          "hex": "#9D8CD0",
+          "peso": 0.2092,
+          "lab": [
+            0.6805,
+            0.0433,
+            -0.0916
+          ]
+        },
+        {
+          "hex": "#8D6F66",
+          "peso": 0.1526,
+          "lab": [
+            0.5694,
+            0.0316,
+            0.0253
+          ]
+        }
+      ],
+      "saturacao_media": 0.323,
+      "valor_medio": 0.8084,
+      "saturacao_tinta": 0.323,
+      "valor_tinta": 0.8084,
+      "contraste": 4.43,
+      "luminancia_p05": 0.1218,
+      "luminancia_p50": 0.4034,
+      "luminancia_p95": 0.7113,
+      "sombra": 0.033,
+      "luz": 0.0018,
+      "proporcao_texto": "3:4",
+      "rotulo": "paisagem A12"
+    },
+    {
+      "id": "A13",
+      "categoria": "paisagem",
+      "descricao": "trigal, ouro, textura de campo",
+      "largura": 576,
+      "altura": 768,
+      "proporcao": 0.75,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#C9A3AE",
+        "peso": 0.0493,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#FBC099",
+          "peso": 0.2665,
+          "lab": [
+            0.8519,
+            0.0491,
+            0.0701
+          ]
+        },
+        {
+          "hex": "#E6AEAF",
+          "peso": 0.2341,
+          "lab": [
+            0.8028,
+            0.0638,
+            0.0191
+          ]
+        },
+        {
+          "hex": "#F0AB8C",
+          "peso": 0.1995,
+          "lab": [
+            0.7996,
+            0.0647,
+            0.0651
+          ]
+        },
+        {
+          "hex": "#D69AA3",
+          "peso": 0.1612,
+          "lab": [
+            0.7461,
+            0.0723,
+            0.0119
+          ]
+        },
+        {
+          "hex": "#5D68BB",
+          "peso": 0.1387,
+          "lab": [
+            0.5473,
+            0.0136,
+            -0.1288
+          ]
+        }
+      ],
+      "saturacao_media": 0.3606,
+      "valor_medio": 0.866,
+      "saturacao_tinta": 0.3606,
+      "valor_tinta": 0.866,
+      "contraste": 3.48,
+      "luminancia_p05": 0.1496,
+      "luminancia_p50": 0.4734,
+      "luminancia_p95": 0.6452,
+      "sombra": 0.0033,
+      "luz": 0.0,
+      "proporcao_texto": "3:4",
+      "rotulo": "paisagem A13"
+    },
+    {
+      "id": "A14",
+      "categoria": "paisagem",
+      "descricao": "aurora, teal sobre violeta, noite",
+      "largura": 576,
+      "altura": 768,
+      "proporcao": 0.75,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#7A8CE1",
+        "peso": 0.0574,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#CBD9F6",
+          "peso": 0.2829,
+          "lab": [
+            0.8838,
+            -0.0039,
+            -0.0432
+          ]
+        },
+        {
+          "hex": "#AAC1F5",
+          "peso": 0.2581,
+          "lab": [
+            0.8125,
+            -0.006,
+            -0.0776
+          ]
+        },
+        {
+          "hex": "#91A8E3",
+          "peso": 0.1347,
+          "lab": [
+            0.736,
+            -0.0036,
+            -0.0896
+          ]
+        },
+        {
+          "hex": "#778BD8",
+          "peso": 0.1958,
+          "lab": [
+            0.6541,
+            0.0026,
+            -0.1166
+          ]
+        },
+        {
+          "hex": "#3F55A5",
+          "peso": 0.1284,
+          "lab": [
+            0.4743,
+            -0.0006,
+            -0.1318
+          ]
+        }
+      ],
+      "saturacao_media": 0.3994,
+      "valor_medio": 0.8485,
+      "saturacao_tinta": 0.3994,
+      "valor_tinta": 0.8485,
+      "contraste": 7.15,
+      "luminancia_p05": 0.0611,
+      "luminancia_p50": 0.401,
+      "luminancia_p95": 0.7445,
+      "sombra": 0.1208,
+      "luz": 0.0057,
+      "proporcao_texto": "3:4",
+      "rotulo": "paisagem A14"
+    },
+    {
+      "id": "A15",
+      "categoria": "paisagem",
+      "descricao": "crepúsculo violeta, rosa, água espelhada",
+      "largura": 576,
+      "altura": 768,
+      "proporcao": 0.75,
+      "orientacao": "retrato",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#8C73B7",
+        "peso": 0.0832,
+        "excluido": false
+      },
+      "paleta": [
+        {
+          "hex": "#F2B7B3",
+          "peso": 0.1882,
+          "lab": [
+            0.8317,
+            0.0633,
+            0.027
+          ]
+        },
+        {
+          "hex": "#AC87BA",
+          "peso": 0.2309,
+          "lab": [
+            0.6767,
+            0.0606,
+            -0.0573
+          ]
+        },
+        {
+          "hex": "#8A77BA",
+          "peso": 0.2157,
+          "lab": [
+            0.6129,
+            0.045,
+            -0.0909
+          ]
+        },
+        {
+          "hex": "#6260B1",
+          "peso": 0.1752,
+          "lab": [
+            0.5294,
+            0.0275,
+            -0.1218
+          ]
+        },
+        {
+          "hex": "#3C469E",
+          "peso": 0.19,
+          "lab": [
+            0.4363,
+            0.0106,
+            -0.1416
+          ]
+        }
+      ],
+      "saturacao_media": 0.373,
+      "valor_medio": 0.7672,
+      "saturacao_tinta": 0.373,
+      "valor_tinta": 0.7672,
+      "contraste": 5.2,
+      "luminancia_p05": 0.0714,
+      "luminancia_p50": 0.2728,
+      "luminancia_p95": 0.5808,
+      "sombra": 0.1431,
+      "luz": 0.0,
+      "proporcao_texto": "3:4",
+      "rotulo": "paisagem A15"
+    },
+    {
+      "id": "A16",
+      "categoria": "arte de jogo",
+      "descricao": "figura pequena, plano vasto, quase vazio",
+      "largura": 1280,
+      "altura": 720,
+      "proporcao": 1.7778,
+      "orientacao": "paisagem",
+      "cobertura_opaca": 1.0,
+      "fundo": {
+        "hex": "#958D82",
+        "peso": 0.2382,
+        "excluido": true
+      },
+      "paleta": [
+        {
+          "hex": "#BBB4AA",
+          "peso": 0.1534,
+          "lab": [
+            0.7739,
+            0.0038,
+            0.0158
+          ]
+        },
+        {
+          "hex": "#ACA499",
+          "peso": 0.2067,
+          "lab": [
+            0.723,
+            0.0045,
+            0.0174
+          ]
+        },
+        {
+          "hex": "#A29B90",
+          "peso": 0.2046,
+          "lab": [
+            0.6921,
+            0.0041,
+            0.0171
+          ]
+        },
+        {
+          "hex": "#7D7568",
+          "peso": 0.1257,
+          "lab": [
+            0.5658,
+            0.0046,
+            0.0208
+          ]
+        },
+        {
+          "hex": "#6F685C",
+          "peso": 0.3095,
+          "lab": [
+            0.5195,
+            0.004,
+            0.0202
+          ]
+        }
+      ],
+      "saturacao_media": 0.1333,
+      "valor_medio": 0.579,
+      "saturacao_tinta": 0.1357,
+      "valor_tinta": 0.5731,
+      "contraste": 2.89,
+      "luminancia_p05": 0.1268,
+      "luminancia_p50": 0.2954,
+      "luminancia_p95": 0.4611,
+      "sombra": 0.0006,
+      "luz": 0.0,
+      "proporcao_texto": "16:9",
+      "rotulo": "arte de jogo A16"
+    }
+  ],
+  "agregado": {
+    "paleta_recorrente": [
+      {
+        "hex": "#E3C4B8",
+        "peso": 0.2864,
+        "lab": [
+          0.844,
+          0.0295,
+          0.026
+        ]
+      },
+      {
+        "hex": "#262025",
+        "peso": 0.2123,
+        "lab": [
+          0.2516,
+          0.0118,
+          -0.0063
+        ]
+      },
+      {
+        "hex": "#57566F",
+        "peso": 0.1932,
+        "lab": [
+          0.4627,
+          0.0115,
+          -0.0389
+        ]
+      },
+      {
+        "hex": "#A597BA",
+        "peso": 0.1815,
+        "lab": [
+          0.7005,
+          0.0286,
+          -0.0444
+        ]
+      },
+      {
+        "hex": "#8A7365",
+        "peso": 0.1266,
+        "lab": [
+          0.5742,
+          0.0213,
+          0.0285
+        ]
+      }
+    ],
+    "familias": {
+      "neutro": 0.2828,
+      "violeta": 0.2418,
+      "laranja": 0.1811,
+      "vermelho": 0.1018,
+      "amarelo": 0.0803,
+      "rosa": 0.0585,
+      "verde": 0.0356,
+      "azul": 0.0181
+    },
+    "temperatura": {
+      "quente": 0.3632,
+      "frio": 0.3539,
+      "neutro": 0.2828
+    },
+    "saturacao_media": 0.2395,
+    "valor_medio": 0.7093,
+    "contraste_medio": 8.19,
+    "sombra_media": 0.1471,
+    "luz_media": 0.1594
+  }
+}
