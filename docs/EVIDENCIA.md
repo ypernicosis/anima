@@ -47,6 +47,21 @@ Screenshots (geradas pelo próprio app, `ANIMA_SCREENSHOT`):
 `design/paletas.json`; moodboard local (gitignored) com SHA-256
 `a2f1392f4febf1977d864719b358d33b2f0e3f6f41fabf8e4f77903b02c5677c`.
 
+## techne — estado final
+
+```text
+cargo test -p techne --features screenshot studios
+  running 43 tests
+  test result: ok. 43 passed; 0 failed; 150 filtered out
+```
+
+| estúdio | evidência | lacunas |
+| --- | --- | --- |
+| cinema | `cinema-vazio.png`, `cinema-camadas.png` | dock arrastável, bezier, áudio na timeline |
+| visual | `visual-objeto.png`, `visual-editar.png` | faca, UV/escultura/animação, render de produção |
+| dev | `dev-jogo.png`, `dev-codigo.png`, `dev-placa.png` | física, LSP/terminal, biblioteca KiCad, SPICE |
+| home | `home-depois.png` | continuação sem fixar obra |
+
 ## ateliet
 
 `5587d6e` (merge) — fronteira integrada e trabalho remoto preservado.
@@ -64,12 +79,12 @@ cargo test: 119 passed; 0 failed; 8 ignored
 
 | agente | branch | evidência esperada |
 | --- | --- | --- |
-| a2 cinema | `agent/cinema` | `docs/evidencia/cinema-*.png`, testes `studios::cinema` |
-| a3 visual | `agent/visual` | `docs/evidencia/visual-*.png`, testes `studios::model` |
-| a4 dev | `agent/dev` | `docs/evidencia/dev-*.png`, testes `studios::dev` |
-| a5 home | `agent/home` | `docs/evidencia/home-*.png`, `docs/UX.md` |
-| a6 marca | main | `brand/preview/*.png`, `brand/README.md` |
-| a7 inspiração | main | `design/INSPIRACAO.md`, `design/paletas.json` |
+| a2 cinema | merge `4de282b` | `cinema-vazio.png`, `cinema-camadas.png`; 10 testes |
+| a3 visual | merge `5971351` | `visual-objeto.png`, `visual-editar.png`; 5 testes |
+| a4 dev | merge `ad42d1d` | `dev-jogo.png`, `dev-codigo.png`, `dev-placa.png`; 15 testes |
+| a5 home | merge `92fb9e7` | `home-depois.png`; 20 testes |
+| a6 marca | `02a92a1`, `b5883d8` | `brand/preview/contact-sheet.png` |
+| a7 inspiração | `2049c72` | `design/INSPIRACAO.md`, `design/paletas.json` |
 
 ## ateliet (em obra)
 
