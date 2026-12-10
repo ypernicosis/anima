@@ -103,6 +103,24 @@ $JAVA_HOME/bin/java -cp /tmp/synctest SyncTest \
 Cobre: primeira cópia, mudança vinda do Mac, conflito nos dois lados, remoção
 e o sync estável (que não faz nada).
 
+## evidência (moto g9 power, android 16)
+
+| | |
+| --- | --- |
+| ![a lista, com as notas que vieram do Mac](docs/evidencia/android-ateliet-lista.png) | ![a nota aberta no editor](docs/evidencia/android-ateliet-nota.png) |
+| ![a leitura renderizada](docs/evidencia/android-ateliet-leitura.png) | ![o sync com o vaultd](docs/evidencia/android-sync.png) |
+
+- **sync de ida**: 5 baixadas · 1 enviada · 1.101 ms — e as notas do `ocean`
+  abriram no celular;
+- **sync de volta**: 0 baixadas · 1 enviada — o arquivo
+  `Notas/Nota do celular.md`, escrito no celular, apareceu no vault do Mac;
+- **atualizar**: o app leu o `version.json` do `vaultd`, mostrou "versão 0.2.0
+  disponível (a sua é 0.1.0)", baixou o APK e o Android instalou
+  (`versionCode=2`, `versionName=0.2.0`) — [diálogo](docs/evidencia/android-atualizar.png).
+
+O teste de sync (12 verificações: primeira cópia, mudança vinda do Mac,
+conflito, remoção e estado estável) roda com o mesmo `Sync.java` do APK.
+
 ## limites conhecidos
 
 - **HTTP sem TLS na rede local.** O token protege o acesso, mas quem estiver na

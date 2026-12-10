@@ -27,9 +27,10 @@
       .replace(/"/g, "&quot;");
   }
 
-  function call(name, a, b, c) {
-    if (!bridge) return null;
-    try { return bridge[name](a, b, c); } catch (e) { return null; }
+  function call(name) {
+    if (!bridge || typeof bridge[name] !== "function") return null;
+    var args = Array.prototype.slice.call(arguments, 1);
+    try { return bridge[name].apply(bridge, args); } catch (e) { return null; }
   }
 
   function parse(s, fallback) {
@@ -85,7 +86,24 @@
   /* ------------------------------------------------------------- boot */
 
   function boot() {
-    var b = parse(call("boot"), { ok: false, notes: [], prefs: {} });
+    if (!bridge) {
+      view.innerHTML = '<div class="empty">a ponte Ateliet não existe nesta página</div>';
+      return;
+    }
+    var raw = call("boot");
+    var b = parse(raw, null);
+    if (!b) {
+      var info = "Ateliet=" + typeof window.Ateliet +
+        " boot=" + typeof (window.Ateliet && window.Ateliet.boot) +
+        " keys=" + Object.keys(window.Ateliet || {}).join(",");
+      console.log("diag " + info);
+      view.innerHTML = '<div class="empty">boot vazio · ' + esc(info) + '</div>';
+      return;
+    }
+    if (!b.ok) {
+      view.innerHTML = '<div class="empty">boot falhou · ' + esc(b.error || "?") + '</div>';
+      return;
+    }
     S.prefs = b.prefs || {};
     S.notes = decorate(b.notes || []);
     $("#vaultName").textContent = b.vault || "vault";
@@ -100,6 +118,7 @@
 
   function refreshNotes() {
     S.notes = decorate(parse(call("notes"), []) || []);
+    if (S.view === "list") renderList();
   }
 
   /* ------------------------------------------------------------- lista */
@@ -122,7 +141,10 @@
       esc(S.query) + '" autocomplete="off" autocorrect="off" spellcheck="false"></div>';
 
     if (!list.length) {
-      html += '<div class="empty">' + (S.query ? "nada encontrado" : "nenhuma nota ainda") + "</div>";
+      var why = S.query ? "nada encontrado" : "nenhuma nota ainda";
+      var d = parse(call("diag"), null);
+      if (!S.query && d) why += " · " + (d.notes || 0) + " notas em " + (d.path || "?");
+      html += '<div class="empty">' + esc(why) + "</div>";
     } else {
       html += '<ul class="notes">';
       for (var i = 0; i < list.length; i++) {

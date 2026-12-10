@@ -39,6 +39,11 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = new Prefs(this);
+        Intent it = getIntent();
+        String host = it == null ? null : it.getStringExtra("host");
+        if (host != null && !host.isEmpty()) {
+            prefs.save(host, it.getIntExtra("port", 7788), it.getStringExtra("token"), prefs.theme());
+        }
         vault = new Vault(new File(getFilesDir(), "vault"));
         vault.ensure();
 
@@ -60,11 +65,19 @@ public final class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setTextZoom(100);
         s.setMediaPlaybackRequiresUserGesture(true);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.clearCache(true);
         web.setBackgroundColor(Color.parseColor("#F4F2EC"));
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
         web.addJavascriptInterface(new Bridge(), "Ateliet");
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                android.util.Log.d("ateliet", m.sourceId() + ":" + m.lineNumber() + " " + m.message());
+                return true;
+            }
+
             @Override
             public boolean onJsAlert(WebView v, String url, String msg, final JsResult result) {
                 new android.app.AlertDialog.Builder(MainActivity.this)
@@ -130,16 +143,33 @@ public final class MainActivity extends Activity {
     }
 
     /** A ponte que a página chama: tudo devolve JSON em texto. */
-    private final class Bridge {
+    public final class Bridge {
 
         @JavascriptInterface
         public String boot() {
+            try {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", true);
+                out.put("vault", vault.root().getName());
+                out.put("path", vault.root().getAbsolutePath());
+                out.put("prefs", Json.parse(prefs.json()));
+                out.put("notes", notesJson());
+                return Json.stringify(out);
+            } catch (Throwable t) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", false);
+                out.put("error", t.toString());
+                return Json.stringify(out);
+            }
+        }
+
+        @JavascriptInterface
+        public String diag() {
             Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("ok", true);
-            out.put("vault", vault.root().getName());
             out.put("path", vault.root().getAbsolutePath());
-            out.put("prefs", Json.parse(prefs.json()));
-            out.put("notes", notesJson());
+            out.put("exists", vault.root().exists());
+            out.put("all", vault.all().size());
+            out.put("notes", vault.notes().size());
             return Json.stringify(out);
         }
 

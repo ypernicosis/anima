@@ -20,6 +20,14 @@ anima (launcher)
   baixa o APK e abre o instalador.
 - **configurar** guarda endereço, porta e token do Mac para a atualização.
 
+## evidência
+
+![a anima no moto g9 power](docs/evidencia/android-anima.png)
+
+No aparelho: `anima` abre, mostra os dois modos e o rodapé com **atualizar** e
+**configurar**; tocar em **ateliet** abre `ai.anima.ateliet` levando junto o
+endereço do Mac (host, porta e token) que estiver configurado no launcher.
+
 ## build
 
 ```sh

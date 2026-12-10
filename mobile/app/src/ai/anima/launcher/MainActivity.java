@@ -110,6 +110,11 @@ public final class MainActivity extends Activity {
     private void openAteliet() {
         Intent i = new Intent();
         i.setClassName("ai.anima.ateliet", "ai.anima.ateliet.MainActivity");
+        if (!prefs.host().isEmpty()) {
+            i.putExtra("host", prefs.host());
+            i.putExtra("port", prefs.port());
+            i.putExtra("token", prefs.token());
+        }
         try {
             startActivity(i);
         } catch (ActivityNotFoundException e) {
