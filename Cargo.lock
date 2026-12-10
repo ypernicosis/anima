@@ -86,6 +86,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "anima-clean"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "anima-core"
 version = "0.1.0"
 dependencies = [

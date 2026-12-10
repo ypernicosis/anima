@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/anima-core", "crates/anima"]
+members = ["crates/anima-core", "crates/anima", "crates/anima-clean"]
 resolver = "2"
 
 [workspace.package]

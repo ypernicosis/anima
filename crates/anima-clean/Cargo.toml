@@ -1,0 +1,20 @@
+[package]
+name = "anima-clean"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Agente de limpeza de disco da suíte anima: seguro, com dry-run e log."
+default-run = "anima-clean"
+
+[[bin]]
+name = "anima-clean"
+path = "src/main.rs"
+
+[lib]
+name = "anima_clean"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+tempfile = "3"

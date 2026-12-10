@@ -1,0 +1,1328 @@
+//! anima-clean — limpeza segura de disco no macOS.
+//!
+//! O contrato: só age quando o volume livre cai ao limiar (2 GB por padrão),
+//! lista tudo antes de apagar, nunca sai do HOME do usuário e registra cada
+//! decisão no log. O modo padrão é `dry-run`: nada é apagado sem `--now`.
+//!
+//! Regras que este módulo garante, e que os testes provam:
+//!
+//! - symlinks nunca são seguidos nem apagados; um link para fora do HOME é
+//!   ignorado;
+//! - só entram candidatos dentro da raiz (HOME, ou `--root` em testes);
+//! - `remove_dir_all` só roda em diretórios validados por `symlink_metadata`
+//!   e canonicalização;
+//! - um lock file impede duas execuções simultâneas;
+//! - caminhos inexistentes são ignorados, não são erro.
+
+use std::fs::{self, Metadata, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Limiar padrão: 2 GB (em MiB, como o `--threshold-mb`).
+pub const DEFAULT_THRESHOLD_MB: u64 = 2048;
+/// Cache de `~/Library/Caches` só é candidato depois de 14 dias.
+pub const CACHE_AGE_DAYS: u64 = 14;
+/// Logs, CrashReporter, DerivedData e incrementais: 30 dias.
+pub const OLD_AGE_DAYS: u64 = 30;
+/// Downloads só saem depois de 90 dias e só com `--downloads`.
+pub const DOWNLOAD_AGE_DAYS: u64 = 90;
+
+const DAY_SECS: u64 = 86_400;
+const LOCK_STALE_HOURS: u64 = 12;
+
+/// Caches que a suíte usa: apagar quebraria build ou preferências.
+const CACHE_WHITELIST: [&str; 4] = ["anima", "techne", "ateliet", "cargo"];
+/// Nunca apagar; aparecem no relatório para o usuário saber que foram vistos.
+const CACHE_PROTECTED: [&str; 1] = ["rustup"];
+
+/// Erros do agente. Nenhum deles apaga nada por si só.
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    /// Outra execução está em curso (ou o lock não pôde ser obtido).
+    Locked(PathBuf),
+    /// `df` falhou ou devolveu algo ilegível.
+    Df(String),
+    /// A raiz pedida não existe ou não é um diretório.
+    NoRoot(PathBuf),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Locked(p) => write!(
+                f,
+                "já existe uma execução em curso (lock {}); nada foi feito",
+                p.display()
+            ),
+            Error::Df(m) => write!(f, "não consegui medir o volume: {m}"),
+            Error::NoRoot(p) => write!(f, "raiz inválida: {} não é um diretório", p.display()),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+/// O que fazer com os candidatos.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunMode {
+    DryRun,
+    Now,
+}
+
+impl RunMode {
+    fn id(self) -> &'static str {
+        match self {
+            RunMode::DryRun => "dry-run",
+            RunMode::Now => "now",
+        }
+    }
+}
+
+/// Entrada do agente. `free_override` existe para os testes decidirem o
+/// gatilho sem depender do disco da máquina.
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub root: PathBuf,
+    pub log: PathBuf,
+    pub threshold_bytes: u64,
+    pub mode: RunMode,
+    pub downloads: bool,
+    pub free_override: Option<u64>,
+}
+
+/// De onde veio o candidato. O rótulo é o que aparece no relatório.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Cache,
+    DerivedData,
+    Log,
+    CrashReporter,
+    Incremental,
+    Download,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Cache => "cache",
+            Kind::DerivedData => "deriveddata",
+            Kind::Log => "log",
+            Kind::CrashReporter => "crash",
+            Kind::Incremental => "incremental",
+            Kind::Download => "download",
+        }
+    }
+}
+
+/// Como o candidato é removido. Diretório usa `remove_dir_all`; arquivo usa
+/// `remove_file`. Nunca há um terceiro caso.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    Dir,
+    File,
+}
+
+/// Um item que o scan considera removível.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub path: PathBuf,
+    pub kind: Kind,
+    pub target: Target,
+    pub bytes: u64,
+    pub files: u64,
+    pub age_days: u64,
+}
+
+/// Um item visto mas deliberadamente poupado (lista branca, symlink seguro).
+#[derive(Clone, Debug)]
+pub struct Ignored {
+    pub path: PathBuf,
+    pub reason: String,
+    pub bytes: u64,
+}
+
+/// Resultado do scan, antes de qualquer remoção.
+#[derive(Clone, Debug, Default)]
+pub struct Scan {
+    pub candidates: Vec<Candidate>,
+    pub ignored: Vec<Ignored>,
+}
+
+impl Scan {
+    pub fn total_bytes(&self) -> u64 {
+        self.candidates.iter().map(|c| c.bytes).sum()
+    }
+
+    pub fn total_files(&self) -> u64 {
+        self.candidates.iter().map(|c| c.files).sum()
+    }
+}
+
+/// O que aconteceu numa execução. `deleted` guarda os candidatos que sumiram.
+#[derive(Clone, Debug, Default)]
+pub struct Outcome {
+    pub free_before: u64,
+    pub did_nothing: bool,
+    pub scan: Scan,
+    pub deleted: Vec<Candidate>,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+impl Outcome {
+    pub fn freed_bytes(&self) -> u64 {
+        self.deleted.iter().map(|c| c.bytes).sum()
+    }
+}
+
+/// Mede o espaço livre do volume que contém `path` com `df -kP`.
+///
+/// Uma chamada de processo por execução; o resto é Rust puro.
+pub fn free_bytes(path: &Path) -> Result<u64, Error> {
+    let output = Command::new("df").arg("-kP").arg(path).output()?;
+    if !output.status.success() {
+        return Err(Error::Df(format!(
+            "df saiu com {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .ok_or_else(|| Error::Df("df não devolveu linhas".into()))?;
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    // -P: filesystem blocos usados livres capacidade ... ponto-de-montagem
+    let avail: u64 = fields
+        .get(3)
+        .ok_or_else(|| Error::Df(format!("linha inesperada: {line}")))?
+        .parse()
+        .map_err(|_| Error::Df(format!("blocos livres ilegíveis: {line}")))?;
+    Ok(avail.saturating_mul(1024))
+}
+
+/// Lista candidatos sob `root`. Não apaga nada.
+pub fn scan(root: &Path, downloads: bool, protected: &[PathBuf]) -> Scan {
+    let mut scan = Scan::default();
+    scan_caches(root, &mut scan);
+    scan_derived_data(root, &mut scan);
+    scan_logs(root, &mut scan, protected);
+    scan_crash_reporter(root, &mut scan);
+    scan_incrementals(root, &mut scan);
+    if downloads {
+        scan_downloads(root, &mut scan);
+    }
+    scan.candidates
+        .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+    scan.ignored.sort_by(|a, b| a.path.cmp(&b.path));
+    scan
+}
+
+/// Executa o agente: mede o volume, decide, lista e (só em `Now`) apaga.
+///
+/// Escreve o relatório em `out`; o log é anexado ao arquivo de `opts.log`.
+pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
+    let root = opts.root.canonicalize().map_err(|e| {
+        Error::Io(io::Error::new(
+            e.kind(),
+            format!("raiz {}: {e}", opts.root.display()),
+        ))
+    })?;
+    if !root.is_dir() {
+        return Err(Error::NoRoot(root));
+    }
+
+    // O log é normalizado antes do scan para poder ser protegido: nunca
+    // apagamos o arquivo em que estamos escrevendo.
+    let log = absolutize(&root, &opts.log);
+    if let Some(parent) = log.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let lock_path = root
+        .join("Library")
+        .join("Application Support")
+        .join("anima")
+        .join("clean.lock");
+    let _lock = Lock::acquire(&lock_path)?;
+
+    let free = match opts.free_override {
+        Some(bytes) => bytes,
+        None => free_bytes(&root)?,
+    };
+
+    let mut outcome = Outcome {
+        free_before: free,
+        ..Outcome::default()
+    };
+
+    if free > opts.threshold_bytes {
+        writeln!(
+            out,
+            "nada a fazer: {} livres (limiar {}).",
+            format_bytes(free),
+            format_bytes(opts.threshold_bytes)
+        )?;
+        outcome.did_nothing = true;
+        return Ok(outcome);
+    }
+
+    let protected = vec![log.clone()];
+    let scan = scan(&root, opts.downloads, &protected);
+    outcome.scan = scan.clone();
+    let is_home = real_home().as_deref() == Some(root.as_path());
+    let show = |p: &Path| display_path(&root, is_home, p);
+
+    writeln!(out, "anima-clean — {}", opts.mode.id())?;
+    writeln!(out, "raiz: {}", root.display())?;
+    writeln!(
+        out,
+        "volume livre: {} (limiar {})",
+        format_bytes(free),
+        format_bytes(opts.threshold_bytes)
+    )?;
+    writeln!(
+        out,
+        "candidatos: {} itens, {}",
+        scan.candidates.len(),
+        format_bytes(scan.total_bytes())
+    )?;
+
+    if !scan.candidates.is_empty() {
+        writeln!(out)?;
+        let verb = match opts.mode {
+            RunMode::DryRun => "apagaria",
+            RunMode::Now => "apagar",
+        };
+        for c in &scan.candidates {
+            writeln!(
+                out,
+                "  {verb:<9} {:<12} {:>10}  {}  ({} dias, {} arquivos)",
+                c.kind.label(),
+                format_bytes(c.bytes),
+                show(&c.path),
+                c.age_days,
+                c.files
+            )?;
+        }
+    }
+
+    if !scan.ignored.is_empty() {
+        writeln!(out)?;
+        for i in &scan.ignored {
+            let size = if i.bytes > 0 {
+                format!(" {:>10}", format_bytes(i.bytes))
+            } else {
+                String::new()
+            };
+            writeln!(out, "  ignorado ({}){size}  {}", i.reason, show(&i.path))?;
+        }
+    }
+
+    if scan.candidates.is_empty() {
+        writeln!(out, "\nnada para limpar.")?;
+    }
+
+    match opts.mode {
+        RunMode::DryRun => {
+            writeln!(
+                out,
+                "\nnada foi apagado (dry-run). use --now para executar."
+            )?;
+            log_run(&log, opts, &root, free, &scan, &outcome, false)
+                .unwrap_or_else(|e| warn_log(out, &log, e));
+        }
+        RunMode::Now => {
+            if !scan.candidates.is_empty() {
+                writeln!(out, "\napagando…")?;
+            }
+            for candidate in &scan.candidates {
+                match remove_candidate(&root, candidate) {
+                    Ok(Removed::Gone) => {
+                        writeln!(out, "  sumiu   {}", show(&candidate.path))?;
+                    }
+                    Ok(Removed::Deleted) => {
+                        writeln!(
+                            out,
+                            "  apagado {:<12} {:>10}  {}",
+                            candidate.kind.label(),
+                            format_bytes(candidate.bytes),
+                            show(&candidate.path)
+                        )?;
+                        outcome.deleted.push(candidate.clone());
+                    }
+                    Err(reason) => {
+                        writeln!(
+                            out,
+                            "  falhou  {:<12}  {}: {reason}",
+                            candidate.kind.label(),
+                            show(&candidate.path)
+                        )?;
+                        outcome
+                            .failed
+                            .push((candidate.path.clone(), reason.to_string()));
+                    }
+                }
+            }
+            writeln!(
+                out,
+                "\napagados: {} itens, {}",
+                outcome.deleted.len(),
+                format_bytes(outcome.freed_bytes())
+            )?;
+            if !outcome.failed.is_empty() {
+                writeln!(out, "falhas: {}", outcome.failed.len())?;
+            }
+            writeln!(out, "log: {}", log.display())?;
+            log_run(&log, opts, &root, free, &scan, &outcome, true)
+                .unwrap_or_else(|e| warn_log(out, &log, e));
+        }
+    }
+
+    Ok(outcome)
+}
+
+/// Remove um candidato validado. Qualquer dúvida vira erro e o item fica.
+fn remove_candidate(root: &Path, candidate: &Candidate) -> Result<Removed, String> {
+    let meta = match fs::symlink_metadata(&candidate.path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Removed::Gone),
+        Err(e) => return Err(e.to_string()),
+    };
+    if meta.file_type().is_symlink() {
+        return Err("symlink recusado".into());
+    }
+    let real = candidate
+        .path
+        .canonicalize()
+        .map_err(|e| format!("canonicalizar: {e}"))?;
+    if real == root || !real.starts_with(root) {
+        return Err("fora da raiz".into());
+    }
+    if candidate.path.parent() == Some(root) {
+        if let Some(name) = candidate.path.file_name() {
+            if name.to_string_lossy().starts_with('.') {
+                return Err("dotfile da raiz".into());
+            }
+        }
+    }
+    match candidate.target {
+        Target::Dir => {
+            if !meta.is_dir() {
+                return Err("não é diretório".into());
+            }
+            // Removemos o caminho canonicalizado, o mesmo que foi validado.
+            fs::remove_dir_all(&real).map_err(|e| e.to_string())?;
+        }
+        Target::File => {
+            if !meta.is_file() {
+                return Err("não é arquivo".into());
+            }
+            fs::remove_file(&real).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(Removed::Deleted)
+}
+
+enum Removed {
+    Deleted,
+    Gone,
+}
+
+fn scan_caches(root: &Path, scan: &mut Scan) {
+    let dir = root.join("Library").join("Caches");
+    for entry in sorted_entries(&dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            if age_days(&meta).is_some_and(|age| age > CACHE_AGE_DAYS) {
+                scan.ignored.push(Ignored {
+                    path,
+                    reason: "symlink, não seguido".into(),
+                    bytes: 0,
+                });
+            }
+            continue;
+        }
+        if !meta.is_dir() {
+            continue;
+        }
+        let Some(age) = age_days(&meta) else {
+            continue;
+        };
+        if age <= CACHE_AGE_DAYS {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        let protected = CACHE_PROTECTED.contains(&name.as_str());
+        let whitelisted = CACHE_WHITELIST.contains(&name.as_str());
+        let (bytes, files) = measure(&path);
+        if protected || whitelisted {
+            scan.ignored.push(Ignored {
+                path,
+                reason: if protected {
+                    "protegido, nunca apagar".into()
+                } else {
+                    "lista branca".into()
+                },
+                bytes,
+            });
+            continue;
+        }
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::Cache,
+            target: Target::Dir,
+            bytes,
+            files,
+            age_days: age,
+        });
+    }
+}
+
+fn scan_derived_data(root: &Path, scan: &mut Scan) {
+    let dir = root
+        .join("Library")
+        .join("Developer")
+        .join("Xcode")
+        .join("DerivedData");
+    for entry in sorted_entries(&dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Some(age) = age_days(&meta) else {
+            continue;
+        };
+        if age <= OLD_AGE_DAYS {
+            continue;
+        }
+        let (bytes, files) = measure(&path);
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::DerivedData,
+            target: Target::Dir,
+            bytes,
+            files,
+            age_days: age,
+        });
+    }
+}
+
+fn scan_logs(root: &Path, scan: &mut Scan, protected: &[PathBuf]) {
+    let dir = root.join("Library").join("Logs");
+    let mut files = Vec::new();
+    collect_files(&dir, &mut files, 0);
+    for path in files {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(age) = age_days(&meta) else {
+            continue;
+        };
+        if age <= OLD_AGE_DAYS {
+            continue;
+        }
+        if protected.iter().any(|p| same_path(p, &path)) {
+            continue;
+        }
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::Log,
+            target: Target::File,
+            bytes: meta.len(),
+            files: 1,
+            age_days: age,
+        });
+    }
+}
+
+fn scan_crash_reporter(root: &Path, scan: &mut Scan) {
+    let dir = root
+        .join("Library")
+        .join("Application Support")
+        .join("CrashReporter");
+    for entry in sorted_entries(&dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if entry.file_name().to_string_lossy() == ".DS_Store" {
+            continue;
+        }
+        let Some(age) = age_days(&meta) else {
+            continue;
+        };
+        if age <= OLD_AGE_DAYS {
+            continue;
+        }
+        let (bytes, files, target) = if meta.is_dir() {
+            let (b, f) = measure(&path);
+            (b, f, Target::Dir)
+        } else if meta.is_file() {
+            (meta.len(), 1, Target::File)
+        } else {
+            continue;
+        };
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::CrashReporter,
+            target,
+            bytes,
+            files,
+            age_days: age,
+        });
+    }
+}
+
+fn scan_incrementals(root: &Path, scan: &mut Scan) {
+    for base in ["Documents", "Developer"] {
+        let dir = root.join(base);
+        if dir.is_dir() {
+            walk_for_targets(&dir, scan, 0);
+        }
+    }
+}
+
+/// Anda até achar um diretório `target`; só o `debug/incremental` é candidato.
+/// O `target` inteiro nunca é apagado, nem com flag.
+fn walk_for_targets(dir: &Path, scan: &mut Scan, depth: u32) {
+    if depth > 6 {
+        return;
+    }
+    if dir
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy() == "target")
+    {
+        let incremental = dir.join("debug").join("incremental");
+        if let Ok(meta) = fs::symlink_metadata(&incremental) {
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                if let Some(newest) = newest_mtime(&incremental) {
+                    let age = age_of(newest);
+                    if age > OLD_AGE_DAYS {
+                        let (bytes, files) = measure(&incremental);
+                        scan.candidates.push(Candidate {
+                            path: incremental,
+                            kind: Kind::Incremental,
+                            target: Target::Dir,
+                            bytes,
+                            files,
+                            age_days: age,
+                        });
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for entry in sorted_entries(dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        walk_for_targets(&path, scan, depth + 1);
+    }
+}
+
+fn scan_downloads(root: &Path, scan: &mut Scan) {
+    let dir = root.join("Downloads");
+    for entry in sorted_entries(&dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let Some(age) = age_days(&meta) else {
+            continue;
+        };
+        if age <= DOWNLOAD_AGE_DAYS {
+            continue;
+        }
+        let (bytes, files, target) = if meta.is_dir() {
+            let (b, f) = measure(&path);
+            (b, f, Target::Dir)
+        } else if meta.is_file() {
+            (meta.len(), 1, Target::File)
+        } else {
+            continue;
+        };
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::Download,
+            target,
+            bytes,
+            files,
+            age_days: age,
+        });
+    }
+}
+
+fn sorted_entries(dir: &Path) -> Vec<fs::DirEntry> {
+    let Ok(read) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<_> = read.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    entries
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+    if depth > 16 {
+        return;
+    }
+    for entry in sorted_entries(dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_files(&path, out, depth + 1);
+        } else if meta.is_file() && entry.file_name().to_string_lossy() != ".DS_Store" {
+            out.push(path);
+        }
+    }
+}
+
+/// Soma bytes e arquivos de uma árvore sem seguir symlinks.
+fn measure(path: &Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if meta.file_type().is_symlink() {
+        return (0, 0);
+    }
+    if meta.is_file() {
+        return (meta.len(), 1);
+    }
+    if !meta.is_dir() {
+        return (0, 0);
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let child = entry.path();
+            let Ok(child_meta) = fs::symlink_metadata(&child) else {
+                continue;
+            };
+            if child_meta.file_type().is_symlink() {
+                continue;
+            }
+            if child_meta.is_dir() {
+                stack.push(child);
+            } else if child_meta.is_file() {
+                bytes = bytes.saturating_add(child_meta.len());
+                files += 1;
+            }
+        }
+    }
+    (bytes, files)
+}
+
+fn newest_mtime(path: &Path) -> Option<SystemTime> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    let mut newest = meta.modified().ok()?;
+    if !meta.is_dir() {
+        return Some(newest);
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let child = entry.path();
+            let Ok(child_meta) = fs::symlink_metadata(&child) else {
+                continue;
+            };
+            if child_meta.file_type().is_symlink() {
+                continue;
+            }
+            if let Ok(modified) = child_meta.modified() {
+                if modified > newest {
+                    newest = modified;
+                }
+            }
+            if child_meta.is_dir() {
+                stack.push(child);
+            }
+        }
+    }
+    Some(newest)
+}
+
+fn age_days(meta: &Metadata) -> Option<u64> {
+    let modified = meta.modified().ok()?;
+    let elapsed = SystemTime::now().duration_since(modified).ok()?;
+    Some(elapsed.as_secs() / DAY_SECS)
+}
+
+fn age_of(time: SystemTime) -> u64 {
+    SystemTime::now()
+        .duration_since(time)
+        .map(|d| d.as_secs() / DAY_SECS)
+        .unwrap_or(0)
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn absolutize(root: &Path, path: &Path) -> PathBuf {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    };
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if parent.exists() => parent
+            .canonicalize()
+            .unwrap_or_else(|_| parent.to_path_buf())
+            .join(name),
+        _ => path,
+    }
+}
+
+fn real_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .and_then(|home| home.canonicalize().ok())
+}
+
+fn display_path(root: &Path, is_home: bool, path: &Path) -> String {
+    if is_home {
+        if let Ok(rest) = path.strip_prefix(root) {
+            if rest.as_os_str().is_empty() {
+                return "~".into();
+            }
+            return format!("~/{}", rest.display());
+        }
+    }
+    path.display().to_string()
+}
+
+fn warn_log(out: &mut impl Write, log: &Path, error: io::Error) {
+    let _ = writeln!(
+        out,
+        "aviso: não consegui escrever o log {}: {error}",
+        log.display()
+    );
+}
+
+fn log_run(
+    path: &Path,
+    opts: &Options,
+    root: &Path,
+    free: u64,
+    scan: &Scan,
+    outcome: &Outcome,
+    executed: bool,
+) -> io::Result<()> {
+    let started = timestamp(SystemTime::now());
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "{started} anima-clean mode={} root={} free={} threshold={} candidates={} bytes={}",
+        opts.mode.id(),
+        root.display(),
+        free,
+        opts.threshold_bytes,
+        scan.candidates.len(),
+        scan.total_bytes()
+    ));
+    for candidate in &scan.candidates {
+        lines.push(format!(
+            "{started}   {} {:>10} {:>9}d {} {}",
+            if executed { "remove" } else { "skip" },
+            format_bytes(candidate.bytes),
+            candidate.age_days,
+            candidate.kind.label(),
+            candidate.path.display()
+        ));
+    }
+    for ignored in &scan.ignored {
+        lines.push(format!(
+            "{started}   keep {:>10} {} ({})",
+            format_bytes(ignored.bytes),
+            ignored.path.display(),
+            ignored.reason
+        ));
+    }
+    let ended = timestamp(SystemTime::now());
+    lines.push(format!(
+        "{ended} anima-clean end mode={} deleted={} freed={} failed={}",
+        opts.mode.id(),
+        outcome.deleted.len(),
+        outcome.freed_bytes(),
+        outcome.failed.len()
+    ));
+
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    for line in lines {
+        writeln!(file, "{line}")?;
+    }
+    Ok(())
+}
+
+fn timestamp(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0) as i64;
+    let days = seconds.div_euclid(DAY_SECS as i64);
+    let rest = seconds.rem_euclid(DAY_SECS as i64);
+    let (year, month, day) = civil_from_days(days);
+    let hour = rest / 3600;
+    let minute = (rest % 3600) / 60;
+    let second = rest % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Dias desde 1970-01-01 para data civil (algoritmo de Howard Hinnant).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { y + 1 } else { y }, month, day)
+}
+
+/// Formata bytes em unidades de 1024, como o macOS.
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+struct Lock {
+    path: PathBuf,
+}
+
+impl Lock {
+    fn acquire(path: &Path) -> Result<Lock, Error> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        for attempt in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(path) {
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Lock {
+                        path: path.to_path_buf(),
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    if attempt == 0 && lock_is_stale(path) {
+                        let _ = fs::remove_file(path);
+                        continue;
+                    }
+                    return Err(Error::Locked(path.to_path_buf()));
+                }
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+        Err(Error::Locked(path.to_path_buf()))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn lock_is_stale(path: &Path) -> bool {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .map(|modified| {
+            modified.elapsed().unwrap_or(Duration::ZERO)
+                > Duration::from_secs(LOCK_STALE_HOURS * 3600)
+        })
+        .unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::os::unix::fs::symlink;
+    use tempfile::TempDir;
+
+    struct Fixture {
+        tmp: TempDir,
+        root: PathBuf,
+        outside: TempDir,
+    }
+
+    fn write(path: &Path, bytes: usize) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![b'x'; bytes]).unwrap();
+    }
+
+    fn age(path: &Path, days: u64) {
+        let when = SystemTime::now() - Duration::from_secs(days * DAY_SECS + 3600);
+        let file = File::open(path).unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(when).set_accessed(when))
+            .unwrap();
+    }
+
+    fn fixture() -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+
+        // Caches: um velho (candidato), um novo, um da suíte e um symlink.
+        write(&root.join("Library/Caches/velho/grande.bin"), 8192);
+        age(&root.join("Library/Caches/velho/grande.bin"), 20);
+        age(&root.join("Library/Caches/velho"), 20);
+        write(&root.join("Library/Caches/novo/pequeno.bin"), 1024);
+        write(&root.join("Library/Caches/anima/obra.bin"), 4096);
+        age(&root.join("Library/Caches/anima/obra.bin"), 90);
+        age(&root.join("Library/Caches/anima"), 90);
+        write(&root.join("Library/Caches/rustup/toolchain.bin"), 2048);
+        age(&root.join("Library/Caches/rustup/toolchain.bin"), 90);
+        age(&root.join("Library/Caches/rustup"), 90);
+        write(&outside.path().join("precioso.txt"), 32);
+        symlink(outside.path(), root.join("Library/Caches/fora")).unwrap();
+
+        // DerivedData: um velho, um novo.
+        write(
+            &root.join("Library/Developer/Xcode/DerivedData/Velho/build.o"),
+            4096,
+        );
+        age(
+            &root.join("Library/Developer/Xcode/DerivedData/Velho/build.o"),
+            45,
+        );
+        age(&root.join("Library/Developer/Xcode/DerivedData/Velho"), 45);
+        write(
+            &root.join("Library/Developer/Xcode/DerivedData/Novo/build.o"),
+            512,
+        );
+
+        // Logs: um velho, um novo.
+        write(&root.join("Library/Logs/antigo.log"), 700);
+        age(&root.join("Library/Logs/antigo.log"), 40);
+        write(&root.join("Library/Logs/recente.log"), 100);
+
+        // CrashReporter: um velho, um novo.
+        write(
+            &root.join("Library/Application Support/CrashReporter/velho.ips"),
+            300,
+        );
+        age(
+            &root.join("Library/Application Support/CrashReporter/velho.ips"),
+            40,
+        );
+        write(
+            &root.join("Library/Application Support/CrashReporter/novo.ips"),
+            200,
+        );
+
+        // Cargo: incremental antigo num projeto, recente noutro.
+        write(
+            &root.join("Documents/projeto/target/debug/incremental/app-1/chunk.o"),
+            2048,
+        );
+        age(
+            &root.join("Documents/projeto/target/debug/incremental/app-1/chunk.o"),
+            40,
+        );
+        age(
+            &root.join("Documents/projeto/target/debug/incremental/app-1"),
+            40,
+        );
+        age(&root.join("Documents/projeto/target/debug/incremental"), 40);
+        write(
+            &root.join("Developer/novo/target/debug/incremental/app-2/chunk.o"),
+            256,
+        );
+
+        // Downloads: um velho, um novo (só entram com --downloads).
+        write(&root.join("Downloads/antigo.dmg"), 1500);
+        age(&root.join("Downloads/antigo.dmg"), 120);
+        write(&root.join("Downloads/recente.zip"), 400);
+
+        Fixture { tmp, root, outside }
+    }
+
+    fn options(root: &Path, mode: RunMode, free: u64) -> Options {
+        Options {
+            root: root.to_path_buf(),
+            log: root.join("Library/Logs/anima-clean.log"),
+            threshold_bytes: DEFAULT_THRESHOLD_MB * 1024 * 1024,
+            mode,
+            downloads: false,
+            free_override: Some(free),
+        }
+    }
+
+    fn relative<'a>(root: &Path, candidate: &'a Candidate) -> &'a Path {
+        candidate.path.strip_prefix(root).unwrap()
+    }
+
+    #[test]
+    fn scan_respects_ages_whitelist_and_symlinks() {
+        let fx = fixture();
+        let scan = scan(&fx.root, false, &[]);
+        let found: Vec<&Path> = scan
+            .candidates
+            .iter()
+            .map(|c| relative(&fx.root, c))
+            .collect();
+
+        assert!(found.contains(&Path::new("Library/Caches/velho")));
+        assert!(found.contains(&Path::new("Library/Developer/Xcode/DerivedData/Velho")));
+        assert!(found.contains(&Path::new("Library/Logs/antigo.log")));
+        assert!(found.contains(&Path::new(
+            "Library/Application Support/CrashReporter/velho.ips"
+        )));
+        assert!(found.contains(&Path::new("Documents/projeto/target/debug/incremental")));
+
+        assert!(!found.contains(&Path::new("Library/Caches/novo")));
+        assert!(!found.contains(&Path::new("Library/Caches/anima")));
+        assert!(!found.contains(&Path::new("Library/Caches/rustup")));
+        assert!(!found.contains(&Path::new("Library/Caches/fora")));
+        assert!(!found.contains(&Path::new("Library/Logs/recente.log")));
+        assert!(!found.contains(&Path::new("Downloads/antigo.dmg")));
+        assert!(!found.contains(&Path::new("Developer/novo/target/debug/incremental")));
+
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.path.ends_with("Library/Caches/anima") && i.reason == "lista branca"));
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.path.ends_with("Library/Caches/rustup") && i.reason.contains("protegido")));
+    }
+
+    #[test]
+    fn dry_run_deletes_nothing() {
+        let fx = fixture();
+        let mut out = Vec::new();
+        let outcome = run(&options(&fx.root, RunMode::DryRun, 0), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(!outcome.did_nothing);
+        assert!(outcome.deleted.is_empty());
+        assert!(text.contains("dry-run"));
+        assert!(text.contains("nada foi apagado"));
+        assert!(outcome.scan.total_bytes() > 0);
+
+        for path in [
+            "Library/Caches/velho",
+            "Library/Developer/Xcode/DerivedData/Velho",
+            "Library/Logs/antigo.log",
+            "Library/Application Support/CrashReporter/velho.ips",
+            "Documents/projeto/target/debug/incremental",
+        ] {
+            assert!(fx.root.join(path).exists(), "{path} sumiu no dry-run");
+        }
+        let log = fs::read_to_string(fx.root.join("Library/Logs/anima-clean.log")).unwrap();
+        assert!(log.contains("anima-clean mode=dry-run"));
+        assert!(log.contains("skip"));
+    }
+
+    #[test]
+    fn now_deletes_only_candidates_and_keeps_the_rest() {
+        let fx = fixture();
+        let mut out = Vec::new();
+        let outcome = run(&options(&fx.root, RunMode::Now, 0), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(text.contains("apagados:"));
+        assert!(outcome.failed.is_empty());
+        assert_eq!(outcome.deleted.len(), 5);
+        assert!(outcome.freed_bytes() >= 8192 + 4096 + 700 + 300 + 2048);
+
+        assert!(!fx.root.join("Library/Caches/velho").exists());
+        assert!(!fx.root.join("Library/Logs/antigo.log").exists());
+        assert!(!fx
+            .root
+            .join("Library/Application Support/CrashReporter/velho.ips")
+            .exists());
+        assert!(!fx
+            .root
+            .join("Documents/projeto/target/debug/incremental")
+            .exists());
+
+        // O que não é candidato continua no lugar.
+        assert!(fx.root.join("Library/Caches/novo").exists());
+        assert!(fx.root.join("Library/Caches/anima").exists());
+        assert!(fx.root.join("Library/Caches/rustup").exists());
+        assert!(fx.root.join("Library/Logs/recente.log").exists());
+        assert!(fx.root.join("Downloads/antigo.dmg").exists());
+        assert!(fx.root.join("Downloads/recente.zip").exists());
+        assert!(fx.root.join("Documents/projeto/target/debug").exists());
+        assert!(fx
+            .root
+            .join("Developer/novo/target/debug/incremental")
+            .exists());
+
+        // O symlink não foi seguido e o alvo fora do HOME está intacto.
+        assert!(fx.root.join("Library/Caches/fora").is_symlink());
+        assert!(fx.outside.path().join("precioso.txt").exists());
+
+        let log = fs::read_to_string(fx.root.join("Library/Logs/anima-clean.log")).unwrap();
+        assert!(log.contains("anima-clean mode=now"));
+        assert!(log.contains("remove"));
+        assert!(log.contains("anima-clean end"));
+    }
+
+    #[test]
+    fn symlink_inside_a_candidate_is_not_followed() {
+        let fx = fixture();
+        // Um link dentro de um diretório que será apagado, apontando para fora.
+        symlink(
+            fx.outside.path().join("precioso.txt"),
+            fx.root.join("Library/Caches/velho/link-externo"),
+        )
+        .unwrap();
+        // Criar o link atualizou o mtime do diretório: reenvelhecemos.
+        age(&fx.root.join("Library/Caches/velho"), 20);
+        let mut out = Vec::new();
+        let outcome = run(&options(&fx.root, RunMode::Now, 0), &mut out).unwrap();
+        assert!(outcome
+            .deleted
+            .iter()
+            .any(|c| c.path.ends_with("Library/Caches/velho")));
+        assert!(!fx.root.join("Library/Caches/velho").exists());
+        assert!(fx.outside.path().join("precioso.txt").exists());
+    }
+
+    #[test]
+    fn above_threshold_does_nothing() {
+        let fx = fixture();
+        let mut out = Vec::new();
+        let outcome = run(
+            &options(&fx.root, RunMode::Now, 10 * 1024 * 1024 * 1024),
+            &mut out,
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(outcome.did_nothing);
+        assert!(outcome.deleted.is_empty());
+        assert!(text.contains("nada a fazer"));
+        assert!(fx.root.join("Library/Caches/velho").exists());
+    }
+
+    #[test]
+    fn downloads_need_the_flag() {
+        let fx = fixture();
+
+        let mut out = Vec::new();
+        run(&options(&fx.root, RunMode::Now, 0), &mut out).unwrap();
+        assert!(fx.root.join("Downloads/antigo.dmg").exists());
+
+        let mut out = Vec::new();
+        let mut opts = options(&fx.root, RunMode::Now, 0);
+        opts.downloads = true;
+        opts.log = fx.tmp.path().join("clean-downloads.log");
+        let outcome = run(&opts, &mut out).unwrap();
+        assert!(outcome
+            .deleted
+            .iter()
+            .any(|c| c.path.ends_with("Downloads/antigo.dmg")));
+        assert!(!fx.root.join("Downloads/antigo.dmg").exists());
+        assert!(fx.root.join("Downloads/recente.zip").exists());
+    }
+
+    #[test]
+    fn missing_paths_are_ignored_and_second_run_is_clean() {
+        let fx = fixture();
+        let mut out = Vec::new();
+        let first = run(&options(&fx.root, RunMode::Now, 0), &mut out).unwrap();
+        assert!(!first.deleted.is_empty());
+
+        let mut out = Vec::new();
+        let second = run(&options(&fx.root, RunMode::Now, 0), &mut out).unwrap();
+        assert!(second.deleted.is_empty());
+        assert!(second.failed.is_empty());
+        assert!(String::from_utf8(out).unwrap().contains("nada para limpar"));
+    }
+
+    #[test]
+    fn lock_blocks_a_second_writer() {
+        let fx = fixture();
+        let path = fx.root.join("lock-test");
+        let first = Lock::acquire(&path).unwrap();
+        assert!(matches!(Lock::acquire(&path), Err(Error::Locked(_))));
+        drop(first);
+        assert!(Lock::acquire(&path).is_ok());
+    }
+
+    #[test]
+    fn timestamp_and_bytes_are_readable() {
+        assert_eq!(timestamp(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            timestamp(UNIX_EPOCH + Duration::from_secs(1_735_689_600)),
+            "2025-01-01T00:00:00Z"
+        );
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2.0 KB");
+        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+}
