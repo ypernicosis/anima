@@ -2045,7 +2045,6 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         let mut layouter = |ui: &egui::Ui, s: &dyn egui::TextBuffer, wrap: f32| galley(ui, s.as_str(), cache, st, reveal, wrap, top);
         // a right click must not move the caret: the menu acts on the selection
         let prev = selection(ui.ctx(), id);
-        crate::writing::before(ui, id);
         let mut edit = egui::TextEdit::multiline(text)
             .id(id)
             .frame(egui::Frame::NONE)
@@ -2078,7 +2077,6 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
         ui.visuals_mut().text_cursor.stroke = cursor_stroke;
         paint_caret(ui, id, &out, cursor_stroke, cache);
         let resp = out.response.response.clone();
-        let wrote = crate::writing::after(ui, id, text, &out, st.p);
         if resp.hovered() && ui.input(|i| i.pointer.secondary_pressed()) {
             if let Some((a, b)) = prev {
                 set_selection(ui.ctx(), id, a, b);
@@ -2092,7 +2090,7 @@ pub fn editor_widget<'a>(text: &'a mut String, id: egui::Id, cache: &'a mut High
             ui.ctx().request_repaint();
         }
         let mut resp = resp;
-        if text.len() != before || wrote || dashed {
+        if text.len() != before || dashed {
             resp.mark_changed();
         }
         resp

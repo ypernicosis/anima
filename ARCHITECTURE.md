@@ -9,12 +9,10 @@
 │ align.rs · typo.rs · media_ui.rs    alinhamento por nota, tipografia do tema, players e PDF nas notas      │
 │ media_ui/native.rs                vídeos das notas desenhados pelo AVKit, encaixados no retângulo do embed  │
 │ panels.rs · commands.rs · settings_pages.rs   barras laterais, paleta e atalhos, configurações             │
-│ images_ui.rs · vision.rs   modo imagens, coleções, visualizador, moodboards, busca por descrição (CLIP)    │
-│ board_ui.rs, board_ui/   storyboard: quadros, camadas, pincéis, ferramentas, referências, exportações      │
+│ pictures.rs  leitura das imagens do vault para o Journal (busca por nome, miniaturas)                      │
 │ quadro_ui/  Quadro: Kanban e Excalidraw no canvas (desenho, ponteiro, edição, painéis e menus)             │
 │ journal_ui/ · journal_mode.rs   Journal: estante, página dupla, ferramentas, painéis de material          │
 │ tracker_ui/ · tracker_mode.rs   Ateliê: projetos, obra, etapa, hábitos, tarefas, quadro, revisão e editores  │
-│ sc/         Scriptorium, Enredo, Mundo, Mapas, Diagramação, Capa, Compositor, Trilha                       │
 │ dv.rs · templater.rs · daily.rs   Dataview, Templater, notas diárias e calendário                          │
 │ vault.rs · host.rs · config.rs · update.rs   arquivos e watcher, caches, configurações, autoatualização    │
 └──────────────────────────────────────────────────┬────────────────────────────────────────────────────────┘
@@ -24,12 +22,11 @@
 │   text.rs · syntax.rs · metadata.rs · render.rs   frontmatter, wikilinks, tags, callouts, metadados        │
 │   search.rs · vault.rs · relink.rs                busca com a sintaxe do Obsidian, listagem, renomear links │
 │   dataview/ · script/ (QuickJS) · calendar.rs · datefmt.rs   Dataview, dataviewjs, Templater, datas         │
-│   images.rs · clip.rs · pictogrep.rs · pinterest.rs · moodboard.rs   imagens, CLIP, Pictogrep, moodboards  │
-│   board/ · clipstudio.rs                          storyboard: documento, pintura, composição, .clip       │
+│   images.rs                                       dimensões, miniaturas e índice de imagens do vault      │
 │   quadro/                                         Kanban, Excalidraw, LZString, traço rabiscado, PNG      │
 │   journal/ · capture/ · canvas.rs                 cadernos e páginas, trechos e caixa de entrada, geometria│
 │   tracker/                       projetos (etapas + sessões), hábitos (tabela), tarefas e revisões          │
-│   scriptorium/ · typeset/                         livros, enredo, mundo; composição de páginas e PDF       │
+│   scriptorium/ · typeset/                         frontmatter/contagem (helpers) e composição do Journal   │
 │   css_theme.rs · texmath.rs · texlayout.rs        temas (cores, tipografia, fontes), TeX em texto e caixas │
 │   mermaid.rs, mermaid/ · media.rs                 diagramas Mermaid; páginas de PDF, vídeo pelo ffmpeg     │
 └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -38,8 +35,8 @@
 ## Crates
 
 O repositório é um workspace com dois crates, mais um terceiro vazio:
-- **`core/` (`ateliet_core`)**: tudo o que não depende de janela. A busca de imagens por CLIP (ONNX Runtime) entra pelas features `ort-bundled` e `ort-dynamic`.
-- **`.` (`ateliet`)**: a janela principal é desenhada com egui, sem GTK. O player auxiliar usa AVKit e, somente para YouTube, uma WKWebView do sistema no macOS. As features são `vision` (CLIP com ONNX Runtime embutido, padrão), `vision-dynamic` (ONNX Runtime do sistema) e `audio` (rodio, padrão).
+- **`core/` (`ateliet_core`)**: tudo o que não depende de janela. As features de CLIP/ONNX Runtime continuam declaradas para o techne, mas o ateliet não as liga.
+- **`.` (`ateliet`)**: a janela principal é desenhada com egui, sem GTK. O player auxiliar usa AVKit e, somente para YouTube, uma WKWebView do sistema no macOS. As features são `audio` (rodio, padrão) e `screenshot` (capturas de layout em desenvolvimento).
 - **`compat/tauri` (`tauri-compat`)**: um crate sem código, ligado como dependência `tauri`. Existe só para que o atualizador da versão anterior do Ateliet (feita com Tauri), que compila com `--features tauri/custom-protocol` e roda `build.sh` antes, consiga compilar esta versão e trocar o executável instalado por ela.
 
 ## Plataformas
@@ -55,6 +52,29 @@ O núcleo e a interface são os mesmos nos três sistemas; só as bordas mudam.
 1. **O vault é a fonte da verdade.** Nada fica num banco próprio. O índice é recalculado a cada abertura e mantido por eventos do watcher.
 2. **Escrita mínima e cirúrgica nos arquivos compartilhados.** As configurações de `.obsidian/` são gravadas com *merge* das chaves alteradas, preservando as desconhecidas. O que é só do Ateliet fica em `.obsidian/ateliet/`.
 3. **Nada de trabalho pesado na thread da janela.** Índices, imagens, composição de páginas, scripts e a atualização rodam em threads e entregam o resultado por canais; a janela redesenha quando ele chega.
+
+## Fronteira com o techne
+
+O ateliet é o modo **pensar**: notas, journal, leitor, tracker e leitura de
+mídia do vault. Os estúdios de produção ficam no techne, no mesmo vault:
+
+| função | dono |
+| --- | --- |
+| livros, enredo, mundo, mapas, capa, diagramação, PDF | techne letter (`techne/src/sc/`, `studios/literature.rs`) |
+| pintura, storyboard, modelagem 3D, têxtil | techne visual (`techne/src/board_ui/`, `studios/visual.rs`) |
+| biblioteca de imagens, CLIP, Pinterest, moodboards | techne visual (`techne/src/images_ui/`) |
+| composição, keyframes, motion, render | techne cinema |
+| trilha, mix, gravação, VST | techne audio |
+| código, jogo, placa, simulação | techne dev |
+
+O ateliet não abre mais `.storyboard` no editor nem telas `scriptorium:*`: esses
+arquivos vão para o app do sistema (ou para o techne). O Journal ainda desenha
+quadros de um `.storyboard` na página, porque isso é leitura de mídia, não o
+estúdio. O seletor de imagens do Journal (`src/pictures.rs`) só lê o vault.
+
+O modelo sem janela de livros/storyboard/imagens continua em `core/` nesta
+rodada; a onda 2 extrai os helpers genéricos (`set_frontmatter`, `count_words`,
+`strip_frontmatter`) para `core/src/text.rs` e aposenta o resto.
 
 ## Fundo e papel
 
@@ -119,16 +139,12 @@ A ordem de tentativa é a mesma do Obsidian:
 
 ## Ferramentas embutidas (`core/src/dataview/`, `core/src/script/`, `core/src/calendar.rs`)
 
-Dataview, Templater, Calendar e o Moodboard do Pictogrep eram plugins e agora fazem parte do Ateliet. A lógica está no núcleo; `src/dv.rs`, `src/templater.rs` e `src/daily.rs` só desenham e aplicam o resultado.
+Dataview, Templater e Calendar eram plugins e agora fazem parte do Ateliet. A lógica está no núcleo; `src/dv.rs`, `src/templater.rs` e `src/daily.rs` só desenham e aplicam o resultado. O Moodboard do Pictogrep e a biblioteca de imagens foram para o techne.
 
 - **Índice** (`dataview/index.rs`): cada nota vira uma página com frontmatter, campos inline (linha inteira `chave:: valor`, `[chave:: valor]` e `(chave:: valor)` fora de código, sob o nome original e o canônico, minúsculo e com `-`), tags (com as tags-pai em `file.tags`), links resolvidos na mesma ordem do Obsidian, back-links, itens de lista e tarefas (texto, status, filhos, seção, datas com emoji 📅 ✅ ➕ 🛫 ⏳), e `file.day` a partir do nome ou do campo `date`. O índice é construído em paralelo 3 s depois de o vault abrir, ou na primeira consulta, e os eventos do watcher do vault relêem só os caminhos alterados.
 - **Valores e expressões** (`value.rs`, `parse.rs`, `eval.rs`): os tipos do Dataview (texto, número, booleano, data, duração com partes de calendário, link, lista, objeto, função), a mesma ordenação entre tipos, campos com `-` no nome, `row["Nome com espaço"]`, `this`, indexação de listas que mapeia (`rows.file.link`), links que dão acesso aos campos da nota (`[[A]].status`), lambdas e cerca de 70 funções. `date(today)` e `dur(1 week)` são literais.
 - **Consultas** (`query.rs`): `FROM` monta o conjunto (tags com subtags, pastas ou nota, `[[link]]` = quem aponta para ela, `outgoing([[link]])`, `and`/`or`/negação). Depois as operações rodam na ordem escrita. `TASK` usa as tarefas como linhas, com os campos da página por baixo, e mostra subtarefas sob a tarefa-mãe. O resultado sai como JSON com datas e durações já formatadas (formato Luxon das configurações, nomes em inglês ou português).
 - **Scripts** (`script/`): cada bloco roda num runtime QuickJS novo, com limite de memória e de tempo (o tempo esperando o usuário num prompt não conta). O `prelude.js` monta `dv` (com `DataArray` por Proxy, que faz o `pages.file.name` funcionar), `tp`, `DateTime`/`Duration` e `moment` sobre uma única função do host (`__host(nome, json)`), que responde do índice em Rust. O `dv.el`/`dv.container` gravam uma árvore de elementos e as tabelas e listas entram nela na ordem em que o script as cria. O Templater é compilado para o corpo de uma função assíncrona (`tR += …`), então as variáveis de `<%* %>` valem nos `<% %>` seguintes. Os prompts e suggesters vão para a janela do app, enquanto a thread do script espera a resposta.
-
-## Storyboard (`core/src/board/`, `src/board_ui.rs`, `src/board_ui/`)
-
-- **Clip Studio** (`core/src/clipstudio.rs`): o arquivo é uma sequência de chunks depois de `CSFCHUNK`; `SQLi` é um banco SQLite (lido com rusqlite) com a árvore de camadas e `Exta` guarda os pixels em blocos zlib de 256×256 (plano alfa + BGRx), ligados ao banco por `Layer.LayerRenderMipmap → Mipmap → MipmapInfo → Offscreen.BlockData`. Pastas são achatadas (visibilidade, opacidade e máscaras descem), máscaras ativas são aplicadas, o papel vira cor, preenchimentos chapados vêm de `GradationFillInfo`. Os testes comparam pixel a pixel com o clip_to_psd quando `ATELIET_CLIP_SAMPLE` e `ATELIET_CLIP_REFERENCE` estão definidos.
 
 ## Quadro (`core/src/quadro/`, `src/quadro_ui/`)
 
@@ -139,10 +155,6 @@ Dataview, Templater, Calendar e o Moodboard do Pictogrep eram plugins e agora fa
 - **Desenho** (`rough.rs`): a geometria do rough.js com as opções do Excalidraw (desvio por `seed`, duas passadas, curvatura, elipses com sobreposição, hachura a -41°, pontas de seta por tipo, tracejado), em coordenadas do mundo. A tela (com malhas do egui, polígonos triangulados por orelhas) e o PNG desenham a mesma geometria.
 - **Layout** (`layout.rs`): onde ficam cabeçalho, cartões, imagem, tags e data; cada lado mede o texto com as suas fontes (egui na tela, `FontDb` no PNG). **PNG** (`export.rs`): a cena vira itens do compositor (`typeset::Item`) e passa pelo rasterizador dos PDFs.
 - **Interface**: `quadro_ui/mod.rs` guarda o estado (vista, ferramenta, seleção, desfazer por instantâneos do `Board`, salvamento atômico, releitura do disco e a cópia do bloco do Quadro em `.obsidian/ateliet/quadro/`); `draw.rs` desenha; `input.rs` trata ponteiro e teclado; `edit.rs` faz as mudanças (acerto do clique, grupos, setas que seguem os alvos quando eles se movem, texto dentro de formas, cartões entre colunas, área de transferência); `panel.rs` tem a barra, o painel de estilo, os menus e a exportação em segundo plano. A aba do app guarda o editor em `Tab::quadro`; as prévias em notas passam por `Host::quadro`.
-
-## Moodboards (`core/src/moodboard.rs`, `src/images_ui/moodboard.rs`)
-
-Eram o plugin Moodboard do Pictogrep. Os quadros continuam no formato e no lugar do plugin: com biblioteca compartilhada, `data/plugins/moodboard.json` da pasta do Pictogrep (as chaves `index`, `board:<id>` e `prefs`); sem ela, `.obsidian/ateliet/moodboard.json` no cofre. Uma imagem é guardada pelo id do Pictogrep (SHA-256 do caminho absoluto), então os quadros abrem nos dois apps. Cada gravação relê o arquivo e troca só as próprias chaves. O núcleo tem o documento, a geometria (rotação, caixas, alinhamento por guias, organizar, recorte) e a paleta; a interface desenha o quadro com o `Painter` do egui (imagens como malhas com UV, para girar, recortar e espelhar) e usa as prévias do modo imagens no tamanho em que aparecem.
 
 ## Journal (`core/src/journal/`, `core/src/capture/`, `src/journal_ui/`)
 

@@ -31,39 +31,20 @@ pub enum Cmd {
     Backlinks,
     Calendar,
     ChangeVault,
-    ImageMode,
     JournalMode,
     TrackerMode,
     SendToJournal,
-    NewStoryboard,
     NewQuadro,
     NewDrawing,
-    NewCanvas,
     Align(crate::align::TextAlign),
-    Library,
-    Manuscript,
-    Enredo,
-    Mundo,
-    Trilha,
     Video,
     ShowVideo,
     ToggleVideo,
-    Layout,
-    Capa,
-    InsertPage,
     Update,
-    NewBook,
-    NewChapter,
-    NewCharacter,
-    CharacterModel,
-    ContinueBook,
-    ExportBook,
-    Focus,
     Back,
     Forward,
     ReplaceTemplates,
     InsertPicture,
-    Pinterest,
     SplitRight,
     SplitDown,
     SplitSame,
@@ -99,44 +80,25 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::Backlinks, "backlink:open", "Backlinks: Mostrar backlinks"),
     (Cmd::Calendar, "calendar:show-calendar-view", "Calendário: Abrir"),
     (Cmd::ChangeVault, "app:open-vault", "Abrir outro cofre"),
-    (Cmd::ImageMode, "images:toggle-mode", "Imagens: Alternar modo imagem"),
     (Cmd::JournalMode, "journal:toggle-mode", "Journal: Abrir os cadernos"),
     (Cmd::TrackerMode, "tracker:open", "Ateliê: abrir os projetos, os hábitos e as tarefas"),
     (Cmd::SendToJournal, "journal:send-selection", "Journal: Mandar a seleção ao Journal"),
     (Cmd::ReaderShelf, "leitor:estante", "Leitor: Abrir a estante (EPUB, PDF, quadrinhos)"),
     (Cmd::ReaderBeside, "leitor:ler-ao-lado", "Leitor: Ler ao lado do Journal"),
     (Cmd::ReaderBesideNotes, "leitor:ler-ao-lado-das-notas", "Leitor: Ler ao lado das notas (ou fechar o leitor ao lado)"),
-    (Cmd::NewStoryboard, "storyboard:new", "Storyboard: Novo storyboard"),
     (Cmd::NewQuadro, "quadro:new", "Novo quadro"),
     (Cmd::NewDrawing, "quadro:new-drawing", "Quadro: Novo desenho (Excalidraw)"),
-    (Cmd::NewCanvas, "storyboard:new-canvas", "Storyboard: Nova tela infinita"),
     (Cmd::Align(crate::align::TextAlign::Left), "editor:align-left", "Texto: Alinhar à esquerda"),
     (Cmd::Align(crate::align::TextAlign::Justify), "editor:align-justify", "Texto: Justificar"),
     (Cmd::Align(crate::align::TextAlign::Center), "editor:align-center", "Texto: Centralizar"),
     (Cmd::Align(crate::align::TextAlign::Right), "editor:align-right", "Texto: Alinhar à direita"),
-    (Cmd::Library, "scriptorium-omena:abrir-biblioteca", "Scriptorium: Abrir biblioteca"),
-    (Cmd::Manuscript, "scriptorium-omena:abrir-manuscrito", "Scriptorium: Painel do manuscrito (capítulos)"),
-    (Cmd::Enredo, "scriptorium-omena:abrir-enredo", "Scriptorium: Enredo (tramas, escaleta, cronologia)"),
-    (Cmd::Mundo, "scriptorium-omena:abrir-mundo", "Scriptorium: Mundo (códice, tempo, genealogias, línguas)"),
-    (Cmd::Trilha, "scriptorium-omena:abrir-trilha", "Scriptorium: Trilha sonora do livro"),
     (Cmd::Video, "ateliet:video", "Vídeo: Abrir arquivo ou link…"),
     (Cmd::ShowVideo, "ateliet:show-video", "Vídeo: Mostrar no painel de apoio"),
     (Cmd::ToggleVideo, "ateliet:toggle-video", "Vídeo: Pausar ou continuar"),
-    (Cmd::Layout, "scriptorium-omena:abrir-diagramacao", "Scriptorium: Diagramação e PDF"),
-    (Cmd::Capa, "scriptorium-omena:capa", "Scriptorium: Capa do livro (3D e capa aberta)"),
     (Cmd::Update, "ateliet:update", "Atualizar o Ateliet"),
-    (Cmd::InsertPage, "scriptorium-omena:pagina-composta", "Scriptorium: Inserir página composta (HQ, mangá, arte)"),
-    (Cmd::NewBook, "scriptorium-omena:novo-livro", "Scriptorium: Novo livro"),
-    (Cmd::NewChapter, "scriptorium-omena:novo-capitulo", "Scriptorium: Novo capítulo"),
-    (Cmd::NewCharacter, "scriptorium-omena:novo-personagem", "Scriptorium: Novo personagem"),
-    (Cmd::CharacterModel, "scriptorium-omena:modelo-ficha", "Scriptorium: Editar modelo de ficha de personagem"),
-    (Cmd::ContinueBook, "scriptorium-omena:continuar", "Scriptorium: Continuar escrevendo"),
-    (Cmd::ExportBook, "scriptorium-omena:exportar", "Scriptorium: Exportar livro…"),
-    (Cmd::Focus, "scriptorium-omena:modo-foco", "Scriptorium: Alternar modo foco"),
     (Cmd::Back, "app:go-back", "Voltar"),
     (Cmd::Forward, "app:go-forward", "Avançar"),
     (Cmd::InsertPicture, "ateliet:insert-picture", "Inserir imagem ou vídeo…"),
-    (Cmd::Pinterest, "ateliet:pinterest", "Imagens: Trazer do Pinterest…"),
     (Cmd::SplitRight, "workspace:split-vertical", "Dividir à direita"),
     (Cmd::SplitDown, "workspace:split-horizontal", "Dividir abaixo"),
     (Cmd::SplitSame, "ateliet:split-same", "Abrir a mesma nota à direita"),
@@ -163,7 +125,6 @@ pub(crate) fn default_shortcut(c: Cmd) -> Option<KeyboardShortcut> {
         Cmd::InsertTemplate => KeyboardShortcut::new(Modifiers::ALT, Key::E),
         Cmd::NewFromTemplate => KeyboardShortcut::new(Modifiers::ALT, Key::N),
         Cmd::Settings => KeyboardShortcut::new(cmd, Key::Comma),
-        Cmd::ImageMode => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::I),
         Cmd::JournalMode => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::J),
         Cmd::TrackerMode => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::T),
         Cmd::Video => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::V),
@@ -252,12 +213,10 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             };
             app.new_note(&folder);
         }
-        Cmd::NewStoryboard => app.new_board_dlg = Some(crate::board_ui::NewBoard::new()),
         Cmd::NewQuadro | Cmd::NewDrawing => {
             let folder = app.active_path().map(|p| vault::parent(&p).to_string()).unwrap_or_default();
             app.new_quadro(&folder, matches!(c, Cmd::NewDrawing));
         }
-        Cmd::Library => app.open_view("library", None),
         Cmd::Video => {
             #[cfg(target_os = "macos")]
             app.video.choose_source();
@@ -272,7 +231,6 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         }
         Cmd::ShowVideo => app.video.reveal(),
         Cmd::ToggleVideo => app.video.toggle(),
-        Cmd::Focus => app.toggle_focus(),
         Cmd::Back => app.go_history(true),
         Cmd::Forward => app.go_history(false),
         Cmd::SplitRight => app.split_pane(crate::panes::Side::Right, false),
@@ -285,14 +243,6 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             if let Some(u) = app.tabs.get(app.active).map(|t| t.uid) {
                 app.close_pane(u);
             }
-        }
-        Cmd::Pinterest => {
-            if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
-                app.images.open(&root, ctx);
-            }
-            app.images_mode = true;
-            app.journal_mode = false;
-            app.images.open_pinterest();
         }
         Cmd::InsertPicture => {
             let start = app.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
@@ -311,50 +261,13 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
                 app.replace_templates(&c);
             }
         }
-        Cmd::Manuscript => {
-            let b = app.current_book().map(|b| b.path);
-            app.open_view("binder", b);
-        }
-        Cmd::InsertPage => app.insert_composed_page(),
         Cmd::Update => {
             app.updater.open = true;
             app.updater.check();
         }
-        Cmd::Capa => match app.current_book() {
-            Some(b) => app.open_view("capa", Some(b.path)),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        },
-        Cmd::Layout => match app.current_book() {
-            Some(b) => app.open_view("layout", Some(b.path)),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        },
-        Cmd::Trilha => match app.current_book() {
-            Some(b) => app.open_view("trilha", Some(b.path)),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        },
-        Cmd::Mundo => match app.current_book() {
-            Some(b) => app.open_view("mundo", Some(b.path)),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        },
-        Cmd::Enredo => match app.current_book() {
-            Some(b) => app.open_view("enredo", Some(b.path)),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        },
-        Cmd::NewBook => app.new_book_form(),
-        Cmd::NewChapter | Cmd::NewCharacter | Cmd::CharacterModel | Cmd::ContinueBook | Cmd::ExportBook => match app.current_book() {
-            Some(b) => app.sc_apply(match c {
-                Cmd::NewChapter => crate::sc::Action::NewChapter(b.path),
-                Cmd::NewCharacter => crate::sc::Action::NewCharacter(b.path),
-                Cmd::CharacterModel => crate::sc::Action::CharacterModel(b.path),
-                Cmd::ExportBook => crate::sc::Action::Export(b.path),
-                _ => crate::sc::Action::Continue(b.path),
-            }),
-            None => app.toast("Abra um capítulo ou escolha um livro na Biblioteca."),
-        },
-        Cmd::NewCanvas => app.new_board("canvas"),
         Cmd::OpenDaily => app.open_daily(ateliet_core::datefmt::today().date()),
         Cmd::Align(a) => {
-            if let Some(t) = app.tabs.get_mut(app.active).filter(|t| t.view.is_none() && t.board.is_none() && t.quadro.is_none()) {
+            if let Some(t) = app.tabs.get_mut(app.active).filter(|t| t.quadro.is_none()) {
                 crate::align::apply(ctx, t, a);
             }
         }
@@ -372,8 +285,8 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.close_tab(i);
         }
         Cmd::Find | Cmd::Replace => {
-            if !app.images_mode && !app.journal_mode {
-                if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.view.is_none() && t.board.is_none() && t.quadro.is_none() && t.reader.is_none()) {
+            if !app.journal_mode {
+                if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.quadro.is_none() && t.reader.is_none()) {
                     if c == Cmd::Replace { tab.find.open_replace(); } else { tab.find.open(); }
                 }
             }
@@ -386,9 +299,6 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         Cmd::Switcher => app.palette_ui = Some(Palette::files()),
         Cmd::InsertTemplate => app.palette_ui = Some(Palette::templates(app, app.tabs.is_empty())),
         Cmd::NewFromTemplate => app.palette_ui = Some(Palette::templates(app, true)),
-        // in image mode: the collections and the notes beside the library
-        Cmd::ToggleLeft if app.images_mode => app.images.panels[0] = !app.images.panels[0],
-        Cmd::ToggleRight if app.images_mode => app.images.panels[1] = !app.images.panels[1],
         Cmd::ToggleLeft => app.left_open = !app.left_open,
         Cmd::ToggleRight => app.right_open = !app.right_open,
         Cmd::Settings => app.settings_open = !app.settings_open,
@@ -430,21 +340,14 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.right_open = true;
             app.right_tab = crate::app::RightTab::Calendar;
         }
-        Cmd::ImageMode => {
-            app.images_mode = !app.images_mode;
-            app.journal_mode = false;
-            app.tracker_mode = false;
-        }
         Cmd::JournalMode => {
             app.journal_mode = !app.journal_mode;
-            app.images_mode = false;
             app.tracker_mode = false;
         }
         Cmd::TrackerMode => app.toggle_tracker(),
         Cmd::SendToJournal => app.send_to_journal(ctx),
         Cmd::ReaderShelf => {
             app.journal_mode = false;
-            app.images_mode = false;
             app.tracker_mode = false;
             app.open_book(crate::reader_ui::SHELF, None, true);
         }

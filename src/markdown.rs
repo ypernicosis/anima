@@ -596,10 +596,8 @@ pub enum Action {
     ToggleTask(usize, char),
     /// A task shown by a query: (note, line, current status).
     ToggleTaskIn(String, usize, char),
-    /// Play a link or an audio file of the vault (a `playlist` block).
+    /// Play a link or an audio file of the vault.
     Play(String),
-    /// Open a composed page (its id) of this note in the compositor.
-    EditPage(String),
     /// A file of the vault (video, PDF…) in the system's app.
     External(String),
 }
@@ -624,10 +622,6 @@ pub trait Host {
     }
     /// The file a link points to, on disk (for embedded audio, video, PDF).
     fn abs_path(&self, _target: &str) -> Option<std::path::PathBuf> {
-        None
-    }
-    /// A composed page (`scriptorium-pagina`) drawn as a picture, when ready.
-    fn composed(&mut self, _ctx: &egui::Context, _model: &str) -> Option<(egui::TextureId, egui::Vec2)> {
         None
     }
 }
@@ -1239,61 +1233,11 @@ impl<'h> Renderer<'h> {
                     crate::dv::render(self, ui, &res);
                     return;
                 }
-                if l == ateliet_core::typeset::compose::PAGE_LANG {
-                    if let Ok(model) = serde_json::from_str::<serde_json::Value>(text) {
-                        let id = model["id"].as_str().unwrap_or("").to_string();
-                        let dupla = model["tipo"].as_str() == Some("dupla");
-                        let w = ui.available_width().min(if dupla { 640.0 } else { 360.0 });
-                        ui.vertical_centered(|ui| {
-                            match self.host.composed(ui.ctx(), text) {
-                                Some((tex, sz)) => {
-                                    let h = w * sz.y / sz.x;
-                                    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
-                                    ui.painter().rect_filled(r.translate(egui::vec2(0.0, 2.0)), 2.0, egui::Color32::from_black_alpha(if p.dark { 80 } else { 24 }));
-                                    ui.painter().image(tex, r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-                                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).double_clicked() {
-                                        self.actions.push(Action::EditPage(id.clone()));
-                                    }
-                                }
-                                None => {
-                                    let (r, _) = ui.allocate_exact_size(egui::vec2(w, w * 1.4), Sense::hover());
-                                    ui.painter().rect_filled(r, 2.0, p.code_bg);
-                                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Compondo a página…", egui::FontId::proportional(size * 0.8), p.faint);
-                                }
-                            }
-                            ui.add_space(4.0);
-                            if crate::kit::quiet(ui, Some(crate::icons::PENCIL), if dupla { "Editar página dupla" } else { "Editar página composta" }, p).clicked() {
-                                self.actions.push(Action::EditPage(id.clone()));
-                            }
-                        });
-                        return;
-                    }
-                }
                 if l == "mermaid" {
                     if let Some(d) = ateliet_core::mermaid::diagram(text) {
                         mermaid_ui(ui, &d, size, p);
                         return;
                     }
-                }
-                if l == "playlist" {
-                    let lines: Vec<String> = text.lines().map(String::from).collect();
-                    let items = ateliet_core::scriptorium::trilha::playlist_items(&lines);
-                    egui::Frame::new().fill(p.code_bg).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        if items.is_empty() {
-                            ui.label(egui::RichText::new("Playlist vazia. Cole links do Spotify, Apple Music, YouTube, SoundCloud ou [[áudio.mp3]] do cofre, um por linha.").size(size * 0.85).color(p.faint));
-                        }
-                        for (title, src) in items {
-                            let local = !src.starts_with("http");
-                            let name = if !title.is_empty() { title.clone() } else if local { src.trim_start_matches('!').trim_start_matches("[[").trim_end_matches("]]").to_string() } else { src.clone() };
-                            let kind = if local { "áudio do cofre".to_string() } else { ateliet_core::scriptorium::trilha::service(&src).map(|s| format!("abrir no {s}")).unwrap_or_else(|| "abrir".into()) };
-                            let r = crate::kit::Row::new(&name).icon(if local { crate::icons::PLAY } else { crate::icons::MUSIC }).trailing(kind).show(ui, p);
-                            if r.clicked() {
-                                self.actions.push(Action::Play(src.clone()));
-                            }
-                        }
-                    });
-                    return;
                 }
                 egui::Frame::new().fill(p.code_bg).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(egui::CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                     ui.set_width(ui.available_width());

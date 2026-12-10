@@ -211,8 +211,6 @@ fn window_ui(app: &mut App, ctx: &egui::Context, idx: usize, uid: u64) -> Option
     }
 
     let mut actions = Vec::new();
-    let mut sc_actions = Vec::new();
-    let mut open_board = None;
     ctx.root_ui(|ui| {
     egui::Panel::top(egui::Id::new(("window-head", uid)))
         .exact_size(38.0)
@@ -248,7 +246,7 @@ fn window_ui(app: &mut App, ctx: &egui::Context, idx: usize, uid: u64) -> Option
         .frame(egui::Frame::new().fill(p.bg))
         .show(ui, |ui| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, p.bg);
-            app.pane_ui(ui, &mut actions, &mut sc_actions, &mut open_board, true);
+            app.pane_ui(ui, &mut actions, true);
         });
     });
     for a in actions {
@@ -258,15 +256,6 @@ fn window_ui(app: &mut App, ctx: &egui::Context, idx: usize, uid: u64) -> Option
             crate::markdown::Action::Open(target, _) => app.open_link(&target, true),
             a => app.apply(a),
         }
-    }
-    for a in sc_actions {
-        app.sc_apply(a);
-    }
-    if let Some(path) = open_board {
-        if let Some(v) = app.vault.as_mut() {
-            v.rescan();
-        }
-        app.open(&path, true);
     }
     app.sync_clones();
     decision

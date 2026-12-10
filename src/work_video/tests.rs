@@ -21,7 +21,6 @@ fn workspace(name: &str) -> (crate::app::App, egui::Context, PathBuf) {
     let root = std::env::temp_dir().join(format!("ateliet-video-layout-{}-{name}", std::process::id()));
     std::fs::create_dir_all(root.join("Cadernos")).unwrap();
     std::fs::write(root.join("Cadernos/Ideias.md"), "# O ritmo da cena\n\nA luz atravessa a janela. É o primeiro movimento da manhã.\n\n## Referências\n\nObservar a composição, o espaço vazio e o tempo de cada gesto.\n\n## Próximo passo\n\nEscrever a cena mantendo o vídeo ao lado.\n").unwrap();
-    crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({"shared":"", "show_vault":true}));
     app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
     app.open("Cadernos/Ideias.md", true);
     app.video = seeded();
@@ -37,10 +36,8 @@ fn frames(app: &mut crate::app::App, ctx: &egui::Context, size: [f32; 2]) -> Vec
 fn one_session_follows_every_workspace_without_covering_the_editor() {
     let (mut app, ctx, root) = workspace("modes");
     let source = app.video.current.as_ref().unwrap().source.clone();
-    for mode in ["notes", "images", "journal", "reader-beside", "focus", "immersive"] {
-        app.images_mode = mode == "images";
+    for mode in ["notes", "journal", "reader-beside", "immersive"] {
         app.journal_mode = mode == "journal";
-        app.focus = (mode == "focus").then(crate::sc::focus::Focus::new);
         app.side_reader = (mode == "reader-beside").then(|| Box::new(crate::reader_ui::Reader::new(crate::reader_ui::SHELF, true)));
         app.right_open = app.side_reader.is_none();
         app.tabs[0].reader = if mode == "immersive" {
@@ -139,11 +136,9 @@ fn render_layout_preview() {
     let (mut app, ctx, root) = workspace("preview");
     app.vault.as_mut().unwrap().name = "ocean".into();
     let mut textures: HashMap<egui::TextureId, egui::ColorImage> = HashMap::new();
-    for name in ["encaixado", "trocar-video", "recolhido", "imagens", "pequeno", "falha", "atualizacao"] {
+    for name in ["encaixado", "trocar-video", "recolhido", "pequeno", "falha", "atualizacao"] {
         if name == "trocar-video" { app.video.switcher = true; }
         if name == "recolhido" { app.video.collapse(); }
-        if name == "imagens" { app.images_mode = true; app.video.reveal(); }
-        if name == "pequeno" { app.images_mode = false; }
         if name == "falha" { app.video.snapshot.error = "Sem conexão com o YouTube. Tente novamente para retomar daqui.".into(); }
         if name == "atualizacao" { app.video.snapshot.error.clear(); app.updater.open = true; app.updater.state = crate::update::State::Ready; }
         let size = if name == "pequeno" { [640.0, 400.0] } else { [1280.0, 820.0] };
@@ -214,18 +209,6 @@ fn source_switcher_does_not_expand_the_support_panel_over_time() {
     let final_rect = app.video.player_rect.unwrap();
     assert!((initial.width() - final_rect.width()).abs() < 1.0, "{initial:?} -> {final_rect:?}");
     assert!((initial.left() - final_rect.left()).abs() < 1.0);
-    drop(app); let _ = std::fs::remove_dir_all(root);
-}
-
-#[test]
-fn focus_controls_stay_above_the_collapsed_video_strip() {
-    let (mut app, ctx, root) = workspace("focus-strip");
-    app.focus = Some(crate::sc::focus::Focus::new());
-    app.video.collapse();
-    frames(&mut app, &ctx, [1280.0, 820.0]);
-    let hud = ctx.memory(|m| m.area_rect(egui::Id::new("focus-hud"))).unwrap();
-    assert!(hud.bottom() <= work_rect(&ctx).bottom(), "{hud:?}");
-    assert!(hud.bottom() < 820.0 - 36.0);
     drop(app); let _ = std::fs::remove_dir_all(root);
 }
 
@@ -314,19 +297,6 @@ fn video_options_open_beside_the_player_and_keep_it_visible() {
             }
         });
     }
-}
-
-#[test]
-fn revealing_video_in_images_does_not_wait_for_sidebar_animation() {
-    let (mut app, ctx, root) = workspace("image-animation");
-    app.images_mode = true; app.images.panels[1] = false; app.video.collapse();
-    frames(&mut app, &ctx, [1280.0, 820.0]);
-    app.video.reveal();
-    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
-    let _ = crate::testutil::run_pass(&ctx, egui::RawInput { screen_rect:Some(bounds), time:Some(5.0), ..Default::default() }, |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()));
-    assert!(app.video.player_rect.is_some(), "a live media view must appear on the first displayed frame");
-    assert!(!app.images.panels[1], "opening video must preserve the notes-panel preference");
-    drop(app); let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

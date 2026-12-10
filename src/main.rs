@@ -5,14 +5,9 @@
 // behind Ateliet. Debug builds keep the console for `cargo run` and panics.
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
-// The bundled runtime and the system one cannot both be selected.
-#[cfg(all(feature = "vision", feature = "vision-dynamic"))]
-compile_error!("Use `vision` (ONNX Runtime embutido) ou `vision-dynamic` (ONNX Runtime do sistema), não as duas.");
-
 mod align;
 mod app;
 mod find;
-mod board_ui;
 mod commands;
 mod color_ui;
 mod config;
@@ -20,24 +15,21 @@ mod daily;
 mod dv;
 mod editor;
 mod fonts;
-mod form;
 mod host;
 mod icons;
 mod kit;
-mod images_ui;
 mod journal_mode;
 mod journal_ui;
 mod heights;
 mod live;
 mod markdown;
 mod media_ui;
-mod music;
 mod panels;
 mod panes;
+mod pictures;
 mod quadro_ui;
 mod reader_mode;
 mod reader_ui;
-mod sc;
 mod settings_pages;
 mod templater;
 #[cfg(test)]
@@ -49,11 +41,8 @@ mod typo;
 mod update;
 mod vault;
 mod video_tools;
-#[cfg(any(feature = "vision", feature = "vision-dynamic"))]
-mod vision;
 mod wallpaper;
 mod windows;
-mod writing;
 mod work_video;
 
 use std::path::PathBuf;

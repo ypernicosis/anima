@@ -159,42 +159,6 @@ fn atomic_note_save_preserves_a_sibling_with_the_old_temporary_name() {
 }
 
 #[test]
-fn storyboard_saves_to_its_new_location_while_open() {
-    let (mut app, root) = workspace("storyboard-move");
-    let old = "Esboço.storyboard";
-    let new = "Cena.storyboard";
-    crate::board_ui::BoardEditor::create(old, root.join(old), "canvas", 64, 64).unwrap();
-    app.open(old, true);
-    app.rename(old, new);
-    let board = app.tabs[app.active].board.as_mut().unwrap();
-    board.doc.board["nome"] = serde_json::json!("Cena final");
-    board.dirty = true;
-    app.close_tab(app.active);
-    let reopened = crate::board_ui::BoardEditor::open(new, root.join(new)).unwrap();
-    assert_eq!(reopened.doc.board["nome"], "Cena final");
-    assert!(!root.join(old).exists());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn sheet_with_a_failed_write_can_be_saved_after_retry() {
-    let (mut app, root) = workspace("sheet-retry");
-    let mut sheet = crate::sc::sheet_ui::SheetView::open("Nota.md", &root);
-    sheet.sheet.fm.insert("talentos".into(), serde_json::json!(["canto"]));
-    sheet.changed();
-    app.tabs[0].view = Some(crate::sc::View::Sheet(Box::new(sheet)));
-    fs::remove_file(root.join("Nota.md")).unwrap();
-    fs::create_dir(root.join("Nota.md")).unwrap();
-    app.close_tab(0);
-    assert!(app.tabs[0].dirty());
-    fs::remove_dir(root.join("Nota.md")).unwrap();
-    app.close_tab(0);
-    assert!(app.tabs.is_empty());
-    assert!(fs::read_to_string(root.join("Nota.md")).unwrap().contains("canto"));
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn renaming_a_video_updates_the_embed_in_the_note() {
     let ctx = egui::Context::default();
     let root = std::env::temp_dir().join(format!("ateliet-video-rename-{}", std::process::id()));
