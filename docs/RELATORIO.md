@@ -90,7 +90,7 @@ anima --open techne --studio cinema   # direto no estúdio
 O `anima.app` está em `/Applications/anima.app`; o techne e o ateliet
 instalados foram atualizados com os binários release desta rodada (o techne já
 mostra a engrenagem sólida no hub). O `anima-clean` e o LaunchAgent estão
-instalados. Fim da rodada: **23 GB livres** (o agente de limpeza só age em
+instalados. Fim da rodada: **22 GB livres** (o agente de limpeza só age em
 2 GB). Os binários podem ser recompilados com `cargo run --release` em cada
 repo.
 
