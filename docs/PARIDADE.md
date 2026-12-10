@@ -5,35 +5,35 @@
 > (casos avançados, import/export, plugins); **—** = ainda não.
 >
 > este documento é atualizado pelos agentes e verificado pelo qa. prometer
-> sem prova é pior do que dizer "ainda não".
+> sem prova é pior do que dizer "ainda não". última revisão: 2026-12-10.
 
 ## cinema × EffectCraft
 
 | capacidade | referência | anima/techne | prova |
 | --- | --- | --- | --- |
-| dock projeto / viewer / propriedades / timeline | sim | em obra (a2) | screenshot |
+| dock projeto / viewer / propriedades / timeline | sim | **existe (l1)** | `techne/docs/evidencia/cinema-vazio.png` |
 | criar composição (nome, tamanho, fps, duração) | sim | existe (motor) | teste |
 | camadas texto/sólido/forma/imagem/vídeo | sim | existe | teste |
 | keyframes e curvas de animação | sim | existe (EaseIt) | teste |
-| efeitos (blur, glow, sombra…) | muitos | subconjunto | lista |
-| timeline com playhead e chaves | sim | existe | screenshot |
+| efeitos (blur, glow, sombra…) | muitos | subconjunto (6 + luz) | `cinema-paridade.md` |
+| timeline com playhead e chaves | sim | **existe (l1)** | `cinema-camadas.png` |
 | importar/exportar `.ecproj` | sim | existe | teste |
 | render MP4 | sim | existe (ffmpeg) | teste |
-| fila de renderização | sim | em obra | screenshot |
+| fila de renderização | sim | **existe (l1)** | aba `fila de renderização` |
 
 ## visual/modelagem × Blender
 
 | capacidade | referência | anima/techne | prova |
 | --- | --- | --- | --- |
-| workspaces (layout, modelagem, uv, shading…) | sim | em obra (a3) | screenshot |
-| viewport com grade, eixos, gizmo | sim | em obra | screenshot |
-| outliner e propriedades | sim | em obra | screenshot |
-| modo objeto / editar | sim | parcial | doc |
-| atalhos G/R/S/Tab/Shift+A/X/E | sim | em obra | doc |
+| workspaces (layout, modelagem, uv, shading…) | sim | **layout/modelagem/sombreamento; resto em breve** | `visual-paridade.md` |
+| viewport com grade, eixos, gizmo | sim | **existe (l1)** | `visual-objeto.png` |
+| outliner e propriedades | sim | **existe (l1)** | `visual-objeto.png` |
+| modo objeto / editar | sim | **existe (vértice/aresta/face)** | `visual-editar.png` |
+| atalhos G/R/S/Tab/Shift+A/X/E | sim | **existe (l1)** | `visual-paridade.md` |
 | primitivas (cubo, esfera, plano…) | sim | existe (motor) | teste |
 | modificadores (espelho, matriz, subdiv…) | sim | existe | teste |
 | materiais | sim | parcial | doc |
-| exportar OBJ/STL | sim | existe | teste |
+| exportar OBJ/STL | sim | existe | teste do motor |
 | escultura, UV, animação | sim | — | lacuna |
 
 ## dev/jogo × Godot
@@ -79,7 +79,7 @@
 | --- | --- | --- | --- |
 | notas, links, busca | sim | existe | teste |
 | journal, leitor, tracker | — | existe | teste |
-| Scriptorium / storyboard / imagens | — | sai para o techne | dedup |
+| Scriptorium / storyboard / imagens | — | **fora do ateliet; techne é o dono** | `ateliet/docs/DEDUP.md` |
 | plugins da comunidade | sim | — | decisão |
 
 ## como atualizar
