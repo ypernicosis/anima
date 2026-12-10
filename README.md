@@ -174,7 +174,7 @@ O Ateliet não desenha mais os estúdios de produção. Eles vivem no **techne**
 | trilha, mix, gravação e VST | techne → audio |
 | código, jogo, placa e simulação | techne → dev |
 
-No Ateliet ficam as notas, o Journal, o Leitor, o Ateliê (tracker), o Quadro e a leitura de mídia do vault: imagens, áudio, vídeo e PDF dentro das notas, mais o seletor de imagens do Journal. Arquivos `.storyboard` e `.clip` abrem no app do sistema; para editá-los, abra o techne. A biblioteca compartilhada, a busca CLIP e o Pinterest também são do techne.
+No Ateliet ficam as notas, o Journal, o Leitor, o Ateliê (tracker), o Quadro e a leitura de mídia do vault: imagens, áudio, vídeo e PDF dentro das notas, mais o seletor de imagens do Journal. Arquivos `.storyboard` e `.clip` abrem direto no **techne visual**; a paleta (`Ctrl/Cmd+P`) tem `abrir no techne: letter/visual/cinema/audio/dev` e `Ctrl/Cmd+Alt+T` vai direto ao visual. Sem o techne instalado, o app do sistema é o fallback. A biblioteca compartilhada, a busca CLIP e o Pinterest também são do techne.
 
 ## Quadro
 
