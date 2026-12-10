@@ -31,6 +31,33 @@ Screenshots (geradas pelo próprio app, `ANIMA_SCREENSHOT`):
 - `docs/evidencia/anima-claro.png`
 - `docs/evidencia/effectcraft-referencia.jpg` (referência do cinema)
 
+## marca
+
+| peça | commit | prova |
+| --- | --- | --- |
+| anima: engrenagem aberta, wordmark, ícones, spec | `02a92a1` | `brand/preview/contact-sheet.png` |
+| techne: engrenagem sólida | `b5883d8` + `940bec6` | `techne/brand/preview/contact-sheet.png` |
+| ícone do app techne regenerado | `7374a9f` | `techne/icons/icon.icns` |
+
+## inspiração
+
+`2049c72` — 16 imagens medidas, `design/INSPIRACAO.md`, `design/TOKENS.md`,
+`design/paletas.json`; moodboard local (gitignored) com SHA-256
+`a2f1392f4febf1977d864719b358d33b2f0e3f6f41fabf8e4f77903b02c5677c`.
+
+## ateliet
+
+`5587d6e` (merge) — fronteira integrada e trabalho remoto preservado.
+
+```text
+src/ antes: 75.113 linhas
+src/ depois: 45.180 linhas
+diff: 66 arquivos, +1.599 / −31.446
+cargo test: 119 passed; 0 failed; 8 ignored
+```
+
+`docs/DEDUP.md` no repo ateliet tem o inventário completo.
+
 ## techne (em obra nos worktrees)
 
 | agente | branch | evidência esperada |
