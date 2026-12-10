@@ -1,0 +1,21 @@
+[package]
+name = "motor"
+version = "0.1.0"
+description = "A engine do techne: fluidos, volume e rasterizador — CPU e GPU (Metal)"
+edition = "2021"
+
+[lib]
+name = "motor"
+path = "src/mod.rs"
+
+[dependencies]
+serde_json = "1"
+rayon = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ab_glyph = "0.2"
+wgpu = "0.20"
+pollster = "0.3"
+bytemuck = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+minifb = "0.27"

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>techne — identidade</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..500;1,6..72,300..500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #F4F2EC;
+    --ink: #18181C;
+    --blue: #9BD3EA;
+    --guide: #86C6E3;
+    --muted: #6B6B70;
+    --hair: 1px solid var(--guide);
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Newsreader", Georgia, "Times New Roman", serif;
+    font-optical-sizing: auto;
+    font-size: 17px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 56px 40px 80px; }
+  .label {
+    font-size: 11px;
+    letter-spacing: .18em;
+    color: var(--muted);
+    text-transform: lowercase;
+  }
+  .rule { border: 0; border-top: var(--hair); margin: 0; }
+  .masthead { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 18px; }
+  .masthead .label:last-child { text-align: right; }
+
+  .hero { padding: 72px 0 64px; }
+  .hero img { display: block; width: min(520px, 88%); height: auto; }
+  .hero p { margin: 34px 0 0; max-width: 34ch; font-size: 20px; line-height: 1.35; }
+
+  .row { display: grid; grid-template-columns: 170px 1fr; gap: 44px; padding: 44px 0 56px; border-top: var(--hair); }
+  .row > .label { padding-top: 8px; }
+  h2 { margin: 0 0 18px; font-weight: 400; font-size: 27px; line-height: 1.25; letter-spacing: -.01em; }
+  p { margin: 0 0 16px; max-width: 62ch; }
+  p:last-child { margin-bottom: 0; }
+  .muted { color: var(--muted); font-size: 15px; }
+
+  figure { margin: 0; }
+  figure svg, figure img { display: block; width: 100%; height: auto; }
+  figcaption { margin-top: 12px; font-size: 13px; color: var(--muted); }
+
+  .palette { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .swatch { border: var(--hair); }
+  .swatch .chip { height: 104px; }
+  .swatch .meta { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .swatch .name { font-size: 15px; }
+  .swatch .hex { font-size: 12px; letter-spacing: .12em; color: var(--muted); }
+  .chip.paper { border-bottom: var(--hair); }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .panel { display: grid; place-items: center; min-height: 220px; padding: 42px 36px; }
+  .panel.light { border: var(--hair); }
+  .panel.dark { background: var(--ink); }
+  .panel img { width: min(360px, 100%); }
+
+  .icons { display: flex; gap: 26px; align-items: flex-end; flex-wrap: wrap; }
+  .icon { display: grid; justify-items: center; gap: 10px; }
+  .icon .tile { display: grid; place-items: center; }
+  .icon img { display: block; }
+  .icon .size { font-size: 12px; color: var(--muted); letter-spacing: .1em; }
+
+  .plate { padding: 8px 0 56px; }
+  .plate img { display: block; width: 100%; height: auto; }
+  .plate figcaption { margin-top: 14px; font-size: 13px; color: var(--muted); }
+
+  .colophon { display: flex; justify-content: space-between; gap: 24px; padding-top: 20px; border-top: var(--hair); }
+
+  @media (max-width: 760px) {
+    .wrap { padding: 32px 22px 56px; }
+    .row { grid-template-columns: 1fr; gap: 14px; padding: 32px 0 40px; }
+    .palette, .pair { grid-template-columns: 1fr 1fr; }
+    .hero { padding: 44px 0 36px; }
+    .hero p { font-size: 18px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="label">identidade</span>
+    <span class="label">2026 · ateliet</span>
+  </header>
+  <hr class="rule">
+
+  <section class="hero">
+    <img src="brand/lockup.svg" alt="techne">
+    <p>a engine do ateliet. o ateliê guarda o que foi arquitetado; aqui isso vira execução.</p>
+  </section>
+  <hr class="rule">
+
+  <section class="row">
+    <div class="label">01 · a marca</div>
+    <div>
+      <h2>o painel virou peça; a peça virou engrenagem</h2>
+      <p>No ateliet o painel estava em azul não-fotográfico: a parte do desenho que ainda não tinha sido passada a limpo. Aqui ele virou uma engrenagem sólida: doze dentes usinados, as duas medianizes a 13° rebaixadas na face, o azul no eixo. O aro passa por cima do corte — a peça é uma só.</p>
+    </div>
+  </section>
+
+  <figure class="plate">
+    <img src="brand/spec.svg" alt="folha de construção da marca">
+    <figcaption>folha de construção · caixa 560 · 12 dentes · medianiz 44 · eixo 44 · 13°</figcaption>
+  </figure>
+
+  <section class="row">
+    <div class="label">02 · a paleta</div>
+    <div>
+      <h2>três cores, e a guia</h2>
+      <div class="palette">
+        <div class="swatch"><div class="chip paper"></div><div class="meta"><span class="name">papel</span><span class="hex">#F4F2EC</span></div></div>
+        <div class="swatch"><div class="chip" style="background:#18181C"></div><div class="meta"><span class="name">nanquim</span><span class="hex">#18181C</span></div></div>
+        <div class="swatch"><div class="chip" style="background:#9BD3EA"></div><div class="meta"><span class="name">azul não-fotográfico</span><span class="hex">#9BD3EA</span></div></div>
+        <div class="swatch"><div class="chip" style="background:#86C6E3"></div><div class="meta"><span class="name">guia</span><span class="hex">#86C6E3</span></div></div>
+      </div>
+      <p class="muted" style="margin-top:18px">O azul aparece uma vez por peça, sempre no miolo. A guia só em fio de 1 px.</p>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="label">03 · o lockup</div>
+    <div>
+      <h2>a engrenagem na altura das maiúsculas</h2>
+      <p>A engrenagem assenta na linha de base e tem 1,08 da altura das maiúsculas; o espaço até a palavra é 0,36 do diâmetro. Em fundo escuro, a peça e a palavra passam para papel — o miolo continua azul e o rebaixo é o próprio fundo.</p>
+      <div class="pair">
+        <div class="panel light"><img src="brand/lockup.svg" alt="techne, lockup para fundo claro"></div>
+        <div class="panel dark"><img src="brand/lockup-dark.svg" alt="techne, lockup para fundo escuro"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="label">04 · o ícone</div>
+    <div>
+      <h2>a mesma peça, em quatro tamanhos</h2>
+      <div class="icons">
+        <div class="icon"><div class="tile" style="width:152px;height:152px"><img src="brand/icon.svg" width="128" height="128" alt="ícone 128 px"></div><span class="size">128</span></div>
+        <div class="icon"><div class="tile" style="width:104px;height:104px"><img src="brand/icon.svg" width="80" height="80" alt="ícone 80 px"></div><span class="size">80</span></div>
+        <div class="icon"><div class="tile" style="width:72px;height:72px"><img src="brand/icon-small.svg" width="48" height="48" alt="ícone 48 px"></div><span class="size">48</span></div>
+        <div class="icon"><div class="tile" style="width:52px;height:52px"><img src="brand/icon-small.svg" width="32" height="32" alt="ícone 32 px"></div><span class="size">32</span></div>
+      </div>
+      <p class="muted" style="margin-top:18px">Abaixo de 32 px, usar <code>icon-small.svg</code>: dez dentes, mais grossos, e medianizes mais grossas.</p>
+    </div>
+  </section>
+
+  <footer class="colophon">
+    <span class="label">techne · a engine do ateliet</span>
+    <span class="label">desenhado em build.py · newsreader</span>
+  </footer>
+
+</div>
+</body>
+</html>

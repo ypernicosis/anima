@@ -1,0 +1,107 @@
+//! The shared vault contract between techne and the ateliet.
+//!
+//! Both apps open the same folder. The ateliet owns Markdown notes and their
+//! reading state; techne owns its native packages and the studio products.
+//! Images, audio and video are shared media: the ateliet embeds them in notes,
+//! the studios use them as sources. Each app keeps its own settings under
+//! `.obsidian/ateliet/` and `.obsidian/techne/`, and neither locks the folder.
+
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Notes,
+    Techne,
+    Shared,
+    Other,
+}
+
+impl Owner {
+    pub fn label(self) -> &'static str {
+        match self {
+            Owner::Notes => "notas do ateliet",
+            Owner::Techne => "produto do techne",
+            Owner::Shared => "mídia compartilhada",
+            Owner::Other => "outro",
+        }
+    }
+}
+
+pub fn classify(path: &str) -> Owner {
+    let low = path.to_lowercase();
+    let ext = low.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    if matches!(ext, "ttext" | "tbook" | "timage" | "tboard" | "tcinema" | "taudio" | "tmodel" | "tsch" | "tpcb" | "twork" | "tlight" | "storyboard" | "ecproj" | "forma" | "cinema") || low.ends_with(".comp.json") || low.ends_with(".pcb.json") || low.ends_with(".kicad_pcb") || low.ends_with(".kicad_sch") {
+        return Owner::Techne;
+    }
+    if matches!(ext, "glb" | "gltf" | "obj" | "stl" | "3mf" | "step" | "stp" | "gbr" | "drl" | "sch" | "pcb" | "svg" | "dxf" | "dwg") {
+        return Owner::Techne;
+    }
+    if matches!(ext, "md" | "canvas" | "base" | "pdf" | "epub" | "docx" | "odt" | "rtf" | "txt") {
+        return Owner::Notes;
+    }
+    if matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "psd" | "clip" | "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" | "aiff" | "aif") {
+        return Owner::Shared;
+    }
+    Owner::Other
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub notes: usize,
+    pub techne: usize,
+    pub shared: usize,
+    pub other: usize,
+}
+
+impl Summary {
+    pub fn total(&self) -> usize {
+        self.notes + self.techne + self.shared + self.other
+    }
+}
+
+pub fn scan(root: &Path) -> Summary {
+    let mut s = Summary::default();
+    for e in crate::vault::list(root) {
+        if e.folder { continue; }
+        match classify(&e.path) {
+            Owner::Notes => s.notes += 1,
+            Owner::Techne => s.techne += 1,
+            Owner::Shared => s.shared += 1,
+            Owner::Other => s.other += 1,
+        }
+    }
+    s
+}
+
+pub fn rules() -> &'static str {
+    "O cofre é um só. O ateliet cuida das notas .md (e do que está nelas); o techne cuida dos formatos .t* e dos produtos dos estúdios. Imagens, áudio e vídeo são mídia compartilhada: o ateliet usa nas notas, o techne usa como fonte. Cada app grava suas preferências em .obsidian/ateliet ou .obsidian/techne, sem locks; os watchers dos dois veem o que o outro grava."
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cada_app_ve_os_seus_arquivos() {
+        assert_eq!(classify("Notas/ideia.md"), Owner::Notes);
+        assert_eq!(classify("Filmes/curta.tcinema"), Owner::Techne);
+        assert_eq!(classify("Modelos/peça.tmodel"), Owner::Techne);
+        assert_eq!(classify("Dev/placa.kicad_pcb"), Owner::Techne);
+        assert_eq!(classify("Imagens/capa.png"), Owner::Shared);
+        assert_eq!(classify("Audio/tema.wav"), Owner::Shared);
+        assert_eq!(classify("backup.zip"), Owner::Other);
+    }
+
+    #[test]
+    fn o_resumo_conta_o_cofre() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Notas")).unwrap();
+        std::fs::write(d.path().join("Notas/a.md"), "# a").unwrap();
+        std::fs::write(d.path().join("b.tcinema"), "{}").unwrap();
+        std::fs::write(d.path().join("c.png"), b"x").unwrap();
+        let s = scan(d.path());
+        assert_eq!(s.notes, 1);
+        assert_eq!(s.techne, 1);
+        assert_eq!(s.shared, 1);
+    }
+}

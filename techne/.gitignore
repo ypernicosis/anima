@@ -1,0 +1,21 @@
+target/
+dist/
+gen/
+ui/node_modules/
+.DS_Store
+__pycache__/
+*.pyc
+
+# trabalho local que não vai para o repositório
+/models/retrato/
+/models/retrato_bust/
+/models/retrato_final/
+/docs/lowpoly/
+/docs/LOWPOLY.md
+/character-cli/
+/character-test/
+/tools/portrait/
+/tools/blender/finish_head.py
+/tools/blender/lowpoly_head.py
+/tools/blender/retopo_face.py
+/tools/blender/workbench.py

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Techne
+GenericName=Markdown workshop
+Comment=Um clone minimalista do Obsidian, com o mesmo vault, notas e ferramentas
+Exec=techne %F
+Icon=techne
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;notes;notes app;obsidian;vault;techne;
+StartupNotify=true
+StartupWMClass=techne

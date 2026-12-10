@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Only the newest push to a branch runs; a cancelled run is not a failure.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The cinematics shell uses objc2/AVKit, so the job runs on macOS; the
+  # dependency builds are the slow part and rust-cache keeps them warm.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    name: testes e build (macos)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: rust
+        run: rustup show
+
+      # One cache entry for the whole target dir: the test profile and the
+      # release profile live side by side, and both survive between runs.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+
+      - name: testes da techne (com a feature de screenshot)
+        run: cargo test -p techne --features screenshot
+
+      # No `-D warnings`: the baseline has hundreds of warnings and the goal
+      # of this job is a green build, not a lint cleanup.
+      - name: build de release
+        run: cargo build --release -p techne

@@ -1,0 +1,115 @@
+struct P { dt: f32, w: u32, h: u32, visc: f32, stir: f32, time: f32, parity: u32, pad1: f32 };
+@group(0) @binding(0) var<uniform> p: P;
+@group(0) @binding(1) var<storage, read_write> u_in: array<f32>;
+@group(0) @binding(2) var<storage, read_write> v_in: array<f32>;
+@group(0) @binding(3) var<storage, read_write> d_in: array<f32>;
+@group(0) @binding(4) var<storage, read_write> u_out: array<f32>;
+@group(0) @binding(5) var<storage, read_write> v_out: array<f32>;
+@group(0) @binding(6) var<storage, read_write> d_out: array<f32>;
+@group(0) @binding(7) var<storage, read_write> aux: array<f32>;
+@group(0) @binding(8) var<storage, read_write> pres_in: array<f32>;
+@group(0) @binding(9) var<storage, read_write> pres_out: array<f32>;
+@group(0) @binding(10) var<uniform> src: vec4<f32>;
+
+fn idx(x: i32, y: i32) -> u32 {
+  let w = i32(p.w);
+  let h = i32(p.h);
+  return u32(clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn advect_vel(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  let dt = p.dt * f32(max(p.w, p.h));
+  let x = f32(g.x) - dt * u_in[i];
+  let y = f32(g.y) - dt * v_in[i];
+  let i0 = i32(floor(x));
+  let j0 = i32(floor(y));
+  let s1 = x - f32(i0);
+  let s0 = 1.0 - s1;
+  let t1 = y - f32(j0);
+  let t0 = 1.0 - t1;
+  let a = idx(i0, j0);
+  let b = idx(i0 + 1, j0);
+  let c = idx(i0, j0 + 1);
+  let e = idx(i0 + 1, j0 + 1);
+  u_out[i] = s0 * (t0 * u_in[a] + t1 * u_in[c]) + s1 * (t0 * u_in[b] + t1 * u_in[e]);
+  v_out[i] = s0 * (t0 * v_in[a] + t1 * v_in[c]) + s1 * (t0 * v_in[b] + t1 * v_in[e]);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn diverge(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  let l = idx(i32(g.x) - 1, i32(g.y));
+  let r = idx(i32(g.x) + 1, i32(g.y));
+  let b = idx(i32(g.x), i32(g.y) - 1);
+  let t = idx(i32(g.x), i32(g.y) + 1);
+  aux[i] = -0.5 * (u_out[r] - u_out[l] + v_out[t] - v_out[b]);
+  pres_in[i] = 0.0;
+  pres_out[i] = 0.0;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn jacobi(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  let l = idx(i32(g.x) - 1, i32(g.y));
+  let r = idx(i32(g.x) + 1, i32(g.y));
+  let b = idx(i32(g.x), i32(g.y) - 1);
+  let t = idx(i32(g.x), i32(g.y) + 1);
+  pres_out[i] = (aux[i] + pres_in[l] + pres_in[r] + pres_in[b] + pres_in[t]) * 0.25;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn subtract(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  let l = idx(i32(g.x) - 1, i32(g.y));
+  let r = idx(i32(g.x) + 1, i32(g.y));
+  let b = idx(i32(g.x), i32(g.y) - 1);
+  let t = idx(i32(g.x), i32(g.y) + 1);
+  u_in[i] = u_out[i] - 0.5 * (pres_in[r] - pres_in[l]);
+  v_in[i] = v_out[i] - 0.5 * (pres_in[t] - pres_in[b]);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn advect_dens(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  let dt = p.dt * f32(max(p.w, p.h));
+  let x = f32(g.x) - dt * u_in[i];
+  let y = f32(g.y) - dt * v_in[i];
+  let i0 = i32(floor(x));
+  let j0 = i32(floor(y));
+  let s1 = x - f32(i0);
+  let s0 = 1.0 - s1;
+  let t1 = y - f32(j0);
+  let t0 = 1.0 - t1;
+  let a = idx(i0, j0);
+  let b = idx(i0 + 1, j0);
+  let c = idx(i0, j0 + 1);
+  let e = idx(i0 + 1, j0 + 1);
+  d_out[i] = s0 * (t0 * d_in[a] + t1 * d_in[c]) + s1 * (t0 * d_in[b] + t1 * d_in[e]);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn copy_dens(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  d_in[i] = d_out[i];
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn source(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= p.w || g.y >= p.h) { return; }
+  let i = g.y * p.w + g.x;
+  let px = src.x * f32(p.w);
+  let py = src.y * f32(p.h);
+  let rr = src.z * f32(min(p.w, p.h));
+  let dx = f32(g.x) - px;
+  let dy = f32(g.y) - py;
+  let gauss = exp(-(dx * dx + dy * dy) / (rr * rr + 1e-6));
+  d_in[i] = d_in[i] + gauss * src.w;
+}
