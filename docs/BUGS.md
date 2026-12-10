@@ -12,7 +12,7 @@
 | b4 | `--vault` relativo é gravado relativo | média | corrigido |
 | b5 | `vault_name` devolve o caminho inteiro para `..` | baixa | documentado |
 | b6 | `--studio` sem `--open` é ignorado em silêncio | baixa | corrigido |
-| b7 | erros de `Config::save` são descartados | baixa | corrigido no cli |
+| b7 | erros de `Config::save` são descartados | baixa | corrigido |
 
 ## corrigidos
 
@@ -51,7 +51,7 @@ diretório não rastreado; um `git add -A` distraído commitaria o app inteiro.
 
 ## documentados (o que ficou)
 
-b3, b4, b6 e b7 (no cli) foram corrigidos depois deste relatório; as seções
+b3, b4, b6 e b7 foram corrigidos depois deste relatório; as seções
 abaixo mantêm a reprodução para não perder o rastro. b5 continua aberto.
 
 

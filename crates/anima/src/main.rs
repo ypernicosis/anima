@@ -639,6 +639,12 @@ impl Anima {
         self.toast = Some((text.into(), Instant::now(), bad));
     }
 
+    fn save_config(&mut self) {
+        if let Err(e) = self.config.save() {
+            self.note(format!("não gravei a config: {e}"), true);
+        }
+    }
+
     fn open(&mut self, mode: Mode, ctx: &egui::Context) {
         let install = self.install(mode).clone();
         if !install.found() {
@@ -660,7 +666,7 @@ impl Anima {
                     self.config.remember(v);
                     self.vault = Some(v.to_path_buf());
                 }
-                let _ = self.config.save();
+                self.save_config();
                 if self.config.stay_open {
                     self.note(format!("{} aberto", mode.id()), false);
                 } else {
@@ -675,14 +681,14 @@ impl Anima {
         if let Some(path) = choose_folder() {
             self.config.remember(&path);
             self.vault = Some(path);
-            let _ = self.config.save();
+            self.save_config();
         }
     }
 
     fn toggle_theme(&mut self, ctx: &egui::Context) {
         self.config.theme = self.config.theme.flipped();
         install_style(ctx, self.config.theme);
-        let _ = self.config.save();
+        self.save_config();
     }
 
     fn header(&mut self, ui: &mut egui::Ui, rect: Rect, skin: Skin, ctx: &egui::Context) -> f32 {
@@ -1039,7 +1045,7 @@ impl Anima {
             if resp.clicked() {
                 self.vault = Some(entry.path.clone());
                 self.config.remember(&entry.path);
-                let _ = self.config.save();
+                self.save_config();
             }
             x = chip.right() + 8.0;
         }
@@ -1118,7 +1124,7 @@ impl Anima {
         );
         if resp.clicked() {
             self.config.stay_open = !self.config.stay_open;
-            let _ = self.config.save();
+            self.save_config();
         }
         p.text(
             Pos2::new(text_x - 24.0, y),

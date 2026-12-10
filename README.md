@@ -83,6 +83,20 @@ modo, o último vault, os recentes e o tema.
 - `docs/AGENTES.md` — as carteiras de cada frente.
 - `docs/ROADMAP.md` — o que vem depois e as dívidas conhecidas.
 - `docs/INTEGRACAO.md` — como as branches viram main.
+- `docs/RELATORIO.md` — o balanço da rodada, com provas e lacunas.
+
+## limpeza e instalação
+
+O `anima-clean` roda por LaunchAgent horário e só age quando o volume livre
+chega a 2 GB; o padrão é `--dry-run` e o log fica em
+`~/Library/Logs/anima-clean.log`.
+
+```sh
+sh tools/cleanup/install.sh     # instala binário + agente
+sh tools/cleanup/uninstall.sh   # desliga
+```
+
+O `.app` fica em `/Applications/anima.app` depois de `make install`.
 
 ## licença
 

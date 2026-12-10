@@ -14,6 +14,7 @@ fi
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BIN_DIR="$HOME/Library/Application Support/anima/bin"
 BIN="$BIN_DIR/anima-clean"
+TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/anima-clean.log"
 
@@ -26,7 +27,7 @@ mkdir -p "$BIN_DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 
 echo "anima-clean: compilando release…"
 cargo build --release --manifest-path "$REPO/Cargo.toml" -p anima-clean
-install -m 0755 "$REPO/target/release/anima-clean" "$BIN"
+install -m 0755 "$TARGET_DIR/release/anima-clean" "$BIN"
 
 # Mostra o que faria hoje, sem apagar nada. Falha de medição não impede instalar.
 echo "anima-clean: dry-run de conferência…"
