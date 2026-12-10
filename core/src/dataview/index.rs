@@ -439,8 +439,14 @@ impl Index {
 
     /// Scan and parse the whole vault.
     pub fn build(root: &Path) -> Index {
+        Index::build_from(root, vault::list(root))
+    }
+
+    /// Build from an entry list the caller already walked (the vault keeps
+    /// one), so opening a vault does not traverse the tree twice.
+    pub fn build_from(root: &Path, entries: Vec<vault::Entry>) -> Index {
         let mut ix = Index::empty(root);
-        let entries: Vec<vault::Entry> = vault::list(root).into_iter().filter(|e| !e.folder).collect();
+        let entries: Vec<vault::Entry> = entries.into_iter().filter(|e| !e.folder).collect();
         for e in &entries {
             ix.files.insert(e.path.clone(), FileInfo { ctime: e.ctime as i64, mtime: e.mtime as i64, size: e.size });
         }
@@ -463,6 +469,14 @@ impl Index {
     /// Re-read the given vault-relative paths (files or folders, existing or not).
     pub fn update(&mut self, rels: &[String]) {
         let mut changed = false;
+        // A new or removed path can change how every link resolves (a name now
+        // has another candidate), so only then is the whole vault relinked. A
+        // note saved in place just re-resolves its own links: autosaving a
+        // long note no longer costs one pass over every link in the vault.
+        let mut names_changed = false;
+        // The page as it was, so its old links leave the back-links before the
+        // freshly parsed one (whose links are not resolved yet) takes its place.
+        let mut pages: Vec<(String, Vec<Link>)> = Vec::new();
         for rel in rels {
             let abs = self.root.join(rel);
             let st = vault::stat(&abs);
@@ -478,16 +492,38 @@ impl Index {
                         if r.split('/').any(|seg| seg.starts_with('.')) {
                             continue;
                         }
+                        let existed = self.files.contains_key(&r);
+                        let old = self.pages.get(&r).map(|p| p.outlinks.clone());
                         seen.insert(r.clone());
-                        changed |= self.update_file(&r);
+                        if self.update_file(&r) {
+                            changed = true;
+                            if !self.files.contains_key(&r) || !existed {
+                                names_changed = true;
+                            } else if self.pages.contains_key(&r) {
+                                pages.push((r.clone(), old.unwrap_or_default()));
+                            }
+                        }
                     }
                     let gone: Vec<String> = self.files.keys().filter(|p| p.starts_with(&prefix) && !seen.contains(*p)).cloned().collect();
+                    names_changed |= !gone.is_empty();
                     for g in gone {
                         changed |= self.remove_file(&g);
                     }
                 }
-                Some(_) => changed |= self.update_file(rel),
+                Some(_) => {
+                    let existed = self.files.contains_key(rel);
+                    let old = self.pages.get(rel).map(|p| p.outlinks.clone());
+                    if self.update_file(rel) {
+                        changed = true;
+                        if !self.files.contains_key(rel) || !existed {
+                            names_changed = true;
+                        } else if self.pages.contains_key(rel) {
+                            pages.push((rel.clone(), old.unwrap_or_default()));
+                        }
+                    }
+                }
                 None => {
+                    names_changed = true;
                     changed |= self.remove_file(rel);
                     let prefix = format!("{rel}/");
                     let gone: Vec<String> = self.files.keys().filter(|p| p.starts_with(&prefix)).cloned().collect();
@@ -497,9 +533,60 @@ impl Index {
                 }
             }
         }
-        if changed {
+        if !changed {
+            return;
+        }
+        if names_changed {
             self.rebuild_names();
             self.relink();
+        } else {
+            pages.sort_by(|a, b| a.0.cmp(&b.0));
+            pages.dedup_by(|a, b| a.0 == b.0);
+            for (p, old) in &pages {
+                self.relink_page(p, old);
+            }
+            self.generation += 1;
+        }
+    }
+
+    /// Resolve one page's links again and move its contribution in the
+    /// back-links, without touching the rest of the vault.
+    fn relink_page(&mut self, path: &str, old: &[Link]) {
+        let Some(page) = self.pages.get(path) else { return };
+        let raw: Vec<(String, Option<String>, bool)> = page.links.iter().map(|l| (l.target.clone(), l.display.clone(), l.embed)).collect();
+        let mut touched: Vec<String> = old.iter().map(|l| l.path.clone()).collect();
+        for l in old {
+            if let Some(v) = self.inlinks.get_mut(&l.path) {
+                v.retain(|s| s != path);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut links = Vec::new();
+        for (target, display, embed) in raw {
+            let link = self.link_from(&target, display, embed, path);
+            if seen.insert(link.path.clone()) {
+                links.push(Link { subpath: None, display: None, ..link });
+            }
+        }
+        for l in &links {
+            if self.files.contains_key(&l.path) {
+                self.inlinks.entry(l.path.clone()).or_default().push(path.to_string());
+                touched.push(l.path.clone());
+            }
+        }
+        touched.sort();
+        touched.dedup();
+        for t in touched {
+            if let Some(v) = self.inlinks.get_mut(&t) {
+                v.sort();
+                v.dedup();
+                if v.is_empty() {
+                    self.inlinks.remove(&t);
+                }
+            }
+        }
+        if let Some(p) = self.pages.get_mut(path) {
+            p.outlinks = links;
         }
     }
 
@@ -882,6 +969,52 @@ mod tests {
         assert_eq!(canonical("Due Date"), "due-date");
         assert_eq!(canonical("Preço (R$)"), "preço-r");
         assert_eq!(canonical("Ação"), "ação");
+    }
+
+    #[test]
+    fn a_saved_note_relinks_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.md"), "[[b]]").unwrap();
+        std::fs::write(root.join("b.md"), "[[a]]").unwrap();
+        std::fs::write(root.join("c.md"), "[[a]]").unwrap();
+        let mut ix = Index::build(root);
+        assert_eq!(ix.inlinks("a.md"), vec!["b.md", "c.md"]);
+        assert_eq!(ix.inlinks("b.md"), vec!["a.md"]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(root.join("b.md"), "[[c]] e mais texto").unwrap();
+        ix.update(&["b.md".to_string()]);
+        assert_eq!(ix.inlinks("a.md"), vec!["c.md"]);
+        assert_eq!(ix.inlinks("b.md"), vec!["a.md"]);
+        assert_eq!(ix.inlinks("c.md"), vec!["b.md"]);
+        assert_eq!(ix.page("b.md").unwrap().outlinks[0].path, "c.md");
+    }
+
+    #[test]
+    fn a_new_note_resolves_links_that_had_no_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.md"), "[[b]]").unwrap();
+        let mut ix = Index::build(root);
+        assert!(ix.inlinks("b.md").is_empty());
+        std::fs::write(root.join("b.md"), "novo").unwrap();
+        ix.update(&["b.md".to_string()]);
+        assert_eq!(ix.inlinks("b.md"), vec!["a.md"]);
+        assert_eq!(ix.page("a.md").unwrap().outlinks[0].path, "b.md");
+    }
+
+    #[test]
+    fn removing_a_note_clears_its_backlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.md"), "[[b]]").unwrap();
+        std::fs::write(root.join("b.md"), "nota").unwrap();
+        let mut ix = Index::build(root);
+        assert_eq!(ix.inlinks("b.md"), vec!["a.md"]);
+        std::fs::remove_file(root.join("b.md")).unwrap();
+        ix.update(&["b.md".to_string()]);
+        assert!(ix.inlinks("b.md").is_empty());
+        assert!(!ix.exists("b.md"));
     }
 
     #[test]

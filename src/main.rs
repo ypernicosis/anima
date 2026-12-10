@@ -8,6 +8,7 @@
 mod align;
 mod app;
 mod find;
+mod clipboard;
 mod commands;
 mod color_ui;
 mod config;

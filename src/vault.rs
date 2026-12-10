@@ -72,11 +72,14 @@ impl Vault {
         .and_then(|mut w| w.watch(root, notify::RecursiveMode::Recursive).ok().map(|_| w));
         {
             let (r, ix, done, c) = (root.to_path_buf(), index.clone(), indexed.clone(), ctx);
+            // The tree walk above already has every entry and its metadata;
+            // the index reuses it instead of walking the vault a second time.
+            let entries = files.clone();
             std::thread::spawn(move || {
                 // Subscribe first. Replay changes that arrive during the initial scan
                 // after publishing it, so it cannot overwrite a newer watcher update.
                 let started = Instant::now();
-                let built = Index::build(&r);
+                let built = Index::build_from(&r, entries);
                 eprintln!("[ateliet] indexed {} notes in {} ms", built.len(), started.elapsed().as_millis());
                 *ix.write().unwrap() = built;
                 done.store(true, std::sync::atomic::Ordering::SeqCst);

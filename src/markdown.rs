@@ -81,6 +81,7 @@ pub struct Doc {
 static WIKI: Lazy<Regex> = Lazy::new(|| Regex::new(r"(!?)\[\[([^\[\]\n]+?)\]\]").unwrap());
 static TASK: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[(.)\]\s?").unwrap());
 static CALLOUT: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\[!([^\]\s]+)\]([+-]?)\s*").unwrap());
+static CUSTOM_TASK: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*\[.\]\s?").unwrap());
 
 /// Rewrite Obsidian syntax CommonMark does not know into links pulldown-cmark
 /// parses (line numbers are kept: no newline is added or removed).
@@ -578,7 +579,7 @@ fn flush(out: &mut Vec<Block>, loose: &mut Vec<Inline>) {
 fn strip_task_marker(blocks: &mut [Block]) {
     if let Some(Block::Para(inl)) = blocks.first_mut() {
         if let Some(Inline::Text(t, _)) = inl.first_mut() {
-            if let Some(c) = Regex::new(r"^\s*\[.\]\s?").ok().and_then(|re| re.find(t).map(|m| m.end())) {
+            if let Some(c) = CUSTOM_TASK.find(t).map(|m| m.end()) {
                 t.drain(..c);
             }
         }

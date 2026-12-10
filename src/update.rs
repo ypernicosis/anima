@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const BUILT_COMMIT: &str = env!("ATELIET_GIT_COMMIT");
 const SOURCE_DIR: &str = env!("ATELIET_SOURCE_DIR");
@@ -32,12 +32,11 @@ pub struct Status {
 pub struct Cleaned {
     pub bytes: u64,
     pub sessions: usize,
-    pub configs: usize,
 }
 
 impl Cleaned {
     pub fn is_empty(&self) -> bool {
-        self.bytes == 0 && self.sessions == 0 && self.configs == 0
+        self.bytes == 0 && self.sessions == 0
     }
 }
 
@@ -177,6 +176,12 @@ fn command(dir: &Path, prog: &str, args: &[&str]) -> Command {
     let mut c = Command::new(prog);
     // no terminal to answer a prompt: fail instead of waiting for a password
     c.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes").env("NO_COLOR", "1").env("CARGO_TERM_COLOR", "never").stdin(Stdio::null());
+    if prog == "cargo" {
+        // Incremental sessions are the bulk of target/ and Cargo never deletes
+        // them. An installed update rebuilds the app anyway; the dependency
+        // cache below is what makes the next build fast.
+        c.env("CARGO_INCREMENTAL", "0");
+    }
     // A desktop launch does not inherit the shell's PATH: `~/.cargo/bin` and
     // the usual Git locations have to be added by hand on every system.
     if let Some(home) = dirs::home_dir() {
@@ -259,7 +264,9 @@ fn run(tx: &Sender<Msg>, dir: &Path, step: &str, prog: &str, args: &[&str]) -> R
         let l = plain(&l);
         let _ = tx.send(Msg::Log(l.clone()));
         tail.push(l);
-        if tail.len() > 12 {
+        // The linker's command is a dozen lines by itself; keep enough of the
+        // end that the actual `ld:` error stays visible with it.
+        if tail.len() > 40 {
             tail.remove(0);
         }
     }
@@ -267,7 +274,11 @@ fn run(tx: &Sender<Msg>, dir: &Path, step: &str, prog: &str, args: &[&str]) -> R
     if child.wait().map_err(|e| e.to_string())?.success() {
         Ok(())
     } else {
-        Err(format!("{step} falhou:\n{}", tail.join("\n")))
+        let mut msg = format!("{step} falhou:\n{}", tail.join("\n"));
+        if tail.iter().any(|l| l.contains("No space left on device")) {
+            msg.push_str("\n\nO disco está cheio. Libere espaço e tente novamente.");
+        }
+        Err(msg)
     }
 }
 
@@ -283,60 +294,47 @@ fn disk_usage(path: &Path) -> u64 {
     fs::read_dir(path).map(|entries| entries.flatten().map(|entry| disk_usage(&entry.path())).sum()).unwrap_or(0)
 }
 
-fn modified(path: &Path) -> SystemTime {
-    fs::metadata(path).and_then(|meta| meta.modified()).unwrap_or(UNIX_EPOCH)
-}
-
-/// Removes the incremental-compilation sessions Cargo leaves behind. Cargo
-/// starts a new session on every build and never deletes the old ones; with
-/// `incremental = true` in the release profile, each update adds a few hundred
-/// MB to `target/`. Deleting a session only makes Cargo rebuild that crate
-/// from scratch next time, so it is always safe.
+/// Deletes what a build leaves behind. The dependency cache stays, so the
+/// next update only recompiles the app; the incremental sessions and the
+/// app's own copy in `target/` go.
 ///
-/// `since` is when this update's build started: sessions written after it
-/// belong to the build that just finished and are kept. In an installed app
-/// everything older goes, including configurations from old feature sets. In
-/// a checkout (someone developing) only the newest session of each
-/// configuration is kept, so switching feature sets does not throw away the
-/// cache of the configuration still in use.
-fn prune_incremental(target: &Path, profile: &str, since: SystemTime, installed: bool) -> Cleaned {
-    let root = target.join(profile).join("incremental");
-    let Ok(entries) = fs::read_dir(&root) else { return Cleaned::default() };
-    let cutoff = since.checked_sub(Duration::from_millis(250)).unwrap_or(since);
-    let mut configs: Vec<Vec<(SystemTime, PathBuf)>> = Vec::new();
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let Ok(sessions) = fs::read_dir(entry.path()) else { continue };
-        let mut found: Vec<(SystemTime, PathBuf)> = sessions
-            .flatten()
-            .filter(|session| session.file_name().to_string_lossy().starts_with("s-") && session.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|session| (modified(&session.path()), session.path()))
-            .collect();
-        if !found.is_empty() {
-            found.sort_by(|a, b| b.0.cmp(&a.0));
-            configs.push(found);
-        }
-    }
-    // A build that changed nothing (only docs, for example) writes no session;
-    // do not wipe a cache that nothing replaced.
-    if installed && !configs.iter().flatten().any(|(when, _)| *when >= cutoff) {
-        return Cleaned::default();
-    }
+/// Incremental sessions are the bulk of the build directory (hundreds of MB
+/// per update) and Cargo never deletes them. The updater builds with
+/// `CARGO_INCREMENTAL=0`, so there is nothing to keep.
+fn prune_build_cache(target: &Path, profile: &str, installed: bool) -> Cleaned {
+    let profile_dir = target.join(profile);
     let mut cleaned = Cleaned::default();
-    for sessions in configs {
-        let keep = if installed { sessions.iter().filter(|(when, _)| *when >= cutoff).count() } else { 1 };
-        for (_, session) in sessions.iter().skip(keep) {
-            cleaned.bytes += disk_usage(session);
-            if fs::remove_dir_all(session).is_ok() {
-                cleaned.sessions += 1;
+
+    let incremental = profile_dir.join("incremental");
+    if incremental.exists() {
+        cleaned.sessions = count_sessions(&incremental);
+        cleaned.bytes += disk_usage(&incremental);
+        let _ = fs::remove_dir_all(&incremental);
+    }
+
+    if installed {
+        // The new executable is already in the installed app; the copy Cargo
+        // left in `target` and the previous package artifacts are garbage.
+        for path in [profile_dir.join("ateliet"), profile_dir.join("ateliet.d"), profile_dir.join("Ateliet.app")] {
+            if path.exists() {
+                cleaned.bytes += disk_usage(&path);
+                if path.is_dir() {
+                    let _ = fs::remove_dir_all(&path);
+                } else {
+                    let _ = fs::remove_file(&path);
+                }
             }
         }
-        let config = sessions[0].1.parent().map(Path::to_path_buf);
-        if let Some(config) = config {
-            if fs::read_dir(&config).is_ok_and(|mut dir| dir.next().is_none()) && fs::remove_dir(&config).is_ok() {
-                cleaned.configs += 1;
+        for dir in [profile_dir.join("deps"), profile_dir.join(".fingerprint"), profile_dir.join("build")] {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if entry.file_name().to_string_lossy().starts_with("ateliet-") {
+                    cleaned.bytes += disk_usage(&entry.path());
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        let _ = fs::remove_dir_all(entry.path());
+                    } else {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
             }
         }
     }
@@ -352,6 +350,16 @@ fn sibling(exe: &Path, stem: &str) -> PathBuf {
 #[cfg(windows)]
 fn swap_script(exe: &Path) -> PathBuf {
     exe.with_file_name(".ateliet-swap.cmd")
+}
+
+fn count_sessions(root: &Path) -> usize {
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|config| fs::read_dir(config.path()).into_iter().flatten().flatten())
+        .filter(|session| session.file_name().to_string_lossy().starts_with("s-"))
+        .count()
 }
 
 /// Removes half-finished swaps left next to the executable by an old update.
@@ -481,7 +489,10 @@ fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<Cleaned, String> {
     let target = dunce::canonicalize(dir.join("target")).unwrap_or_else(|_| dir.join("target"));
     // a binary in the checkout's target is rebuilt in place with its own
     // profile; anything else gets a release build copied over it
-    let in_checkout = exe.parent().is_some_and(|p| p == target.join("debug") || p == target.join("release"));
+    // A binary directly in target/ or inside target/release/Ateliet.app is a
+    // checkout build; it is rebuilt in place and never installed over itself.
+    let in_checkout = exe.starts_with(&target);
+    let release = !in_checkout || exe.starts_with(target.join("release"));
     // Windows locks a running .exe: cargo cannot even link over it in place.
     // Installed builds swap the executable through the helper below; a
     // developer running from target/ has to rebuild by hand.
@@ -489,7 +500,6 @@ fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<Cleaned, String> {
     if in_checkout {
         return Err("No Windows, o Ateliet em execução não consegue recompilar o próprio .exe dentro de target/. Feche o app, rode `cargo build --release` e abra de novo — ou instale com scripts\\bundle-windows.ps1 e use a atualização na versão instalada.".into());
     }
-    let release = !in_checkout || exe.parent() == Some(target.join("release").as_path());
     run(tx, dir, "Baixando as mudanças", "git", &["pull", "--ff-only"])?;
     let mut args = vec!["build", "-p", "ateliet", "--locked", "--no-default-features", "--jobs", "2"];
     if !FEATURES.is_empty() {
@@ -498,25 +508,27 @@ fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<Cleaned, String> {
     if release {
         args.push("--release");
     }
-    let build_start = SystemTime::now();
-    run(tx, dir, "Compilando o Ateliet", "cargo", &args)?;
-    if !in_checkout {
+    let build = run(tx, dir, "Compilando o Ateliet", "cargo", &args);
+    let installed = if build.is_ok() && !in_checkout {
         let _ = tx.send(Msg::Step("Instalando".into()));
         let built = target.join("release").join(if cfg!(windows) { "ateliet.exe" } else { "ateliet" });
-        install(&built, &exe)?;
-    }
+        install(&built, &exe)
+    } else {
+        Ok(())
+    };
+    // Clean even when the build failed: a failed build is exactly when the
+    // old sessions hurt most, and nothing in them is worth keeping.
     let _ = tx.send(Msg::Step("Limpando artefatos antigos".into()));
-    let cleaned = prune_incremental(&target, if release { "release" } else { "debug" }, build_start, !in_checkout);
+    let cleaned = prune_build_cache(&target, if release { "release" } else { "debug" }, !in_checkout);
     if !cleaned.is_empty() {
         let mut parts = vec![format!("{} de build antigo removidos", human_size(cleaned.bytes))];
         if cleaned.sessions > 0 {
             parts.push(format!("{} sessões incrementais", cleaned.sessions));
         }
-        if cleaned.configs > 0 {
-            parts.push(format!("{} configurações antigas", cleaned.configs));
-        }
         let _ = tx.send(Msg::Log(format!("Limpeza: {}.", parts.join(", "))));
     }
+    build?;
+    installed?;
     Ok(cleaned)
 }
 
@@ -728,58 +740,52 @@ mod tests {
     }
 
     #[test]
-    fn installed_update_removes_every_session_but_the_one_it_built() {
+    fn installed_cleanup_removes_sessions_and_app_artifacts() {
         let base = tempfile::tempdir().unwrap();
         let target = base.path().join("target");
-        let root = target.join("release").join("incremental");
-        let old_a = session(&root, "ateliet-aaa/s-1", 1024);
-        let old_a2 = session(&root, "ateliet-aaa/s-2", 2048);
-        let old_b = session(&root, "ateliet-bbb/s-1", 4096);
-        std::thread::sleep(Duration::from_millis(400));
-        let since = SystemTime::now();
-        std::thread::sleep(Duration::from_millis(30));
-        let current_a = session(&root, "ateliet-aaa/s-3", 512);
-        let current_c = session(&root, "ateliet-ccc/s-1", 256);
+        let profile = target.join("release");
+        let root = profile.join("incremental");
+        session(&root, "ateliet-aaa/s-1", 1024);
+        session(&root, "ateliet-aaa/s-2", 2048);
+        let app = profile.join("Ateliet.app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("ateliet"), vec![0u8; 4096]).unwrap();
+        fs::write(profile.join("ateliet"), vec![0u8; 1024]).unwrap();
+        let deps = profile.join("deps");
+        fs::create_dir_all(&deps).unwrap();
+        fs::write(deps.join("ateliet-abc"), vec![0u8; 1024]).unwrap();
+        let dependency = deps.join("libfoo-abc.rlib");
+        fs::write(&dependency, vec![0u8; 512]).unwrap();
+        let fingerprints = profile.join(".fingerprint");
+        fs::create_dir_all(fingerprints.join("ateliet-abc")).unwrap();
+        fs::create_dir_all(fingerprints.join("foo-abc")).unwrap();
 
-        let cleaned = prune_incremental(&target, "release", since, true);
-        assert!(!old_a.exists());
-        assert!(!old_a2.exists());
-        assert!(!old_b.exists(), "a configuração antiga inteira sai");
-        assert!(current_a.exists());
-        assert!(current_c.exists());
-        assert_eq!(cleaned.sessions, 3);
-        assert_eq!(cleaned.configs, 1);
-        assert_eq!(cleaned.bytes, 1024 + 2048 + 4096);
+        let cleaned = prune_build_cache(&target, "release", true);
+        assert!(!root.exists(), "incremental sessions go");
+        assert!(!app.exists(), "the target .app is not the installed one");
+        assert!(!profile.join("ateliet").exists());
+        assert!(!deps.join("ateliet-abc").exists());
+        assert!(dependency.exists(), "third-party dependencies stay");
+        assert!(!fingerprints.join("ateliet-abc").exists());
+        assert!(fingerprints.join("foo-abc").exists());
+        assert_eq!(cleaned.sessions, 2);
+        assert!(cleaned.bytes >= 1024 + 2048 + 4096 + 1024 + 1024);
     }
 
     #[test]
-    fn checkout_update_keeps_the_newest_session_of_each_configuration() {
+    fn checkout_cleanup_keeps_the_running_binary() {
         let base = tempfile::tempdir().unwrap();
         let target = base.path().join("target");
-        let root = target.join("debug").join("incremental");
-        let old = session(&root, "ateliet-aaa/s-1", 1024);
-        std::thread::sleep(Duration::from_millis(30));
-        let newest = session(&root, "ateliet-aaa/s-2", 2048);
-        let other = session(&root, "ateliet-bbb/s-1", 4096);
+        let profile = target.join("debug");
+        let root = profile.join("incremental");
+        session(&root, "ateliet-aaa/s-1", 1024);
+        let exe = profile.join("ateliet");
+        fs::write(&exe, vec![0u8; 2048]).unwrap();
 
-        let cleaned = prune_incremental(&target, "debug", SystemTime::now(), false);
-        assert!(!old.exists());
-        assert!(newest.exists());
-        assert!(other.exists(), "outra configuração ainda pode estar em uso");
+        let cleaned = prune_build_cache(&target, "debug", false);
+        assert!(!root.exists());
+        assert!(exe.exists(), "a dev build must not delete the binary it runs");
         assert_eq!(cleaned.sessions, 1);
-        assert_eq!(cleaned.bytes, 1024);
-    }
-
-    #[test]
-    fn no_op_build_does_not_wipe_the_cache() {
-        let base = tempfile::tempdir().unwrap();
-        let target = base.path().join("target");
-        let root = target.join("release").join("incremental");
-        let kept = session(&root, "ateliet-aaa/s-1", 1024);
-
-        let cleaned = prune_incremental(&target, "release", SystemTime::now() + Duration::from_secs(1), true);
-        assert!(cleaned.is_empty());
-        assert!(kept.exists());
     }
 
     #[test]

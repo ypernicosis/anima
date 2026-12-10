@@ -2392,35 +2392,20 @@ impl App {
             }
         }
         // a picture on the clipboard (no text): saved as an attachment and embedded
-        let paste = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(t) if t.is_empty()) || matches!(e, egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. } if modifiers.command)));
-        if paste && note {
-            let Ok(mut cb) = arboard::Clipboard::new() else {
-                return;
-            };
-            if cb.get_text().is_ok_and(|t| !t.is_empty()) {
-                return;
-            }
-            let Ok(img) = cb.get_image() else { return };
-            let png = ateliet_core::board::tile::encode_png(
-                &img.bytes,
-                img.width as u32,
-                img.height as u32,
-            );
-            let folder = self.attachment_folder();
-            let Some(v) = &self.vault else { return };
-            let stamp = chrono::Local::now().format("%Y%m%d%H%M%S").to_string();
-            let base = if folder.is_empty() {
-                format!("Pasted image {stamp}")
-            } else {
-                format!("{folder}/Pasted image {stamp}")
-            };
-            let rel = v.available_path(&base, "png");
-            if let Some(d) = v.abs(&rel).parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            if std::fs::write(v.abs(&rel), png).is_ok() {
-                self.vault.as_mut().unwrap().rescan();
-                self.insert_pictures(&[rel]);
+        if note {
+            if let Some(png) = crate::clipboard::pasted_image_png(ctx) {
+                let folder = self.attachment_folder();
+                let Some(v) = &self.vault else { return };
+                let stamp = chrono::Local::now().format("%Y%m%d%H%M%S").to_string();
+                let base = if folder.is_empty() { format!("Pasted image {stamp}") } else { format!("{folder}/Pasted image {stamp}") };
+                let rel = v.available_path(&base, "png");
+                if let Some(d) = v.abs(&rel).parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                if std::fs::write(v.abs(&rel), png).is_ok() {
+                    self.vault.as_mut().unwrap().rescan();
+                    self.insert_pictures(&[rel]);
+                }
             }
         }
     }
