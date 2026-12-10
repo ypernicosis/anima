@@ -17,7 +17,7 @@
 | **ateliet** | notas/journal/leitor/tracker; estúdios fora; ponte para o techne | `ateliet/` |
 | **limpeza** | `anima-clean` em Rust + LaunchAgent instalado | `anima/crates/anima-clean`, `~/Library/LaunchAgents/ai.anima.clean.plist` |
 | **inspiração** | 16 imagens medidas, paletas e tokens | `anima/design/` |
-| **qa** | 44 testes da anima, clippy limpo, bugs b1–b7 | `anima/docs/QA.md`, `docs/BUGS.md` |
+| **qa** | 44 testes da anima + 46 de estúdio/187 da techne, bugs b1–b8 | `anima/docs/QA.md`, `techne/docs/QA_TECHNE.md` |
 
 ## 2. a fronteira ateliet × techne
 
@@ -65,6 +65,10 @@ Screenshot: `techne/docs/evidencia/home-depois.png`.
 
 - anima: `cargo fmt --check`, `clippy -D warnings`, `cargo test` → **44 passed**;
   `.app` release validado (`plutil`, Mach-O, `--version`).
+- techne: **46 testes de estúdio** e **187 da suíte inteira** (9 ignorados de
+  benchmark), release ok em 6m37; CI em `.github/workflows/ci.yml`.
+- clone novo: b8 corrigido (`members` não lista mais `character-cli`, que é
+  local e está no `.gitignore`), provado com `git archive`.
 - bugs b1–b7: `cargo run` ambíguo, `dist` fora do gitignore, vault morto,
   caminho relativo, `..`, `--studio` silencioso, erros de config descartados.
   b5 (nome de `..`) fica documentado; os demais corrigidos.
@@ -80,9 +84,12 @@ anima --list                          # modos e último vault
 anima --open techne --studio cinema   # direto no estúdio
 ```
 
-O `anima.app` está em `/Applications/anima.app`; o `anima-clean` e o
-LaunchAgent estão instalados. Os binários do ateliet/techne podem ser
-recompilados com `cargo run --release` em cada repo.
+O `anima.app` está em `/Applications/anima.app`; o techne e o ateliet
+instalados foram atualizados com os binários release desta rodada (o techne já
+mostra a engrenagem sólida no hub). O `anima-clean` e o LaunchAgent estão
+instalados. Fim da rodada: **23 GB livres** (o agente de limpeza só age em
+2 GB). Os binários podem ser recompilados com `cargo run --release` em cada
+repo.
 
 ## 6. o que não é
 
