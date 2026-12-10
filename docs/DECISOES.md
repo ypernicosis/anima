@@ -1,0 +1,99 @@
+# decisões
+
+> as escolhas que doem se forem refeitas. cada uma tem um fato e uma
+> consequência. data: 2026-12-09.
+
+## d1 — a anima é uma porta, não um terceiro monólito
+
+**fato.** o usuário quer escolher entre dois motores e continuar de onde
+parou. Um app que reimplementa os motores adiciona latência e divergência.
+
+**consequência.** `anima` é um lançador nativo + contrato (`anima-core`).
+Os motores continuam nos seus repos. O contrato é testável sem janela.
+
+## d2 — clean-room para GPL
+
+**fato.** Blender e KiCad são GPL-2/3; Zed é GPL-3. Copiar código imporia a
+licença ao nosso.
+
+**consequência.** desses, só comportamento e layout são estudados. EffectCraft
+(MIT/Apache) e Godot (MIT) podem ser citados com atribuição. Nenhuma linha GPL
+entra no repo.
+
+## d3 — uma função, um dono
+
+**fato.** o techne nasceu com uma cópia do `src/` do ateliet; hoje há ~18k
+linhas de Scriptorium, ~5k de storyboard e ~5k de imagens duplicadas.
+
+**consequência.** ateliet = notas/journal/leitor/tracker/mídia do vault.
+techne = letter/visual/cinema/audio/dev. A remoção é incremental, com build
+verde em cada passo. O que sobrar está em `DEDUP_ATELIET.md`.
+
+## d4 — worktree por agente, merge só com prova
+
+**fato.** oito frentes em paralelo no mesmo checkout viram conflito e build
+quebrado.
+
+**consequência.** cada agente tem branch e worktree; o orquestrador revisa,
+roda `cargo check`/`test` e só então integra. Nada de push direto na main.
+
+## d5 — paridade L0/L1/L2, não fantasia
+
+**fato.** clonar Blender/Godot/Zed/KiCad por inteiro é um projeto de anos.
+
+**consequência.** nesta rodada: L0 (shell e gramática) em todos; L1 (fluxo
+principal) em cinema, visual e dev; L2 onde o motor já existia (cinema).
+A matriz em `PARIDADE.md` diz a verdade.
+
+## d6 — três cores, nenhuma quarta
+
+**fato.** a casa já tem papel `#F4F2EC`, nanquim `#18181C` e azul
+`#9BD3EA`; a engrenagem não precisa de latão.
+
+**consequência.** a marca da anima é a engrenagem aberta; a do techne, a
+engrenagem sólida. Mesma família, mesma paleta. Nada de gradiente decorativo.
+
+## d7 — tudo minúsculo
+
+**fato.** os nomes das marcas e dos apps já são minúsculos; maiúsculas
+quebram a voz.
+
+**consequência.** menu, botão, título de painel e mensagem de erro em
+minúsculas. Nomes próprios de terceiros (Blender, Godot, KiCad) mantêm a
+grafia original quando citados.
+
+## d8 — local-first, sem conta
+
+**fato.** o vault é a fonte da verdade e já existe no disco.
+
+**consequência.** nenhuma nuvem obrigatória, nenhum login, nenhuma telemetria.
+Config local em `~/Library/Application Support/anima/config.json`.
+
+## d9 — egui nativo, sem webview
+
+**fato.** os dois apps já são egui/wgpu; um webview adicionaria memória e
+latência.
+
+**consequência.** a anima é egui. O que precisar de GPU usa o wgpu do eframe.
+
+## d10 — target de compilação compartilhado entre agentes
+
+**fato.** o disco tem ~17 GB livres e cada target do techne chega a 10 GB.
+
+**consequência.** agentes usam `CARGO_TARGET_DIR=/Users/omena/Library/Caches/anima/target-techne`;
+antes de rodar screenshot, copiam o binário para `/tmp/techne-<agente>` para
+não pegar o build de outro agente. Incrementais antigos são limpos.
+
+## d11 — imagens pessoais não entram no repo
+
+**fato.** a biblioteca do usuário é privada e o repo é público.
+
+**consequência.** o moodboard é local e gitignored; só paletas medidas,
+rótulos genéricos e regras entram no git.
+
+## d12 — o agente de limpeza é rust, com dry-run
+
+**fato.** apagar arquivo é irreversível; um script solto é perigoso.
+
+**consequência.** `anima-clean` em rust, com `--dry-run` padrão, whitelist,
+proteção contra symlink e launchd. Nada fora do HOME.

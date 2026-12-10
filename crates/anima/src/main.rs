@@ -162,6 +162,7 @@ struct Skin {
     muted: Color32,
     faint: Color32,
     accent: Color32,
+    accent_text: Color32,
     accent_ink: Color32,
     accent_soft: Color32,
     error: Color32,
@@ -182,6 +183,7 @@ impl Skin {
                 muted: Color32::from_rgb(0xA7, 0xA7, 0xAD),
                 faint: Color32::from_rgb(0x6F, 0x6F, 0x78),
                 accent: rgb(anima_core::BLUE),
+                accent_text: rgb(anima_core::BLUE),
                 accent_ink: rgb(anima_core::INK),
                 accent_soft: Color32::from_rgb(0x22, 0x33, 0x3A),
                 error: Color32::from_rgb(0xD0, 0x7A, 0x6A),
@@ -197,6 +199,7 @@ impl Skin {
                 muted: Color32::from_rgb(0x5F, 0x5F, 0x66),
                 faint: Color32::from_rgb(0x8A, 0x86, 0x7C),
                 accent: rgb(anima_core::BLUE),
+                accent_text: Color32::from_rgb(0x2E, 0x7E, 0x9E),
                 accent_ink: rgb(anima_core::INK),
                 accent_soft: Color32::from_rgb(0xD8, 0xEC, 0xF4),
                 error: Color32::from_rgb(0xA8, 0x4A, 0x3A),
@@ -336,6 +339,7 @@ fn install_style(ctx: &egui::Context, theme: Theme) {
 
 // ── desenho ─────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
 fn gear_points(center: Pos2, radius: f32, teeth: usize, depth: f32) -> Vec<Pos2> {
     let mut pts = Vec::with_capacity(teeth * 4);
     let n = teeth * 4;
@@ -350,32 +354,26 @@ fn gear_points(center: Pos2, radius: f32, teeth: usize, depth: f32) -> Vec<Pos2>
     pts
 }
 
-/// A cog drawn from a ring and eight teeth. `solid` is the engine (techne);
-/// the open ring is the container (anima). Both are cut by the two 13°
-/// gutters and hold the blue hub.
-fn cog(painter: &egui::Painter, center: Pos2, radius: f32, bg: Color32, skin: Skin, solid: bool) {
+/// A cog: a thick ring, eight teeth and the blue hub. The house mark cuts it
+/// with two 13° gutters; the small icon drops them so the shape survives 32 px.
+fn cog(painter: &egui::Painter, center: Pos2, radius: f32, bg: Color32, skin: Skin, gutters: bool) {
     let ink = skin.text;
-    let body = radius * 0.74;
-    let tooth_in = radius * 0.80;
-    let tooth_out = radius * 1.02;
-    if solid {
-        painter.circle_filled(center, body, ink);
-    } else {
-        painter.circle_stroke(center, body, Stroke::new(radius * 0.22, ink));
-    }
+    let ring = radius * 0.66;
+    painter.circle_stroke(center, ring, Stroke::new(radius * 0.24, ink));
     for i in 0..8 {
         let a = i as f32 / 8.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
         let d = Vec2::new(a.cos(), a.sin());
         painter.line_segment(
-            [center + d * tooth_in, center + d * tooth_out],
-            Stroke::new(radius * 0.26, ink),
+            [center + d * (ring + radius * 0.02), center + d * radius],
+            Stroke::new(radius * 0.22, ink),
         );
     }
-    let w = radius * 0.20;
-    let a = 13.0_f32.to_radians();
-    for sign in [1.0_f32, -1.0] {
-        let d = Vec2::new(a.cos(), sign * a.sin()) * radius * 1.15;
-        painter.line_segment([center - d, center + d], Stroke::new(w, bg));
+    if gutters {
+        let a = 13.0_f32.to_radians();
+        for sign in [1.0_f32, -1.0] {
+            let d = Vec2::new(a.cos(), sign * a.sin()) * radius * 1.12;
+            painter.line_segment([center - d, center + d], Stroke::new(radius * 0.10, bg));
+        }
     }
     painter.circle_filled(center, radius * 0.18, skin.accent);
 }
@@ -411,7 +409,7 @@ fn page_icon(painter: &egui::Painter, center: Pos2, size: f32, skin: Skin) {
 }
 
 fn gear_icon(painter: &egui::Painter, center: Pos2, size: f32, skin: Skin) {
-    cog(painter, center, size * 0.48, skin.panel, skin, true);
+    cog(painter, center, size * 0.46, skin.panel, skin, false);
 }
 
 fn tracked(p: &egui::Painter, text: &str, size: f32, color: Color32) -> Arc<egui::Galley> {
@@ -560,7 +558,7 @@ impl Anima {
         ctx.request_screenshot(move |image| {
             let [w, h] = image.resolution();
             let (wu, hu) = (w as u32, h as u32);
-            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            let mut rgba = Vec::with_capacity(w * h * 4);
             for px in image.pixels() {
                 rgba.extend_from_slice(&[px.r(), px.g(), px.b(), px.a()]);
             }
@@ -775,7 +773,7 @@ impl Anima {
             Align2::LEFT_TOP,
             mode.craft().to_uppercase(),
             medium(9.5),
-            skin.accent,
+            skin.accent_text,
         );
         let desc = wrapped(
             &p,
