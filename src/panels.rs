@@ -300,39 +300,88 @@ pub fn left(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn files(app: &mut App, ui: &mut egui::Ui) {
-    if app.vault.is_none() {
-        return;
-    }
     let p = app.palette;
     // One read of the settings for the whole frame (the button and the sort).
     let appj = app.cfg.as_ref().map(|c| c.read("app.json")).unwrap_or(Value::Null);
     let mut cur = appj["fileSortOrder"].as_str().unwrap_or("alphabetical").to_string();
+    let mut focus_filter = false;
+    // The explorer's header: what the panel shows, the filter and the
+    // actions that make new things.
     ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            if kit::icon_button_sized(ui, icons::FOLDER_PLUS, "Nova pasta", false, p, 24.0, 14.0).clicked() {
-                app.ask = Some(Ask { title: "Nova pasta".into(), value: String::new(), kind: AskKind::NewFolder(String::new()) });
-            }
-            if kit::icon_button_sized(ui, icons::SQUARE_KANBAN, "Novo quadro", false, p, 24.0, 14.0).clicked() {
-                app.new_quadro("", false);
-            }
-            if kit::icon_button_sized(ui, icons::SQUARE_PEN, "Nova nota (Ctrl+N)", false, p, 24.0, 14.0).clicked() {
-                app.new_note("");
-            }
-            let sr = kit::icon_button_sized(ui, icons::ARROW_UP_DOWN, "Ordem", false, p, 24.0, 14.0);
-            egui::Popup::from_toggle_button_response(&sr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
-                ui.set_min_width(190.0);
-                for (k, l) in SORTS {
-                    if ui.selectable_label(cur == k, l).clicked() {
-                        if let Some(c) = &app.cfg {
-                            c.merge("app.json", serde_json::json!({ "fileSortOrder": k }));
-                        }
-                        cur = k.to_string();
+        ui.label(RichText::new("arquivos").font(kit::medium(11.0)).color(p.faint));
+        if app.vault.is_some() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let fr = kit::icon_button_sized(ui, icons::FILTER, "filtrar por nome", app.files_filter_open, p, 24.0, 14.0);
+                if fr.clicked() {
+                    app.files_filter_open = !app.files_filter_open;
+                    if app.files_filter_open {
+                        focus_filter = true;
+                    } else {
+                        app.files_filter.clear();
                     }
                 }
+                let sr = kit::icon_button_sized(ui, icons::ARROW_UP_DOWN, "Ordem", false, p, 24.0, 14.0);
+                egui::Popup::from_toggle_button_response(&sr).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+                    ui.set_min_width(190.0);
+                    for (k, l) in SORTS {
+                        if ui.selectable_label(cur == k, l).clicked() {
+                            if let Some(c) = &app.cfg {
+                                c.merge("app.json", serde_json::json!({ "fileSortOrder": k }));
+                            }
+                            cur = k.to_string();
+                        }
+                    }
+                });
+                if kit::icon_button_sized(ui, icons::SQUARE_PEN, "Nova nota (Ctrl+N)", false, p, 24.0, 14.0).clicked() {
+                    app.new_note("");
+                }
+                if kit::icon_button_sized(ui, icons::SQUARE_KANBAN, "Novo quadro", false, p, 24.0, 14.0).clicked() {
+                    app.new_quadro("", false);
+                }
+                if kit::icon_button_sized(ui, icons::FOLDER_PLUS, "Nova pasta", false, p, 24.0, 14.0).clicked() {
+                    app.ask = Some(Ask { title: "Nova pasta".into(), value: String::new(), kind: AskKind::NewFolder(String::new()) });
+                }
             });
-        });
+        }
     });
+    if app.vault.is_none() {
+        ui.add_space(10.0);
+        ui.label(RichText::new("abra um cofre").size(12.0).color(p.faint));
+        return;
+    }
+    if app.files_filter_open {
+        ui.add_space(4.0);
+        let r = kit::search_field(ui, &mut app.files_filter, "filtrar por nome", p);
+        if focus_filter {
+            r.request_focus();
+        }
+        if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.files_filter.clear();
+            app.files_filter_open = false;
+        }
+        ui.add_space(4.0);
+    }
+    let needle = app.files_filter.trim().to_lowercase();
+    let filtering = !needle.is_empty();
+    if filtering
+        && !app
+            .vault
+            .as_ref()
+            .is_some_and(|v| v.files.iter().any(|e| !e.folder && filter_matches(&e.path, &needle)))
+    {
+        if explorer_empty(ui, p, "nenhum arquivo", "nada com esse nome", Some("limpar filtro")) {
+            app.files_filter.clear();
+            app.files_filter_open = false;
+        }
+        return;
+    }
+    if app.vault.as_ref().is_some_and(|v| v.files.is_empty()) {
+        if explorer_empty(ui, p, "cofre vazio", "comece uma nota", Some("nova nota")) {
+            app.new_note("");
+        }
+        return;
+    }
     ui.add_space(4.0);
     let active = app.active_path();
     let mut open: Option<(String, bool)> = None;
@@ -354,7 +403,7 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
     let mut drawn: Vec<String> = Vec::new();
     let resp = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
-        let mut fx = FolderCx { active: active.as_deref(), open: &mut open, ask: &mut ask, new_in: &mut new_in, marks: &marks, cmd: &mut cmd, order: &order, sel: &mut sel, drawn: &mut drawn, p };
+        let mut fx = FolderCx { active: active.as_deref(), open: &mut open, ask: &mut ask, new_in: &mut new_in, marks: &marks, cmd: &mut cmd, order: &order, filter: filtering.then_some(needle.as_str()), sel: &mut sel, drawn: &mut drawn, p };
         folder_ui(ui, &v.tree, "", 0, &mut fx);
         // the space below: drop here to move to the root; a click clears the selection
         let (rest, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui.available_height().max(40.0)), Sense::click());
@@ -443,6 +492,38 @@ fn file_icon(name: &str) -> &'static str {
     }
 }
 
+/// Whether a vault-relative path contains the explorer's filter (already
+/// lowercased). Folder names are part of the path, so a folder's name finds
+/// the files inside it too.
+fn filter_matches(path: &str, needle: &str) -> bool {
+    path.to_lowercase().contains(needle)
+}
+
+/// Whether a folder has any file whose path contains the filter; the
+/// explorer hides the folders that only lead to nothing.
+fn folder_has_match(f: &Folder, needle: &str) -> bool {
+    f.files.values().any(|p| filter_matches(p, needle))
+        || f.folders.values().any(|sub| folder_has_match(sub, needle))
+}
+
+/// The explorer's quiet empty state; true when its action was clicked.
+fn explorer_empty(ui: &mut egui::Ui, p: Palette, title: &str, hint: &str, action: Option<&str>) -> bool {
+    let mut clicked = false;
+    ui.add_space(30.0);
+    ui.vertical_centered(|ui| {
+        ui.label(kit::icon(icons::FILE_TEXT, 22.0).color(p.faint));
+        ui.add_space(8.0);
+        ui.label(RichText::new(title).font(kit::medium(13.0)).color(p.muted));
+        ui.add_space(2.0);
+        ui.label(RichText::new(hint).size(11.5).color(p.faint));
+        if let Some(label) = action {
+            ui.add_space(10.0);
+            clicked = kit::quiet(ui, None, label, p).clicked();
+        }
+    });
+    clicked
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Bookmarked paths (the files at any depth of `bookmarks.json`).
 fn bookmarked(b: &Value) -> Vec<String> {
@@ -491,6 +572,8 @@ struct FolderCx<'a> {
     marks: &'a [String],
     cmd: &'a mut Option<(String, FileCmd)>,
     order: &'a Order<'a>,
+    /// The explorer's filter, lowercased: only paths that contain it show.
+    filter: Option<&'a str>,
     sel: &'a mut Selection,
     /// The rows in drawing order (for Shift ranges next frame).
     drawn: &'a mut Vec<String>,
@@ -562,9 +645,17 @@ fn folder_ui(ui: &mut egui::Ui, f: &Folder, path: &str, depth: usize, fx: &mut F
         folders.reverse();
     }
     for (name, sub) in folders {
+        if fx.filter.is_some_and(|needle| !folder_has_match(sub, needle)) {
+            continue;
+        }
         let full = if path.is_empty() { name.clone() } else { format!("{path}/{name}") };
         let id = ui.make_persistent_id(("folder", &full));
-        let is_open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        // a filter shows every folder that leads to a match, open
+        let is_open = if fx.filter.is_some() {
+            true
+        } else {
+            ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false)
+        };
         fx.drawn.push(full.clone());
         let r = kit::Row::new(name).depth(depth).chevron(is_open).selected(fx.sel.has(&full)).draggable().show(ui, p);
         row_dnd(ui, &r, &full, true, fx);
@@ -634,6 +725,9 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
         _ => {}
     }
     for (name, full) in files {
+        if fx.filter.is_some_and(|needle| !filter_matches(full, needle)) {
+            continue;
+        }
         let is_md = name.to_lowercase().ends_with(".md");
         let label = if is_md { &name[..name.len() - 3] } else { name.as_str() };
         let is_active = fx.active == Some(full.as_str());
@@ -675,7 +769,10 @@ fn folder_files(ui: &mut egui::Ui, f: &Folder, depth: usize, fx: &mut FolderCx) 
             if kit::menu_item(ui, icons::FOLDER_OPEN, "Mostrar na pasta", p) {
                 *cmd = Some((full.clone(), FileCmd::Reveal));
             }
-            if !is_md && kit::menu_item(ui, icons::EXTERNAL_LINK, "Abrir no app padrão", p) {
+            if crate::techne::is_visual_file(full) && kit::menu_item(ui, icons::COMPONENT, "abrir no techne", p) {
+                *open = Some((full.clone(), false));
+            }
+            if !is_md && kit::menu_item(ui, icons::EXTERNAL_LINK, "abrir no app do sistema", p) {
                 *cmd = Some((full.clone(), FileCmd::External));
             }
             kit::menu_sep(ui, p);
@@ -1113,6 +1210,8 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         let mut tab_cmd: Option<(usize, TabCmd)> = None;
         let n_tabs = app.tabs.len();
         let mut select = None;
+        // the tabs menu's next/previous, applied after the bar is drawn
+        let mut cycle: Option<bool> = None;
         // dragging a tab: (from, pointer x, released)
         let mut drag: Option<(usize, f32, bool)> = None;
         // a tab dragged down out of the bar, onto the panes (or back up)
@@ -1131,11 +1230,9 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             // notes, the tabs get narrower instead of running under the tools.
             let tools_w = if compact_tools { 34.0 } else { 214.0 };
             let n = app.tabs.len().max(1) as f32;
-            let base_avail = (ui.available_width() - tools_w - 8.0).max(100.0);
-            let tentative = (((base_avail - 32.0) / n - 2.0).clamp(72.0, 190.0));
-            let overflow = tentative * n + 32.0 > base_avail;
-            let right_w = tools_w + if overflow { 30.0 } else { 0.0 };
-            let avail = (ui.available_width() - right_w - 8.0).max(100.0);
+            // the tabs menu always sits between the strip and the tools
+            let base_avail = (ui.available_width() - tools_w - 38.0).max(100.0);
+            let avail = base_avail;
             let tab_space = (avail - 32.0).max(60.0);
             let tab_w = (tab_space / n - 2.0).clamp(72.0, 190.0);
             egui::ScrollArea::horizontal().max_width(avail).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
@@ -1282,26 +1379,41 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             if app.tabs.get(app.active).is_some() {
                 ui.data_mut(|d| d.insert_temp(active_memory, app.active));
             }
-            if overflow {
-                let mut pick = None;
-                ui.menu_button(kit::icon(icons::CHEVRON_DOWN, 14.0), |ui| {
-                    ui.set_min_width(240.0);
-                    ui.label(RichText::new("Abas abertas").font(kit::medium(10.0)).color(p.faint));
-                    for (i, t) in app.tabs.iter().enumerate() {
-                        let active = i == app.active;
-                        let title = t.title();
-                        if ui.selectable_label(active, title).clicked() {
-                            pick = Some(i);
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Todas as abas abertas");
-                if let Some(i) = pick {
-                    select = Some(i);
-                }
+            // "todas as abas": every open tab, and what to do with the rest.
+            // `Popup::menu` takes the open state, so the screenshot hook
+            // (`ATELIET_TABS`) can show it without a click.
+            let menu_r = kit::icon_button_sized(ui, icons::CHEVRON_DOWN, "todas as abas", app.tabs_menu_open, p, 26.0, 14.0);
+            let mut menu_open = app.tabs_menu_open;
+            if menu_r.clicked() {
+                menu_open = !menu_open;
             }
+            egui::Popup::menu(&menu_r).open_bool(&mut menu_open).show(|ui| {
+                ui.set_min_width(240.0);
+                ui.label(RichText::new("todas as abas").font(kit::medium(10.5)).color(p.faint));
+                for (i, t) in app.tabs.iter().enumerate() {
+                    let active = i == app.active;
+                    let title = format!("{}{}", t.title(), if t.dirty() { " •" } else { "" });
+                    if ui.selectable_label(active, title).clicked() {
+                        select = Some(i);
+                        ui.close();
+                    }
+                }
+                kit::menu_sep(ui, p);
+                if kit::menu_entry(ui, "", "fechar as outras", "", n_tabs > 1, false, p) {
+                    tab_cmd = Some((app.active, TabCmd::CloseOthers));
+                }
+                if kit::menu_entry(ui, "", "fechar à direita", "", app.active + 1 < n_tabs, false, p) {
+                    tab_cmd = Some((app.active, TabCmd::CloseRight));
+                }
+                kit::menu_sep(ui, p);
+                if kit::menu_entry(ui, "", "próxima aba", "Ctrl+Tab", n_tabs > 1, false, p) {
+                    cycle = Some(true);
+                }
+                if kit::menu_entry(ui, "", "aba anterior", "Ctrl+Shift+Tab", n_tabs > 1, false, p) {
+                    cycle = Some(false);
+                }
+            });
+            app.tabs_menu_open = menu_open;
             ui.add_space(4.0);
             let mut tools = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -1411,18 +1523,13 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         if let Some(i) = close {
             app.close_tab(i);
         }
+        if let Some(forward) = cycle {
+            app.cycle_tab(forward);
+        }
         if let Some((i, cmd)) = tab_cmd {
             match cmd {
-                TabCmd::CloseOthers => {
-                    for j in (0..app.tabs.len()).rev().filter(|j| *j != i) {
-                        app.close_tab(j);
-                    }
-                }
-                TabCmd::CloseRight => {
-                    for j in (i + 1..app.tabs.len()).rev() {
-                        app.close_tab(j);
-                    }
-                }
+                TabCmd::CloseOthers => app.close_other_tabs(i),
+                TabCmd::CloseRight => app.close_tabs_right_of(i),
                 TabCmd::Beside => app.show_beside(i),
                 TabCmd::Twin => {
                     app.focus_tab(i);
@@ -1453,8 +1560,26 @@ fn fmt_n(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
+/// What the status bar names: the vault, the mode and the active note's
+/// words (a book or a board has none).
+pub(crate) fn status_parts(app: &App, ctx: &egui::Context) -> (Option<String>, &'static str, Option<usize>) {
+    let vault = app.vault.as_ref().map(|v| v.name.clone());
+    // the Journal and the tracker fill the window; the note behind them is
+    // not what is on the screen, so its count would lie
+    let words = if app.journal_mode || app.tracker_mode {
+        None
+    } else {
+        app.tabs.get(app.active).filter(|t| t.is_note()).map(|t| t.words(ctx))
+    };
+    (vault, app.mode_label(), words)
+}
+
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
+    let (vault, mode, words) = status_parts(app, ui.ctx());
+    // `techne::installed` caches its lookup in a OnceLock; asking every
+    // frame costs nothing.
+    let techne = crate::techne::installed();
     egui::Panel::bottom("status").show_separator_line(false).exact_size(22.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 3))).show(ui, |ui| {
         ui.horizontal(|ui| {
             let small = |s: String| RichText::new(s).size(11.5).color(p.faint_or());
@@ -1465,15 +1590,30 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
             if app.templater.running > 0 {
                 ui.label(small("Executando modelo…".into()));
             }
+            if let Some(name) = &vault {
+                ui.label(RichText::new(format!("cofre {name}")).size(11.5).color(p.muted));
+                ui.label(RichText::new(mode).size(11.5).color(p.faint_or()));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
-                if let Some(t) = app.tabs.get(app.active).filter(|t| t.quadro.is_none()) {
-                    let words = t.words(ui.ctx());
-                    let chars = t.text.chars().count();
-                    let back = app.vault.as_ref().map(|v| v.index.read().map(|ix| ix.inlinks(&t.path).len()).unwrap_or(0)).unwrap_or(0);
-                    ui.label(small(format!("{back} {}", if back == 1 { "backlink" } else { "backlinks" })));
-                    ui.label(small(format!("{} caracteres", fmt_n(chars as i64))));
-                    ui.label(small(format!("{} palavras", fmt_n(words as i64))));
+                let state = ui.label(
+                    RichText::new(if techne { "techne" } else { "techne ausente" })
+                        .size(11.5)
+                        .color(if techne { p.muted } else { p.faint_or() }),
+                );
+                state.on_hover_text(if techne {
+                    "techne instalado".to_string()
+                } else {
+                    format!("techne não encontrado em {} — abrir no app do sistema", crate::techne::expected())
+                });
+                if let Some(words) = words {
+                    if let Some(t) = app.tabs.get(app.active) {
+                        let chars = t.text.chars().count();
+                        let back = app.vault.as_ref().map(|v| v.index.read().map(|ix| ix.inlinks(&t.path).len()).unwrap_or(0)).unwrap_or(0);
+                        ui.label(small(format!("{back} {}", if back == 1 { "backlink" } else { "backlinks" })));
+                        ui.label(small(format!("{} caracteres", fmt_n(chars as i64))));
+                        ui.label(small(format!("{} palavras", fmt_n(words as i64))));
+                    }
                 }
             });
         });
@@ -2049,6 +2189,68 @@ mod tests {
         assert_eq!(s.group("E").unwrap(), ["D", "E"]);
         s.click("B", egui::Modifiers::NONE, None);
         assert!(s.items.is_empty());
+    }
+
+    fn filter_tree() -> Folder {
+        let mut images = Folder::default();
+        images.files.insert("Capa.png".into(), "Imagens/Capa.png".into());
+        let mut notes = Folder::default();
+        notes.files.insert("Nota.md".into(), "Pasta/Nota.md".into());
+        notes.files.insert("outra.md".into(), "Pasta/outra.md".into());
+        let mut root = Folder::default();
+        root.folders.insert("Imagens".into(), images);
+        root.folders.insert("Pasta".into(), notes);
+        root.files.insert("Rascunho.md".into(), "Rascunho.md".into());
+        root
+    }
+
+    #[test]
+    fn the_explorer_filter_matches_names_and_prunes_empty_folders() {
+        assert!(filter_matches("Pasta/Nota.md", "nota"));
+        assert!(filter_matches("Pasta/Nota.md", "pasta"));
+        assert!(!filter_matches("Pasta/Nota.md", "capa"));
+        let root = filter_tree();
+        assert!(folder_has_match(&root, "capa"), "the folder with the match stays");
+        assert!(folder_has_match(&root, "pasta"), "a folder name finds what is inside");
+        assert!(folder_has_match(&root, "rascunho"));
+        assert!(!folder_has_match(&root, "cinema"), "nothing leads there");
+    }
+
+    fn workspace(tag: &str) -> (crate::app::App, egui::Context, std::path::PathBuf) {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        let root = std::env::temp_dir().join(format!("ateliet-chrome-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Nota.md"), "uma duas três").unwrap();
+        app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
+        app.open("Nota.md", true);
+        (app, ctx, root)
+    }
+
+    #[test]
+    fn the_status_names_the_vault_the_mode_and_the_words() {
+        let (mut app, ctx, root) = workspace("status");
+        let name = root.file_name().unwrap().to_string_lossy().to_string();
+        let (vault, mode, words) = status_parts(&app, &ctx);
+        assert_eq!(vault.as_deref(), Some(name.as_str()));
+        assert_eq!(mode, "nota");
+        assert_eq!(words, Some(3));
+
+        app.journal_mode = true;
+        assert_eq!(app.mode_label(), "journal");
+        assert_eq!(status_parts(&app, &ctx).2, None, "the Journal has no note count");
+        app.journal_mode = false;
+        app.tracker_mode = true;
+        assert_eq!(app.mode_label(), "tracker");
+        assert_eq!(status_parts(&app, &ctx).2, None, "the tracker has no note count");
+        app.tracker_mode = false;
+        app.tabs[0].reader = Some(Box::new(crate::reader_ui::Reader::new(crate::reader_ui::SHELF, false)));
+        assert_eq!(app.mode_label(), "leitor");
+        assert_eq!(status_parts(&app, &ctx).2, None, "a book has no word count");
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

@@ -210,6 +210,11 @@ pub struct App {
     pub right_open: bool,
     pub left_tab: LeftTab,
     pub right_tab: RightTab,
+    /// The explorer's filter: the field is open and what it hides.
+    pub files_filter: String,
+    pub files_filter_open: bool,
+    /// The "todas as abas" menu, open by the chevron (or by a screenshot).
+    pub tabs_menu_open: bool,
     pub caches: Caches,
     pub dv_settings: Settings,
     pub daily: DailySettings,
@@ -310,6 +315,9 @@ impl App {
             right_open: true,
             left_tab: LeftTab::Files,
             right_tab: RightTab::Calendar,
+            files_filter: String::new(),
+            files_filter_open: false,
+            tabs_menu_open: false,
             caches: Caches::default(),
             dv_settings: Settings::default(),
             daily: DailySettings::default(),
@@ -525,6 +533,14 @@ impl App {
         if std::env::var("ATELIET_PALETTE").as_deref() == Ok("1") {
             self.palette_ui = Some(commands::Palette::commands());
         }
+        // the screenshot hooks: the explorer filtered, the tabs menu open
+        if let Ok(f) = std::env::var("ATELIET_FILTER") {
+            self.files_filter = f;
+            self.files_filter_open = true;
+        }
+        if std::env::var("ATELIET_TABS").as_deref() == Ok("1") {
+            self.tabs_menu_open = true;
+        }
     }
 
     pub fn save_session(&self) {
@@ -585,6 +601,20 @@ impl App {
 
     pub fn active_path(&self) -> Option<String> {
         self.active_tab().map(|t| t.path.clone())
+    }
+
+    /// The mode the status bar names: the note (the default), the Journal,
+    /// the tracker or a book in the reader.
+    pub fn mode_label(&self) -> &'static str {
+        if self.journal_mode {
+            "journal"
+        } else if self.tracker_mode {
+            "tracker"
+        } else if self.active_tab().is_some_and(|t| t.reader.is_some()) {
+            "leitor"
+        } else {
+            "nota"
+        }
     }
 
     // ── files and tabs ─────────────────────────────────────────────────────
@@ -796,6 +826,38 @@ impl App {
             return;
         }
         self.remove_tab(i);
+    }
+
+    /// The tab menu's "fechar as outras": `keep` stays, unless a dirty tab
+    /// refuses to close (closing never throws a draft away).
+    pub fn close_other_tabs(&mut self, keep: usize) {
+        let Some(uid) = self.tabs.get(keep).map(|t| t.uid) else { return };
+        for j in (0..self.tabs.len()).rev() {
+            if self.tabs.get(j).is_some_and(|t| t.uid != uid) {
+                self.close_tab(j);
+            }
+        }
+        if let Some(i) = self.uid_index(uid) {
+            self.active = i;
+        }
+    }
+
+    /// The tab menu's "fechar à direita": the tabs after `keep` go.
+    pub fn close_tabs_right_of(&mut self, keep: usize) {
+        if keep >= self.tabs.len() {
+            return;
+        }
+        let active = self.tabs.get(self.active).map(|t| t.uid);
+        for j in (keep + 1..self.tabs.len()).rev() {
+            self.close_tab(j);
+        }
+        if let Some(uid) = active.and_then(|u| self.uid_index(u)) {
+            self.active = uid;
+        } else if let Some(uid) = self.tabs.get(keep).map(|t| t.uid) {
+            if let Some(i) = self.uid_index(uid) {
+                self.active = i;
+            }
+        }
     }
 
     fn remove_tab(&mut self, i: usize) {
@@ -2251,8 +2313,14 @@ impl eframe::App for App {
                 .get(self.active)
                 .and_then(|t| t.reader.as_ref())
                 .is_some_and(|r| r.immersive);
-        if !(self.journal_mode && self.journal.immersive) && !reading {
+        let journal_immersive = self.journal_mode && self.journal.immersive;
+        if !journal_immersive && !reading {
             panels::ribbon(self, ui);
+        }
+        // the status bar names the vault and the mode; it stays in the
+        // Journal and the tracker, and goes with the immersive views
+        if !journal_immersive && !reading {
+            panels::status_bar(self, ui);
         }
         if self.journal_mode {
             self.journal_mode_ui(ui);
@@ -2274,7 +2342,6 @@ impl eframe::App for App {
             }
             // the reader beside the notes, as beside the Journal
             self.side_reader_ui(ui);
-            panels::status_bar(self, ui);
             panels::tab_bar(self, ui);
             self.central(ui);
         }

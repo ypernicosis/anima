@@ -206,3 +206,25 @@ fn an_image_pasted_with_cmd_v_lands_in_the_note() {
     assert!(image::load_from_memory(&bytes).is_ok(), "the attachment is a valid PNG");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn the_tabs_menu_closes_the_others_and_the_tabs_to_the_right() {
+    let (mut app, root) = workspace("tabs-menu");
+    fs::write(root.join("Outra.md"), "outra").unwrap();
+    fs::write(root.join("Terceira.md"), "terceira").unwrap();
+    app.open("Outra.md", true);
+    app.open("Terceira.md", true);
+    assert_eq!(app.tabs.len(), 3);
+    // the tab in use is the one that stays
+    app.close_other_tabs(1);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].path, "Outra.md");
+    // to the right: the first tab stays, the ones after it go
+    app.open("Nota.md", true);
+    app.open("Terceira.md", true);
+    app.active = 0;
+    app.close_tabs_right_of(0);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].path, "Outra.md");
+    fs::remove_dir_all(root).unwrap();
+}
