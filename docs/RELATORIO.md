@@ -17,7 +17,7 @@
 | **ateliet** | notas/journal/leitor/tracker; estúdios fora; ponte para o techne | `ateliet/` |
 | **limpeza** | `anima-clean` em Rust + LaunchAgent instalado | `anima/crates/anima-clean`, `~/Library/LaunchAgents/ai.anima.clean.plist` |
 | **inspiração** | 16 imagens medidas, paletas e tokens | `anima/design/` |
-| **qa** | 44 testes da anima + 46 de estúdio/187 da techne, bugs b1–b8 | `anima/docs/QA.md`, `techne/docs/QA_TECHNE.md` |
+| **qa** | 44 testes anima + 125 ateliet + **71 de estúdio/212 da techne**, bugs b1–b8 | `anima/docs/QA.md`, `techne/docs/QA_TECHNE.md` |
 
 ## 2. a fronteira ateliet × techne
 
@@ -36,7 +36,7 @@
 dock com projeto/viewer/propriedades/linha do tempo, fila de renderização,
 efeitos pesquisáveis, chaves, playhead, atalhos e estado vazio com criação
 inline. Importa/exporta `.ecproj`, salva `.tcinema`, exporta MP4. Correção de
-escala dupla no compositor. **10 testes** verdes.
+escala dupla no compositor. **17 testes** verdes (undo, save atômico, aviso ao sair).
 Screenshots: `techne/docs/evidencia/cinema-vazio.png`, `cinema-camadas.png`.
 Lacunas: dock arrastável, bezier real, áudio na timeline.
 
@@ -44,14 +44,14 @@ Lacunas: dock arrastável, bezier real, áudio na timeline.
 workspaces layout/modelagem/sombreamento (os outros aparecem “em breve”),
 viewport com grade/eixos/gizmo, outliner, propriedades, objeto/editar
 (vértice/aresta/face), G/R/S, extrudar/inset/loop cut, modificadores, materiais,
-`.tmodel`/OBJ/STL. **5 testes** verdes.
+`.tmodel`/OBJ/STL. **9 testes** verdes (undo, save atômico, aviso ao sair).
 Screenshots: `visual-objeto.png`, `visual-editar.png`.
 Lacunas: faca, escultura/UV/animação, render de produção, snap a geometria.
 
 ### dev × Godot/Zed/KiCad
 modos explícitos `jogo`/`código`/`placa`; árvore de cena, inspector, viewport,
 saída; editor com abas, números de linha, highlight e paleta; esquema/placa com
-camadas, DRC e ratsnest. **15 testes** verdes.
+camadas, DRC e ratsnest. **32 testes** verdes (undo, saves atômicos, física no play, biblioteca KiCad).
 Screenshots: `techne/docs/evidencia/dev-jogo.png` (+ código/placa).
 Lacunas: física/colisão, LSP/terminal, biblioteca KiCad, SPICE.
 
@@ -65,8 +65,11 @@ Screenshot: `techne/docs/evidencia/home-depois.png`.
 
 - anima: `cargo fmt --check`, `clippy -D warnings`, `cargo test` → **44 passed**;
   `.app` release validado (`plutil`, Mach-O, `--version`).
-- techne: **46 testes de estúdio** e **187 da suíte inteira** (9 ignorados de
-  benchmark), release ok em 6m37; CI em `.github/workflows/ci.yml`.
+- techne: **71 testes de estúdio** e **212 da suíte inteira** (9 ignorados de
+  benchmark), clippy limpo; CI em `.github/workflows/ci.yml`.
+- ateliet: **128 testes**; CI Linux/Windows verde (macOS local, runner cancelou).
+- lote L1+ fechado: undo/⌘Z, saves atômicos, aviso ao sair, física/play,
+  biblioteca KiCad e cromo do ateliet. Ver `docs/LACUNAS_FECHADAS.md`.
 - clone novo: b8 corrigido (`members` não lista mais `character-cli`, que é
   local e está no `.gitignore`), provado com `git archive`.
 - bugs b1–b7: `cargo run` ambíguo, `dist` fora do gitignore, vault morto,
