@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = new Prefs(this);
+        applyIntent(getIntent());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -105,6 +106,21 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onNewIntent(Intent it) {
+        super.onNewIntent(it);
+        setIntent(it);
+        applyIntent(it);
+    }
+
+    private void applyIntent(Intent it) {
+        if (it == null) return;
+        String host = it.getStringExtra("host");
+        if (host != null && !host.isEmpty()) {
+            prefs.save(host, it.getIntExtra("port", 7788), it.getStringExtra("token"));
+        }
+    }
+
     // -------------------------------------------------------------- modos
 
     private void openAteliet() {
@@ -133,7 +149,7 @@ public final class MainActivity extends Activity {
         status.setText("verificando…");
         new Thread(new Runnable() {
             public void run() {
-                final Map<String, Object> r = Json.obj(Json.parse(Updater.check(prefs)));
+                final Map<String, Object> r = Json.obj(Json.parse(Updater.check(MainActivity.this, prefs)));
                 runOnUiThread(new Runnable() {
                     public void run() {
                         if (!bool(r.get("ok"))) {

@@ -32,11 +32,11 @@ public final class Updater {
             String version = Json.str(v.get("version"), "?");
             String apk = Json.str(v.get("apk"), "ateliet.apk");
             out.put("ok", true);
-            out.put("available", code > Build.VERSION_CODE);
+            out.put("available", code > Build.versionCode(ctx));
             out.put("version", version);
             out.put("versionCode", code);
             out.put("apk", apk);
-            out.put("current", Build.VERSION_NAME);
+            out.put("current", Build.versionName(ctx));
             out.put("error", null);
         } catch (Exception e) {
             out.put("ok", false);

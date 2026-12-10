@@ -6,9 +6,11 @@ import android.content.SharedPreferences;
 /** Preferências do app: o endereço do Mac, o token e o tema. */
 public final class Prefs {
 
+    private final Context ctx;
     private final SharedPreferences sp;
 
     public Prefs(Context c) {
+        ctx = c.getApplicationContext();
         sp = c.getSharedPreferences("ateliet", Context.MODE_PRIVATE);
     }
 
@@ -16,6 +18,7 @@ public final class Prefs {
     public int port() { return sp.getInt("port", 7788); }
     public String token() { return sp.getString("token", ""); }
     public String theme() { return sp.getString("theme", "light"); }
+    public String vaultName() { return sp.getString("vault_name", "vault"); }
     public long lastSync() { return sp.getLong("last_sync", 0); }
     public String lastSyncSummary() { return sp.getString("last_sync_summary", ""); }
 
@@ -26,6 +29,10 @@ public final class Prefs {
                 .putString("token", token == null ? "" : token.trim())
                 .putString("theme", theme == null ? "light" : theme)
                 .apply();
+    }
+
+    public void vaultName(String name) {
+        sp.edit().putString("vault_name", name == null ? "vault" : name).apply();
     }
 
     public void lastSync(long at, String summary) {
@@ -39,8 +46,9 @@ public final class Prefs {
         b.append("\"port\":").append(port()).append(',');
         b.append("\"token\":\"").append(escape(token())).append("\",");
         b.append("\"theme\":\"").append(escape(theme())).append("\",");
-        b.append("\"version\":\"").append(Build.VERSION_NAME).append("\",");
-        b.append("\"versionCode\":").append(Build.VERSION_CODE).append(',');
+        b.append("\"version\":\"").append(escape(Build.versionName(ctx))).append("\",");
+        b.append("\"versionCode\":").append(Build.versionCode(ctx)).append(',');
+        b.append("\"vault\":\"").append(escape(vaultName())).append("\",");
         b.append("\"lastSync\":").append(lastSync()).append(',');
         b.append("\"lastSyncSummary\":\"").append(escape(lastSyncSummary())).append('"');
         b.append('}');

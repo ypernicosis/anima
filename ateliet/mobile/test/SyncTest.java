@@ -59,23 +59,31 @@ public final class SyncTest {
             check("2 conteudo do Mac no celular",
                     read(new File(phone, "Notas/primeira.md")).contains("mudou no mac"), true);
 
-            // --- 3. os dois mudaram: conflito guarda as duas versões
+            // --- 3. os dois mudaram: o mais recente vence, sem arquivo de conflito
             write(new File(phone, "Notas/primeira.md"), "# primeira\n\nescrito no celular\n");
-            Thread.sleep(1100);
+            Thread.sleep(1200);
             write(new File(server, "Notas/primeira.md"), "# primeira\n\nescrito no mac\n");
             Map<String, Object> r3 = sync(phone, port, token);
-            check("3 conflito detectado", r3, "conflicts", 1);
+            check("3 conflito resolvido", r3, "conflicts", 1);
             check("3 celular fica com a versao do Mac",
                     read(new File(phone, "Notas/primeira.md")).contains("escrito no mac"), true);
-            File conflito = new File(phone, "Notas/primeira (conflito do celular).md");
-            check("3 versao do celular preservada",
-                    conflito.isFile() && read(conflito).contains("escrito no celular"), true);
+            check("3 nenhum arquivo (conflito) no vault",
+                    new File(phone, "Notas/primeira (conflito do celular).md").isFile(), false);
+            check("3 versao que perdeu vai para descartes",
+                    stashContains(phone, "escrito no celular"), true);
 
             // --- 4. o Mac apagou um arquivo intocado: apaga no celular
             new File(server, "Anexos/nota.txt").delete();
             Map<String, Object> r4 = sync(phone, port, token);
             check("4 apagou no celular", r4, "deleted", 1);
             check("4 arquivo sumiu", exists(phone, "Anexos/nota.txt"), false);
+
+            // --- 6. o celular escreveu por último: o Mac recebe
+            write(new File(phone, "Notas/segunda.md"), "# segunda\n\ndo celular\n");
+            Map<String, Object> r6 = sync(phone, port, token);
+            check("6 enviou para o Mac", r6, "pushed", 1);
+            check("6 Mac tem a versao do celular",
+                    read(new File(server, "Notas/segunda.md")).contains("do celular"), true);
 
             // --- 5. o sync seguinte não faz nada (estado estável)
             Map<String, Object> r5 = sync(phone, port, token);
@@ -150,6 +158,16 @@ public final class SyncTest {
 
     private static String read(File f) throws Exception {
         return new String(Vault.readBytes(f), Charset.forName("UTF-8"));
+    }
+
+    private static boolean stashContains(File root, String text) throws Exception {
+        File dir = new File(root, ".ateliet-sync/descartes");
+        File[] kids = dir.listFiles();
+        if (kids == null) return false;
+        for (File f : kids) {
+            if (read(f).contains(text)) return true;
+        }
+        return false;
     }
 
     private static boolean exists(File root, String path) {

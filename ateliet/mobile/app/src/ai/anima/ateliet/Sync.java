@@ -40,7 +40,8 @@ public final class Sync {
         int pulled = 0, pushed = 0, conflicts = 0, deleted = 0;
         List<String> errors = new ArrayList<String>();
 
-        Map<String, String> base = loadState(root);
+        Map<String, String> base = loadBase(root);
+        Map<String, Cache> cache = loadCache(root);
         Map<String, Remote> remote;
         try {
             remote = manifest(host, port, token);
@@ -62,7 +63,7 @@ public final class Sync {
             Remote r = remote.get(path);
             File l = local.get(path);
             String b = base.get(path);
-            String lsha = l == null ? null : Vault.sha256(l);
+            String lsha = l == null ? null : localSha(l, path, cache);
 
             try {
                 if (r != null && l == null) {
@@ -93,17 +94,23 @@ public final class Sync {
                         continue;
                     }
                     if (b == null) {
-                        pullConflict(root, host, port, token, path, l, r);
                         conflicts++;
-                        next.put(path, r.sha);
+                        if (resolveConflict(root, host, port, token, path, l, r, lsha)) {
+                            next.put(path, lsha);
+                        } else {
+                            next.put(path, r.sha);
+                        }
                         continue;
                     }
                     boolean remoteChanged = !b.equals(r.sha);
                     boolean localChanged = !b.equals(lsha);
                     if (remoteChanged && localChanged) {
-                        pullConflict(root, host, port, token, path, l, r);
                         conflicts++;
-                        next.put(path, r.sha);
+                        if (resolveConflict(root, host, port, token, path, l, r, lsha)) {
+                            next.put(path, lsha);
+                        } else {
+                            next.put(path, r.sha);
+                        }
                     } else if (remoteChanged) {
                         download(host, port, token, path, l, r.mtime);
                         pulled++;
@@ -121,32 +128,47 @@ public final class Sync {
             }
         }
 
-        saveState(root, next);
+        saveState(root, next, cache);
         boolean ok = errors.isEmpty();
         return result(ok, pulled, pushed, conflicts, deleted,
                 ok ? null : errors.get(0), t0);
     }
 
-    private static void pullConflict(File root, String host, int port, String token,
-                                     String path, File localFile, Remote r) throws IOException {
-        File copy = conflictName(root, path);
-        Vault.writeBytes(copy, Vault.readBytes(localFile));
+    /**
+     * Os dois lados mudaram: quem escreveu por último vence, e a versão que
+     * perdeu vai para `.ateliet-sync/descartes/` (fora do vault e do sync).
+     * Nenhum arquivo "(conflito)" aparece nas notas.
+     *
+     * @return true se o celular venceu (e o conteúdo local deve subir).
+     */
+    private static boolean resolveConflict(File root, String host, int port, String token,
+                                           String path, File localFile, Remote r, String localSha)
+            throws IOException {
+        long localMs = localFile.lastModified();
+        long remoteMs = r.mtime * 1000L;
+        boolean localWins = localMs >= remoteMs;
+
+        if (localWins) {
+            File keep = stash(root, path, "mac");
+            download(host, port, token, path, keep, 0);
+            upload(host, port, token, path, localFile);
+            return true;
+        }
+
+        File keep = stash(root, path, "celular");
+        Vault.writeBytes(keep, Vault.readBytes(localFile));
         download(host, port, token, path, localFile, r.mtime);
+        return false;
     }
 
-    private static File conflictName(File root, String path) {
-        String base = path;
-        String ext = "";
-        int dot = path.lastIndexOf('.');
-        int slash = path.lastIndexOf('/');
-        if (dot > slash) {
-            base = path.substring(0, dot);
-            ext = path.substring(dot);
-        }
-        File f = new File(root, base + " (conflito do celular)" + ext);
+    private static File stash(File root, String path, String who) {
+        File dir = new File(root, ".ateliet-sync/descartes");
+        dir.mkdirs();
+        String flat = path.replace('/', '_');
+        File f = new File(dir, System.currentTimeMillis() + "-" + who + "-" + flat);
         int n = 2;
         while (f.exists()) {
-            f = new File(root, base + " (conflito do celular " + n + ")" + ext);
+            f = new File(dir, System.currentTimeMillis() + "-" + who + "-" + n + "-" + flat);
             n++;
         }
         return f;
@@ -330,39 +352,101 @@ public final class Sync {
         return "";
     }
 
-    static Map<String, String> loadState(File root) {
+    static Map<String, String> loadBase(File root) {
+        return loadSection(root, "files");
+    }
+
+    static Map<String, Cache> loadCache(File root) {
+        Map<String, Cache> out = new HashMap<String, Cache>();
+        File f = new File(root, STATE);
+        if (!f.isFile()) return out;
+        try {
+            Map<String, Object> o = Json.obj(Json.parse(new String(Vault.readBytes(f), "UTF-8")));
+            Object c = o.get("cache");
+            if (c == null) return out;
+            for (Map.Entry<String, Object> e : Json.obj(c).entrySet()) {
+                Map<String, Object> v = Json.obj(e.getValue());
+                Cache ce = new Cache();
+                ce.size = Json.num(v.get("size"), -1);
+                ce.mtime = Json.num(v.get("mtime"), -1);
+                ce.sha = Json.str(v.get("sha"), "");
+                out.put(e.getKey(), ce);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    static Map<String, String> loadSection(File root, String section) {
         Map<String, String> out = new HashMap<String, String>();
         File f = new File(root, STATE);
         if (!f.isFile()) return out;
         try {
-            String text = new String(Vault.readBytes(f), "UTF-8");
-            Object o = Json.parse(text);
-            Object files = Json.obj(o).get("files");
+            Map<String, Object> o = Json.obj(Json.parse(new String(Vault.readBytes(f), "UTF-8")));
+            Object files = o.get(section);
             if (files != null) {
                 for (Map.Entry<String, Object> e : Json.obj(files).entrySet()) {
                     out.put(e.getKey(), String.valueOf(e.getValue()));
                 }
             }
         } catch (Exception e) {
-            // estado corrompido: recomeça (vira conflito, nunca perda)
+            // estado corrompido: recomeça (o primeiro sync vira transferência)
         }
         return out;
     }
 
-    static void saveState(File root, Map<String, String> state) {
+    static void saveState(File root, Map<String, String> base, Map<String, Cache> cache) {
         Map<String, Object> files = new LinkedHashMap<String, Object>();
-        List<String> keys = new ArrayList<String>(state.keySet());
+        List<String> keys = new ArrayList<String>(base.keySet());
         java.util.Collections.sort(keys);
-        for (String k : keys) files.put(k, state.get(k));
+        for (String k : keys) files.put(k, base.get(k));
+
+        Map<String, Object> cached = new LinkedHashMap<String, Object>();
+        List<String> ckeys = new ArrayList<String>(cache.keySet());
+        java.util.Collections.sort(ckeys);
+        for (String k : ckeys) {
+            Cache c = cache.get(k);
+            if (c == null || c.sha == null || c.sha.isEmpty()) continue;
+            Map<String, Object> v = new LinkedHashMap<String, Object>();
+            v.put("size", c.size);
+            v.put("mtime", c.mtime);
+            v.put("sha", c.sha);
+            cached.put(k, v);
+        }
+
         Map<String, Object> rootObj = new LinkedHashMap<String, Object>();
-        rootObj.put("version", 1);
+        rootObj.put("version", 2);
         rootObj.put("files", files);
+        rootObj.put("cache", cached);
         try {
             Vault.writeBytes(new File(root, STATE),
                     Json.stringify(rootObj).getBytes("UTF-8"));
         } catch (IOException e) {
-            // sem estado: o próximo sync vira conflito, não perda
+            // sem estado: o próximo sync vira transferência, não perda
         }
+    }
+
+    /** Hash com cache por (tamanho, mtime): o sync repetido não relê o vault. */
+    private static String localSha(File f, String path, Map<String, Cache> cache) {
+        Cache c = cache.get(path);
+        long size = f.length();
+        long mtime = f.lastModified();
+        if (c != null && c.size == size && c.mtime == mtime && c.sha != null && !c.sha.isEmpty()) {
+            return c.sha;
+        }
+        String sha = Vault.sha256(f);
+        Cache ce = new Cache();
+        ce.size = size;
+        ce.mtime = mtime;
+        ce.sha = sha;
+        cache.put(path, ce);
+        return sha;
+    }
+
+    static final class Cache {
+        long size;
+        long mtime;
+        String sha;
     }
 
     private static final class Remote {

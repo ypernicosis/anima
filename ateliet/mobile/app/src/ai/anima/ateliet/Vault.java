@@ -24,10 +24,18 @@ public final class Vault {
         return root;
     }
 
-    public void ensure() {
+    public boolean isEmpty() {
+        for (File f : all()) {
+            if (f.isFile()) return false;
+        }
+        return true;
+    }
+
+    public void ensure(boolean welcome) {
         if (!root.exists()) root.mkdirs();
-        File welcome = new File(root, "Bem-vindo.md");
-        if (!welcome.exists()) {
+        if (!welcome) return;
+        File note = new File(root, "Bem-vindo.md");
+        if (!note.exists()) {
             write("Bem-vindo.md",
                     "# Bem-vindo ao ateliet\n\n"
                             + "Este é o seu vault no celular. Ele sincroniza com o Mac pela rede local.\n\n"
@@ -107,6 +115,44 @@ public final class Vault {
             }
         });
         return out;
+    }
+
+    /** Pastas para o explorador (sem as ocultas). */
+    public List<File> dirs() {
+        List<File> out = new ArrayList<File>();
+        walkDirs(root, out);
+        return out;
+    }
+
+    private void walkDirs(File dir, List<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File f : kids) {
+            if (!f.isDirectory()) continue;
+            String name = f.getName();
+            if (name.startsWith(".") || name.equals("node_modules")) continue;
+            out.add(f);
+            walkDirs(f, out);
+        }
+    }
+
+    /** Os primeiros bytes de uma nota, para a prévia da lista. */
+    public String head(String path, int bytes) {
+        File f = resolve(path);
+        if (f == null || !f.isFile()) return "";
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                byte[] buf = new byte[Math.max(1, Math.min(bytes, 32768))];
+                int n = in.read(buf);
+                if (n <= 0) return "";
+                return new String(buf, 0, n, "UTF-8");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** Tudo o que o sync leva em conta. */

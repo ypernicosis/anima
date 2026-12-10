@@ -17,9 +17,14 @@ ateliet mobile  ──HTTP──▶  vaultd (Mac)  ──▶  ~/Documents/drive/
 - **cofre local** de Markdown em `filesDir/vault`, com lista, busca no texto,
   editor, leitura renderizada (títulos, listas, tarefas, callouts, tabelas,
   código, wikilinks), criar, renomear e apagar.
-- **sync de três vias** com o `vaultd`: só um lado mudou → transfere; os dois
-  mudaram → guarda a versão do celular como `(conflito do celular)` e traz a do
-  Mac; um lado apagou e o outro não mudou → apaga do outro.
+- **pastas**: o vault aparece como no Mac — pastas com contagem, navegação por
+  dentro, migalha do caminho e a busca no vault inteiro.
+- **sync de três vias, automático e nos dois sentidos**: sincroniza ao abrir o
+  app, ao voltar para ele, ao entrar numa pasta e alguns segundos depois de
+  salvar. Sem botão para lembrar.
+- **sem arquivos de conflito**: se os dois lados mudaram, quem escreveu por
+  último vence; a versão que perdeu vai para `.ateliet-sync/descartes/` (fora do
+  vault e do sync), nunca para o meio das notas.
 - **botão atualizar**: pergunta ao `vaultd` qual é a versão publicada, baixa o
   APK e abre o instalador do Android (content:// via `ApkProvider`, sem
   FileProvider do AndroidX).
@@ -49,16 +54,22 @@ O manifesto ignora `.git`, `.trash`, `node_modules`, `.DS_Store` e o próprio
 vault grande não é relido inteiro a cada sync. Caminhos com `..` ou absolutos
 são recusados (400).
 
-### conflitos, sem perder nada
+### conflitos, sem aparecer conflito
 
-Se o mesmo arquivo mudou dos dois lados, o celular:
+Se o mesmo arquivo mudou dos dois lados, o mais recente vence (mtime):
 
-1. copia a versão local para `nome (conflito do celular).md`;
-2. baixa a versão do Mac para o nome original;
-3. no sync seguinte, o arquivo de conflito sobe para o Mac.
+- **o Mac escreveu por último** → o celular baixa a versão do Mac e guarda a
+  sua em `.ateliet-sync/descartes/<quando>-celular-<nome>`;
+- **o celular escreveu por último** → sobe a versão do celular, guardando antes
+  a do Mac em `.ateliet-sync/descartes/<quando>-mac-<nome>`.
 
-As duas versões sobrevivem nos dois lados. O estado do último sync fica em
-`.ateliet-sync.json` (nunca sincronizado, nunca commitado).
+Nenhum arquivo "(conflito)" aparece nas notas; nada é perdido, e o descarte
+fica fora do vault (o sync ignora a pasta). O estado do último sync — base por
+arquivo e cache de hash por tamanho/mtime — fica em `.ateliet-sync.json`
+(nunca sincronizado, nunca commitado).
+
+O cache de hash é o que torna o sync automático viável: o vault inteiro não é
+relido a cada salvamento, só o arquivo que mudou.
 
 ## build
 
@@ -118,8 +129,9 @@ e o sync estável (que não faz nada).
   disponível (a sua é 0.1.0)", baixou o APK e o Android instalou
   (`versionCode=2`, `versionName=0.2.0`) — [diálogo](docs/evidencia/android-atualizar.png).
 
-O teste de sync (12 verificações: primeira cópia, mudança vinda do Mac,
-conflito, remoção e estado estável) roda com o mesmo `Sync.java` do APK.
+O teste de sync (15 verificações: primeira cópia, mudança vinda do Mac,
+conflito resolvido sem arquivo visível, remoção, envio do celular e estado
+estável) roda com o mesmo `Sync.java` do APK.
 
 ## limites conhecidos
 

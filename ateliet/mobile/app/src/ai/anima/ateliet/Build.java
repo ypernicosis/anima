@@ -1,8 +1,26 @@
 package ai.anima.ateliet;
 
-/** Versão do app, comparada com o version.json do vaultd no botão atualizar. */
+import android.content.Context;
+import android.content.pm.PackageInfo;
+
+/** A versão vem do próprio APK (aapt2 --version-code), nunca de uma constante. */
 public final class Build {
-    public static final int VERSION_CODE = 1;
-    public static final String VERSION_NAME = "0.1.0";
-    public static final String PACKAGE = "ai.anima.ateliet";
+
+    public static int versionCode(Context c) {
+        try {
+            PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return (int) i.getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public static String versionName(Context c) {
+        try {
+            PackageInfo i = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            return i.versionName == null ? "?" : i.versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
 }

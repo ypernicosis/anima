@@ -39,13 +39,9 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = new Prefs(this);
-        Intent it = getIntent();
-        String host = it == null ? null : it.getStringExtra("host");
-        if (host != null && !host.isEmpty()) {
-            prefs.save(host, it.getIntExtra("port", 7788), it.getStringExtra("token"), prefs.theme());
-        }
+        applyIntent(getIntent());
         vault = new Vault(new File(getFilesDir(), "vault"));
-        vault.ensure();
+        vault.ensure(prefs.lastSync() == 0 && vault.isEmpty());
 
         Window w = getWindow();
         w.setStatusBarColor(Color.parseColor("#F4F2EC"));
@@ -132,9 +128,25 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent it) {
+        super.onNewIntent(it);
+        setIntent(it);
+        applyIntent(it);
+    }
+
+    /** A anima (ou um `am start`) pode trazer o endereço do Mac junto. */
+    private void applyIntent(Intent it) {
+        if (it == null) return;
+        String host = it.getStringExtra("host");
+        if (host != null && !host.isEmpty()) {
+            prefs.save(host, it.getIntExtra("port", 7788), it.getStringExtra("token"), prefs.theme());
+        }
+    }
+
+    @Override
     public void onBackPressed() {
         web.evaluateJavascript(
-                "(window.atelietBack && window.atelietBack()) ? 'true' : 'false'",
+                "(window.atelietBack && window.atelietBack()) === true",
                 value -> {
                     if (!"true".equals(value)) {
                         MainActivity.super.onBackPressed();
@@ -154,6 +166,7 @@ public final class MainActivity extends Activity {
                 out.put("path", vault.root().getAbsolutePath());
                 out.put("prefs", Json.parse(prefs.json()));
                 out.put("notes", notesJson());
+                out.put("dirs", dirsJson());
                 return Json.stringify(out);
             } catch (Throwable t) {
                 Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -176,6 +189,16 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public String notes() {
             return Json.stringify(notesJson());
+        }
+
+        @JavascriptInterface
+        public String dirs() {
+            return Json.stringify(dirsJson());
+        }
+
+        @JavascriptInterface
+        public String peek(String path, int bytes) {
+            return vault.head(path, bytes);
         }
 
         @JavascriptInterface
@@ -210,15 +233,17 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String create(String name) {
+        public String create(String name, String folder) {
             String clean = name == null ? "" : name.trim();
             if (clean.isEmpty()) clean = "sem titulo";
             clean = clean.replaceAll("[\\\\/:*?\"<>|]", "-");
             if (!clean.endsWith(".md")) clean += ".md";
-            String path = "Notas/" + clean;
+            String base = folder == null || folder.isEmpty() ? "" : folder + "/";
+            if (base.isEmpty()) base = "Notas/";
+            String path = base + clean;
             int n = 2;
             while (vault.resolve(path) != null && vault.resolve(path).exists()) {
-                path = "Notas/" + clean.substring(0, clean.length() - 3) + " " + n + ".md";
+                path = base + clean.substring(0, clean.length() - 3) + " " + n + ".md";
                 n++;
             }
             vault.write(path, "# " + clean.substring(0, clean.length() - 3) + "\n\n");
@@ -236,6 +261,10 @@ public final class MainActivity extends Activity {
             new Thread(new Runnable() {
                 public void run() {
                     String r = Sync.run(vault.root(), host, port, token);
+                    if (r.contains("\"ok\":true")) {
+                        String name = remoteVaultName(host, port, token);
+                        if (name != null && !name.isEmpty()) prefs.vaultName(name);
+                    }
                     try {
                         Map<String, Object> res = Json.obj(Json.parse(r));
                         prefs.lastSync(System.currentTimeMillis(), r);
@@ -248,6 +277,26 @@ public final class MainActivity extends Activity {
                 }
             }).start();
             return "{\"started\":true}";
+        }
+
+        private String remoteVaultName(String host, int port, String token) {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                        new java.net.URL("http://" + host + ":" + port + "/health").openConnection();
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("X-Token", token);
+                java.io.InputStream in = c.getInputStream();
+                byte[] buf = new byte[512];
+                int n = in.read(buf);
+                in.close();
+                c.disconnect();
+                if (n <= 0) return null;
+                Map<String, Object> h = Json.obj(Json.parse(new String(buf, 0, n, "UTF-8")));
+                return Json.str(h.get("vault"), null);
+            } catch (Exception e) {
+                return null;
+            }
         }
 
         @JavascriptInterface
@@ -285,6 +334,12 @@ public final class MainActivity extends Activity {
         public String installUpdate(String apk) {
             return Updater.install(MainActivity.this, prefs, apk);
         }
+    }
+
+    private List<Object> dirsJson() {
+        List<Object> list = new ArrayList<Object>();
+        for (File d : vault.dirs()) list.add(vault.relative(d));
+        return list;
     }
 
     private List<Object> notesJson() {

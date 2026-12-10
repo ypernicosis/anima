@@ -15,13 +15,11 @@ import java.util.Map;
 /** Atualiza o APK do launcher pelo vaultd do Mac. */
 public final class Updater {
 
-    public static final int VERSION_CODE = 1;
-    public static final String VERSION_NAME = "0.1.0";
     public static final String APK = "anima.apk";
 
     private Updater() {}
 
-    public static String check(Prefs prefs) {
+    public static String check(Context ctx, Prefs prefs) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         try {
             String body = new String(get(prefs, "/app/version.json"), "UTF-8");
@@ -30,9 +28,9 @@ public final class Updater {
             if (entry != null) v = Json.obj(entry);
             int code = (int) Json.num(v.get("versionCode"), 0);
             out.put("ok", true);
-            out.put("available", code > VERSION_CODE);
+            out.put("available", code > versionCode(ctx));
             out.put("version", Json.str(v.get("version"), "?"));
-            out.put("current", VERSION_NAME);
+            out.put("current", versionName(ctx));
             out.put("error", null);
         } catch (Exception e) {
             out.put("ok", false);
@@ -62,6 +60,23 @@ public final class Updater {
             out.put("error", e.getMessage());
         }
         return Json.stringify(out);
+    }
+
+    private static int versionCode(Context c) {
+        try {
+            return (int) c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String versionName(Context c) {
+        try {
+            String v = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            return v == null ? "?" : v;
+        } catch (Exception e) {
+            return "?";
+        }
     }
 
     private static byte[] get(Prefs prefs, String path) throws IOException {

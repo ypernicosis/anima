@@ -1,5 +1,5 @@
-/* ateliet no celular — a mesma página serve de interface, o cofre e o sync
-   ficam do lado nativo (ponte `Ateliet`). */
+/* ateliet no celular — o vault em pastas, como no Mac.
+   A página é a interface; o cofre e o sync ficam do lado nativo (ponte `Ateliet`). */
 (function () {
   "use strict";
 
@@ -7,7 +7,10 @@
 
   var S = {
     notes: [],
+    dirs: [],
     prefs: {},
+    vault: "vault",
+    folder: "",
     path: null,
     text: "",
     mode: "edit",
@@ -59,7 +62,7 @@
     return note.heading || note.name;
   }
 
-  function snippetOf(text) {
+  function stripMd(text) {
     return String(text || "")
       .replace(/^---[\s\S]*?---/, "")
       .replace(/```[\s\S]*?```/g, " ")
@@ -67,20 +70,65 @@
       .replace(/\[\[([^\]|]*)\|?[^\]]*\]\]/g, "$1")
       .replace(/[#>*_`~\-]+/g, " ")
       .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 180);
+      .trim();
   }
 
-  function decorate(notes) {
-    for (var i = 0; i < notes.length; i++) {
-      var n = notes[i];
-      var text = call("read", n.path) || "";
-      var m = text.match(/^\s*#\s+(.+)$/m);
-      n.heading = m ? m[1].trim() : null;
-      n.snippet = snippetOf(text.replace(/^\s*#\s+.+$/m, ""));
-      n.raw = text;
+  function snippetOf(note) {
+    var head = call("peek", note.path, 700) || "";
+    var m = head.match(/^\s*#\s+(.+)$/m);
+    if (m) note.heading = m[1].trim();
+    return stripMd(head.replace(/^\s*#\s+.+$/m, "")).slice(0, 160);
+  }
+
+  /* ---------------------------------------------------------- pastas */
+
+  /** Subpastas imediatas de `folder`, a partir da lista completa. */
+  function children(folder) {
+    var set = {};
+    for (var i = 0; i < S.dirs.length; i++) {
+      var d = S.dirs[i];
+      if (folder) {
+        var p = folder + "/";
+        if (d.indexOf(p) !== 0) continue;
+        var rest = d.slice(p.length);
+        if (rest.indexOf("/") >= 0) continue;
+        set[rest] = d;
+      } else {
+        if (d.indexOf("/") >= 0) continue;
+        set[d] = d;
+      }
     }
-    return notes;
+    return Object.keys(set).sort(function (a, b) {
+      return a.localeCompare(b, "pt-BR");
+    });
+  }
+
+  function notesIn(folder) {
+    var out = [];
+    for (var i = 0; i < S.notes.length; i++) {
+      if (S.notes[i].dir === folder) out.push(S.notes[i]);
+    }
+    out.sort(function (a, b) { return b.mtime - a.mtime; });
+    return out;
+  }
+
+  function countIn(folder) {
+    var n = 0;
+    for (var i = 0; i < S.notes.length; i++) {
+      var d = S.notes[i].dir;
+      if (d === folder || (d && d.indexOf(folder + "/") === 0)) n++;
+    }
+    return n;
+  }
+
+  function parentOf(folder) {
+    if (!folder) return "";
+    var i = folder.lastIndexOf("/");
+    return i < 0 ? "" : folder.slice(0, i);
+  }
+
+  function folderLabel(folder) {
+    return folder || S.vault;
   }
 
   /* ------------------------------------------------------------- boot */
@@ -93,11 +141,7 @@
     var raw = call("boot");
     var b = parse(raw, null);
     if (!b) {
-      var info = "Ateliet=" + typeof window.Ateliet +
-        " boot=" + typeof (window.Ateliet && window.Ateliet.boot) +
-        " keys=" + Object.keys(window.Ateliet || {}).join(",");
-      console.log("diag " + info);
-      view.innerHTML = '<div class="empty">boot vazio · ' + esc(info) + '</div>';
+      view.innerHTML = '<div class="empty">boot vazio · ' + esc(String(raw).slice(0, 200)) + '</div>';
       return;
     }
     if (!b.ok) {
@@ -105,11 +149,14 @@
       return;
     }
     S.prefs = b.prefs || {};
-    S.notes = decorate(b.notes || []);
-    $("#vaultName").textContent = b.vault || "vault";
+    S.notes = b.notes || [];
+    S.dirs = b.dirs || [];
+    S.vault = (b.prefs && b.prefs.vault) || b.vault || "vault";
+    $("#vaultName").textContent = S.vault;
     applyTheme();
     renderList();
-    if (b.path) document.title = "ateliet · " + b.vault;
+    document.title = "ateliet · " + S.vault;
+    setTimeout(function () { autoSync("boot"); }, 700);
   }
 
   function applyTheme() {
@@ -117,7 +164,8 @@
   }
 
   function refreshNotes() {
-    S.notes = decorate(parse(call("notes"), []) || []);
+    S.notes = parse(call("notes"), []) || [];
+    S.dirs = parse(call("dirs"), []) || [];
     if (S.view === "list") renderList();
   }
 
@@ -130,37 +178,103 @@
     $("#back").style.display = "none";
     $("#fab").style.display = "grid";
 
-    var q = S.query.toLowerCase();
-    var list = S.notes.filter(function (n) {
-      if (!q) return true;
-      return (titleOf(n) + " " + n.path).toLowerCase().indexOf(q) >= 0 ||
-        (n.raw || "").toLowerCase().indexOf(q) >= 0;
-    });
-
+    var q = S.query.trim().toLowerCase();
     var html = '<div class="search"><input id="q" placeholder="buscar no vault" value="' +
       esc(S.query) + '" autocomplete="off" autocorrect="off" spellcheck="false"></div>';
 
-    if (!list.length) {
-      var why = S.query ? "nada encontrado" : "nenhuma nota ainda";
-      var d = parse(call("diag"), null);
-      if (!S.query && d) why += " · " + (d.notes || 0) + " notas em " + (d.path || "?");
-      html += '<div class="empty">' + esc(why) + "</div>";
+    if (q) {
+      html += renderSearch(q);
     } else {
-      html += '<ul class="notes">';
-      for (var i = 0; i < list.length; i++) {
-        var n = list[i];
-        var meta = (n.dir ? n.dir + " · " : "") + fmtDate(n.mtime);
-        html += '<li data-path="' + esc(n.path) + '">' +
-          '<div class="n-title">' + esc(titleOf(n)) + "</div>" +
-          '<div class="n-meta">' + esc(meta) + "</div>" +
-          '<div class="n-snippet">' + esc(n.snippet || "nota vazia") + "</div>" +
-          "</li>";
-      }
-      html += "</ul>";
+      html += renderFolder();
     }
 
     view.innerHTML = html;
+    wire();
+  }
 
+  function renderFolder() {
+    var folders = children(S.folder);
+    var notes = notesIn(S.folder);
+    var crumb = S.folder
+      ? '<div class="crumb">' + esc(S.folder.split("/").join("  ›  ")) + "</div>"
+      : '<div class="crumb">' + esc(S.vault) + "</div>";
+
+    if (!folders.length && !notes.length) {
+      return crumb + '<div class="empty">pasta vazia</div>';
+    }
+
+    var html = crumb + '<ul class="notes">';
+
+    for (var i = 0; i < folders.length; i++) {
+      var f = folders[i];
+      var full = S.folder ? S.folder + "/" + f : f;
+      var n = countIn(full);
+      html += '<li class="folder" data-folder="' + esc(full) + '">' +
+        '<span class="folder-icon">' +
+        '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>' +
+        '</span>' +
+        '<span class="folder-name">' + esc(f) + "</span>" +
+        '<span class="folder-count">' + n + "</span>" +
+        '<span class="chev">›</span></li>';
+    }
+
+    var cap = 60;
+    for (var j = 0; j < notes.length && j < cap; j++) {
+      var note = notes[j];
+      var snip = snippetOf(note);
+      html += '<li data-path="' + esc(note.path) + '">' +
+        '<div class="n-title">' + esc(titleOf(note)) + "</div>" +
+        '<div class="n-meta">' + esc(fmtDate(note.mtime)) + "</div>" +
+        '<div class="n-snippet">' + esc(snip || "nota vazia") + "</div>" +
+        "</li>";
+    }
+    html += "</ul>";
+    if (notes.length > cap) {
+      html += '<div class="more">mais ' + (notes.length - cap) + " notas nesta pasta — use a busca</div>";
+    }
+    return html;
+  }
+
+  function renderSearch(q) {
+    var found = [];
+    for (var i = 0; i < S.notes.length && found.length < 40; i++) {
+      var n = S.notes[i];
+      var hit = (n.name + " " + n.path).toLowerCase().indexOf(q) >= 0;
+      if (!hit) {
+        var head = (call("peek", n.path, 800) || "").toLowerCase();
+        hit = head.indexOf(q) >= 0;
+      }
+      if (hit) found.push(n);
+    }
+    if (!found.length) return '<div class="empty">nada encontrado</div>';
+    var html = '<ul class="notes">';
+    for (var j = 0; j < found.length; j++) {
+      var note = found[j];
+      snippetOf(note);
+      html += '<li data-path="' + esc(note.path) + '">' +
+        '<div class="n-title">' + esc(titleOf(note)) + "</div>" +
+        '<div class="n-meta">' + esc(note.dir || S.vault) + " · " + esc(fmtDate(note.mtime)) + "</div>" +
+        '<div class="n-snippet">' + esc(stripMd(call("peek", note.path, 400) || "").slice(0, 160)) + "</div>" +
+        "</li>";
+    }
+    return html + "</ul>";
+  }
+
+  /** toque longo: apagar a nota. */
+  function hold(el, fn) {
+    var timer = null;
+    function cancel() { if (timer) { clearTimeout(timer); timer = null; } }
+    el.addEventListener("touchstart", function () {
+      cancel();
+      timer = setTimeout(function () { timer = null; fn(); }, 550);
+    }, { passive: true });
+    el.addEventListener("touchend", cancel);
+    el.addEventListener("touchmove", cancel);
+    el.addEventListener("touchcancel", cancel);
+    el.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  }
+
+  function wire() {
     var input = $("#q");
     if (input) {
       input.addEventListener("input", function () {
@@ -172,19 +286,33 @@
         try { q2.setSelectionRange(pos, pos); } catch (e) {}
       });
     }
-
+    Array.prototype.forEach.call(view.querySelectorAll("li[data-folder]"), function (li) {
+      li.addEventListener("click", function () {
+        S.folder = li.getAttribute("data-folder");
+        S.query = "";
+        renderList();
+        view.scrollTop = 0;
+      });
+    });
     Array.prototype.forEach.call(view.querySelectorAll("li[data-path]"), function (li) {
       li.addEventListener("click", function () { openNote(li.getAttribute("data-path")); });
+      hold(li, function () {
+        var path = li.getAttribute("data-path");
+        var name = li.querySelector(".n-title");
+        if (confirm("apagar \"" + (name ? name.textContent : path) + "\"?")) {
+          call("remove", path);
+          refreshNotes();
+          toast("apagada");
+        }
+      });
     });
   }
 
   /* -------------------------------------------------------------- nota */
 
   function openNote(path) {
-    var note = null;
-    for (var i = 0; i < S.notes.length; i++) if (S.notes[i].path === path) note = S.notes[i];
     S.path = path;
-    S.text = note ? note.raw : (call("read", path) || "");
+    S.text = call("read", path) || "";
     S.mode = "edit";
     S.dirty = false;
     document.body.classList.add("in-note");
@@ -241,6 +369,7 @@
 
   function save() {
     if (!S.path) return;
+    schedulePush();
     var r = parse(call("write", S.path, S.text), { ok: false });
     if (r && r.ok) {
       S.dirty = false;
@@ -248,10 +377,8 @@
       if (st) st.textContent = "salvo";
       for (var i = 0; i < S.notes.length; i++) {
         if (S.notes[i].path === S.path) {
-          S.notes[i].raw = S.text;
           var m = S.text.match(/^\s*#\s+(.+)$/m);
           S.notes[i].heading = m ? m[1].trim() : null;
-          S.notes[i].snippet = snippetOf(S.text.replace(/^\s*#\s+.+$/m, ""));
         }
       }
     } else {
@@ -262,10 +389,66 @@
   function newNote() {
     var name = prompt("nome da nota");
     if (name === null) return;
-    var r = parse(call("create", name), { ok: false });
+    var r = parse(call("create", name, S.folder), { ok: false });
     if (!r || !r.ok) { toast("não consegui criar"); return; }
     refreshNotes();
     openNote(r.path);
+  }
+
+  /* ------------------------------------------------- sync automático */
+
+  var auto = { running: false };
+
+  function configured() {
+    return !!(S.prefs && S.prefs.host && S.prefs.token);
+  }
+
+  function busy(on) {
+    var b = $("#btnSync");
+    if (b) b.classList.toggle("busy", !!on);
+  }
+
+  /** Sincroniza em silêncio: abrir o app, salvar, voltar para ele. */
+  function autoSync(reason) {
+    if (!configured() || auto.running) return;
+    auto.running = true;
+    busy(true);
+    var started = parse(call("startSync", S.prefs.host, S.prefs.port, S.prefs.token), null);
+    if (!started || started.started === false) {
+      auto.running = false;
+      busy(false);
+      return;
+    }
+    pollAuto(0);
+  }
+
+  function pollAuto(tick) {
+    var st = parse(call("syncStatus"), null);
+    if (!st || st.running) {
+      if (tick > 3600) { auto.running = false; busy(false); return; }
+      setTimeout(function () { pollAuto(tick + 1); }, 400);
+      return;
+    }
+    auto.running = false;
+    busy(false);
+    var r = st.result;
+    if (!r || !r.ok) return;
+
+    S.prefs.lastSync = r.at;
+    S.prefs.lastSyncSummary = JSON.stringify(r);
+
+    if (r.pulled || r.pushed || r.deleted || r.conflicts) {
+      var wasList = S.view === "list";
+      S.notes = parse(call("notes"), []) || S.notes;
+      S.dirs = parse(call("dirs"), []) || S.dirs;
+      if (wasList) renderList();
+      if (r.conflicts) toast(r.conflicts + " conflito(s) resolvido(s)");
+    }
+  }
+
+  function schedulePush() {
+    clearTimeout(S.pushTimer);
+    S.pushTimer = setTimeout(function () { autoSync("save"); }, 1600);
   }
 
   /* ------------------------------------------------------------ markdown */
@@ -427,7 +610,7 @@
       "<p>No Mac, rode <code>vaultd --vault &lt;seu vault&gt; --port " + (p.port || 7788) +
       "</code> e use o endereço e o token que ele mostrar.</p>" +
       '<label class="field"><span>endereço do Mac</span>' +
-      '<input id="host" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="192.168.0.10" value="' + esc(p.host || "") + '"></label>' +
+      '<input id="host" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="macvpn.local" value="' + esc(p.host || "") + '"></label>' +
       '<label class="field"><span>porta</span>' +
       '<input id="port" inputmode="numeric" value="' + (p.port || 7788) + '"></label>' +
       '<label class="field"><span>token</span>' +
@@ -484,7 +667,7 @@
 
     if (r.ok) {
       log.textContent = "pronto · " + r.pulled + " baixadas · " + r.pushed + " enviadas" +
-        (r.conflicts ? " · " + r.conflicts + " conflito(s)" : "") +
+        (r.conflicts ? " · " + r.conflicts + " resolvido(s)" : "") +
         (r.deleted ? " · " + r.deleted + " apagadas" : "") +
         " · " + r.ms + " ms";
       toast("sincronizado");
@@ -547,6 +730,13 @@
     if (S.view === "note") {
       if (S.dirty) save();
       renderList();
+      setTimeout(function () { autoSync("back"); }, 200);
+      return true;
+    }
+    if (S.folder) {
+      S.folder = parentOf(S.folder);
+      renderList();
+      view.scrollTop = 0;
       return true;
     }
     return false;
@@ -563,5 +753,8 @@
       openSync();
     });
     $("#btnMenu").addEventListener("click", openMenu);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) autoSync("resume");
+    });
   });
 })();
