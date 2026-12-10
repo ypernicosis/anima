@@ -532,7 +532,7 @@ fn paint_button(
         Stroke::new(1.0, skin.border)
     };
     ui.painter()
-        .rect(rect, 8.0, fill, stroke, StrokeKind::Inside);
+        .rect(rect, 2.0, fill, stroke, StrokeKind::Inside);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -761,9 +761,9 @@ impl Anima {
         };
         p.rect(
             rect,
-            14.0,
+            4.0,
             fill,
-            Stroke::new(if selected { 1.4 } else { 1.0 }, border),
+            Stroke::new(if selected { 1.6 } else { 1.0 }, border),
             StrokeKind::Inside,
         );
 
@@ -875,7 +875,7 @@ impl Anima {
         let p = ui.painter().clone();
         p.rect(
             rect,
-            12.0,
+            4.0,
             skin.panel,
             Stroke::new(1.0, skin.border),
             StrokeKind::Inside,
@@ -1001,7 +1001,7 @@ impl Anima {
             let hover = resp.hovered();
             p.rect(
                 chip,
-                7.0,
+                2.0,
                 if on {
                     skin.accent_soft
                 } else if hover {
@@ -1180,14 +1180,22 @@ impl eframe::App for Anima {
                 let margin = 36.0;
                 let gap = 18.0;
                 let total = (rect.width() - margin * 2.0 - gap).max(0.0);
-                let cw = (total / 2.0).min(440.0);
-                let cards_w = cw * 2.0 + gap;
+                // 7/5: the selected mode takes the larger field, like the
+                // asymmetric pages the library showed us.
+                let (w_left, w_right) = if self.selected == Mode::Ateliet {
+                    (total * 0.58, total * 0.42)
+                } else {
+                    (total * 0.42, total * 0.58)
+                };
+                let cards_w = total + gap;
                 let cx = rect.left() + (rect.width() - cards_w) / 2.0;
                 let cards_y = y + 28.0;
                 let ch = 240.0;
-                let left_card = Rect::from_min_size(Pos2::new(cx, cards_y), Vec2::new(cw, ch));
-                let right_card =
-                    Rect::from_min_size(Pos2::new(cx + cw + gap, cards_y), Vec2::new(cw, ch));
+                let left_card = Rect::from_min_size(Pos2::new(cx, cards_y), Vec2::new(w_left, ch));
+                let right_card = Rect::from_min_size(
+                    Pos2::new(cx + w_left + gap, cards_y),
+                    Vec2::new(w_right, ch),
+                );
                 self.card(ui, left_card, Mode::Ateliet, skin);
                 self.card(ui, right_card, Mode::Techne, skin);
 
@@ -1216,7 +1224,7 @@ impl eframe::App for Anima {
                         );
                         p.rect(
                             toast,
-                            8.0,
+                            4.0,
                             skin.panel_hi,
                             Stroke::new(1.0, if bad { skin.error } else { skin.border }),
                             StrokeKind::Inside,
