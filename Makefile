@@ -19,5 +19,8 @@ bundle:
 install:
 	sh scripts/bundle-macos.sh --install
 
+smoke:
+	sh scripts/smoke.sh
+
 clean:
 	cargo clean
