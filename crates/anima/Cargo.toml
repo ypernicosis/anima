@@ -1,0 +1,19 @@
+[package]
+name = "anima"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "O lançador da suíte anima: escolha entre ateliet e techne."
+default-run = "anima"
+
+[[bin]]
+name = "anima"
+path = "src/main.rs"
+
+[dependencies]
+anima-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard", "links", "persistence"] }

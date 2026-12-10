@@ -1,0 +1,71 @@
+# anima
+
+> um vault. dois jeitos de trabalhar. nenhuma fricção.
+
+**anima** é a porta da suíte: escolha entre **ateliet** (pensar e escrever) e
+**techne** (fazer e produzir) e entre no mesmo vault onde tudo mora. O
+lançador acha os apps, lembra o último modo e o último vault, e abre a porta
+certa em uma tecla.
+
+![a escolha do modo](docs/evidencia/anima-escuro.png)
+
+## por que existe
+
+O ateliet é o caderno. O techne são os cinco estúdios. Faltava o lugar onde
+se escolhe o que fazer sem decidir de novo, toda vez, qual janela abrir.
+A anima é esse lugar, feito em rust, nativo, sem conta e sem nuvem.
+
+## rodando
+
+```sh
+cargo run --release
+```
+
+O lançador procura os apps em `/Applications` (macOS), `~/.local/bin`
+(Linux) e `%LOCALAPPDATA%\Programs` (Windows). Variáveis de ambiente
+`ANIMA_ATELIET` e `ANIMA_TECHNE` apontam para um `.app` ou binário específico.
+
+```sh
+anima                       # a escolha do modo
+anima --list                # o que está instalado e o último vault
+anima --open techne         # abre um modo direto
+anima --vault ~/notas       # escolhe o vault
+anima --open ateliet --vault ~/notas
+```
+
+Atalhos: `1` ateliet, `2` techne, `enter` abrir, `t` tema, `esc` sair.
+
+## arquitetura
+
+```
+crates/anima        lançador egui (a porta)
+crates/anima-core   contrato: modos, descoberta, config, launch (testável)
+brand/              identidade, gerada por código
+docs/               plano, pesquisa, agentes, qa, limpeza
+```
+
+A anima não reimplementa os motores. Ela é o contrato entre os dois apps e o
+vault. A configuração fica em
+`~/Library/Application Support/anima/config.json` (macOS) e guarda o último
+modo, o último vault, os recentes e o tema.
+
+## os modos
+
+| modo | o que faz | onde |
+| --- | --- | --- |
+| **ateliet** | notas, journal, leitor, tracker, mundo | `github.com/ypernicosis/ateliet` |
+| **techne** | letter, visual, cinema, audio, dev | `github.com/ypernicosis/Techne` |
+
+## estado
+
+- [x] lançador com descoberta de apps, vault, recentes, tema e atalhos
+- [x] contrato testado (`cargo test`)
+- [x] screenshot de evidência reproduzível (`ANIMA_SCREENSHOT=…`)
+- [ ] instalador `.app` e ícone (depende da marca)
+- [ ] dock compartilhado entre modos (L2)
+
+## licença
+
+O código da anima é da casa. As fontes embutidas são Inter (SIL OFL 1.1) e
+Newsreader (SIL OFL 1.1); as licenças estão em
+`crates/anima/assets/fonts/`.
