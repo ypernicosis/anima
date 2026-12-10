@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -158,7 +157,7 @@ struct Download<'a> {
 
 fn run_gallery_dl(bin: &Path, d: &Download) -> Result<(), String> {
     let limit = if d.limit == 0 || d.limit > MAX_IMAGES { MAX_IMAGES } else { d.limit };
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::util::command(bin);
     cmd.args(["--config-ignore", "--no-input", "--range", &format!("1-{}", limit + 1), "--filesize-max", &pictogrep::MAX_IMAGE_BYTES.to_string()])
         .args(["--filter", "extension in ('gif','jpeg','jpg','png','webp')"]);
     if let Some(a) = d.archive {

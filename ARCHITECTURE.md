@@ -42,6 +42,14 @@ O repositório é um workspace com dois crates, mais um terceiro vazio:
 - **`.` (`ateliet`)**: a janela principal é desenhada com egui, sem GTK. O player auxiliar usa AVKit e, somente para YouTube, uma WKWebView do sistema no macOS. As features são `vision` (CLIP com ONNX Runtime embutido, padrão), `vision-dynamic` (ONNX Runtime do sistema) e `audio` (rodio, padrão).
 - **`compat/tauri` (`tauri-compat`)**: um crate sem código, ligado como dependência `tauri`. Existe só para que o atualizador da versão anterior do Ateliet (feita com Tauri), que compila com `--features tauri/custom-protocol` e roda `build.sh` antes, consiga compilar esta versão e trocar o executável instalado por ela.
 
+## Plataformas
+
+O núcleo e a interface são os mesmos nos três sistemas; só as bordas mudam.
+
+- **macOS**: AVKit para o vídeo de trabalho e AVFoundation para o vídeo das notas e do fundo; `bundle-macos.sh` monta o `.app` e reassina ad hoc.
+- **Linux**: egui/wgpu sem GTK; áudio por ALSA (feature `audio`); vídeo pelo `ffmpeg` do sistema; `bundle-linux.sh` instala em `~/.local` e registra o `.desktop`.
+- **Windows**: MSVC Build Tools; `build.rs` embute ícone, versão e manifesto de DPI/long paths via `winres`; o subsistema de janela evita o console em release; vídeo pelo `ffmpeg`; `bundle-windows.ps1` instala em `%LOCALAPPDATA%\Programs\Ateliet`.
+
 ## Princípios
 
 1. **O vault é a fonte da verdade.** Nada fica num banco próprio. O índice é recalculado a cada abertura e mantido por eventos do watcher.
@@ -88,7 +96,7 @@ imagens, sem índice paralelo.
 
 ## Autoatualização (`src/update.rs`)
 
-`build.rs` grava no binário o commit (`ATELIET_GIT_COMMIT`), o caminho do clone (`ATELIET_SOURCE_DIR`) e as features usadas (`ATELIET_FEATURES`). O app roda `git fetch` no clone e compara o upstream com o commit gravado; para atualizar, roda `git pull --ff-only` e `cargo build -p ateliet --release` com as mesmas features, copia `target/release/ateliet` para o lado do executável em uso (`.ateliet-update`), troca os dois por renomeação e, no macOS, reassina o `.app` ad hoc. Um binário que está no próprio `target/` do clone é recompilado no lugar, com o mesmo perfil. Como o `release` usa `incremental = true`, cada build deixaria uma sessão nova em `target/release/incremental`; ao fim da instalação o atualizador mantém só as sessões do build que acabou e apaga as antigas (`prune_incremental`), e `scripts/clean.sh` faz a mesma limpeza à mão.
+`build.rs` grava no binário o commit (`ATELIET_GIT_COMMIT`), o caminho do clone (`ATELIET_SOURCE_DIR`) e as features usadas (`ATELIET_FEATURES`). O app roda `git fetch` no clone e compara o upstream com o commit gravado; para atualizar, roda `git pull --ff-only` e `cargo build -p ateliet --release` com as mesmas features, copia `target/release/ateliet` (ou `ateliet.exe`) para o lado do executável em uso (`.ateliet-update`), troca os dois por renomeação e, no macOS, reassina o `.app` ad hoc. No Windows o `.exe` em execução pode estar travado; nesse caso um `.cmd` destacado espera o processo terminar, troca o arquivo e só inicia a versão nova se a pessoa pediu reinício. Um binário que está no próprio `target/` do clone é recompilado no lugar, com o mesmo perfil. Como o `release` usa `incremental = true`, cada build deixaria uma sessão nova em `target/release/incremental`; ao fim da instalação o atualizador mantém só as sessões do build que acabou e apaga as antigas (`prune_incremental`), e `scripts/clean.sh` faz a mesma limpeza à mão.
 
 ## Layout do editor (`src/editor.rs`)
 

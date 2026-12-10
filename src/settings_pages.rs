@@ -326,7 +326,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             }
         });
         if matches!(s.scene.as_str(), "colina" | "shire" | "koi" | "dunes") {
-            changed |= kit::setting(ui, "Seguir o relógio do Mac", "A cena amanhece, anoitece e acende as janelas na hora certa. Desligado, o dia passa em três minutos.", p, |ui| kit::toggle(ui, &mut s.follow_time, p).changed());
+            changed |= kit::setting(ui, "Seguir o relógio do sistema", "A cena amanhece, anoitece e acende as janelas na hora certa. Desligado, o dia passa em três minutos.", p, |ui| kit::toggle(ui, &mut s.follow_time, p).changed());
         }
     } else if s.kind == wall::Kind::Image || s.kind == wall::Kind::Video {
         let video = s.kind == wall::Kind::Video;
@@ -365,7 +365,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             });
         }
         if video && !cfg!(target_os = "macos") {
-            ui.label(RichText::new("O vídeo de fundo está disponível no macOS; nos outros sistemas, use uma cena ou uma imagem.").size(11.5).color(p.faint));
+            ui.label(RichText::new("Nos outros sistemas o vídeo de fundo é decodificado pelo ffmpeg; sem ele, use uma cena ou uma imagem.").size(11.5).color(p.faint));
         }
     }
 

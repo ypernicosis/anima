@@ -255,7 +255,7 @@ pub fn running_instance() -> Option<(u16, Home)> {
 #[cfg(unix)]
 pub fn is_running(home: &Home) -> bool {
     use std::os::unix::io::AsRawFd;
-    let canonical = fs::canonicalize(&home.root).unwrap_or_else(|_| home.root.clone());
+    let canonical = dunce::canonicalize(&home.root).unwrap_or_else(|_| home.root.clone());
     let key = hex(&Sha256::digest(canonical.to_string_lossy().as_bytes())[..16]);
     let Some(cache) = dirs::cache_dir() else { return false };
     let Ok(file) = fs::File::open(cache.join("pictogrep").join("locks").join(format!("{key}.lock"))) else { return false };
@@ -403,7 +403,7 @@ pub fn collection_images(home: &Home, name: &str) -> Vec<PathBuf> {
                 continue;
             }
             let path = e.path();
-            let target = fs::read_link(&path).map(|t| if t.is_absolute() { t } else { dir.join(t) }).or_else(|_| fs::canonicalize(&path));
+            let target = fs::read_link(&path).map(|t| if t.is_absolute() { t } else { dir.join(t) }).or_else(|_| dunce::canonicalize(&path));
             if let Ok(t) = target {
                 if is_image_name(&t.to_string_lossy()) {
                     out.push(clean(&t));
@@ -759,7 +759,7 @@ pub fn copy_plan(from: &Home) -> Result<CopyPlan, String> {
 /// The spellings of a folder that can appear inside files that point into it.
 fn root_spellings(root: &Path) -> Vec<String> {
     let mut out = vec![root.to_string_lossy().into_owned()];
-    if let Ok(c) = fs::canonicalize(root) {
+    if let Ok(c) = dunce::canonicalize(root) {
         let c = c.to_string_lossy().into_owned();
         if !out.contains(&c) {
             out.push(c);
@@ -841,8 +841,8 @@ pub fn copy_home(from: &Home, to: &Path, cancel: &std::sync::atomic::AtomicBool,
         return Err(format!("{} is not a Pictogrep library", from.root.display()));
     }
     let to = clean(to);
-    let src_canon = fs::canonicalize(&from.root).unwrap_or_else(|_| from.root.clone());
-    let to_canon = to.parent().and_then(|p| fs::canonicalize(p).ok()).map(|p| p.join(to.file_name().unwrap_or_default())).unwrap_or_else(|| to.clone());
+    let src_canon = dunce::canonicalize(&from.root).unwrap_or_else(|_| from.root.clone());
+    let to_canon = to.parent().and_then(|p| dunce::canonicalize(p).ok()).map(|p| p.join(to.file_name().unwrap_or_default())).unwrap_or_else(|| to.clone());
     if to_canon.starts_with(&src_canon) || src_canon.starts_with(&to_canon) {
         return Err("The copy has to go outside Pictogrep's folder (and not around it).".into());
     }
@@ -887,7 +887,19 @@ pub fn copy_home(from: &Home, to: &Path, cancel: &std::sync::atomic::AtomicBool,
                 Entry::Link(target) => {
                     // Links into the old folder point at the same file in the copy (its final place).
                     let target = if target.is_absolute() { moved(&clean(target), &from_roots, &to).unwrap_or_else(|| target.clone()) } else { target.clone() };
-                    make_link(&target, &dst).map_err(|e| format!("{}: {e}", rel.display()))?;
+                    if let Err(err) = make_link(&target, &dst) {
+                        // Windows without Developer Mode cannot create symlinks.
+                        // Collections accept a real copy; other links are left
+                        // as an explicit error rather than a silent break.
+                        #[cfg(windows)]
+                        if target.is_file() {
+                            fs::copy(&target, &dst).map_err(|e| format!("{}: {e}", rel.display()))?;
+                        } else {
+                            return Err(format!("{}: {err}", rel.display()));
+                        }
+                        #[cfg(not(windows))]
+                        return Err(format!("{}: {err}", rel.display()));
+                    }
                 }
                 Entry::File(n) => {
                     let name = rel.to_string_lossy();
@@ -1062,8 +1074,12 @@ mod tests {
 
     #[test]
     fn ids_match_pictogrep() {
-        // sha256("/a/b.jpg")
-        assert_eq!(image_id(Path::new("/a/./x/../b.jpg")), hex(&Sha256::digest(b"/a/b.jpg")));
+        // Pictogrep hashes the cleaned native spelling of the path.
+        #[cfg(unix)]
+        let want = &b"/a/b.jpg"[..];
+        #[cfg(windows)]
+        let want = &br"\a\b.jpg"[..];
+        assert_eq!(image_id(Path::new("/a/./x/../b.jpg")), hex(&Sha256::digest(want)));
     }
 
     #[test]

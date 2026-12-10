@@ -494,6 +494,10 @@ impl Music {
                 self.import(root, ix, &b, &pid, &name);
             }
             Cmd::PlayPlaylist(pid) => {
+                if !mac() {
+                    self.toasts.push("O app Música só pode ser controlado no Mac.".into());
+                    return;
+                }
                 self.stop_file();
                 self.spawn(move |tx| {
                     if let Err(e) = osascript(&format!("tell application \"Music\" to play (first user playlist whose persistent ID is {})", q(&pid)), "AppleScript") {
@@ -504,6 +508,10 @@ impl Music {
                 self.app_now = Some(Now { source: Source::App, playing: true, ..Default::default() });
             }
             Cmd::Reveal(pid, tid) => {
+                if !mac() {
+                    self.toasts.push("O app Música só pode ser controlado no Mac.".into());
+                    return;
+                }
                 self.spawn(move |tx| {
                     if let Err(e) = osascript(&format!("tell application \"Music\"\nset p to (first user playlist whose persistent ID is {})\nreveal (first track of p whose persistent ID is {})\nactivate\nend tell", q(&pid), q(&tid)), "AppleScript") {
                         let _ = tx.send(Job::Error(e));
@@ -515,6 +523,10 @@ impl Music {
 
     /// Bring a playlist of the app into a book's soundtrack (in the background).
     pub fn import(&mut self, root: &Path, ix: &Index, b: &Book, pid: &str, name: &str) {
+        if !mac() {
+            self.toasts.push("O app Música só pode ser controlado no Mac.".into());
+            return;
+        }
         self.busy = Some(format!("Importando \"{name}\"…"));
         let (root, b2, pid, name) = (root.to_path_buf(), b.clone(), pid.to_string(), name.to_string());
         let link = book::note_link(ix, &b.path, &tr::path(b));

@@ -204,6 +204,38 @@ impl Vault {
     }
 }
 
+/// A vault-relative name Windows cannot store. The check only applies there:
+/// on macOS and Linux these names are legal, but a vault that may travel
+/// between systems is better kept portable.
+pub fn name_problem(path: &str) -> Option<String> {
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+    #[cfg(windows)]
+    {
+        for part in path.split('/') {
+            if part.is_empty() {
+                continue;
+            }
+            if let Some(c) = part.chars().find(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')) {
+                return Some(format!("O Windows não aceita o caractere \"{c}\" em nomes de arquivo."));
+            }
+            if part.ends_with('.') || part.ends_with(' ') {
+                return Some("O Windows não aceita nome terminado em ponto ou espaço.".into());
+            }
+            let stem = part.split('.').next().unwrap_or(part).trim().to_ascii_uppercase();
+            let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+            if reserved {
+                return Some(format!("\"{stem}\" é um nome reservado do Windows."));
+            }
+        }
+        None
+    }
+}
+
 /// Last path segment without `.md`.
 pub fn basename(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);

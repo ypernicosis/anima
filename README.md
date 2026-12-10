@@ -5,6 +5,7 @@
   </picture>
 </h1>
 
+[![Build](https://github.com/ypernicosis/ateliet/actions/workflows/build.yml/badge.svg)](https://github.com/ypernicosis/ateliet/actions/workflows/build.yml)
 
 Um clone minimalista do Obsidian, escrito em **Rust**, que abre **o mesmo vault** que o Obsidian, com as mesmas notas e configurações.
 
@@ -16,14 +17,21 @@ Nas notas, **Ctrl/Cmd+F** abre a busca por palavra ou trecho, sem distinguir mai
 
 ## Rodando
 
-Requisitos: Rust (stable). Na primeira compilação, o crate `ort` baixa o ONNX Runtime (usado pela busca de imagens por descrição) e o liga estaticamente ao binário. Sem acesso a esses binários, compile com `--no-default-features --features vision-dynamic,audio` e aponte `ORT_DYLIB_PATH` para uma `libonnxruntime` instalada no sistema; com `--no-default-features --features audio`, a busca de imagens fica só por nome. No Linux, o áudio precisa dos cabeçalhos da ALSA (`libasound2-dev`); sem eles, deixe `audio` de fora.
+Requisitos: **Rust stable** e o compilador C do sistema (Xcode Command Line Tools no macOS, GCC/Clang no Linux, Visual Studio Build Tools com "Desenvolvimento para desktop com C++" no Windows). Na primeira compilação, o crate `ort` baixa o ONNX Runtime (usado pela busca de imagens por descrição) e o liga estaticamente ao binário. Sem acesso a esses binários, compile com `--no-default-features --features vision-dynamic,audio` e aponte `ORT_DYLIB_PATH` para uma `libonnxruntime` instalada no sistema; com `--no-default-features --features audio`, a busca de imagens fica só por nome.
+
+No Linux, o áudio usa ALSA: instale os cabeçalhos (`libasound2-dev` no Debian/Ubuntu, `alsa-lib-devel` no Fedora, `alsa-lib` no Arch) ou compile sem `audio`. O restante da interface é egui/wgpu e não precisa de GTK nem de Chromium.
 
 ```sh
-cargo run --release -- ~/caminho/do/vault
-sh scripts/bundle-macos.sh --install    # macOS: gera e instala /Applications/Ateliet.app
+cargo run --release --locked -- ~/caminho/do/vault
+
+sh scripts/bundle-macos.sh --install      # macOS: gera e instala /Applications/Ateliet.app
+sh scripts/bundle-linux.sh --install      # Linux: instala em ~/.local e cria o atalho no menu
+powershell -ExecutionPolicy Bypass -File scripts\bundle-windows.ps1 -Install   # Windows
 ```
 
 Sem argumento, o Ateliet reabre o último vault ou mostra o seletor, que já lista os vaults conhecidos pelo Obsidian.
+
+**Vídeo**: nas notas e no fundo, o macOS usa AVKit/AVFoundation e os outros sistemas usam o **ffmpeg** (`sudo apt install ffmpeg`, `winget install Gyan.FFmpeg`, `brew install ffmpeg`). Sem ele, o app abre os vídeos no player do sistema e as demais funções continuam normais. O player integrado do painel de trabalho é do macOS; no Linux e no Windows o painel abre o vídeo fora.
 
 ## O que funciona
 
@@ -57,9 +65,13 @@ A biblioteca compartilhada com o Pictogrep (Configurações › Imagens) aparece
 
 Não há plugins da comunidade: eles dependem de um navegador. Os arquivos deles em `.obsidian/plugins/` não são tocados, e o Obsidian continua a usá-los no mesmo vault.
 
-## Instalando no macOS
+## Instalando
 
-O Ateliet é compilado a partir deste repositório, e o botão de atualizar usa o mesmo clone depois. Por isso, guarde o clone num lugar fixo (o exemplo usa `~/Developer/ateliet`) e não o apague nem mova depois de instalar.
+O Ateliet é compilado a partir deste repositório, e o botão de atualizar usa o mesmo clone depois. Por isso, guarde o clone num lugar fixo (o exemplo usa `~/Developer/ateliet`) e não o apague nem mova depois de instalar. Os três scripts instalam o executável numa pasta gravável pelo usuário — `/Applications` no macOS, `~/.local/bin` no Linux, `%LOCALAPPDATA%\Programs\Ateliet` no Windows — que é o que o autoatualizador precisa para trocar o binário.
+
+### macOS
+
+Requisito: macOS 13.4 ou mais novo (Apple Silicon ou Intel).
 
 ```sh
 # 1. Ferramentas da Apple (git, compilador). Pule se já estiverem instaladas.
@@ -79,9 +91,63 @@ sh scripts/bundle-macos.sh --install
 open /Applications/Ateliet.app
 ```
 
-Se você já tem um clone, troque os passos 3 e 4 por: feche o Ateliet, entre na pasta do clone, rode `git checkout main && git pull` e depois o passo 4.
-
 **Vindo da versão com webview.** O Ateliet instalado antes desta versão (feito com Tauri) se atualiza para esta pelo próprio botão de atualizar: ele puxa o clone, roda `build.sh` (que agora não faz nada) e compila com `--features tauri/custom-protocol`, que um pacote vazio em `compat/tauri` mantém válido. O executável dentro de `/Applications/Ateliet.app` é trocado pelo novo e, ao reiniciar, abre a interface nativa. Notas, vaults e configurações continuam onde estavam.
+
+### Linux
+
+```sh
+# 1. Ferramentas (escolha a sua distribuição)
+sudo apt install build-essential pkg-config libasound2-dev libssl-dev \
+  libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev   # Debian/Ubuntu
+# sudo dnf install gcc gcc-c++ pkgconf-pkg-config alsa-lib-devel openssl-devel \
+#   libxkbcommon-devel wayland-devel libX11-devel libXcursor-devel libXi-devel \
+#   libXrandr-devel                                                                   # Fedora
+# sudo pacman -S --needed base-devel pkgconf alsa-lib openssl libxkbcommon wayland \
+#   libx11 libxcursor libxi libxrandr                                                 # Arch
+
+# 2. Rust
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source "$HOME/.cargo/env"
+
+# 3. O código
+mkdir -p ~/Developer && cd ~/Developer
+git clone https://github.com/ypernicosis/ateliet.git
+cd ateliet
+
+# 4. Compilar e instalar em ~/.local (PREFIX=/outro/caminho para mudar;
+#    o caminho precisa ser gravável pelo usuário para o autoatualizador)
+sh scripts/bundle-linux.sh --install
+~/.local/bin/ateliet
+```
+
+O script também gera `dist/ateliet-<versão>-linux-<arch>.tar.gz` com o binário, o ícone e o arquivo `.desktop`. O atalho **Ateliet** aparece no menu de aplicativos; se `~/.local/bin` não estiver no `PATH`, o `.desktop` já usa o caminho absoluto. Para usar só o tarball, descompacte onde quiser e rode `bin/ateliet`. O áudio pode ser dispensado compilando com `cargo build --release --no-default-features --features vision`. Os diálogos de arquivo usam o `xdg-desktop-portal`; em ambientes mínimos, instale `xdg-desktop-portal` e o backend da sua interface (`xdg-desktop-portal-gtk` ou `-kde`). Quadrinhos CBR/CB7 usam `bsdtar`, `unrar` ou `7z` (no Debian/Ubuntu, `libarchive-tools`, `unrar` ou `p7zip-full`).
+
+O tarball do CI é compilado no Ubuntu mais recente e precisa de uma glibc igual ou mais nova, além de `libasound2`, `libxkbcommon` e driver Vulkan/GL em tempo de execução. Para uma distribuição antiga, compile no próprio sistema (ou numa imagem dela); o código não usa nada específico de versão. Para abrir `.md` com o Ateliet pelo gerenciador de arquivos, depois de instalar: `xdg-mime default ateliet.desktop text/markdown`. No Windows, use **Abrir com** e escolha `%LOCALAPPDATA%\Programs\Ateliet\ateliet.exe`.
+
+### Windows
+
+Requisitos: Windows 10/11 x64, [Rust](https://rustup.rs) e **Visual Studio Build Tools** com a carga "Desenvolvimento para desktop com C++" (o linker e o compilador de recursos vêm daí). Não é preciso GTK, WebView2 nem nada além do sistema.
+
+```powershell
+# 1. Ferramentas (uma vez). Git, Rust e as Build Tools com a carga C++.
+winget install Git.Git
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install Rustlang.Rustup
+# Feche e reabra o terminal depois de instalar. Se as Build Tools já existirem,
+# abra o Visual Studio Installer e marque "Desenvolvimento para desktop com C++".
+
+# 2. O código
+mkdir "$HOME\Developer"; cd "$HOME\Developer"
+git clone https://github.com/ypernicosis/ateliet.git
+cd ateliet
+
+# 3. Compilar e instalar em %LOCALAPPDATA%\Programs\Ateliet
+powershell -ExecutionPolicy Bypass -File scripts\bundle-windows.ps1 -Install
+```
+
+O script cria o atalho **Ateliet** no menu Iniciar e também deixa `dist\ateliet-<versão>-windows-x86_64.zip` com o executável. Se preferir não instalar, rode o `.exe` direto da pasta descompactada. Em builds de release o Windows não abre console atrás da janela; para ver mensagens de erro, use `cargo run` (build de debug).
+
+O build usa o runtime C++ do MSVC. Windows 10/11 normalmente já o tem; se o app não abrir por falta de `vcruntime140.dll`/`msvcp140.dll`, instale o **Microsoft Visual C++ Redistributable** (`winget install Microsoft.VCRedist.2015+.x64`). Quadrinhos CBR/CB7 usam `tar`/`bsdtar`, `unrar` ou `7z`: o `tar` do Windows 10+ já lê a maioria; para RAR antigo, instale o 7-Zip.
 
 ## Atualizando
 
@@ -89,14 +155,14 @@ No pé da barra lateral esquerda fica o botão de atualizar (também na paleta d
 
 1. roda `git pull --ff-only` no clone;
 2. compila (`cargo build --release`, com `--locked`, com as mesmas features com que foi compilado; as dependências e o que não mudou ficam do build anterior em `target/`, então a compilação refaz só o código alterado; a primeira, ou a que vem depois de atualizar o Rust, compila tudo);
-3. troca o executável do app instalado (dentro do `.app`) e oferece reiniciar;
+3. troca o executável do app instalado (dentro do `.app`, em `~/.local/bin` ou em `%LOCALAPPDATA%\Programs\Ateliet`) e oferece reiniciar. No Windows, se o `.exe` em execução estiver travado, a troca é feita por um script auxiliar assim que o processo fecha; o mesmo botão inicia a versão nova;
 4. apaga as sessões de compilação incremental que ficaram para trás (veja abaixo).
 
 O Cargo abre uma sessão incremental nova a cada compilação e nunca apaga as antigas. Como o perfil `release` do Ateliet usa `incremental = true` para as atualizações serem rápidas, cada atualização acrescentava algumas centenas de MB em `target/` para sempre. Depois de instalar, o Ateliet remove todas as sessões que não são as do build que acabou de terminar e as configurações de features que não são mais usadas; a próxima atualização continua incremental. O aviso de atualização pronta mostra quanto foi liberado.
 
 Para liberar o build inteiro (ou o que sobrou de builds de desenvolvimento), rode `sh scripts/clean.sh`; ele mantém a sessão mais nova de cada configuração. `sh scripts/clean.sh --all` apaga `target/` por completo — a próxima atualização recompila tudo e demora bem mais.
 
-O progresso aparece na janela. Se um passo falhar, a mensagem mostra o erro e dá para tentar de novo; o app instalado só é trocado quando tudo compilou.
+O progresso aparece na janela. Se um passo falhar, a mensagem mostra o erro e dá para tentar de novo; o app instalado só é trocado quando tudo compilou. No Windows, o botão funciona na versão instalada (`bundle-windows.ps1 -Install`); um `.exe` rodando de dentro de `target/` não pode ser recompilado por cima, então feche-o e rode `cargo build --release`.
 
 **Atualização automática** (ligada por padrão, com a chave na mesma janela). Quando a verificação acha commits novos, o Ateliet faz os passos 1 a 3 sozinho, em segundo plano, e no fim oferece reiniciar. Quem não reiniciar abre a versão nova da próxima vez. Se algum passo falhar (por exemplo, o clone tem mudanças locais que impedem o `git pull --ff-only`), aparece um aviso com o erro e o mesmo commit não é tentado de novo até o app reabrir. O app guarda o caminho do clone em que foi compilado (ou o de `ATELIET_SOURCE`): se você mover o clone, compile e instale de novo a partir do novo lugar.
 
@@ -129,7 +195,7 @@ Com o Pictogrep instalado, o modo imagens usa **a mesma pasta** que ele (Setting
 - **Imagens e coleções são as mesmas nos dois apps.** As coleções do Pictogrep aparecem no painel esquerdo do modo imagens. Arrastar imagens para uma coleção, criar, renomear ou apagar coleções e importar imagens grava no formato do Pictogrep: arquivos em `library/` e um link por imagem em `collections/<nome>/`. Uma imagem do vault arrastada para uma coleção é copiada para a biblioteca.
 - **Os dois nunca escrevem o mesmo arquivo ao mesmo tempo.** Com o Pictogrep aberto, o Ateliet só grava os arquivos e pede a ele, pela API local, que releia a biblioteca. Com ele fechado, o Ateliet atualiza `data/library-state.json`.
 - **O que o Pictogrep já analisou não é analisado de novo.** Os vetores de `data/embeddings-v1.bin` usam o mesmo modelo e são reaproveitados.
-- **Uma biblioteca só do Ateliet.** "Copy library…" (Settings → Images) copia a pasta inteira do Pictogrep para uma pasta do Ateliet (`~/.local/share/ateliet/library`, `~/Library/Application Support/ateliet/library` no macOS, ou outra escolhida) e passa a usá-la: imagens, coleções, o que já foi analisado para a busca, quadros seguidos do Pinterest, plugins e o que eles guardaram, e os storyboards do Pictogrep. Os links das coleções e os caminhos guardados em JSON e nos vetores passam a apontar para a cópia, e os arquivos mantêm as datas, então nada é analisado de novo. A cópia é feita ao lado e só é colocada no lugar no fim; cancelada ou com erro, não fica nada pela metade. Em APFS, Btrfs e XFS os arquivos copiados dividem espaço com os originais até um deles mudar. Depois disso as duas bibliotecas são independentes: o Ateliet funciona igual com o Pictogrep aberto, fechado ou desinstalado (e o Pictogrep pode usar a cópia se for aberto com `PICTOGREP_HOME` apontando para ela).
+- **Uma biblioteca só do Ateliet.** "Copy library…" (Settings → Images) copia a pasta inteira do Pictogrep para uma pasta do Ateliet (`~/.local/share/ateliet/library`, `~/Library/Application Support/ateliet/library` no macOS, `%APPDATA%\ateliet\library` no Windows, ou outra escolhida) e passa a usá-la: imagens, coleções, o que já foi analisado para a busca, quadros seguidos do Pinterest, plugins e o que eles guardaram, e os storyboards do Pictogrep. Os links das coleções e os caminhos guardados em JSON e nos vetores passam a apontar para a cópia, e os arquivos mantêm as datas, então nada é analisado de novo. A cópia é feita ao lado e só é colocada no lugar no fim; cancelada ou com erro, não fica nada pela metade. Em APFS, Btrfs e XFS os arquivos copiados dividem espaço com os originais até um deles mudar. Depois disso as duas bibliotecas são independentes: o Ateliet funciona igual com o Pictogrep aberto, fechado ou desinstalado (e o Pictogrep pode usar a cópia se for aberto com `PICTOGREP_HOME` apontando para ela).
 
 ### Importar do Pinterest
 

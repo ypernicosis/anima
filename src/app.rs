@@ -280,8 +280,21 @@ pub struct App {
     screenshot_taken: bool,
 }
 
+fn normalize_locale(l: &str) -> Option<String> {
+    let l = l.split('.').next().unwrap_or("").replace('_', "-").to_lowercase();
+    (!l.is_empty() && l != "c" && l != "posix").then_some(l)
+}
+
 fn system_locale() -> String {
-    std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).ok().map(|l| l.split('.').next().unwrap_or("en").replace('_', "-").to_lowercase()).filter(|l| !l.is_empty() && l != "c" && l != "posix").unwrap_or_else(|| "en".into())
+    // Unix shells expose the locale in the environment; Windows normally
+    // does not, so ask the system when those are absent.
+    std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LC_MESSAGES"))
+        .or_else(|_| std::env::var("LANG"))
+        .ok()
+        .and_then(|l| normalize_locale(&l))
+        .or_else(|| sys_locale::get_locale().and_then(|l| normalize_locale(&l)))
+        .unwrap_or_else(|| "en".into())
 }
 
 impl App {
@@ -1439,9 +1452,15 @@ impl App {
         }
         let Some(v) = &self.vault else { return };
         let dir = vault::parent(from);
+        // Windows accepts `\` as a separator too; the vault always stores `/`.
+        let new_name = if cfg!(windows) { new_name.replace('\\', "/") } else { new_name.to_string() };
         let ext = if from.to_lowercase().ends_with(".md") && !new_name.to_lowercase().ends_with(".md") { ".md" } else { "" };
         let to = if new_name.contains('/') || dir.is_empty() { format!("{new_name}{ext}") } else { format!("{dir}/{new_name}{ext}") };
         if to == from {
+            return;
+        }
+        if let Some(problem) = vault::name_problem(&to) {
+            self.toast(problem);
             return;
         }
         if v.abs(&to).exists() {
@@ -2149,7 +2168,11 @@ impl App {
             self.move_pictures(keys, &folder);
         }
         if self.video.docked() {
-            ctx.animate_bool_with_time(egui::Id::new("image-notes").with("animation"), true, 0.0);
+            // The panel's animation id is scoped by the parent UI; forcing it
+            // here makes opening the video appear on the same frame instead of
+            // waiting for the sidebar slide.
+            let panel = ui.scope_id().with_salt(egui::IdSalt::new("image-notes"));
+            ctx.animate_bool_with_time(panel.with("animation"), true, 0.0);
         }
         let notes_max = if self.video.docked() { (ui.available_rect_before_wrap().width() - 320.0).clamp(260.0, 900.0) } else { 900.0 };
         let mut notes_shown = self.images.panels[1] || self.video.docked();

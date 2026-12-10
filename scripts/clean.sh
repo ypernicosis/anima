@@ -36,6 +36,11 @@ fi
 # Restos de uma atualização interrompida ao lado do executável instalado.
 app="${ATELIET_APP:-/Applications/Ateliet.app}"
 rm -f "$app/Contents/MacOS/.ateliet-update" "$app/Contents/MacOS/.ateliet-old" 2>/dev/null || true
+# Linux/Windows installed builds (Windows paths work under Git Bash).
+exe="${ATELIET_EXE:-$HOME/.local/bin/ateliet}"
+for leftover in .ateliet-update .ateliet-old .ateliet-swap.cmd .ateliet-restart; do
+    rm -f "$(dirname "$exe")/$leftover" 2>/dev/null || true
+done
 
 after=$(size_kb target)
 after=${after:-0}

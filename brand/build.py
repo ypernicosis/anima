@@ -2,14 +2,14 @@
 """Builds the ateliet mark, wordmark and app icons from geometry.
 
     pip install fonttools uharfbuzz skia-pathops cairosvg pillow
-    python3 brand/build.py            # writes brand/*.svg, icons/icon.png, icons/icon.icns
+    python3 brand/build.py            # writes brand/*.svg, icons/icon.png, icons/icon.icns, icons/icon.ico
 
 The mark is a manga page (the inner frame, inked) with two gutters cut into it:
 an inset round panel and one slanted cut that runs out through the bottom edge.
 Together they draw a single-storey "a"; the round panel is still in non-photo blue.
 The wordmark is Newsreader Italic (SIL OFL 1.1), outlined, so no font ships with the app.
 """
-import io, math, os, re, sys, urllib.request
+import io, math, os, re, struct, sys, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -274,7 +274,22 @@ def main():
     sizes = {16: small, 32: small, 64: small, 128: large, 256: large, 512: large, 1024: large}
     imgs = [raster(s, n) for n, s in sizes.items()]
     imgs[-1].save(ROOT / "icons" / "icon.icns", append_images=imgs[:-1])
-    print("wrote", ", ".join(files), "icons/icon.png", "icons/icon.icns")
+    # Windows: small sizes use the small-optical mark, like the .icns does.
+    # ICO is a small directory followed by PNG payloads (Vista and newer).
+    ico_sizes = [16, 24, 32, 48, 64, 128, 256]
+    blobs = []
+    for n in ico_sizes:
+        buf = io.BytesIO()
+        raster(small if n <= 64 else large, n).save(buf, format="PNG")
+        blobs.append(buf.getvalue())
+    header = struct.pack("<HHH", 0, 1, len(blobs))
+    offset = 6 + 16 * len(blobs)
+    entries = b""
+    for n, blob in zip(ico_sizes, blobs):
+        entries += struct.pack("<BBBBHHII", 0 if n >= 256 else n, 0 if n >= 256 else n, 0, 0, 1, 32, len(blob), offset)
+        offset += len(blob)
+    (ROOT / "icons" / "icon.ico").write_bytes(header + entries + b"".join(blobs))
+    print("wrote", ", ".join(files), "icons/icon.png", "icons/icon.icns", "icons/icon.ico")
 
 
 if __name__ == "__main__":

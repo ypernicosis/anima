@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, RichText, Sense};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-#[cfg(feature = "clip")]
+#[cfg(any(feature = "vision", feature = "vision-dynamic"))]
 use crate::vision::Vision;
 
 const MODEL_KEY: &str = "clip-vit-base-patch32-q8";
@@ -153,7 +153,7 @@ pub struct ImagesState {
     /// image mode (the writing mode's sidebars are separate).
     pub panels: [bool; 2],
     index: Arc<Mutex<images::Index>>,
-    #[cfg(feature = "clip")]
+    #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
     vision: Arc<Vision>,
     pub folder: Option<String>,
     pub query: String,
@@ -229,7 +229,7 @@ impl Default for ImagesState {
             entries_gen: 0,
             mb: moodboard::Moodboards::default(),
             index: Arc::new(Mutex::new(images::Index::new(MODEL_KEY, 512))),
-            #[cfg(feature = "clip")]
+            #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
             vision: Arc::new(Vision::default()),
             folder: None,
             query: String::new(),
@@ -373,7 +373,7 @@ impl ImagesState {
                 self.entries = entries;
                 self.entries_gen += 1;
                 *self.index.lock().unwrap() = index;
-                #[cfg(feature = "clip")]
+                #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
                 self.vision.index(self.index.clone(), self.entries.clone(), self.root.join(".obsidian/ateliet/images/index.bin"), ctx.clone());
                 self.scanning = None;
                 self.shown_key = String::from("\u{0}");
@@ -482,7 +482,7 @@ impl ImagesState {
             c
         } else {
             let words = images::query_words(&self.query);
-            #[cfg(feature = "clip")]
+            #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
             if let Some(v) = self.vision.ready().then(|| self.vision.text_vector(&self.query)).flatten() {
                 // by description, then pictures not analysed yet whose name matches
                 let mut out: Vec<usize> = images::rank(&self.entries, &ix, &candidates, &v, &words).into_iter().map(|x| x.0).collect();
@@ -496,7 +496,7 @@ impl ImagesState {
     }
 
     /// Model download / analysis progress (description search).
-    #[cfg(feature = "clip")]
+    #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
     fn vision_bar(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) {
         use std::sync::atomic::Ordering;
         let v = &self.vision;
@@ -827,9 +827,9 @@ impl ImagesState {
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
                     action = Some(a);
                 }
-                #[cfg(feature = "clip")]
+                #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
                 let hint = if self.vision.ready() { "Descreva uma imagem" } else { "Buscar imagens pelo nome" };
-                #[cfg(not(feature = "clip"))]
+                #[cfg(not(any(feature = "vision", feature = "vision-dynamic")))]
                 let hint = "Buscar imagens pelo nome";
                 // The fixed controls need about 170 px; everything else goes
                 // to the search field, which never forces the row to wrap.
@@ -899,7 +899,7 @@ impl ImagesState {
                     ui.label(RichText::new("Procurando imagens…").size(11.0).color(p.faint));
                 });
             }
-            #[cfg(feature = "clip")]
+            #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
             self.vision_bar(ui, p);
         });
         if let Some(o) = pick {

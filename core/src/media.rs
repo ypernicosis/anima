@@ -7,7 +7,7 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 /// The number of pages of a PDF.
 pub fn pdf_pages(bytes: &[u8]) -> Result<usize, String> {
@@ -53,7 +53,7 @@ fn ffprobe() -> Option<std::path::PathBuf> {
 }
 
 pub fn video_info(path: &Path) -> Option<VideoInfo> {
-    let o = Command::new(ffprobe()?).args(["-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate:format=duration", "-of", "default=nw=1"]).arg(path).output().ok()?;
+    let o = crate::util::command(ffprobe()?).args(["-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate:format=duration", "-of", "default=nw=1"]).arg(path).output().ok()?;
     let text = String::from_utf8_lossy(&o.stdout);
     let mut info = VideoInfo { width: 0, height: 0, seconds: 0.0, fps: 24.0, audio: false };
     let mut video = false;
@@ -93,7 +93,7 @@ pub fn fit(info: &VideoInfo, width: u32) -> (u32, u32) {
 /// One frame at `at` seconds, `size` pixels: RGBA.
 pub fn video_frame(path: &Path, at: f64, size: (u32, u32)) -> Option<Vec<u8>> {
     let ff = crate::board::export::ffmpeg_path()?;
-    let o = Command::new(ff)
+    let o = crate::util::command(ff)
         .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-vf", &format!("scale={}:{}", size.0, size.1), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
@@ -113,7 +113,7 @@ pub struct VideoStream {
 impl VideoStream {
     pub fn open(path: &Path, at: f64, size: (u32, u32), fps: f64) -> Option<VideoStream> {
         let ff = crate::board::export::ffmpeg_path()?;
-        let child = Command::new(ff)
+        let child = crate::util::command(ff)
             .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
             .arg(path)
             .args(["-an", "-vf", &format!("scale={}:{},fps={fps:.3}", size.0, size.1), "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
@@ -150,7 +150,7 @@ pub const AUDIO_RATE: u32 = 44100;
 impl AudioStream {
     pub fn open(path: &Path, at: f64) -> Option<AudioStream> {
         let ff = crate::board::export::ffmpeg_path()?;
-        let child = Command::new(ff)
+        let child = crate::util::command(ff)
             .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
             .arg(path)
             .args(["-vn", "-ac", "2", "-ar", &AUDIO_RATE.to_string(), "-f", "s16le", "-"])
@@ -225,7 +225,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ateliet-media-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let v = dir.join("v.mp4");
-        let ok = Command::new(ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=2", "-f", "lavfi", "-i", "sine=duration=2", "-shortest", "-pix_fmt", "yuv420p"]).arg(&v).status().map(|s| s.success()).unwrap_or(false);
+        let ok = crate::util::command(ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=2", "-f", "lavfi", "-i", "sine=duration=2", "-shortest", "-pix_fmt", "yuv420p"]).arg(&v).status().map(|s| s.success()).unwrap_or(false);
         if !ok {
             return;
         }

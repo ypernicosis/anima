@@ -25,7 +25,11 @@ pub mod metadata;
 pub mod pictogrep;
 pub mod pinterest;
 pub mod relink;
+#[cfg(all(feature = "ort-bundled", feature = "ort-dynamic"))]
+compile_error!("Use `ort-bundled` ou `ort-dynamic`, não os dois: o ONNX Runtime não pode ser embutido e carregado do sistema ao mesmo tempo.");
+
 pub mod render;
+pub mod util;
 pub mod search;
 pub mod syntax;
 pub mod media;

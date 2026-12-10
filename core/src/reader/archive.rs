@@ -192,7 +192,7 @@ pub fn magic(path: &Path) -> Magic {
 }
 
 fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> Result<std::process::Output, String> {
-    std::process::Command::new(cmd).args(args).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())
+    crate::util::command(cmd).args(args).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())
 }
 
 /// The libarchive `tar`: `bsdtar`, or the system `tar` when it is one (macOS).

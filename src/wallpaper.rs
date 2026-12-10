@@ -183,10 +183,10 @@ impl Settings {
 
 /// The path relative to the vault when possible, so the vault can move.
 fn store_path(root: &Path, path: &Path) -> String {
-    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    if let Ok(rel) = canon.strip_prefix(&root) {
-        format!("vault:{}", rel.display())
+    let canon = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if canon.starts_with(&root) {
+        format!("vault:{}", ateliet_core::vault::rel_path(&root, &canon))
     } else {
         canon.display().to_string()
     }
@@ -240,14 +240,17 @@ fn keep_picture(root: &Path, kind: Kind, path: &Path) -> String {
             }
         }
     }
-    if path == dest || path.canonicalize().ok() == dest.canonicalize().ok() {
+    if path == dest || dunce::canonicalize(path).ok() == dunce::canonicalize(&dest).ok() {
         return store_path(root, path);
     }
     if std::fs::copy(path, &dest).is_err() {
         return store_path(root, path);
     }
-    let rel = dest.strip_prefix(root).unwrap_or(&dest);
-    format!("vault:{}", rel.display())
+    if dest.starts_with(root) {
+        format!("vault:{}", ateliet_core::vault::rel_path(root, &dest))
+    } else {
+        dest.display().to_string()
+    }
 }
 
 /// Remove a kept copy, when the picture it belonged to is replaced or

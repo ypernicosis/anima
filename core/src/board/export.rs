@@ -229,8 +229,9 @@ pub fn animated_png(doc: &mut BoardDoc, pics: &mut Pictures, max: u32) -> Vec<u8
 // ── video ─────────────────────────────────────────────────────────────────
 
 /// The `ffmpeg` to encode videos with: on the PATH, or where Homebrew,
-/// MacPorts and Linux packages put it (an app opened from the Finder does
-/// not get the terminal's PATH). `ATELIET_FFMPEG` points to another one.
+/// MacPorts, Linux packages, winget and scoop put it (an app opened from the
+/// desktop does not get the terminal's PATH). `ATELIET_FFMPEG` points to
+/// another one.
 pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("ATELIET_FFMPEG").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
@@ -239,6 +240,18 @@ pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/snap/bin"] {
         dirs.push(d.into());
+    }
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".local").join("bin"));
+        #[cfg(windows)]
+        dirs.push(home.join("scoop").join("shims"));
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(std::path::PathBuf::from(local).join("Microsoft").join("WinGet").join("Links"));
+        }
+        dirs.push(r"C:\Program Files\ffmpeg\bin".into());
     }
     dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
 }
@@ -272,8 +285,8 @@ pub fn video_frames(doc: &mut BoardDoc, pics: &mut Pictures, max: u32, dir: &std
 /// colour of the video needs.
 pub fn encode_webm(ffmpeg: &std::path::Path, frames: &VideoFrames, out: &std::path::Path) -> Result<(), String> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(ffmpeg)
+    use std::process::Stdio;
+    let mut child = crate::util::command(ffmpeg)
         .arg("-y")
         .args(["-hide_banner", "-loglevel", "error"])
         .args(["-f", "image2pipe", "-c:v", "png", "-framerate", &frames.fps.to_string(), "-i", "-"])
@@ -396,7 +409,7 @@ mod tests {
         let out = dir.join("b.webm");
         encode_webm(&ff, &frames, &out).unwrap();
         let probe = ff.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
-        if let Ok(o) = std::process::Command::new(probe).args(["-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"]).arg(&out).output() {
+        if let Ok(o) = crate::util::command(probe).args(["-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"]).arg(&out).output() {
             let n: u32 = String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0);
             assert_eq!(n, 18, "12 + 6 frames at 12 fps");
         }

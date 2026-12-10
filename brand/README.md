@@ -22,7 +22,7 @@ A haste é inclinada a 13°, o mesmo ângulo das hastes do itálico do logotipo,
 | `wordmark-text.svg` | o mesmo logotipo em corpo de texto (opsz 16), para abaixo de uns 24 px de altura |
 | `lockup.svg` / `lockup-dark.svg` | símbolo + logotipo; no fundo escuro a página leva a margem de papel |
 
-`icons/icon.png` e `icons/icon.icns` são gerados a partir de `icon.svg` e `icon-small.svg`.
+`icons/icon.png`, `icons/icon.icns` e `icons/icon.ico` são gerados a partir de `icon.svg` e `icon-small.svg`.
 
 ## regras
 

@@ -30,6 +30,42 @@ fn main() {
     }
     link_clang_rt();
     build_work_video();
+    windows_resources();
+}
+
+/// Icon, product name and the DPI/long-path manifest inside `ateliet.exe`.
+/// The resource compiler ships with the MSVC Build Tools used to build the
+/// app on Windows.
+fn windows_resources() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=packaging/ateliet.manifest");
+    #[cfg(windows)]
+    {
+        let mut res = winres::WindowsResource::new();
+        res.set_icon("icons/icon.ico");
+        res.set_manifest_file("packaging/ateliet.manifest");
+        res.set("FileDescription", "Ateliet");
+        res.set("ProductName", "Ateliet");
+        res.set("OriginalFilename", "ateliet.exe");
+        // Explorer shows the same version as the package.
+        let v: Vec<u64> = env!("CARGO_PKG_VERSION").split('.').map(|p| p.parse().unwrap_or(0)).collect();
+        let version = (v.first().copied().unwrap_or(0) << 48) | (v.get(1).copied().unwrap_or(0) << 32) | (v.get(2).copied().unwrap_or(0) << 16);
+        res.set_version_info(winres::VersionInfo::FILEVERSION, version);
+        res.set_version_info(winres::VersionInfo::PRODUCTVERSION, version);
+        res.set_version_info(winres::VersionInfo::FILETYPE, 1);
+        res.set_version_info(winres::VersionInfo::FILEOS, 0x40004);
+        // The app is still valid without the icon; do not turn a missing
+        // resource compiler into a failed build on a machine that has the
+        // linker only.
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=could not compile the Windows resources: {e}");
+        }
+    }
+    #[cfg(not(windows))]
+    println!("cargo:warning=the Windows icon and manifest are embedded only when building on Windows");
 }
 
 fn build_work_video() {

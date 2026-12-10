@@ -136,7 +136,7 @@ fn source_dir() -> Result<PathBuf, String> {
         if !dir.join(".git").exists() {
             continue;
         }
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = dunce::canonicalize(&dir).unwrap_or(dir);
         if saved_source().as_ref() != Some(&dir) {
             save_source(&dir);
         }
@@ -153,28 +153,47 @@ pub fn set_source(dir: PathBuf) -> Result<PathBuf, String> {
     if !dir.join(".git").exists() {
         return Err(format!("{} não é um checkout git do Ateliet.", dir.display()));
     }
-    let dir = dir.canonicalize().unwrap_or(dir);
+    let dir = dunce::canonicalize(&dir).unwrap_or(dir);
     save_source(&dir);
     Ok(dir)
 }
 
 fn command(dir: &Path, prog: &str, args: &[&str]) -> Command {
-    // Background compilation must yield to writing, AVKit and WebKit.
+    // Background compilation must yield to writing and video playback. Linux
+    // and macOS have `nice`; Windows has no equivalent on the command line.
     #[cfg(unix)]
     let mut c = if prog == "cargo" {
-        let mut c = Command::new("/usr/bin/nice"); c.args(["-n", "10", prog]); c
+        let mut c = Command::new("nice"); c.args(["-n", "10", prog]); c
     } else { Command::new(prog) };
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new(prog);
+        // git and cargo must not flash a console window over the app.
+        c.creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(any(unix, windows)))]
     let mut c = Command::new(prog);
     // no terminal to answer a prompt: fail instead of waiting for a password
     c.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes").env("NO_COLOR", "1").env("CARGO_TERM_COLOR", "never").stdin(Stdio::null());
-    if let Some(home) = std::env::var_os("HOME") {
-        // cargo installed by rustup is not always on the PATH of an app started from the desktop
-        let cargo = PathBuf::from(home).join(".cargo/bin");
+    // A desktop launch does not inherit the shell's PATH: `~/.cargo/bin` and
+    // the usual Git locations have to be added by hand on every system.
+    if let Some(home) = dirs::home_dir() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut parts: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        parts.push(cargo);
+        parts.push(home.join(".cargo").join("bin"));
+        #[cfg(target_os = "macos")]
         parts.extend(["/opt/homebrew/bin", "/usr/local/bin"].iter().map(PathBuf::from));
+        #[cfg(target_os = "linux")]
+        parts.extend(["/usr/local/bin", "/usr/bin"].iter().map(PathBuf::from));
+        #[cfg(windows)]
+        {
+            parts.push(PathBuf::from(r"C:\Program Files\Git\cmd"));
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                parts.push(PathBuf::from(local).join("Programs").join("Git").join("cmd"));
+            }
+        }
         if let Ok(p) = std::env::join_paths(parts) {
             c.env("PATH", p);
         }
@@ -324,31 +343,130 @@ fn prune_incremental(target: &Path, profile: &str, since: SystemTime, installed:
     cleaned
 }
 
+/// A hidden sibling of `exe` keeping its extension (Windows needs the `.exe`).
+fn sibling(exe: &Path, stem: &str) -> PathBuf {
+    let ext = exe.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    exe.with_file_name(format!("{stem}{ext}"))
+}
+
+#[cfg(windows)]
+fn swap_script(exe: &Path) -> PathBuf {
+    exe.with_file_name(".ateliet-swap.cmd")
+}
+
 /// Removes half-finished swaps left next to the executable by an old update.
 fn remove_stale_install(exe: &Path) {
-    let Some(dir) = exe.parent() else { return };
-    for name in [".ateliet-update", ".ateliet-old"] {
-        let stale = dir.join(name);
-        if stale != exe {
-            let _ = fs::remove_file(stale);
+    // A pending script owns these files until it runs.
+    #[cfg(windows)]
+    if swap_script(exe).exists() {
+        return;
+    }
+    for stem in [".ateliet-update", ".ateliet-old"] {
+        for stale in [sibling(exe, stem), exe.with_file_name(stem)] {
+            if stale != exe {
+                let _ = fs::remove_file(stale);
+            }
         }
     }
+    #[cfg(windows)]
+    let _ = fs::remove_file(exe.with_file_name(".ateliet-restart"));
+}
+
+/// Windows locks the image of a running `.exe`. Renaming it almost always
+/// works (and is what [`install`] tries first); when it does not, this leaves
+/// a detached script that waits for the process to end, swaps the file and,
+/// if the person asked to restart, starts the new build.
+#[cfg(windows)]
+fn schedule_swap(staged: &Path, exe: &Path) -> Result<(), String> {
+    use std::fmt::Write as _;
+    let script = swap_script(exe);
+    let pid = std::process::id();
+    let flag = exe.with_file_name(".ateliet-restart");
+    // cmd would expand `%VAR%` inside paths; doubling protects that.
+    let q = |p: &Path| p.display().to_string().replace('%', "%%");
+    // The restart keeps the vault/file the person opened. Quotes inside an
+    // argument cannot be represented safely in a .cmd line, so drop them.
+    let args: Vec<String> = std::env::args().skip(1).map(|a| format!("\"{}\"", a.replace('%', "%%").replace('"', ""))).collect();
+    let start = format!("start \"\" \"{}\"{}", q(exe), if args.is_empty() { String::new() } else { format!(" {}", args.join(" ")) });
+    let mut text = String::new();
+    writeln!(text, "@echo off").unwrap();
+    // User folders may contain accents; the file is written as UTF-8.
+    writeln!(text, "chcp 65001 >NUL").unwrap();
+    writeln!(text, "setlocal").unwrap();
+    writeln!(text, ":wait").unwrap();
+    writeln!(text, "set \"RUNNING=\"").unwrap();
+    // The second column of tasklist is the PID; comparing the whole line
+    // could match a number in the memory column by accident.
+    writeln!(text, "for /f \"tokens=2\" %%p in ('tasklist /FI \"PID eq {pid}\" /NH 2^>NUL') do if \"%%p\"==\"{pid}\" set \"RUNNING=1\"").unwrap();
+    writeln!(text, "if defined RUNNING (").unwrap();
+    writeln!(text, "  ping -n 2 127.0.0.1 >NUL").unwrap();
+    writeln!(text, "  goto wait").unwrap();
+    writeln!(text, ")").unwrap();
+    // Antivirus or the shell can hold the file for a moment after the exit.
+    writeln!(text, "set \"TRIES=0\"").unwrap();
+    writeln!(text, ":move").unwrap();
+    writeln!(text, "move /Y \"{}\" \"{}\" >NUL 2>&1", q(staged), q(exe)).unwrap();
+    writeln!(text, "if not errorlevel 1 goto moved").unwrap();
+    writeln!(text, "set /a TRIES+=1").unwrap();
+    writeln!(text, "if %TRIES% GEQ 5 goto failed").unwrap();
+    writeln!(text, "ping -n 2 127.0.0.1 >NUL").unwrap();
+    writeln!(text, "goto move").unwrap();
+    writeln!(text, ":moved").unwrap();
+    writeln!(text, "if exist \"{}\" (", q(&flag)).unwrap();
+    writeln!(text, "  del \"{}\" >NUL 2>&1", q(&flag)).unwrap();
+    writeln!(text, "  {}", start).unwrap();
+    writeln!(text, ")").unwrap();
+    writeln!(text, "goto done").unwrap();
+    writeln!(text, ":failed").unwrap();
+    writeln!(text, "del \"{}\" >NUL 2>&1", q(&flag)).unwrap();
+    writeln!(text, ":done").unwrap();
+    writeln!(text, "del \"%~f0\" >NUL 2>&1").unwrap();
+    // cmd.exe is happier with CRLF in a batch file.
+    let text = text.replace('\n', "\r\n");
+    fs::write(&script, text).map_err(|e| format!("criar {}: {e}", script.display()))?;
+    use std::os::windows::process::CommandExt;
+    // A hidden console (not DETACHED): `chcp 65001` needs one, and the child
+    // keeps running after this process exits.
+    Command::new("cmd").args(["/C"]).arg(&script).creation_flags(0x0800_0000).spawn().map_err(|e| format!("iniciar a troca do executável: {e}"))?;
+    Ok(())
 }
 
 /// Puts `new` in place of the running executable (renaming keeps the running process valid).
 fn install(new: &Path, exe: &Path) -> Result<(), String> {
-    let staged = exe.with_file_name(".ateliet-update");
-    let old = exe.with_file_name(".ateliet-old");
+    #[cfg(windows)]
+    if swap_script(exe).exists() {
+        return Err("Já há uma atualização pronta esperando o Ateliet fechar; reinicie para aplicá-la.".into());
+    }
+    let staged = sibling(exe, ".ateliet-update");
+    let old = sibling(exe, ".ateliet-old");
     remove_stale_install(exe);
     fs::copy(new, &staged).map_err(|e| format!("copiar {}: {e}", staged.display()))?;
-    if let Err(e) = fs::rename(exe, &old) {
-        let _ = fs::remove_file(&staged);
-        return Err(format!("substituir {}: {e}", exe.display()));
+    let renamed = fs::rename(exe, &old);
+    if let Err(_err) = renamed {
+        #[cfg(windows)]
+        {
+            // An antivirus or a locked image: let a helper do it after exit.
+            schedule_swap(&staged, exe)?;
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = fs::remove_file(&staged);
+            return Err(format!("substituir {}: {_err}", exe.display()));
+        }
     }
-    if let Err(e) = fs::rename(&staged, exe) {
+    if let Err(_err) = fs::rename(&staged, exe) {
         let _ = fs::rename(&old, exe);
-        let _ = fs::remove_file(&staged);
-        return Err(format!("substituir {}: {e}", exe.display()));
+        #[cfg(windows)]
+        {
+            schedule_swap(&staged, exe)?;
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = fs::remove_file(&staged);
+            return Err(format!("substituir {}: {_err}", exe.display()));
+        }
     }
     let _ = fs::remove_file(&old);
     #[cfg(target_os = "macos")]
@@ -359,11 +477,18 @@ fn install(new: &Path, exe: &Path) -> Result<(), String> {
 }
 
 fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<Cleaned, String> {
-    let exe = std::env::current_exe().and_then(fs::canonicalize).map_err(|e| e.to_string())?;
-    let target = fs::canonicalize(dir.join("target")).unwrap_or_else(|_| dir.join("target"));
+    let exe = std::env::current_exe().and_then(dunce::canonicalize).map_err(|e| e.to_string())?;
+    let target = dunce::canonicalize(dir.join("target")).unwrap_or_else(|_| dir.join("target"));
     // a binary in the checkout's target is rebuilt in place with its own
     // profile; anything else gets a release build copied over it
     let in_checkout = exe.parent().is_some_and(|p| p == target.join("debug") || p == target.join("release"));
+    // Windows locks a running .exe: cargo cannot even link over it in place.
+    // Installed builds swap the executable through the helper below; a
+    // developer running from target/ has to rebuild by hand.
+    #[cfg(windows)]
+    if in_checkout {
+        return Err("No Windows, o Ateliet em execução não consegue recompilar o próprio .exe dentro de target/. Feche o app, rode `cargo build --release` e abra de novo — ou instale com scripts\\bundle-windows.ps1 e use a atualização na versão instalada.".into());
+    }
     let release = !in_checkout || exe.parent() == Some(target.join("release").as_path());
     run(tx, dir, "Baixando as mudanças", "git", &["pull", "--ff-only"])?;
     let mut args = vec!["build", "-p", "ateliet", "--locked", "--no-default-features", "--jobs", "2"];
@@ -398,11 +523,10 @@ fn apply(tx: &Sender<Msg>, dir: &Path) -> Result<Cleaned, String> {
 impl Updater {
     pub fn new() -> Updater {
         // A copy left by an update that died before the swap. The running
-        // executable is never touched here.
+        // executable is never touched here, and a pending Windows swap keeps
+        // its staged files.
         if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let _ = fs::remove_file(dir.join(".ateliet-update"));
-            }
+            remove_stale_install(&exe);
         }
         let (tx, rx) = mpsc::channel();
         let auto = crate::config::load_app_config()["autoUpdate"].as_bool().unwrap_or(true);
@@ -450,7 +574,7 @@ impl Updater {
     }
 
     pub fn update(&mut self) {
-        if self.state == State::Building {
+        if matches!(self.state, State::Building | State::Ready) {
             return;
         }
         let dir = match source_dir() {
@@ -475,6 +599,15 @@ impl Updater {
     /// Start the new build in place of this process.
     pub fn restart(&self) -> ! {
         if let Ok(exe) = std::env::current_exe() {
+            #[cfg(windows)]
+            if let Some(dir) = exe.parent() {
+                // A helper is already waiting for this process to end; tell it
+                // to start the new build after the swap.
+                if dir.join(".ateliet-swap.cmd").exists() {
+                    let _ = fs::write(dir.join(".ateliet-restart"), b"1");
+                    std::process::exit(0);
+                }
+            }
             let _ = Command::new(exe).args(std::env::args().skip(1)).spawn();
         }
         std::process::exit(0)
@@ -552,11 +685,26 @@ impl Updater {
 mod tests {
     use super::*;
 
+    /// The git scenarios below use `sh`; the Windows runner builds and tests
+    /// the rest of the updater but is not asked to host a POSIX shell.
+    #[cfg(unix)]
     fn sh(dir: &Path, script: &str) {
         let ok = Command::new("sh").arg("-c").arg(script).current_dir(dir).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").status().unwrap().success();
         assert!(ok, "{script}");
     }
 
+    #[test]
+    fn terminal_output_keeps_the_last_redraw() {
+        assert_eq!(plain("\x1b[1mCompiling\x1b[0m x\r  Building 3/9"), "  Building 3/9");
+    }
+
+    #[test]
+    fn staged_install_files_keep_the_windows_extension() {
+        assert_eq!(sibling(Path::new("/opt/ateliet.exe"), ".ateliet-update"), Path::new("/opt/.ateliet-update.exe"));
+        assert_eq!(sibling(Path::new("/opt/ateliet"), ".ateliet-update"), Path::new("/opt/.ateliet-update"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn sees_upstream_commits() {
         let base = std::env::temp_dir().join(format!("ateliet-upd-{}", std::process::id()));
@@ -569,7 +717,6 @@ mod tests {
         assert!(s.available);
         assert_eq!(s.behind, 1);
         assert!(s.commits[0].ends_with("two"));
-        assert_eq!(plain("\x1b[1mCompiling\x1b[0m x\r  Building 3/9"), "  Building 3/9");
         let _ = fs::remove_dir_all(&base);
     }
 

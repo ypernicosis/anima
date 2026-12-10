@@ -95,7 +95,7 @@ A citação com algumas palavras antes e depois permite reencontrar um trecho qu
 
 ### 4.3 Quadrinhos (`comic.rs`, `archive.rs`)
 
-- **Arquivos**: CBZ pelo leitor de ZIP sob demanda; CB7 pelo `sevenz-rust` (Rust puro); CBR pelo `bsdtar` do sistema (a libarchive lê RAR4 e RAR5 e já vem no macOS), chamado como o Ateliet já chama o `ffmpeg`, ou pelo crate `unrar` numa feature opcional para quem não tiver o `bsdtar`. Muitos `.cbr` são ZIPs renomeados, então o formato é decidido pelos primeiros bytes, não pela extensão. Uma pasta de imagens também abre como HQ.
+- **Arquivos**: CBZ pelo leitor de ZIP sob demanda; CBR, CB7 e CBT descompactados por um binário do sistema — `bsdtar`/`tar` do macOS e do Windows 10+, `unrar` ou `7z` —, escolhido em tempo de execução como o `ffmpeg`. Muitos `.cbr` são ZIPs renomeados, então o formato é decidido pelos primeiros bytes, não pela extensão. Uma pasta de imagens também abre como HQ.
 - **Ordem e metadados**: páginas em ordem natural de nome (`2` antes de `10`); o `ComicInfo.xml`, quando existe, dá título, série, número, autores e a direção (`Manga="YesAndRightToLeft"` liga a leitura da direita para a esquerda).
 - **Vistas**: página simples, página dupla (imagens mais largas que altas são tratadas como páginas duplas inteiras), da direita para a esquerda para mangá, e rolagem vertical contínua para webtoons, escolhida automaticamente quando as páginas são muito altas.
 - **Cache**: as páginas vizinhas são descompactadas e decodificadas antes de serem pedidas; o cache guarda poucas páginas em resolução cheia e o resto em miniatura, para que um arquivo de 500 MB não ocupe 500 MB de memória.

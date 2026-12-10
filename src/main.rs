@@ -1,6 +1,14 @@
 //! Ateliet: the same vault, notes and built-in tools as Obsidian, drawn with
 //! egui, with a separate native video companion on macOS (no GTK).
 
+// A GUI app, not a console one: without this Windows opens a terminal window
+// behind Ateliet. Debug builds keep the console for `cargo run` and panics.
+#![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
+
+// The bundled runtime and the system one cannot both be selected.
+#[cfg(all(feature = "vision", feature = "vision-dynamic"))]
+compile_error!("Use `vision` (ONNX Runtime embutido) ou `vision-dynamic` (ONNX Runtime do sistema), não as duas.");
+
 mod align;
 mod app;
 mod find;
@@ -41,7 +49,7 @@ mod typo;
 mod update;
 mod vault;
 mod video_tools;
-#[cfg(feature = "clip")]
+#[cfg(any(feature = "vision", feature = "vision-dynamic"))]
 mod vision;
 mod wallpaper;
 mod windows;
@@ -50,10 +58,35 @@ mod work_video;
 
 use std::path::PathBuf;
 
+/// `ateliet <vault>` opens that vault, `ateliet <note>` opens the vault that
+/// contains the note (the nearest folder with `.obsidian`, or the note's own
+/// folder), and no argument reopens the last vault. This is what a desktop
+/// entry or a file manager passes when the app is chosen for a note.
+fn vault_and_note(arg: Option<PathBuf>) -> (Option<PathBuf>, Option<String>) {
+    let Some(path) = arg else { return (config::last_vault(), None) };
+    let path = dunce::canonicalize(&path).unwrap_or(path);
+    if path.is_dir() {
+        return (Some(path), None);
+    }
+    if !path.is_file() {
+        return (config::last_vault(), None);
+    }
+    let mut root = path.parent();
+    while let Some(dir) = root {
+        if dir.join(".obsidian").is_dir() {
+            return (Some(dir.to_path_buf()), Some(ateliet_core::vault::rel_path(dir, &path)));
+        }
+        root = dir.parent();
+    }
+    // A loose note: its folder becomes the vault.
+    let dir = path.parent().map(std::path::Path::to_path_buf);
+    let note = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    (dir, note)
+}
+
 fn main() -> eframe::Result<()> {
-    // `ateliet <vault>` opens that vault; otherwise the last one
-    let arg = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_dir()).map(|p| std::fs::canonicalize(&p).unwrap_or(p));
-    let vault = arg.or_else(config::last_vault);
+    let (vault, open_note) = vault_and_note(std::env::args().nth(1).map(PathBuf::from));
+    let vault = vault.or_else(config::last_vault);
     // A fixed starting size is useful for screenshots and for testing the
     // narrow layouts without touching the saved window state.
     let size = std::env::var("ATELIET_WINDOW").ok().and_then(|s| {
@@ -61,7 +94,9 @@ fn main() -> eframe::Result<()> {
         Some([w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?])
     });
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("")
+        // macOS hides the title bar under the traffic lights; the other
+        // window managers keep a normal title bar, so give it a name.
+        .with_title(if cfg!(target_os = "macos") { "" } else { "Ateliet" })
         .with_inner_size(size.unwrap_or([1280.0, 820.0]))
         .with_min_inner_size([640.0, 400.0])
         .with_app_id("ateliet");
@@ -77,5 +112,12 @@ fn main() -> eframe::Result<()> {
         persist_window: true,
         ..Default::default()
     };
-    eframe::run_native("Ateliet", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, vault)))))
+    eframe::run_native("Ateliet", options, Box::new(move |cc| {
+        let mut app = app::App::new(cc, vault);
+        if let Some(note) = open_note {
+            // The session restore already ran inside `App::new`.
+            app.open(&note, true);
+        }
+        Ok(Box::new(app))
+    }))
 }

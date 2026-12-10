@@ -223,8 +223,10 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
                 app.open_book(crate::reader_ui::SHELF, None, true);
             }
             storyboards_button(app, ui, p);
-            let video_tip = if cfg!(target_os = "macos") { "Vídeo: computador ou YouTube (⌘⌥V)" } else { "Vídeo: computador ou YouTube (Ctrl+Alt+V)" };
-            if icon_button(ui, icons::FILM, video_tip, app.video.active(), p).clicked() {
+            // The integrated work-video panel is AppKit/WebKit on macOS; the
+            // other systems have no equivalent, so the button is not offered.
+            #[cfg(target_os = "macos")]
+            if icon_button(ui, icons::FILM, "Vídeo: computador ou YouTube (⌘⌥V)", app.video.active(), p).clicked() {
                 app.video.toggle_dock();
             }
             if icon_button(ui, icons::CALENDAR_DAYS, "Nota de hoje", false, p).clicked() {
@@ -1681,9 +1683,14 @@ pub fn ask_dialog(app: &mut App, ctx: &egui::Context) {
         match ask.kind {
             AskKind::Rename(from) if !value.is_empty() => app.rename(&from, &value),
             AskKind::NewFolder(parent) if !value.is_empty() => {
-                if let Some(v) = &app.vault {
+                let value = if cfg!(windows) { value.replace('\\', "/") } else { value };
+                if let Some(problem) = crate::vault::name_problem(&value) {
+                    app.toast(problem);
+                } else if let Some(v) = &app.vault {
                     let path = if parent.is_empty() { value } else { format!("{parent}/{value}") };
-                    let _ = std::fs::create_dir_all(v.abs(&path));
+                    if let Err(e) = std::fs::create_dir_all(v.abs(&path)) {
+                        app.toast(format!("Não foi possível criar a pasta: {e}"));
+                    }
                     app.vault.as_mut().unwrap().rescan();
                 }
             }

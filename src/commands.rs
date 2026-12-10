@@ -119,7 +119,7 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::Enredo, "scriptorium-omena:abrir-enredo", "Scriptorium: Enredo (tramas, escaleta, cronologia)"),
     (Cmd::Mundo, "scriptorium-omena:abrir-mundo", "Scriptorium: Mundo (códice, tempo, genealogias, línguas)"),
     (Cmd::Trilha, "scriptorium-omena:abrir-trilha", "Scriptorium: Trilha sonora do livro"),
-    (Cmd::Video, "ateliet:video", "Vídeo: Abrir arquivo ou YouTube…"),
+    (Cmd::Video, "ateliet:video", "Vídeo: Abrir arquivo ou link…"),
     (Cmd::ShowVideo, "ateliet:show-video", "Vídeo: Mostrar no painel de apoio"),
     (Cmd::ToggleVideo, "ateliet:toggle-video", "Vídeo: Pausar ou continuar"),
     (Cmd::Layout, "scriptorium-omena:abrir-diagramacao", "Scriptorium: Diagramação e PDF"),
@@ -258,7 +258,18 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.new_quadro(&folder, matches!(c, Cmd::NewDrawing));
         }
         Cmd::Library => app.open_view("library", None),
-        Cmd::Video => app.video.choose_source(),
+        Cmd::Video => {
+            #[cfg(target_os = "macos")]
+            app.video.choose_source();
+            #[cfg(not(target_os = "macos"))]
+            {
+                // Without the AppKit panel, the useful equivalent is opening
+                // the file in the system player.
+                if let Some(path) = rfd::FileDialog::new().set_title("Vídeo").add_filter("Vídeos", crate::media_ui::VIDEO_EXTENSIONS).pick_file() {
+                    let _ = open::that(path);
+                }
+            }
+        }
         Cmd::ShowVideo => app.video.reveal(),
         Cmd::ToggleVideo => app.video.toggle(),
         Cmd::Focus => app.toggle_focus(),
@@ -581,6 +592,9 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
     match &pal.kind {
         Kind::Commands => {
             for (c, _, name) in COMMANDS {
+                if !cfg!(target_os = "macos") && matches!(c, Cmd::ShowVideo | Cmd::ToggleVideo) {
+                    continue;
+                }
                 if let Some(s) = fuzzy(&pal.query, name) {
                     let sc = default_shortcut(*c).map(|k| ctx.format_shortcut(&k)).unwrap_or_default();
                     items.push((s, name.to_string(), sc, Choice::Cmd(*c)));

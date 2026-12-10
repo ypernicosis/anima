@@ -89,7 +89,8 @@ impl BoardEditor {
             return;
         }
         let Some(ff) = bx::ffmpeg_path() else {
-            self.error = Some("Para exportar vídeo, instale o ffmpeg (no Mac: brew install ffmpeg).".into());
+            let hint = if cfg!(windows) { "winget install Gyan.FFmpeg" } else if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "sudo apt install ffmpeg" };
+            self.error = Some(format!("Para exportar vídeo, instale o ffmpeg ({hint})."));
             return;
         };
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);

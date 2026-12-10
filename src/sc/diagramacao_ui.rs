@@ -180,7 +180,7 @@ impl DiagramacaoView {
                 self.pdf = None;
                 match r {
                     Ok(path) => {
-                        let rel = path.strip_prefix(&cx.vault.root).map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                        let rel = path.strip_prefix(&cx.vault.root).map(|_| ateliet_core::vault::rel_path(&cx.vault.root, &path)).unwrap_or_default();
                         self.toast = Some(format!("PDF pronto: {rel}"));
                         acts.push(Action::Saved(rel));
                     }
