@@ -316,7 +316,10 @@ mod tests {
             let name = e.file_name().to_string_lossy().to_string();
             let text = std::fs::read_to_string(e.path()).unwrap();
             let Ok(mut b) = super::Board::parse(&name, &text) else { continue };
-            assert_eq!(b.write(), text, "{name}");
+            // Git on Windows may check the fixtures out with CRLF; the plugin
+            // format itself is LF, so compare with the fixture normalized.
+            let expected = text.replace("\r\n", "\n");
+            assert_eq!(b.write(), expected, "{name}");
             n += 1;
         }
         assert!(n >= 3, "the plugin files were not found");

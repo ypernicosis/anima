@@ -140,7 +140,12 @@ mod tests {
     #[test]
     fn history_is_bounded_deduplicated_and_sanitized() {
         let mut h = History::default();
-        for i in 0..12 { h.remember(Source::Local { path: PathBuf::from(format!("/movie-{i}.mp4")) }, format!("Movie {i}"), 20.0); }
+        for i in 0..12 {
+            // An absolute path on every platform (a root-relative `/movie` is
+            // not absolute on Windows and would be rejected).
+            let path = std::env::temp_dir().join(format!("movie-{i}.mp4"));
+            h.remember(Source::Local { path }, format!("Movie {i}"), 20.0);
+        }
         assert_eq!(h.recent.len(), RECENT_LIMIT);
         let source = h.recent[3].source.clone();
         h.remember(source.clone(), "Resumed".into(), f64::NAN);
