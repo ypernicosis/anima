@@ -14,14 +14,16 @@ ateliet mobile  ──HTTP──▶  vaultd (Mac)  ──▶  ~/Documents/drive/
 - **app nativo** (`ai.anima.ateliet`), minSdk 26, target 34. Interface em
   WebView com a linguagem do ateliet (papel, tinta, azul) desenhada para o
   toque; o que precisa do sistema passa pela ponte `Ateliet`.
-- **cofre local** de Markdown em `filesDir/vault`, com lista, busca no texto,
-  editor, leitura renderizada (títulos, listas, tarefas, callouts, tabelas,
-  código, wikilinks), criar, renomear e apagar.
+- **cofre local** de Markdown em `filesDir/vault`, com pastas como no Mac,
+  busca no texto, editor, leitura renderizada (títulos, listas, tarefas,
+  callouts, tabelas, código, wikilinks), criar (na pasta atual) e apagar por
+  toque longo.
 - **pastas**: o vault aparece como no Mac — pastas com contagem, navegação por
   dentro, migalha do caminho e a busca no vault inteiro.
 - **sync de três vias, automático e nos dois sentidos**: sincroniza ao abrir o
-  app, ao voltar para ele, ao entrar numa pasta e alguns segundos depois de
-  salvar. Sem botão para lembrar.
+  app, ao voltar para ele, **ao criar ou apagar uma nota** e alguns segundos
+  depois de salvar. Se um sync já estiver rodando, o pedido fica na fila em vez
+  de ser descartado. Sem botão para lembrar.
 - **sem arquivos de conflito**: se os dois lados mudaram, quem escreveu por
   último vence; a versão que perdeu vai para `.ateliet-sync/descartes/` (fora do
   vault e do sync), nunca para o meio das notas.

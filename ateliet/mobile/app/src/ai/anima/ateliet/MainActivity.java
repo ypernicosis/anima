@@ -128,6 +128,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) {
+            web.evaluateJavascript("window.atelietResume && window.atelietResume()", null);
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent it) {
         super.onNewIntent(it);
         setIntent(it);
@@ -239,7 +247,6 @@ public final class MainActivity extends Activity {
             clean = clean.replaceAll("[\\\\/:*?\"<>|]", "-");
             if (!clean.endsWith(".md")) clean += ".md";
             String base = folder == null || folder.isEmpty() ? "" : folder + "/";
-            if (base.isEmpty()) base = "Notas/";
             String path = base + clean;
             int n = 2;
             while (vault.resolve(path) != null && vault.resolve(path).exists()) {

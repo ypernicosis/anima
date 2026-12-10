@@ -303,6 +303,7 @@
           call("remove", path);
           refreshNotes();
           toast("apagada");
+          schedulePush();
         }
       });
     });
@@ -393,11 +394,12 @@
     if (!r || !r.ok) { toast("não consegui criar"); return; }
     refreshNotes();
     openNote(r.path);
+    autoSync("create");
   }
 
   /* ------------------------------------------------- sync automático */
 
-  var auto = { running: false };
+  var auto = { running: false, pending: false };
 
   function configured() {
     return !!(S.prefs && S.prefs.host && S.prefs.token);
@@ -410,13 +412,16 @@
 
   /** Sincroniza em silêncio: abrir o app, salvar, voltar para ele. */
   function autoSync(reason) {
-    if (!configured() || auto.running) return;
+    if (!configured()) return;
+    if (auto.running) { auto.pending = true; return; }
     auto.running = true;
     busy(true);
     var started = parse(call("startSync", S.prefs.host, S.prefs.port, S.prefs.token), null);
     if (!started || started.started === false) {
       auto.running = false;
       busy(false);
+      auto.pending = true;
+      setTimeout(function () { auto.pending = false; autoSync("retry"); }, 2500);
       return;
     }
     pollAuto(0);
@@ -431,6 +436,10 @@
     }
     auto.running = false;
     busy(false);
+    if (auto.pending) {
+      auto.pending = false;
+      setTimeout(function () { autoSync("pending"); }, 300);
+    }
     var r = st.result;
     if (!r || !r.ok) return;
 
@@ -724,6 +733,10 @@
   }
 
   /* -------------------------------------------------------------- volta */
+
+  window.atelietResume = function () {
+    autoSync("resume");
+  };
 
   window.atelietBack = function () {
     if (document.querySelector(".sheet")) { closeSheet(); return true; }
