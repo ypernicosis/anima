@@ -41,6 +41,8 @@ fn main() -> eframe::Result {
 
     let mut cfg = Config::load();
     let mut open: Option<Mode> = None;
+    let mut studio: Option<String> = None;
+    let mut theme_set = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -56,6 +58,32 @@ fn main() -> eframe::Result {
                         std::process::exit(2);
                     }
                 }
+                i += 2;
+            }
+            "--studio" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!(
+                        "anima: --studio precisa de um nome (letter, visual, cinema, audio, dev)"
+                    );
+                    std::process::exit(2);
+                };
+                studio = Some(v.clone());
+                i += 2;
+            }
+            "--theme" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("anima: --theme precisa de dark ou light");
+                    std::process::exit(2);
+                };
+                cfg.theme = match v.as_str() {
+                    "dark" | "escuro" => Theme::Dark,
+                    "light" | "claro" => Theme::Light,
+                    _ => {
+                        eprintln!("anima: tema desconhecido: {v}");
+                        std::process::exit(2);
+                    }
+                };
+                theme_set = true;
                 i += 2;
             }
             "--vault" | "-v" => {
@@ -81,7 +109,15 @@ fn main() -> eframe::Result {
     if let Some(mode) = open {
         let install = discover(mode);
         let vault = cfg.last_vault.clone();
-        return match install.launch(vault.as_deref()) {
+        let mut extra = Vec::new();
+        if let Some(s) = studio {
+            if mode != Mode::Techne {
+                eprintln!("anima: --studio é só do techne");
+                std::process::exit(2);
+            }
+            extra.push(format!("--studio={s}"));
+        }
+        return match install.launch_with(vault.as_deref(), &extra) {
             Ok(()) => {
                 cfg.last_mode = Some(mode);
                 let _ = cfg.save();
@@ -101,6 +137,9 @@ fn main() -> eframe::Result {
         };
     }
 
+    if theme_set {
+        let _ = cfg.save();
+    }
     let vault = cfg.last_vault.clone();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -124,6 +163,8 @@ fn print_help() {
          anima --list                   lista os modos e o que está instalado\n  \
          anima --open techne            abre um modo direto\n  \
          anima --vault <caminho>        escolhe o vault\n  \
+         anima --theme light            força o tema\n  \
+         anima --open techne --studio cinema --vault ~/notas\n  \
          anima --open ateliet --vault ~/notas\n\
          \n\
          atalhos: 1 ateliet · 2 techne · enter abrir · t tema · esc sair",

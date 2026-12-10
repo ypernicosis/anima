@@ -553,6 +553,27 @@ mod tests {
     }
 
     #[test]
+    fn args_extras_passam_pelo_bundle() {
+        let install = Install {
+            bundle: Some(PathBuf::from("/Applications/Techne.app")),
+            binary: None,
+        };
+        let spec = install
+            .launch_spec_with(Some(Path::new("/tmp/vault")), &["--studio=cinema".into()])
+            .unwrap();
+        assert_eq!(
+            spec.args,
+            vec![
+                "-a",
+                "/Applications/Techne.app",
+                "--args",
+                "/tmp/vault",
+                "--studio=cinema"
+            ]
+        );
+    }
+
+    #[test]
     fn sem_app_nao_ha_espec() {
         assert!(Install::default().launch_spec(None).is_none());
         assert!(!Install::default().found());

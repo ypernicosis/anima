@@ -69,11 +69,12 @@ a segunda extrai o que sobrar para crate comum.
 
 - [x] preservar o trabalho local dos dois repos (commit wip)
 - [x] criar worktrees isolados por agente
-- [ ] criar o repositório `anima` no github com workspace rust
-- [ ] lançador anima: detecta ateliet/techne, abre o último vault, modo
+- [x] criar o repositório `anima` no github com workspace rust
+- [x] lançador anima: detecta ateliet/techne, abre o último vault, modo
       preferido, busca de vaults, atalhos
-- [ ] identidade anima + engrenagem do techne (svg gerado)
-- [ ] documentação: primeiros princípios, pesquisa, agentes, qa, limpeza
+- [ ] identidade anima + engrenagem do techne (svg gerado) — em obra (a6)
+- [x] documentação: primeiros princípios, pesquisa, agentes, decisões, paridade
+- [ ] qa e limpeza — em obra (a8, a9)
 
 ### onda 1 — estúdios (paralelo)
 
@@ -89,6 +90,9 @@ a segunda extrai o que sobrar para crate comum.
 - dedup: remover do ateliet os estúdios duplicados (branch própria)
 
 ### onda 2 — prova
+
+> em 2026-12-09, os agentes a1–a9 estão nos worktrees; esta seção é atualizada
+> quando cada branch prova o que fez.
 
 - QA: testes de unidade/integração, clippy, smoke test de UI, CI
 - performance: bench de startup, frame time, memória
