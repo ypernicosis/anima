@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ateliet
+GenericName=Markdown workshop
+Comment=Um clone minimalista do Obsidian, com o mesmo vault, notas e ferramentas
+Exec=ateliet %F
+Icon=ateliet
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;notes;notes app;obsidian;vault;ateliet;
+StartupNotify=true
+StartupWMClass=ateliet

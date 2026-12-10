@@ -1,0 +1,49 @@
+[package]
+name = "ateliet_core"
+version = "0.1.0"
+description = "Ateliet's core: vault, markdown, search, Dataview, scripts, images"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+# Image search with CLIP (ONNX Runtime). Off for builds that do not need it.
+vision = ["dep:ort"]
+ort-bundled = ["vision", "ort/download-binaries", "ort/tls-native"]
+ort-dynamic = ["vision", "ort/load-dynamic"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+walkdir = "2"
+tempfile = "3"
+rayon = "1"
+regex = "1"
+fancy-regex = "0.14"
+base64 = "0.22"
+once_cell = "1"
+percent-encoding = "2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "rayon"] }
+ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray"], optional = true }
+sha2 = "0.10"
+ureq = "2"
+dirs = "6"
+dunce = "1"
+url = "2"
+unicode-normalization = "0.1"
+flate2 = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rustybuzz = "0.20"
+ttf-parser = "0.25"
+pdf-writer = "0.15"
+hayro = "0.8"
+subsetter = "0.2"
+rquickjs = { version = "0.9", default-features = false, features = ["classes", "properties"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

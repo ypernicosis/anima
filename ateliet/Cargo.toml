@@ -1,0 +1,81 @@
+[workspace]
+members = [".", "core"]
+
+[package]
+name = "ateliet"
+version = "0.2.0"
+description = "A minimal, Obsidian-compatible markdown workshop"
+build = "build.rs"
+edition = "2021"
+default-run = "ateliet"
+
+[[bin]]
+name = "ateliet"
+path = "src/main.rs"
+
+[features]
+default = ["audio"]
+# Play the vault's audio in the app. On Linux it needs the ALSA headers
+# (libasound2-dev / alsa-lib-devel).
+audio = ["dep:rodio"]
+# Layout screenshots for development (`ATELIET_SCREENSHOT`). eframe keeps
+# this behind a hidden feature; it is not part of the normal build.
+screenshot = ["eframe/__screenshot"]
+
+[dependencies]
+ateliet_core = { path = "core" }
+# `clipboard` and `links` connect egui to the system (copy/paste, `http(s)`
+# in the browser); `persistence` saves the window geometry. They are part of
+# eframe's default set, which `default-features = false` would otherwise drop.
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard", "links", "persistence"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "8"
+dirs = "6"
+dunce = "1"
+sys-locale = "0.3"
+regex = "1"
+once_cell = "1"
+ahash = "0.8"
+pulldown-cmark = { version = "0.13", default-features = false }
+resvg = { version = "0.50", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+open = "5"
+trash = "5"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+ab_glyph = "0.2"
+rodio = { version = "0.21", optional = true, default-features = false, features = ["playback", "mp3", "flac", "vorbis", "wav", "symphonia-isomp4", "symphonia-aac"] }
+# Only so the old web-view version's updater (`--features tauri/custom-protocol`)
+# can build this one; it has no code.
+tauri = { path = "compat/tauri", package = "tauri-compat" }
+
+[dev-dependencies]
+tempfile = "3"
+
+# Icon, version fields and the DPI/long-path manifest of ateliet.exe.
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+# The drawing engine and image decoding are too slow unoptimised to draw with.
+[profile.dev.package.ateliet_core]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+# The self-updater rebuilds in this profile on the user's machine, so it is
+# tuned for rebuild time: with fat LTO and one codegen unit, any change took
+# ~7 minutes even with every dependency cached; incremental and parallel
+# codegen bring a typical update down to seconds. Dependencies are still built
+# at opt-level 3.
+[profile.release]
+opt-level = 3
+incremental = true
+strip = true
+panic = "abort"

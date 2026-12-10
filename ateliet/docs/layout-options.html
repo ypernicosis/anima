@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ateliet — opções de layout</title>
+<style>
+  :root {
+    --ink: #17202a;
+    --muted: #68747c;
+    --paper: #fbfaf5;
+    --paper-2: #f1f1ec;
+    --line: #e3e1d8;
+    --wall: #2b5366;
+    --wall-2: #1d3d4d;
+    --accent: #cb7a4b;
+    --radius: 18px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 42px 42px 60px;
+    color: #f4f0e6;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    background:
+      radial-gradient(1200px 600px at 10% -10%, #365f72 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 20%, #7b5b3e 0%, transparent 55%),
+      #0e171b;
+  }
+  h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -.02em; }
+  .sub { color: #9bb0b6; font-size: 15px; margin: 0 0 28px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; max-width: 1480px; }
+  .option { border: 1px solid #20343d; background: #0f1c22; border-radius: 22px; padding: 18px; }
+  .option h2 { margin: 0 0 4px; font-size: 21px; }
+  .option p { margin: 0 0 14px; color: #9bb0b6; font-size: 13.5px; line-height: 1.45; }
+  .mock {
+    position: relative;
+    height: 360px;
+    border-radius: 20px;
+    overflow: hidden;
+    background:
+      linear-gradient(160deg, rgba(70, 116, 135, .85), rgba(25, 51, 63, .95)),
+      repeating-linear-gradient(0deg, transparent 0 8px, rgba(255,255,255,.035) 8px 9px);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+  }
+  .mock::before {
+    content: "";
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(320px 180px at 74% 42%, rgba(17, 44, 29, .7), transparent 60%),
+      radial-gradient(200px 120px at 30% 60%, rgba(172, 158, 122, .22), transparent 60%);
+  }
+  .rail, .side, .center, .right, .sheet, .drawer {
+    position: absolute;
+    background: var(--paper);
+    border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.12);
+  }
+  .rail { left: 10px; top: 10px; bottom: 10px; width: 42px; background: #f4f0e6; }
+  .rail .dot { width: 16px; height: 16px; margin: 13px auto 0; border-radius: 6px; background: #e4e0d5; }
+  .rail .dot:first-child { margin-top: 18px; background: #ded9cc; }
+  .rail .dot + .dot { margin-top: 9px; }
+  .side { left: 60px; top: 10px; bottom: 10px; width: 132px; }
+  .side .head { height: 34px; margin: 9px 9px 7px; border-radius: 9px; background: #efede6; }
+  .side .row { height: 11px; margin: 8px 12px; border-radius: 5px; background: #f1efe8; }
+  .side .row.short { width: 64%; }
+  .center { left: 200px; top: 10px; bottom: 10px; right: 96px; background: #f3f4f2; }
+  .center .tabs { position: absolute; left: 10px; top: 10px; right: 10px; height: 30px; border-radius: 10px; background: #fbfaf5; }
+  .center .tabs::before { content: ""; position: absolute; left: 10px; top: 6px; width: 82px; height: 18px; border-radius: 7px; background: #fff; box-shadow: 0 0 0 1px #e4e1d7; }
+  .center .note { position: absolute; left: 22px; top: 64px; right: 22px; bottom: 18px; border-radius: 13px; background: #fbfaf5; box-shadow: 0 0 0 1px #e9e7de; }
+  .center .note h3 { margin: 22px 22px 8px; font-size: 18px; color: var(--ink); }
+  .center .note .line { height: 8px; margin: 9px 22px; border-radius: 4px; background: #ecebe5; }
+  .center .note .line.short { width: 58%; }
+  .right { right: 10px; top: 10px; bottom: 10px; width: 76px; }
+  .right .row { height: 10px; margin: 10px 10px; border-radius: 5px; background: #f0eee7; }
+  .caption { margin-top: 12px; display: flex; justify-content: space-between; gap: 10px; color: #8ea4aa; font-size: 12px; }
+  .caption b { color: #cfdbdc; font-weight: 600; }
+  /* B */
+  .b .center { left: 50%; transform: translateX(-50%); width: 260px; right: auto; }
+  .b .side, .b .right { display: none; }
+  .b .drawer { top: 10px; bottom: 10px; width: 7px; background: rgba(251,250,245,.5); border-radius: 4px; }
+  .b .drawer.l { left: 58px; }
+  .b .drawer.r { right: 10px; }
+  /* C */
+  .c .sheet { left: 10px; top: 10px; right: 10px; bottom: 10px; border-radius: 20px; background: #fbfaf5; }
+  .c .rail { left: 20px; top: 20px; bottom: 20px; width: 40px; background: #f2eee5; }
+  .c .tabs { position: absolute; left: 74px; top: 20px; right: 20px; height: 26px; border-radius: 10px; background: #e8e6de; }
+  .c .note { position: absolute; left: 94px; top: 58px; right: 34px; bottom: 24px; border-radius: 14px; background: #eceeed; }
+  /* D */
+  .d .side { width: 112px; }
+  .d .center { left: 182px; right: 78px; }
+  .d .right { width: 58px; }
+  .d .center .note { left: 18px; right: 18px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } body { padding: 24px 18px; } }
+</style>
+</head>
+<body>
+  <h1>Ateliet — opções de layout</h1>
+  <p class="sub">Compare margens, cartões e o comportamento em janelas estreitas. Os quatro mantêm o mesmo papel, as abas em pílula e o hover circular.</p>
+  <div class="grid">
+    <section class="option">
+      <h2>A · Zeron — cartões com 4 px</h2>
+      <p>Rail + sidebar + centro + direita em cartões separados. Margem externa 8, 4–6 px entre eles, canto 14–16. É o mais próximo do Zeron e o mais equilibrado no desktop.</p>
+      <div class="mock">
+        <div class="rail"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+        <div class="side"><div class="head"></div><div class="row"></div><div class="row short"></div><div class="row"></div><div class="row short"></div></div>
+        <div class="center"><div class="tabs"></div><div class="note"><h3>Nota</h3><div class="line"></div><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line short"></div></div></div>
+        <div class="right"><div class="row"></div><div class="row"></div><div class="row short"></div><div class="row"></div></div>
+      </div>
+      <div class="caption"><span><b>Desktop</b> · margem 8 · gaps 4 · radius 14/16</span><span>Denso o suficiente</span></div>
+    </section>
+
+    <section class="option b">
+      <h2>B · Foco — coluna central</h2>
+      <p>Rail fixo e uma coluna de leitura de até 680 px. As laterais viram gavetas de 7 px/overlays em vez de ocupar largura. Margem 12, canto 18–20.</p>
+      <div class="mock">
+        <div class="rail"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+        <div class="drawer l"></div><div class="drawer r"></div>
+        <div class="center"><div class="tabs"></div><div class="note"><h3>Nota</h3><div class="line"></div><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line short"></div></div></div>
+      </div>
+      <div class="caption"><span><b>Janela estreita</b> · centro máx. 680 · gavetas 7</span><span>Leitura sem distração</span></div>
+    </section>
+
+    <section class="option c">
+      <h2>C · Canvas único — uma folha</h2>
+      <p>Uma única superfície de papel; o ribbon e as abas vivem dentro dela. Margem 12, canto 24. O mais clean, mas perde a separação clara entre as áreas.</p>
+      <div class="mock">
+        <div class="sheet"></div>
+        <div class="rail"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+        <div class="tabs"></div>
+        <div class="note"><h3></h3><div class="line"></div><div class="line short"></div></div>
+      </div>
+      <div class="caption"><span><b>Clean</b> · margem 12 · canto 22–24</span><span>Menos bordas</span></div>
+    </section>
+
+    <section class="option d">
+      <h2>D · Equilibrado — 3 colunas</h2>
+      <p>Rail + sidebar 220 + centro flexível + direita 280. 8 px entre colunas, canto 18. Mais produtivo e denso; pode apertar em janela estreita.</p>
+      <div class="mock">
+        <div class="rail"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+        <div class="side"><div class="head"></div><div class="row"></div><div class="row short"></div><div class="row"></div><div class="row short"></div></div>
+        <div class="center"><div class="tabs"></div><div class="note"><h3>Nota</h3><div class="line"></div><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line short"></div></div></div>
+        <div class="right"><div class="row"></div><div class="row"></div><div class="row short"></div><div class="row"></div></div>
+      </div>
+      <div class="caption"><span><b>Produtivo</b> · margem 8 · gaps 8 · radius 18</span><span>Mais informação</span></div>
+    </section>
+  </div>
+</body>
+</html>
