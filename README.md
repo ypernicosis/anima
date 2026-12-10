@@ -81,6 +81,8 @@ modo, o último vault, os recentes e o tema.
 - `docs/PARIDADE.md` — o que existe de verdade em cada estúdio.
 - `docs/DECISOES.md` — as escolhas que doem se forem refeitas.
 - `docs/AGENTES.md` — as carteiras de cada frente.
+- `docs/ROADMAP.md` — o que vem depois e as dívidas conhecidas.
+- `docs/INTEGRACAO.md` — como as branches viram main.
 
 ## licença
 
