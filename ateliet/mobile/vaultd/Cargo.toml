@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "vaultd"
+version = "0.1.0"
+edition = "2021"
+description = "O servidor de sync do vault do ateliet para o celular, na rede local."
+publish = false
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 2
+strip = true
