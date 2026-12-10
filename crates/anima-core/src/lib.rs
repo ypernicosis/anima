@@ -110,12 +110,20 @@ impl Install {
     /// How to open the app with an optional vault. On macOS the bundle goes
     /// through `open`; a bare binary is executed directly.
     pub fn launch_spec(&self, vault: Option<&Path>) -> Option<LaunchSpec> {
+        self.launch_spec_with(vault, &[])
+    }
+
+    /// `extra` are passed through to the app (for example `--studio=cinema`).
+    pub fn launch_spec_with(&self, vault: Option<&Path>, extra: &[String]) -> Option<LaunchSpec> {
         if let Some(bundle) = &self.bundle {
             let mut args = vec!["-a".to_string(), bundle.to_string_lossy().into_owned()];
-            if let Some(v) = vault {
+            if vault.is_some() || !extra.is_empty() {
                 args.push("--args".to_string());
+            }
+            if let Some(v) = vault {
                 args.push(v.to_string_lossy().into_owned());
             }
+            args.extend(extra.iter().cloned());
             return Some(LaunchSpec {
                 program: "open".into(),
                 args,
@@ -126,6 +134,7 @@ impl Install {
         if let Some(v) = vault {
             args.push(v.to_string_lossy().into_owned());
         }
+        args.extend(extra.iter().cloned());
         Some(LaunchSpec {
             program: binary.to_string_lossy().into_owned(),
             args,
@@ -133,8 +142,12 @@ impl Install {
     }
 
     pub fn launch(&self, vault: Option<&Path>) -> Result<(), String> {
+        self.launch_with(vault, &[])
+    }
+
+    pub fn launch_with(&self, vault: Option<&Path>, extra: &[String]) -> Result<(), String> {
         let spec = self
-            .launch_spec(vault)
+            .launch_spec_with(vault, extra)
             .ok_or_else(|| "app não encontrado".to_string())?;
         spec.spawn().map(|_| ())
     }
