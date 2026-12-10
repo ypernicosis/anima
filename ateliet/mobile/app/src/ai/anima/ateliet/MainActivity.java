@@ -1,0 +1,217 @@
+package ai.anima.ateliet;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.Window;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * O ateliet no Android: o cofre fica em filesDir/vault e a interface é a
+ * mesma página do app (assets/www), desenhada para o toque. O que precisa do
+ * sistema — arquivos, sync, atualização do APK — passa pela ponte `Ateliet`.
+ */
+public final class MainActivity extends Activity {
+
+    private WebView web;
+    private Vault vault;
+    private Prefs prefs;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = new Prefs(this);
+        vault = new Vault(new File(getFilesDir(), "vault"));
+        vault.ensure();
+
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor("#F4F2EC"));
+        w.setNavigationBarColor(Color.parseColor("#F4F2EC"));
+        if (Build.VERSION.SDK_INT >= 23) {
+            w.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(true);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setTextZoom(100);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        web.setBackgroundColor(Color.parseColor("#F4F2EC"));
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        web.addJavascriptInterface(new Bridge(), "Ateliet");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (url.startsWith("file://")) return false;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {
+                }
+                return true;
+            }
+        });
+
+        web.loadUrl("file:///android_asset/www/index.html");
+        setContentView(web);
+    }
+
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript(
+                "(window.atelietBack && window.atelietBack()) ? 'true' : 'false'",
+                value -> {
+                    if (!"true".equals(value)) {
+                        MainActivity.super.onBackPressed();
+                    }
+                });
+    }
+
+    /** A ponte que a página chama: tudo devolve JSON em texto. */
+    private final class Bridge {
+
+        @JavascriptInterface
+        public String boot() {
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ok", true);
+            out.put("vault", vault.root().getName());
+            out.put("path", vault.root().getAbsolutePath());
+            out.put("prefs", Json.parse(prefs.json()));
+            out.put("notes", notesJson());
+            return Json.stringify(out);
+        }
+
+        @JavascriptInterface
+        public String notes() {
+            return Json.stringify(notesJson());
+        }
+
+        @JavascriptInterface
+        public String read(String path) {
+            String text = vault.read(path);
+            return text == null ? "" : text;
+        }
+
+        @JavascriptInterface
+        public String write(String path, String text) {
+            boolean ok = vault.write(path, text);
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ok", ok);
+            out.put("path", path);
+            return Json.stringify(out);
+        }
+
+        @JavascriptInterface
+        public String remove(String path) {
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ok", vault.delete(path));
+            out.put("path", path);
+            return Json.stringify(out);
+        }
+
+        @JavascriptInterface
+        public String rename(String from, String to) {
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ok", vault.rename(from, to));
+            out.put("path", to);
+            return Json.stringify(out);
+        }
+
+        @JavascriptInterface
+        public String create(String name) {
+            String clean = name == null ? "" : name.trim();
+            if (clean.isEmpty()) clean = "sem titulo";
+            clean = clean.replaceAll("[\\\\/:*?\"<>|]", "-");
+            if (!clean.endsWith(".md")) clean += ".md";
+            String path = "Notas/" + clean;
+            int n = 2;
+            while (vault.resolve(path) != null && vault.resolve(path).exists()) {
+                path = "Notas/" + clean.substring(0, clean.length() - 3) + " " + n + ".md";
+                n++;
+            }
+            vault.write(path, "# " + clean.substring(0, clean.length() - 3) + "\n\n");
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ok", true);
+            out.put("path", path);
+            return Json.stringify(out);
+        }
+
+        @JavascriptInterface
+        public String sync(String host, int port, String token) {
+            String r = Sync.run(vault.root(), host, port, token);
+            try {
+                Map<String, Object> res = Json.obj(Json.parse(r));
+                prefs.lastSync(System.currentTimeMillis(), r);
+                res.put("at", prefs.lastSync());
+                return Json.stringify(res);
+            } catch (Exception e) {
+                return r;
+            }
+        }
+
+        @JavascriptInterface
+        public String savePrefs(String json) {
+            try {
+                Map<String, Object> p = Json.obj(Json.parse(json));
+                prefs.save(
+                        Json.str(p.get("host"), prefs.host()),
+                        (int) Json.num(p.get("port"), prefs.port()),
+                        Json.str(p.get("token"), prefs.token()),
+                        Json.str(p.get("theme"), prefs.theme()));
+            } catch (Exception ignored) {
+            }
+            return prefs.json();
+        }
+
+        @JavascriptInterface
+        public String prefsJson() {
+            return prefs.json();
+        }
+
+        @JavascriptInterface
+        public String checkUpdate() {
+            return Updater.check(MainActivity.this, prefs);
+        }
+
+        @JavascriptInterface
+        public String installUpdate(String apk) {
+            return Updater.install(MainActivity.this, prefs, apk);
+        }
+    }
+
+    private List<Object> notesJson() {
+        List<Object> list = new ArrayList<Object>();
+        for (File f : vault.notes()) {
+            Map<String, Object> n = new LinkedHashMap<String, Object>();
+            String rel = vault.relative(f);
+            n.put("path", rel);
+            n.put("name", f.getName().endsWith(".md")
+                    ? f.getName().substring(0, f.getName().length() - 3)
+                    : f.getName());
+            n.put("dir", rel.contains("/") ? rel.substring(0, rel.lastIndexOf('/')) : "");
+            n.put("mtime", f.lastModified());
+            n.put("size", f.length());
+            list.add(n);
+        }
+        return list;
+    }
+}
