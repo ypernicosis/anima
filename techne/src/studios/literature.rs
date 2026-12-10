@@ -146,23 +146,46 @@ impl App {
         };
         let mut close = false;
         for a in actions {
-            let leaves = matches!(
-                a,
-                crate::sc::Action::Open(..)
-                    | crate::sc::Action::Continue(_)
-                    | crate::sc::Action::View(..)
-                    | crate::sc::Action::OpenLink(..)
-                    | crate::sc::Action::CharacterModel(_)
-                    | crate::sc::Action::CreateSheetFor { .. }
-                    | crate::sc::Action::NewBook
-                    | crate::sc::Action::NewChapter(_)
-                    | crate::sc::Action::NewCharacter(_)
-            );
+            let leaves = leaves_studio(&a);
             self.sc_apply(a);
             if leaves {
                 close = true;
             }
         }
         !close
+    }
+}
+
+/// Quais ações tiram o usuário da estante. `View("binder")` **não** tira: ele
+/// só abre o painel do manuscrito ao lado, e fechar o estúdio ali deixava o
+/// editor vazio no lugar do livro (a tela que parece a do ateliet). As demais
+/// vistas (mundo, enredo, capa…) abrem uma aba e tomam a tela.
+fn leaves_studio(a: &crate::sc::Action) -> bool {
+    use crate::sc::Action;
+    match a {
+        Action::View(v, _) => v != "binder",
+        Action::Open(..)
+        | Action::Continue(_)
+        | Action::OpenLink(..)
+        | Action::CharacterModel(_)
+        | Action::CreateSheetFor { .. }
+        | Action::NewBook
+        | Action::NewChapter(_)
+        | Action::NewCharacter(_) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod nao_fecha {
+    use super::leaves_studio;
+    use crate::sc::Action;
+
+    #[test]
+    fn o_manuscrito_nao_fecha_o_estudio() {
+        assert!(!leaves_studio(&Action::View("binder".into(), Some("Livros/x.md".into()))));
+        assert!(leaves_studio(&Action::View("mundo".into(), None)));
+        assert!(leaves_studio(&Action::Open("Livros/x.md".into(), false)));
+        assert!(!leaves_studio(&Action::SelectBook("Livros/x.md".into())));
     }
 }

@@ -491,6 +491,12 @@ fn onboarding_band(ui: &mut egui::Ui, p: Palette) {
     );
 }
 
+/// Produtos que o techne abre no próprio editor (notas), em vez de mandar
+/// para o aplicativo padrão do sistema.
+fn opens_inside(path: &str) -> bool {
+    path.to_lowercase().ends_with(".md")
+}
+
 impl App {
     /// The hub and the work view.
     pub(crate) fn techne_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
@@ -1031,12 +1037,19 @@ impl App {
             }
         }
         if let Some(path) = open_asset {
-            let abs = if std::path::Path::new(&path).is_absolute() {
-                std::path::PathBuf::from(&path)
+            if opens_inside(&path) {
+                // Um produto de texto é uma nota: abre no editor do techne.
+                // `open::that` entregava o .md ao app padrão do sistema — e o
+                // padrão de Markdown no macOS é o ateliet, que abria por cima.
+                self.open(&path, true);
             } else {
-                root.join(&path)
-            };
-            let _ = open::that(abs);
+                let abs = if std::path::Path::new(&path).is_absolute() {
+                    std::path::PathBuf::from(&path)
+                } else {
+                    root.join(&path)
+                };
+                let _ = open::that(abs);
+            }
         }
         if collect {
             match st.works.collect(&root, &id) {
@@ -1511,5 +1524,19 @@ mod tests {
         let missing: Vec<&str> = w.missing().iter().map(|(s, _)| studio_name(*s)).collect();
         assert_eq!(missing, vec!["visual", "audio"]);
         assert_eq!(work_name(w.kind), "livro");
+    }
+}
+
+#[cfg(test)]
+mod abre_dentro {
+    use super::opens_inside;
+
+    #[test]
+    fn o_manuscrito_abre_dentro_do_techne() {
+        assert!(opens_inside("Livros/Vórtices/Manuscrito/01 — O céu.md"));
+        assert!(opens_inside("Livros/Vórtices/Manuscrito/01 — O céu.MD"));
+        assert!(!opens_inside("Livros/x.tbook"));
+        assert!(!opens_inside("Filmes/x.mp4"));
+        assert!(!opens_inside("Imagens/capa.png"));
     }
 }
