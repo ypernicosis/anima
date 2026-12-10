@@ -40,23 +40,23 @@
 
 | capacidade | referência | anima/techne | prova |
 | --- | --- | --- | --- |
-| abas 2d/3d/script/assetlib | sim | em obra (a4) | screenshot |
-| árvore de cena | sim | em obra | screenshot |
-| inspector | sim | em obra | screenshot |
-| play/stop | sim | parcial | teste |
-| painel de saída | sim | em obra | screenshot |
-| editor de script integrado | sim | em obra (modo zed) | screenshot |
+| abas 2d/3d/script/assetlib | sim | **existe (l1)** | `techne/docs/evidencia/dev-jogo.png` |
+| árvore de cena | sim | **existe (l1)** | `dev-jogo.png` |
+| inspector | sim | **existe (l1)** | `dev-jogo.png` |
+| play/stop | sim | parcial (roda o comando do projeto) | `dev-paridade.md` |
+| painel de saída | sim | **existe (l1)** | `dev-jogo.png` |
+| editor de script integrado | sim | **existe (l1)** | `dev-codigo.png` |
 | física/colisão | sim | motor próprio parcial | doc |
 
 ## dev/código × Zed
 
 | capacidade | referência | anima/techne | prova |
 | --- | --- | --- | --- |
-| árvore de projeto | sim | em obra (a4) | screenshot |
-| abas + breadcrumbs | sim | em obra | screenshot |
-| números de linha + highlight | sim | em obra | screenshot |
-| paleta de comandos | sim | em obra | screenshot |
-| busca no projeto | sim | em obra | screenshot |
+| árvore de projeto | sim | **existe (l1)** | `dev-codigo.png` |
+| abas + breadcrumbs | sim | **existe (l1)** | `dev-codigo.png` |
+| números de linha + highlight | sim | **existe (l1)** | `dev-codigo.png` |
+| paleta de comandos | sim | **existe (l1)** | `dev-codigo.png` |
+| busca no projeto | sim | **existe** | `dev-paridade.md` |
 | colaboração/multiplayer | sim | — | lacuna |
 | terminal integrado | sim | — | lacuna |
 
@@ -68,9 +68,9 @@
 | netlist | sim | existe | teste |
 | placa com pads/trilhas/vias | sim | existe | teste |
 | ratsnest e DRC | sim | existe | teste |
-| camadas com cores | sim | em obra | screenshot |
+| camadas com cores | sim | **existe (l1)** | `dev-placa.png` |
 | exportar KiCad/Gerber/SVG | sim | existe | teste |
-| biblioteca de símbolos/pegadas | sim | parcial | doc |
+| biblioteca de símbolos/pegadas | sim | parcial | `dev-paridade.md` |
 | simulador SPICE | sim | parcial (DC) | doc |
 
 ## ateliet × Obsidian
