@@ -47,3 +47,16 @@ A ponte é `src/techne.rs`: no macOS `open -a Techne --args <alvo>
 - não há indicador de "techne aberto" em tempo real (só instalado/não);
 - o retorno do techne para o ateliet não traz foco para a nota de origem;
 - o diálogo de escolha de estúdio é a paleta; não há um menu visual dedicado.
+
+## 6. cromo final (2026-12-10)
+
+- a barra lateral tem cabeçalho **arquivos**, filtro por nome (com campo
+  dedicado) e estado vazio; o menu de um arquivo oferece **abrir no techne**
+  para `.storyboard`/`.clip` e o **app do sistema** como fallback.
+- a faixa de abas ganhou o menu **todas as abas** (fechar as outras, fechar à
+  direita) e o chevron que o abre.
+- a barra de status mostra **cofre**, **modo** (nota/journal/leitor/tracker),
+  palavras, caracteres, backlinks e o indicador **techne** (instalado/não),
+  atualizado sem varrer o disco a cada frame.
+- a paleta mantém o grupo **techne** com os cinco estúdios e o `⌘⌥T` do visual.
+- evidência: `docs/evidencia/ateliet-cromo.png` e `ateliet-abas.png`.
