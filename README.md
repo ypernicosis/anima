@@ -7,7 +7,9 @@
 lançador acha os apps, lembra o último modo e o último vault, e abre a porta
 certa em uma tecla.
 
-![a escolha do modo](docs/evidencia/anima-escuro.png)
+| escuro | claro |
+| --- | --- |
+| ![a escolha do modo, tema escuro](docs/evidencia/anima-escuro.png) | ![a escolha do modo, tema claro](docs/evidencia/anima-claro.png) |
 
 ## por que existe
 
@@ -19,6 +21,12 @@ A anima é esse lugar, feito em rust, nativo, sem conta e sem nuvem.
 
 ```sh
 cargo run --release
+# ou, com atalhos:
+make run      # cargo run
+make test     # cargo test --workspace
+make check    # fmt + clippy -D warnings
+make bundle   # gera dist/anima.app (ícone da marca)
+make install  # instala em /Applications
 ```
 
 O lançador procura os apps em `/Applications` (macOS), `~/.local/bin`
@@ -61,8 +69,18 @@ modo, o último vault, os recentes e o tema.
 - [x] lançador com descoberta de apps, vault, recentes, tema e atalhos
 - [x] contrato testado (`cargo test`)
 - [x] screenshot de evidência reproduzível (`ANIMA_SCREENSHOT=…`)
-- [ ] instalador `.app` e ícone (depende da marca)
+- [x] instalador `.app` e ícone (script em `scripts/bundle-macos.sh`)
 - [ ] dock compartilhado entre modos (L2)
+- [ ] assinatura notarizada (quando houver conta de desenvolvedor)
+
+## documentos
+
+- `docs/PRIMEIROS_PRINCIPIOS.md` — como este projeto pensa.
+- `docs/PLANO_MESTRE.md` — as ondas de trabalho e os critérios de prova.
+- `docs/PESQUISA.md` — as interfaces de referência e o que é clean-room.
+- `docs/PARIDADE.md` — o que existe de verdade em cada estúdio.
+- `docs/DECISOES.md` — as escolhas que doem se forem refeitas.
+- `docs/AGENTES.md` — as carteiras de cada frente.
 
 ## licença
 
