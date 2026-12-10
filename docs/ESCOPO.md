@@ -45,12 +45,14 @@ não é paridade completa.
 
 ## a pergunta
 
+**Decisão do usuário em 2026-12-10: opção A — L1+ estável.**
+
 Qual opção seguimos?
 
 1. **A** — L1+ estável e L2 por demanda (recomendada).
 2. **B** — paridade completa, com marcos por aplicativo.
 3. **C** — híbrido: cinema/visual L2, dev L1+, ateliet fechado.
 
-Enquanto a resposta não vem, o lote crítico (undo, saves atômicos, aviso ao
+Com a opção A escolhida, o lote crítico (undo, saves atômicos, aviso ao
 sair, física/play, biblioteca KiCad e cromo do ateliet) está sendo implementado
 e testado.
