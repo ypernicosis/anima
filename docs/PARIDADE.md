@@ -20,6 +20,7 @@
 | importar/exportar `.ecproj` | sim | existe | teste |
 | render MP4 | sim | existe (ffmpeg) | teste |
 | fila de renderização | sim | **existe (l1)** | aba `fila de renderização` |
+| undo/redo e save atômico | sim | **existe (l1)** | 17 testes, `cinema-sair.png` |
 
 ## visual/modelagem × Blender
 
@@ -34,6 +35,7 @@
 | modificadores (espelho, matriz, subdiv…) | sim | existe | teste |
 | materiais | sim | parcial | doc |
 | exportar OBJ/STL | sim | existe | teste do motor |
+| undo/redo e save atômico | sim | **existe (l1)** | 9 testes, `visual-sair.png` |
 | escultura, UV, animação | sim | — | lacuna |
 
 ## dev/jogo × Godot
@@ -46,7 +48,9 @@
 | play/stop | sim | parcial (roda o comando do projeto) | `dev-paridade.md` |
 | painel de saída | sim | **existe (l1)** | `dev-jogo.png` |
 | editor de script integrado | sim | **existe (l1)** | `dev-codigo.png` |
-| física/colisão | sim | motor próprio parcial | doc |
+| física/colisão | sim | **gravidade, AABB, play/pause/stop** | `dev-jogo-play.png` |
+| biblioteca de símbolos/pegadas | sim | **6 símbolos + 4 pegadas embutidos** | `dev-biblioteca.png` |
+| undo/redo | sim | **buffer, cena e placa** | 32 testes |
 
 ## dev/código × Zed
 
@@ -80,6 +84,7 @@
 | notas, links, busca | sim | existe | teste |
 | journal, leitor, tracker | — | existe | teste |
 | Scriptorium / storyboard / imagens | — | **fora do ateliet; techne é o dono** | `ateliet/docs/DEDUP.md` |
+| cromo (filtro, abas, status, techne) | — | **existe** | `ateliet/docs/evidencia/ateliet-cromo.png` |
 | plugins da comunidade | sim | — | decisão |
 
 ## como atualizar
