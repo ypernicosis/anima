@@ -32,6 +32,7 @@ mod quadro_ui;
 mod reader_mode;
 mod reader_ui;
 mod settings_pages;
+mod techne;
 mod templater;
 #[cfg(test)]
 mod testutil;

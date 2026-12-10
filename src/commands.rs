@@ -5,6 +5,7 @@ use crate::icons;
 use crate::kit;
 use crate::app::{App, LeftTab, Mode};
 use crate::config::VaultConfig;
+use crate::techne::Studio;
 use crate::vault;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 
@@ -57,6 +58,10 @@ pub enum Cmd {
     ReaderBesideNotes,
     Effect,
     NextScene,
+    NextTab,
+    PrevTab,
+    /// Open the vault in one of the techne's studios.
+    Techne(Studio),
 }
 
 pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
@@ -109,6 +114,13 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::ReplaceTemplates, "templater-obsidian:replace-in-file-templater", "Templater: Substituir templates na nota"),
     (Cmd::Effect, "ateliet:effect", "Aparência: Alternar o efeito de impressão do fundo"),
     (Cmd::NextScene, "ateliet:next-scene", "Aparência: Próxima cena de fundo"),
+    (Cmd::NextTab, "workspace:next-tab", "próxima aba"),
+    (Cmd::PrevTab, "workspace:previous-tab", "aba anterior"),
+    (Cmd::Techne(Studio::Letter), "techne:letter", "abrir no techne: letter"),
+    (Cmd::Techne(Studio::Visual), "techne:visual", "abrir no techne: visual"),
+    (Cmd::Techne(Studio::Cinema), "techne:cinema", "abrir no techne: cinema"),
+    (Cmd::Techne(Studio::Audio), "techne:audio", "abrir no techne: audio"),
+    (Cmd::Techne(Studio::Dev), "techne:dev", "abrir no techne: dev"),
 ];
 
 pub(crate) fn default_shortcut(c: Cmd) -> Option<KeyboardShortcut> {
@@ -131,8 +143,56 @@ pub(crate) fn default_shortcut(c: Cmd) -> Option<KeyboardShortcut> {
         Cmd::Back => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::ArrowLeft),
         Cmd::ReplaceTemplates => KeyboardShortcut::new(Modifiers::ALT, Key::R),
         Cmd::Forward => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::ArrowRight),
+        Cmd::NextTab => KeyboardShortcut::new(Modifiers::CTRL, Key::Tab),
+        Cmd::PrevTab => KeyboardShortcut::new(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab),
+        Cmd::Techne(Studio::Visual) => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::T),
         _ => return None,
     })
+}
+
+/// The palette's sections: commands are found by their job, not by a prefix
+/// glued to the label. The order here is the order they appear in.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Group {
+    Note,
+    File,
+    Journal,
+    Reader,
+    Techne,
+    Media,
+    Panel,
+    Look,
+    App,
+}
+
+impl Group {
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Note => "nota",
+            Group::File => "arquivo",
+            Group::Journal => "journal",
+            Group::Reader => "leitor",
+            Group::Techne => "techne",
+            Group::Media => "mídia",
+            Group::Panel => "painel",
+            Group::Look => "aparência",
+            Group::App => "app",
+        }
+    }
+}
+
+pub fn group(c: Cmd) -> Group {
+    match c {
+        Cmd::ToggleMode | Cmd::Find | Cmd::Replace | Cmd::InsertTemplate | Cmd::NewFromTemplate | Cmd::Outline | Cmd::Backlinks | Cmd::ReplaceTemplates | Cmd::Align(_) => Group::Note,
+        Cmd::NewNote | Cmd::Save | Cmd::CloseTab | Cmd::Search | Cmd::Switcher | Cmd::Rename | Cmd::Delete | Cmd::NewQuadro | Cmd::NewDrawing | Cmd::Back | Cmd::Forward | Cmd::NextTab | Cmd::PrevTab => Group::File,
+        Cmd::OpenDaily | Cmd::Calendar | Cmd::JournalMode | Cmd::TrackerMode | Cmd::SendToJournal => Group::Journal,
+        Cmd::ReaderShelf | Cmd::ReaderBeside | Cmd::ReaderBesideNotes => Group::Reader,
+        Cmd::Techne(_) => Group::Techne,
+        Cmd::Video | Cmd::ShowVideo | Cmd::ToggleVideo | Cmd::InsertPicture => Group::Media,
+        Cmd::ToggleLeft | Cmd::ToggleRight | Cmd::SplitRight | Cmd::SplitDown | Cmd::SplitSame | Cmd::SplitSameDown | Cmd::JoinPanes | Cmd::FlipPanes | Cmd::ClosePane => Group::Panel,
+        Cmd::Effect | Cmd::NextScene => Group::Look,
+        Cmd::Settings | Cmd::ChangeVault | Cmd::Update => Group::App,
+    }
 }
 
 fn key_from_name(k: &str) -> Option<Key> {
@@ -233,6 +293,8 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         Cmd::ToggleVideo => app.video.toggle(),
         Cmd::Back => app.go_history(true),
         Cmd::Forward => app.go_history(false),
+        Cmd::NextTab => app.cycle_tab(true),
+        Cmd::PrevTab => app.cycle_tab(false),
         Cmd::SplitRight => app.split_pane(crate::panes::Side::Right, false),
         Cmd::SplitDown => app.split_pane(crate::panes::Side::Bottom, false),
         Cmd::SplitSame => app.split_pane(crate::panes::Side::Right, true),
@@ -369,6 +431,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.vault = None;
             app.tabs.clear();
         }
+        Cmd::Techne(studio) => app.open_techne(studio),
     }
     let _ = ctx;
 }
@@ -489,64 +552,89 @@ enum Choice {
     Template(String, bool),
 }
 
+struct Item {
+    score: i64,
+    group: Group,
+    title: String,
+    note: String,
+    choice: Choice,
+}
+
+/// The palette's title, lowercase. A "Group: name" prefix is redundant under
+/// the section header, so it comes off for commands.
+fn command_title(group: Group, title: &str) -> String {
+    let lower = title.to_lowercase();
+    let prefix = format!("{}: ", group.label());
+    lower.strip_prefix(&prefix).unwrap_or(&lower).to_string()
+}
+
 pub fn show_palette(app: &mut App, ctx: &egui::Context) {
     let Some(mut pal) = app.palette_ui.take() else { return };
-    let mut items: Vec<(i64, String, String, Choice)> = Vec::new();
+    let mut items: Vec<Item> = Vec::new();
     match &pal.kind {
         Kind::Commands => {
-            for (c, _, name) in COMMANDS {
+            for (c, id, name) in COMMANDS {
                 if !cfg!(target_os = "macos") && matches!(c, Cmd::ShowVideo | Cmd::ToggleVideo) {
                     continue;
                 }
-                if let Some(s) = fuzzy(&pal.query, name) {
-                    let sc = default_shortcut(*c).map(|k| ctx.format_shortcut(&k)).unwrap_or_default();
-                    items.push((s, name.to_string(), sc, Choice::Cmd(*c)));
+                let group = group(*c);
+                // the section is part of the search ("techne", "journal", …)
+                let hay = format!("{} {}", group.label(), name);
+                if let Some(score) = fuzzy(&pal.query, &hay) {
+                    let sc = app
+                        .hotkeys
+                        .iter()
+                        .find(|(h, _)| h == id)
+                        .map(|(_, k)| ctx.format_shortcut(k))
+                        .or_else(|| default_shortcut(*c).map(|k| ctx.format_shortcut(&k)))
+                        .unwrap_or_default();
+                    items.push(Item { score, group, title: (*name).to_string(), note: sc, choice: Choice::Cmd(*c) });
                 }
             }
             // a command for each template given a hotkey in Templater's settings
             for t in &app.templater_settings.hotkey_templates {
                 let path = if t.to_lowercase().ends_with(".md") { t.clone() } else { format!("{t}.md") };
                 let name = format!("Templater: Inserir {}", vault::basename(&path).trim_end_matches(".md"));
-                if let Some(s) = fuzzy(&pal.query, &name) {
+                if let Some(score) = fuzzy(&pal.query, &name) {
                     let id = format!("templater-obsidian:{path}");
                     let sc = app.hotkeys.iter().find(|(h, _)| *h == id).map(|(_, k)| ctx.format_shortcut(k)).unwrap_or_default();
-                    items.push((s, name, sc, Choice::Template(path, app.tabs.is_empty())));
+                    items.push(Item { score, group: Group::Note, title: name, note: sc, choice: Choice::Template(path, app.tabs.is_empty()) });
                 }
             }
             if pal.query.is_empty() {
-                items.sort_by(|a, b| a.1.cmp(&b.1));
+                items.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())));
             }
         }
         Kind::Files => {
             if let Some(v) = &app.vault {
                 for e in v.markdown_files() {
                     let name = vault::basename(&e.path);
-                    if let Some(s) = fuzzy(&pal.query, name).map(|s| s + 20).or_else(|| fuzzy(&pal.query, &e.path)) {
-                        items.push((s, name.to_string(), vault::parent(&e.path).to_string(), Choice::File(e.path.clone())));
+                    if let Some(score) = fuzzy(&pal.query, name).map(|s| s + 20).or_else(|| fuzzy(&pal.query, &e.path)) {
+                        items.push(Item { score, group: Group::File, title: name.to_string(), note: vault::parent(&e.path).to_string(), choice: Choice::File(e.path.clone()) });
                     }
                 }
                 if pal.query.is_empty() {
                     items.clear();
                     for r in &app.recent {
-                        items.push((0, vault::basename(r).to_string(), vault::parent(r).to_string(), Choice::File(r.clone())));
+                        items.push(Item { score: 0, group: Group::File, title: vault::basename(r).to_string(), note: vault::parent(r).to_string(), choice: Choice::File(r.clone()) });
                     }
                 } else if !pal.query.trim().is_empty() {
-                    items.push((i64::MIN + 1, format!("Criar “{}”", pal.query.trim()), String::new(), Choice::Create(pal.query.trim().to_string())));
+                    items.push(Item { score: i64::MIN + 1, group: Group::File, title: format!("Criar “{}”", pal.query.trim()), note: String::new(), choice: Choice::Create(pal.query.trim().to_string()) });
                 }
             }
         }
         Kind::Templates { new_note } => {
             if let Some(v) = &app.vault {
                 for t in app.templater.templates(v, &app.templater_settings) {
-                    if let Some(s) = fuzzy(&pal.query, &t) {
-                        items.push((s, vault::basename(&t).to_string(), vault::parent(&t).to_string(), Choice::Template(t.clone(), *new_note)));
+                    if let Some(score) = fuzzy(&pal.query, &t) {
+                        items.push(Item { score, group: Group::Note, title: vault::basename(&t).to_string(), note: vault::parent(&t).to_string(), choice: Choice::Template(t.clone(), *new_note) });
                     }
                 }
             }
         }
     }
     if !pal.query.is_empty() {
-        items.sort_by_key(|x| std::cmp::Reverse(x.0));
+        items.sort_by_key(|x| std::cmp::Reverse(x.score));
     }
     items.truncate(60);
     let n = items.len();
@@ -560,9 +648,9 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
     let mut chosen: Option<usize> = None;
     let close = ctx.input(|i| i.key_pressed(Key::Escape));
     let placeholder = match pal.kind {
-        Kind::Commands => "Digite um comando",
-        Kind::Files => "Encontre ou crie uma nota",
-        Kind::Templates { .. } => "Escolha um modelo",
+        Kind::Commands => "digite um comando",
+        Kind::Files => "encontre ou crie uma nota",
+        Kind::Templates { .. } => "escolha um modelo",
     };
     let p = app.palette;
     kit::scrim(ctx, p);
@@ -589,55 +677,66 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
             kit::hairline(ui, p);
             egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for (i, (_, title, note, choice)) in items.iter().enumerate() {
+                    let show_groups = matches!(pal.kind, Kind::Commands);
+                    let mut last_group: Option<Group> = None;
+                    for (i, item) in items.iter().enumerate() {
+                        if show_groups && last_group != Some(item.group) {
+                            if last_group.is_some() {
+                                ui.add_space(6.0);
+                            }
+                            let w = ui.available_width();
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());
+                            ui.painter().text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::LEFT_CENTER, item.group.label(), kit::medium(10.5), p.faint);
+                            last_group = Some(item.group);
+                        }
                         let sel = i == pal.selected;
                         let w = ui.available_width();
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::click());
                         if sel || resp.hovered() {
-                            ui.painter().rect_filled(rect, 7.0, if sel { p.bg_active } else { p.bg_hover });
+                            ui.painter().rect_filled(rect, 6.0, if sel { p.bg_active } else { p.bg_hover });
                         }
-                        let glyph = match choice {
-                            Choice::Cmd(_) => icons::CHEVRON_RIGHT,
+                        let glyph = match &item.choice {
+                            Choice::Cmd(c) => match group(*c) {
+                                Group::Techne => icons::COMPONENT,
+                                _ => icons::CHEVRON_RIGHT,
+                            },
                             Choice::File(_) => icons::FILE_TEXT,
                             Choice::Create(_) => icons::PLUS,
                             Choice::Template(..) => icons::LAYOUT_TEMPLATE,
                         };
                         let cy = rect.center().y;
-                        ui.painter().text(egui::pos2(rect.left() + 20.0, cy), egui::Align2::CENTER_CENTER, glyph, kit::icon_font(14.0), if sel { p.text } else { p.faint });
-                        // "Group: name" → the group quieter than the name
+                        ui.painter().text(egui::pos2(rect.left() + 18.0, cy), egui::Align2::CENTER_CENTER, glyph, kit::icon_font(14.0), if sel { p.text } else { p.faint });
                         let mut job = egui::text::LayoutJob::default();
-                        let body = egui::FontId::proportional(13.5);
-                        match (matches!(choice, Choice::Cmd(_)), title.split_once(": ")) {
-                            (true, Some((group, name))) => {
-                                job.append(&format!("{group}  "), 0.0, egui::TextFormat { font_id: body.clone(), color: p.faint, ..Default::default() });
-                                job.append(name, 0.0, egui::TextFormat { font_id: body.clone(), color: p.text, ..Default::default() });
-                            }
-                            _ => job.append(title, 0.0, egui::TextFormat { font_id: body.clone(), color: p.text, ..Default::default() }),
-                        }
+                        let body = egui::FontId::proportional(13.0);
+                        let title = match &item.choice {
+                            Choice::Cmd(_) => command_title(item.group, &item.title),
+                            _ => item.title.clone(),
+                        };
+                        job.append(&title, 0.0, egui::TextFormat { font_id: body, color: p.text, ..Default::default() });
                         let mut right = rect.right() - 12.0;
-                        if !note.is_empty() {
-                            if matches!(choice, Choice::Cmd(_)) {
+                        if !item.note.is_empty() {
+                            if matches!(&item.choice, Choice::Cmd(_)) {
                                 // shortcut as key caps
-                                for key in note.split('+').collect::<Vec<_>>().into_iter().rev() {
-                                    let g = ui.painter().layout_no_wrap(key.to_string(), egui::FontId::proportional(11.0), p.muted);
-                                    let cap = egui::Rect::from_min_size(egui::pos2(right - g.size().x - 12.0, cy - 10.0), egui::vec2(g.size().x + 12.0, 20.0));
-                                    ui.painter().rect(cap, 5.0, p.bg_secondary, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                                for key in item.note.split('+').collect::<Vec<_>>().into_iter().rev() {
+                                    let g = ui.painter().layout_no_wrap(key.to_string(), egui::FontId::proportional(10.5), p.muted);
+                                    let cap = egui::Rect::from_min_size(egui::pos2(right - g.size().x - 12.0, cy - 9.0), egui::vec2(g.size().x + 12.0, 18.0));
+                                    ui.painter().rect(cap, 4.0, p.bg_secondary, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
                                     ui.painter().galley(egui::pos2(cap.left() + 6.0, cy - g.size().y / 2.0), g, p.muted);
                                     right = cap.left() - 4.0;
                                 }
                             } else {
-                                let g = ui.painter().layout_no_wrap(note.clone(), egui::FontId::proportional(11.5), p.faint);
+                                let g = ui.painter().layout_no_wrap(item.note.clone(), egui::FontId::proportional(11.5), p.faint);
                                 let max = (rect.width() * 0.4).min(g.size().x);
-                                let mut nj = egui::text::LayoutJob::single_section(note.clone(), egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: p.faint, ..Default::default() });
+                                let mut nj = egui::text::LayoutJob::single_section(item.note.clone(), egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: p.faint, ..Default::default() });
                                 nj.wrap = egui::text::TextWrapping::truncate_at_width(max);
                                 let g = ui.fonts_mut(|f| f.layout_job(nj));
                                 ui.painter().galley(egui::pos2(right - g.size().x, cy - g.size().y / 2.0), g, p.faint);
                                 right -= max + 12.0;
                             }
                         }
-                        job.wrap = egui::text::TextWrapping::truncate_at_width((right - rect.left() - 44.0).max(40.0));
+                        job.wrap = egui::text::TextWrapping::truncate_at_width((right - rect.left() - 40.0).max(40.0));
                         let g = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.painter().galley(egui::pos2(rect.left() + 40.0, cy - g.size().y / 2.0), g, p.text);
+                        ui.painter().galley(egui::pos2(rect.left() + 38.0, cy - g.size().y / 2.0), g, p.text);
                         if sel {
                             resp.scroll_to_me(None);
                         }
@@ -647,7 +746,7 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
                     }
                     if items.is_empty() {
                         ui.add_space(14.0);
-                        ui.vertical_centered(|ui| ui.label(RichText::new("Nada encontrado").color(p.faint)));
+                        ui.vertical_centered(|ui| ui.label(RichText::new("nada encontrado").color(p.faint)));
                         ui.add_space(14.0);
                     }
                 });
@@ -656,7 +755,17 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
             egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 18, top: 8, bottom: 9 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 16.0;
-                    for t in ["↑↓  navegar", "↵  abrir", "esc  fechar"] {
+                    let mut hints: Vec<String> = vec!["↑↓ navegar".into()];
+                    match pal.kind {
+                        Kind::Commands => hints.push("↵ executar".into()),
+                        Kind::Files => {
+                            hints.push("↵ abrir".into());
+                            hints.push(format!("{} nova aba", ctx.format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter))));
+                        }
+                        Kind::Templates { .. } => hints.push("↵ inserir".into()),
+                    }
+                    hints.push("esc fechar".into());
+                    for t in hints {
                         ui.label(RichText::new(t).size(11.0).color(p.faint));
                     }
                 });
@@ -671,7 +780,7 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
             inp.consume_key(Modifiers::NONE, Key::Enter);
             inp.consume_key(Modifiers::COMMAND, Key::Enter);
         });
-        let choice = items.swap_remove(i).3;
+        let choice = items.swap_remove(i).choice;
         app.palette_ui = None;
         let new_tab = ctx.input(|i| i.modifiers.command);
         match choice {
@@ -698,5 +807,29 @@ mod find_shortcut_tests {
         assert!(COMMANDS.iter().any(|(cmd, id, _)| *cmd == Cmd::Replace && *id == "editor:open-replace"));
         assert_eq!(default_shortcut(Cmd::Search), Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)));
         assert!(COMMANDS.iter().any(|(cmd, id, _)| *cmd == Cmd::Find && *id == "editor:open-search"));
+    }
+
+    #[test]
+    fn tabs_and_techne_have_their_shortcuts() {
+        assert_eq!(default_shortcut(Cmd::NextTab), Some(KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
+        assert_eq!(default_shortcut(Cmd::PrevTab), Some(KeyboardShortcut::new(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)));
+        assert_eq!(default_shortcut(Cmd::Techne(Studio::Visual)), Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::T)));
+    }
+
+    #[test]
+    fn every_techne_studio_is_in_the_palette() {
+        for studio in Studio::ALL {
+            assert!(COMMANDS.iter().any(|(c, id, name)| *c == Cmd::Techne(studio) && id.starts_with("techne:") && name.contains(studio.label())), "{}", studio.key());
+        }
+    }
+
+    #[test]
+    fn removed_studios_do_not_come_back_to_the_palette() {
+        // the dedup took the studios out of the ateliet; the palette must not
+        // offer a door to code that is no longer here.
+        for (_, id, _) in COMMANDS {
+            let id = id.to_lowercase();
+            assert!(!id.contains("storyboard") && !id.contains("scriptorium") && !id.contains("images-ui"), "{id}");
+        }
     }
 }
