@@ -67,7 +67,7 @@ public final class Sync {
             try {
                 if (r != null && l == null) {
                     if (b != null && b.equals(r.sha)) {
-                        deleted += httpDelete(host, port, token, path);
+                        if (httpDelete(host, port, token, path)) deleted++;
                     } else {
                         download(host, port, token, path, new File(root, path), r.mtime);
                         pulled++;

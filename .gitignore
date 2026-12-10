@@ -6,3 +6,9 @@ design/moodboard.png
 design/thumbs/
 design/_private/
 docs/evidencia/effectcraft-referencia.png
+
+# builds do mobile
+mobile/dist/
+ateliet/mobile/dist/
+mobile/debug.keystore
+ateliet/mobile/debug.keystore

@@ -8,6 +8,7 @@
     windows_subsystem = "windows"
 )]
 
+use anima_core::update::{self, Report, Suite};
 use anima_core::{
     choose_folder, discover, expected_path, vault_name, Config, Install, Mode, Theme,
 };
@@ -16,6 +17,7 @@ use eframe::egui::{
     Vec2,
 };
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -560,6 +562,48 @@ fn paint_button(
     resp
 }
 
+// ── atualização ─────────────────────────────────────────────────────────────
+
+const UPDATE_LOG_MAX: usize = 2000;
+
+enum UpdateMsg {
+    Linha(String),
+    Fim(Report),
+}
+
+#[derive(Default)]
+struct UpdateState {
+    open: bool,
+    running: bool,
+    log: Vec<String>,
+    status: Option<Result<(), String>>,
+    suite: Option<Suite>,
+    rx: Option<Receiver<UpdateMsg>>,
+}
+
+/// De onde tentamos achar a suíte: o override, o cwd, o executável e, em
+/// desenvolvimento, o caminho do crate.
+fn suite_start_points() -> Vec<PathBuf> {
+    let mut starts = Vec::new();
+    if let Some(dir) = std::env::var_os("ANIMA_SUITE") {
+        starts.push(PathBuf::from(dir));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        starts.push(exe);
+    }
+    starts.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    starts
+}
+
+fn find_suite() -> Option<Suite> {
+    suite_start_points()
+        .into_iter()
+        .find_map(|p| update::suite_root(&p))
+}
+
 // ── app ─────────────────────────────────────────────────────────────────────
 
 struct Anima {
@@ -571,6 +615,7 @@ struct Anima {
     toast: Option<(String, Instant, bool)>,
     screenshot_started: Option<Instant>,
     screenshot_taken: bool,
+    update: UpdateState,
 }
 
 impl Anima {
@@ -590,6 +635,7 @@ impl Anima {
             toast: None,
             screenshot_started: None,
             screenshot_taken: false,
+            update: UpdateState::default(),
         }
     }
 
@@ -691,6 +737,233 @@ impl Anima {
         self.save_config();
     }
 
+    /// Abre o painel e, se ninguém estiver no meio de uma atualização, começa
+    /// uma. O trabalho pesado vive numa thread; a janela só recebe linhas.
+    fn start_update(&mut self, ctx: &egui::Context) {
+        self.update.open = true;
+        if self.update.running {
+            return;
+        }
+        self.update.log.clear();
+        self.update.status = None;
+        self.update.suite = None;
+
+        let Some(suite) = find_suite() else {
+            let inicio = std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "?".into());
+            self.update
+                .log
+                .push(format!("não encontrei a suíte a partir de {inicio}."));
+            self.update
+                .log
+                .push("procurei uma pasta com anima/, ateliet/ e techne/ (irmãos)".into());
+            self.update
+                .log
+                .push("ou com ateliet/, techne/ e crates/anima/ (monorepo).".into());
+            self.update.status = Some(Err("suíte não encontrada no disco".into()));
+            return;
+        };
+
+        let passos = update::plan(&suite.root);
+        self.update.log.push(format!(
+            "suíte em {} ({})",
+            suite.root.display(),
+            suite.layout.label()
+        ));
+        self.update.suite = Some(suite);
+
+        let (tx, rx) = mpsc::channel();
+        self.update.rx = Some(rx);
+        self.update.running = true;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let report = update::run(&passos, |linha| {
+                let _ = tx.send(UpdateMsg::Linha(linha.to_string()));
+                ctx.request_repaint();
+            });
+            let _ = tx.send(UpdateMsg::Fim(report));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Consome o canal sem bloquear. Cada linha nova pede um repaint à thread.
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        let mut linhas = Vec::new();
+        let mut fim: Option<Report> = None;
+        if let Some(rx) = &self.update.rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(UpdateMsg::Linha(linha)) => linhas.push(linha),
+                    Ok(UpdateMsg::Fim(report)) => {
+                        fim = Some(report);
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        if self.update.running {
+                            fim = Some(Report {
+                                ok: false,
+                                steps: Vec::new(),
+                                output: Vec::new(),
+                                error: Some("a atualização parou inesperadamente".into()),
+                            });
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !linhas.is_empty() {
+            self.update.log.extend(linhas);
+            if self.update.log.len() > UPDATE_LOG_MAX {
+                let sobra = self.update.log.len() - UPDATE_LOG_MAX;
+                self.update.log.drain(0..sobra);
+            }
+        }
+
+        if let Some(report) = fim {
+            self.update.running = false;
+            self.update.rx = None;
+            let ok = report.ok;
+            self.update.status = Some(if ok {
+                Ok(())
+            } else {
+                Err(report
+                    .error
+                    .unwrap_or_else(|| "a atualização falhou".into()))
+            });
+            self.update.log.push(if ok {
+                "✓ concluído".into()
+            } else {
+                "✗ interrompido".into()
+            });
+            ctx.request_repaint();
+        } else if self.update.running {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+    }
+
+    /// O painel do log. Um modal de verdade bloqueia o resto da janela sem
+    /// parar a thread que está compilando.
+    fn update_modal(&mut self, ctx: &egui::Context, skin: Skin) {
+        if !self.update.open {
+            return;
+        }
+        let frame = egui::Frame::new()
+            .fill(skin.panel)
+            .stroke(Stroke::new(1.0, skin.border_strong))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::symmetric(24, 20));
+        let backdrop = if skin.dark {
+            Color32::from_black_alpha(120)
+        } else {
+            Color32::from_black_alpha(70)
+        };
+        let mut fechar = false;
+        let modal = egui::Modal::new(egui::Id::unique("atualizar-suite"))
+            .frame(frame)
+            .backdrop_color(backdrop)
+            .show(ctx, |ui| {
+                ui.set_width(600.0);
+                ui.label(
+                    egui::RichText::new("atualizar a suíte")
+                        .font(semibold(18.0))
+                        .color(skin.text),
+                );
+                ui.add_space(2.0);
+                match &self.update.suite {
+                    Some(suite) => {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                suite.root.display(),
+                                suite.layout.label()
+                            ))
+                            .font(FontId::monospace(9.5))
+                            .color(skin.faint),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new("a suíte não foi encontrada a partir desta pasta")
+                                .font(FontId::monospace(9.5))
+                                .color(skin.faint),
+                        );
+                    }
+                }
+                ui.add_space(12.0);
+
+                egui::Frame::new()
+                    .fill(if skin.dark {
+                        Color32::from_rgb(0x0D, 0x0D, 0x10)
+                    } else {
+                        Color32::from_rgb(0xE4, 0xE0, 0xD6)
+                    })
+                    .stroke(Stroke::new(1.0, skin.border))
+                    .corner_radius(3.0)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .min_scrolled_height(180.0)
+                            .stick_to_bottom(true)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let texto = if self.update.log.is_empty() {
+                                    "…".to_string()
+                                } else {
+                                    self.update.log.join("\n")
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(texto)
+                                            .font(FontId::monospace(10.5))
+                                            .color(skin.muted),
+                                    )
+                                    .selectable(true),
+                                );
+                            });
+                    });
+
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if self.update.running {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new("atualizando…")
+                                .font(medium(11.5))
+                                .color(skin.muted),
+                        );
+                    } else {
+                        let (texto, cor) = match &self.update.status {
+                            Some(Ok(())) => ("suíte atualizada".to_string(), skin.accent_text),
+                            Some(Err(erro)) => (erro.clone(), skin.error),
+                            None => ("pronto".to_string(), skin.muted),
+                        };
+                        ui.label(egui::RichText::new(texto).font(medium(11.5)).color(cor));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(104.0, 30.0), Sense::hover());
+                        let hover = rect
+                            .contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO));
+                        if paint_button(ui, rect, "fechar", true, !self.update.running, skin, hover)
+                            .clicked()
+                        {
+                            fechar = true;
+                        }
+                    });
+                });
+            });
+
+        if !self.update.running && (fechar || modal.should_close()) {
+            self.update.open = false;
+        }
+    }
+
     fn header(&mut self, ui: &mut egui::Ui, rect: Rect, skin: Skin, ctx: &egui::Context) -> f32 {
         let p = ui.painter().clone();
         let top = rect.top() + 26.0;
@@ -746,6 +1019,30 @@ impl Anima {
         if resp.clicked() {
             self.toggle_theme(ctx);
         }
+
+        // atualizar a suíte, discreto, ao lado do tema
+        let update_label = "atualizar";
+        let medida = p.layout_no_wrap(update_label.to_string(), medium(11.0), skin.muted);
+        let update_pos = Pos2::new(tr.left() - 18.0 - medida.size().x, top + 9.0);
+        let update_hit =
+            Rect::from_min_size(update_pos, medida.size()).expand2(Vec2::new(8.0, 6.0));
+        let update_resp = ui
+            .interact(update_hit, ui.scope_id().with("update"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let update_color = if update_resp.hovered() {
+            skin.text
+        } else {
+            skin.muted
+        };
+        p.galley(
+            update_pos,
+            p.layout_no_wrap(update_label.to_string(), medium(11.0), update_color),
+            update_color,
+        );
+        if update_resp.clicked() {
+            self.start_update(ctx);
+        }
+
         p.text(
             Pos2::new(rect.right() - 36.0, top + 27.0),
             Align2::RIGHT_TOP,
@@ -1141,8 +1438,9 @@ impl eframe::App for Anima {
         let ctx = root.ctx().clone();
         let ctx = &ctx;
         self.screenshot_if_requested(ctx);
+        self.poll_update(ctx);
         let skin = Skin::of(self.config.theme);
-        if !ctx.egui_wants_keyboard_input() {
+        if !ctx.egui_wants_keyboard_input() && !self.update.open {
             let (n1, n2, enter, esc, t) = ctx.input(|i| {
                 (
                     i.key_pressed(egui::Key::Num1),
@@ -1266,6 +1564,8 @@ impl eframe::App for Anima {
                     }
                 }
             });
+
+        self.update_modal(ctx, skin);
     }
 }
 

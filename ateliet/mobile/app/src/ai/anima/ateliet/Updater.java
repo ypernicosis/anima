@@ -26,6 +26,8 @@ public final class Updater {
         try {
             String body = new String(get(prefs, "/app/version.json"), "UTF-8");
             Map<String, Object> v = Json.obj(Json.parse(body));
+            Object entry = v.get("ateliet");
+            if (entry != null) v = Json.obj(entry);
             int code = (int) Json.num(v.get("versionCode"), 0);
             String version = Json.str(v.get("version"), "?");
             String apk = Json.str(v.get("apk"), "ateliet.apk");

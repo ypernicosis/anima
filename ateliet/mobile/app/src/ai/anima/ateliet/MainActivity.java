@@ -9,6 +9,9 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -29,6 +32,8 @@ public final class MainActivity extends Activity {
     private WebView web;
     private Vault vault;
     private Prefs prefs;
+    private volatile boolean syncing = false;
+    private volatile String syncResult = null;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -59,6 +64,44 @@ public final class MainActivity extends Activity {
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
         web.addJavascriptInterface(new Bridge(), "Ateliet");
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsAlert(WebView v, String url, String msg, final JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(msg)
+                        .setPositiveButton("ok", (d, w) -> result.confirm())
+                        .setCancelable(false)
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String msg, final JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(msg)
+                        .setPositiveButton("ok", (d, w) -> result.confirm())
+                        .setNegativeButton("cancelar", (d, w) -> result.cancel())
+                        .setCancelable(false)
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView v, String url, String msg, String value,
+                                      final JsPromptResult result) {
+                final android.widget.EditText input = new android.widget.EditText(MainActivity.this);
+                input.setText(value == null ? "" : value);
+                input.setSingleLine(true);
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(msg)
+                        .setView(input)
+                        .setPositiveButton("ok", (d, w) -> result.confirm(input.getText().toString()))
+                        .setNegativeButton("cancelar", (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
@@ -156,16 +199,32 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String sync(String host, int port, String token) {
-            String r = Sync.run(vault.root(), host, port, token);
-            try {
-                Map<String, Object> res = Json.obj(Json.parse(r));
-                prefs.lastSync(System.currentTimeMillis(), r);
-                res.put("at", prefs.lastSync());
-                return Json.stringify(res);
-            } catch (Exception e) {
-                return r;
-            }
+        public String startSync(final String host, final int port, final String token) {
+            if (syncing) return "{\"started\":false,\"running\":true}";
+            syncing = true;
+            syncResult = null;
+            new Thread(new Runnable() {
+                public void run() {
+                    String r = Sync.run(vault.root(), host, port, token);
+                    try {
+                        Map<String, Object> res = Json.obj(Json.parse(r));
+                        prefs.lastSync(System.currentTimeMillis(), r);
+                        res.put("at", prefs.lastSync());
+                        r = Json.stringify(res);
+                    } catch (Exception ignored) {
+                    }
+                    syncResult = r;
+                    syncing = false;
+                }
+            }).start();
+            return "{\"started\":true}";
+        }
+
+        @JavascriptInterface
+        public String syncStatus() {
+            if (syncing) return "{\"running\":true}";
+            if (syncResult == null) return "{\"running\":false,\"result\":null}";
+            return "{\"running\":false,\"result\":" + syncResult + "}";
         }
 
         @JavascriptInterface

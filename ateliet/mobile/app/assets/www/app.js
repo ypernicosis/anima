@@ -1,0 +1,545 @@
+/* ateliet no celular — a mesma página serve de interface, o cofre e o sync
+   ficam do lado nativo (ponte `Ateliet`). */
+(function () {
+  "use strict";
+
+  var bridge = window.Ateliet || null;
+
+  var S = {
+    notes: [],
+    prefs: {},
+    path: null,
+    text: "",
+    mode: "edit",
+    view: "list",
+    dirty: false,
+    query: "",
+    sheet: null,
+    saveTimer: null
+  };
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var view = $("#view");
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function call(name, a, b, c) {
+    if (!bridge) return null;
+    try { return bridge[name](a, b, c); } catch (e) { return null; }
+  }
+
+  function parse(s, fallback) {
+    if (s == null) return fallback;
+    try { return JSON.parse(s); } catch (e) { return fallback; }
+  }
+
+  function toast(msg) {
+    var t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._h);
+    t._h = setTimeout(function () { t.classList.remove("show"); }, 2200);
+  }
+
+  function fmtDate(ms) {
+    if (!ms) return "";
+    var d = new Date(ms);
+    var now = new Date();
+    var same = d.getFullYear() === now.getFullYear();
+    var m = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+    return (same ? "" : d.getFullYear() + " · ") + d.getDate() + " " + m[d.getMonth()];
+  }
+
+  function titleOf(note) {
+    return note.heading || note.name;
+  }
+
+  function snippetOf(text) {
+    return String(text || "")
+      .replace(/^---[\s\S]*?---/, "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[\[[^\]]*\]\]/g, " ")
+      .replace(/\[\[([^\]|]*)\|?[^\]]*\]\]/g, "$1")
+      .replace(/[#>*_`~\-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180);
+  }
+
+  function decorate(notes) {
+    for (var i = 0; i < notes.length; i++) {
+      var n = notes[i];
+      var text = call("read", n.path) || "";
+      var m = text.match(/^\s*#\s+(.+)$/m);
+      n.heading = m ? m[1].trim() : null;
+      n.snippet = snippetOf(text.replace(/^\s*#\s+.+$/m, ""));
+      n.raw = text;
+    }
+    return notes;
+  }
+
+  /* ------------------------------------------------------------- boot */
+
+  function boot() {
+    var b = parse(call("boot"), { ok: false, notes: [], prefs: {} });
+    S.prefs = b.prefs || {};
+    S.notes = decorate(b.notes || []);
+    $("#vaultName").textContent = b.vault || "vault";
+    applyTheme();
+    renderList();
+    if (b.path) document.title = "ateliet · " + b.vault;
+  }
+
+  function applyTheme() {
+    document.body.className = S.prefs.theme === "dark" ? "dark" : "light";
+  }
+
+  function refreshNotes() {
+    S.notes = decorate(parse(call("notes"), []) || []);
+  }
+
+  /* ------------------------------------------------------------- lista */
+
+  function renderList() {
+    S.view = "list";
+    S.path = null;
+    document.body.classList.remove("in-note");
+    $("#back").style.display = "none";
+    $("#fab").style.display = "grid";
+
+    var q = S.query.toLowerCase();
+    var list = S.notes.filter(function (n) {
+      if (!q) return true;
+      return (titleOf(n) + " " + n.path).toLowerCase().indexOf(q) >= 0 ||
+        (n.raw || "").toLowerCase().indexOf(q) >= 0;
+    });
+
+    var html = '<div class="search"><input id="q" placeholder="buscar no vault" value="' +
+      esc(S.query) + '" autocomplete="off" autocorrect="off" spellcheck="false"></div>';
+
+    if (!list.length) {
+      html += '<div class="empty">' + (S.query ? "nada encontrado" : "nenhuma nota ainda") + "</div>";
+    } else {
+      html += '<ul class="notes">';
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i];
+        var meta = (n.dir ? n.dir + " · " : "") + fmtDate(n.mtime);
+        html += '<li data-path="' + esc(n.path) + '">' +
+          '<div class="n-title">' + esc(titleOf(n)) + "</div>" +
+          '<div class="n-meta">' + esc(meta) + "</div>" +
+          '<div class="n-snippet">' + esc(n.snippet || "nota vazia") + "</div>" +
+          "</li>";
+      }
+      html += "</ul>";
+    }
+
+    view.innerHTML = html;
+
+    var input = $("#q");
+    if (input) {
+      input.addEventListener("input", function () {
+        S.query = input.value;
+        var pos = input.selectionStart;
+        renderList();
+        var q2 = $("#q");
+        q2.focus();
+        try { q2.setSelectionRange(pos, pos); } catch (e) {}
+      });
+    }
+
+    Array.prototype.forEach.call(view.querySelectorAll("li[data-path]"), function (li) {
+      li.addEventListener("click", function () { openNote(li.getAttribute("data-path")); });
+    });
+  }
+
+  /* -------------------------------------------------------------- nota */
+
+  function openNote(path) {
+    var note = null;
+    for (var i = 0; i < S.notes.length; i++) if (S.notes[i].path === path) note = S.notes[i];
+    S.path = path;
+    S.text = note ? note.raw : (call("read", path) || "");
+    S.mode = "edit";
+    S.dirty = false;
+    document.body.classList.add("in-note");
+    $("#back").style.display = "grid";
+    $("#fab").style.display = "none";
+    renderNote();
+  }
+
+  function renderNote() {
+    S.view = "note";
+    var note = null;
+    for (var i = 0; i < S.notes.length; i++) if (S.notes[i].path === S.path) note = S.notes[i];
+    var title = note ? titleOf(note) : S.path;
+    var dir = S.path.indexOf("/") >= 0 ? S.path.slice(0, S.path.lastIndexOf("/")) : "";
+
+    var html = '<div class="editor">' +
+      '<div class="head">' +
+      '<input id="title" value="' + esc(title) + '" readonly>' +
+      '<div class="modes">' +
+      '<button data-mode="edit" class="' + (S.mode === "edit" ? "on" : "") + '">editar</button>' +
+      '<button data-mode="read" class="' + (S.mode === "read" ? "on" : "") + '">ler</button>' +
+      "</div></div>" +
+      '<div class="body">';
+
+    if (S.mode === "edit") {
+      html += '<textarea id="text" spellcheck="false" autocorrect="off">' + esc(S.text) + "</textarea>";
+    } else {
+      html += '<div class="preview">' + renderMarkdown(S.text) + "</div>";
+    }
+
+    html += "</div></div>";
+    html += '<div class="status" id="status">' + esc(dir ? dir + " · " : "") + "salvo</div>";
+    view.innerHTML = html;
+
+    Array.prototype.forEach.call(view.querySelectorAll("[data-mode]"), function (btn) {
+      btn.addEventListener("click", function () {
+        if (btn.getAttribute("data-mode") === S.mode) return;
+        S.mode = btn.getAttribute("data-mode");
+        renderNote();
+      });
+    });
+
+    var ta = $("#text");
+    if (ta) {
+      ta.addEventListener("input", function () {
+        S.text = ta.value;
+        S.dirty = true;
+        $("#status").textContent = "editando…";
+        clearTimeout(S.saveTimer);
+        S.saveTimer = setTimeout(save, 700);
+      });
+    }
+  }
+
+  function save() {
+    if (!S.path) return;
+    var r = parse(call("write", S.path, S.text), { ok: false });
+    if (r && r.ok) {
+      S.dirty = false;
+      var st = $("#status");
+      if (st) st.textContent = "salvo";
+      for (var i = 0; i < S.notes.length; i++) {
+        if (S.notes[i].path === S.path) {
+          S.notes[i].raw = S.text;
+          var m = S.text.match(/^\s*#\s+(.+)$/m);
+          S.notes[i].heading = m ? m[1].trim() : null;
+          S.notes[i].snippet = snippetOf(S.text.replace(/^\s*#\s+.+$/m, ""));
+        }
+      }
+    } else {
+      toast("não consegui salvar");
+    }
+  }
+
+  function newNote() {
+    var name = prompt("nome da nota");
+    if (name === null) return;
+    var r = parse(call("create", name), { ok: false });
+    if (!r || !r.ok) { toast("não consegui criar"); return; }
+    refreshNotes();
+    openNote(r.path);
+  }
+
+  /* ------------------------------------------------------------ markdown */
+
+  function inline(s) {
+    s = esc(s);
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    s = s.replace(/==([^=]+)==/g, "<mark>$1</mark>");
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img alt="$1" src="$2">');
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+    s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, function (_, a, b) {
+      return '<span class="wikilink">' + (b || a) + "</span>";
+    });
+    s = s.replace(/(^|\s)#([A-Za-z0-9_\-\/]+)/g, '$1<span class="wikilink">#$2</span>');
+    return s;
+  }
+
+  function renderMarkdown(text) {
+    var lines = String(text || "").split("\n");
+    var out = [];
+    var i = 0;
+    var inCode = false;
+    var code = [];
+    var list = null;
+
+    function closeList() {
+      if (list) { out.push("</" + list + ">"); list = null; }
+    }
+
+    while (i < lines.length) {
+      var line = lines[i];
+
+      if (/^```/.test(line)) {
+        if (inCode) {
+          out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+          code = [];
+          inCode = false;
+        } else {
+          closeList();
+          inCode = true;
+        }
+        i++;
+        continue;
+      }
+      if (inCode) { code.push(line); i++; continue; }
+
+      if (/^\s*$/.test(line)) { closeList(); i++; continue; }
+
+      var h = line.match(/^(#{1,6})\s+(.*)$/);
+      if (h) {
+        closeList();
+        var lvl = Math.min(h[1].length, 3);
+        out.push("<h" + lvl + ">" + inline(h[2]) + "</h" + lvl + ">");
+        i++;
+        continue;
+      }
+
+      if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        closeList();
+        out.push("<hr>");
+        i++;
+        continue;
+      }
+
+      if (/^\s*>\s?/.test(line)) {
+        closeList();
+        var quote = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          quote.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        var callout = quote[0] && quote[0].match(/^\[!(\w+)\]\s*(.*)$/);
+        if (callout) {
+          quote.shift();
+          out.push('<blockquote><strong>' + esc(callout[1]) +
+            (callout[2] ? " · " + esc(callout[2]) : "") + "</strong><br>" +
+            inline(quote.join(" ")) + "</blockquote>");
+        } else {
+          out.push("<blockquote>" + inline(quote.join(" ")) + "</blockquote>");
+        }
+        continue;
+      }
+
+      var ul = line.match(/^\s*[-*+]\s+(.*)$/);
+      var ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ul || ol) {
+        var kind = ul ? "ul" : "ol";
+        if (list !== kind) { closeList(); out.push("<" + kind + ">"); list = kind; }
+        var item = ul ? ul[1] : ol[1];
+        var task = item.match(/^\[([ xX])\]\s+(.*)$/);
+        if (task) {
+          out.push("<li>" + (task[1].toLowerCase() === "x" ? "☑ " : "☐ ") + inline(task[2]) + "</li>");
+        } else {
+          out.push("<li>" + inline(item) + "</li>");
+        }
+        i++;
+        continue;
+      }
+
+      if (/^\|.*\|$/.test(line)) {
+        closeList();
+        var rows = [];
+        while (i < lines.length && /^\|.*\|$/.test(lines[i])) { rows.push(lines[i]); i++; }
+        out.push("<table>");
+        for (var r = 0; r < rows.length; r++) {
+          if (/^\|[\s:\-|]+\|$/.test(rows[r])) continue;
+          var cells = rows[r].replace(/^\||\|$/g, "").split("|");
+          out.push("<tr>");
+          for (var c = 0; c < cells.length; c++) out.push("<td>" + inline(cells[c].trim()) + "</td>");
+          out.push("</tr>");
+        }
+        out.push("</table>");
+        continue;
+      }
+
+      closeList();
+      var para = [line];
+      i++;
+      while (i < lines.length && !/^\s*$/.test(lines[i]) &&
+             !/^(#{1,6}\s|```|\s*[-*+]\s|\s*\d+[.)]\s|\s*>|\|)/.test(lines[i])) {
+        para.push(lines[i]);
+        i++;
+      }
+      out.push("<p>" + inline(para.join("<br>")) + "</p>");
+    }
+
+    if (inCode) out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+    closeList();
+    return out.join("\n");
+  }
+
+  /* --------------------------------------------------------------- sync */
+
+  function sheet(title, body) {
+    S.sheet = title;
+    var root = document.createElement("div");
+    root.className = "sheet";
+    root.innerHTML = '<header><h1>' + esc(title) + '</h1>' +
+      '<button class="icon" data-close><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>' +
+      '<div class="content">' + body + "</div>";
+    document.body.appendChild(root);
+    root.querySelector("[data-close]").addEventListener("click", closeSheet);
+    return root;
+  }
+
+  function closeSheet() {
+    var s = document.querySelector(".sheet");
+    if (s) s.remove();
+    S.sheet = null;
+  }
+
+  function openSync() {
+    var p = S.prefs || {};
+    var body = '<div class="panel">' +
+      "<h2>sync com o Mac</h2>" +
+      "<p>No Mac, rode <code>vaultd --vault &lt;seu vault&gt; --port " + (p.port || 7788) +
+      "</code> e use o endereço e o token que ele mostrar.</p>" +
+      '<label class="field"><span>endereço do Mac</span>' +
+      '<input id="host" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="192.168.0.10" value="' + esc(p.host || "") + '"></label>' +
+      '<label class="field"><span>porta</span>' +
+      '<input id="port" inputmode="numeric" value="' + (p.port || 7788) + '"></label>' +
+      '<label class="field"><span>token</span>' +
+      '<input id="token" autocapitalize="off" autocorrect="off" value="' + esc(p.token || "") + '"></label>' +
+      '<button class="button" id="doSync">sincronizar agora</button>' +
+      '<div class="log" id="syncLog">' + esc(lastSyncText()) + "</div>" +
+      "</div>";
+
+    var root = sheet("sincronizar", body);
+    $("#doSync", root).addEventListener("click", doSync);
+  }
+
+  function lastSyncText() {
+    var p = S.prefs || {};
+    if (!p.lastSync) return "nunca sincronizado";
+    var r = parse(p.lastSyncSummary, null);
+    if (!r) return "último sync: " + new Date(p.lastSync).toLocaleString();
+    return "último sync: " + new Date(p.lastSync).toLocaleString() +
+      "\n" + (r.ok ? "ok" : "erro: " + (r.error || "?")) +
+      " · " + (r.pulled || 0) + " baixadas · " + (r.pushed || 0) + " enviadas" +
+      (r.conflicts ? " · " + r.conflicts + " conflito(s)" : "") +
+      " · " + (r.ms || 0) + " ms";
+  }
+
+  function doSync() {
+    var host = $("#host").value.trim();
+    var port = parseInt($("#port").value, 10) || 7788;
+    var token = $("#token").value.trim();
+    var log = $("#syncLog");
+
+    S.prefs = parse(call("savePrefs", JSON.stringify({
+      host: host, port: port, token: token, theme: S.prefs.theme
+    })), S.prefs);
+
+    log.textContent = "sincronizando…";
+    var started = parse(call("startSync", host, port, token), null);
+    if (!started || !started.started) {
+      log.textContent = "já existe um sync em andamento";
+      return;
+    }
+    pollSync(log, 0);
+  }
+
+  function pollSync(log, tick) {
+    var st = parse(call("syncStatus"), null);
+    if (!st) { log.textContent = "sem resposta do app"; return; }
+    if (st.running) {
+      log.textContent = "sincronizando… " + Math.round(tick * 0.5) + " s";
+      setTimeout(function () { pollSync(log, tick + 1); }, 500);
+      return;
+    }
+    var r = st.result;
+    if (!r) { log.textContent = "não começou"; return; }
+
+    if (r.ok) {
+      log.textContent = "pronto · " + r.pulled + " baixadas · " + r.pushed + " enviadas" +
+        (r.conflicts ? " · " + r.conflicts + " conflito(s)" : "") +
+        (r.deleted ? " · " + r.deleted + " apagadas" : "") +
+        " · " + r.ms + " ms";
+      toast("sincronizado");
+      refreshNotes();
+      S.prefs.lastSync = r.at;
+      S.prefs.lastSyncSummary = JSON.stringify(r);
+    } else {
+      log.textContent = "erro: " + (r.error || "desconhecido");
+    }
+  }
+
+  /* ------------------------------------------------------ menu/atualizar */
+
+  function openMenu() {
+    var body = '<div class="panel">' +
+      '<div class="row" id="mSync"><span>sincronizar</span><span class="hint">vault do Mac</span></div>' +
+      '<div class="row" id="mUpdate"><span>atualizar o app</span><span class="hint" id="updHint">verificar</span></div>' +
+      '<div class="row" id="mTheme"><span>tema</span><span class="hint" id="themeHint">' +
+      (S.prefs.theme === "dark" ? "escuro" : "claro") + "</span></div>" +
+      '<div class="sep"></div>' +
+      '<div class="about">ateliet mobile ' + esc(S.prefs.version || "0.1") +
+      '<br>um vault. dois jeitos de trabalhar.<br>o cofre fica no celular e sincroniza com o Mac pela rede local.</div>' +
+      "</div>";
+
+    var root = sheet("menu", body);
+    $("#mSync", root).addEventListener("click", function () { closeSheet(); openSync(); });
+    $("#mUpdate", root).addEventListener("click", function () { checkUpdate(root); });
+    $("#mTheme", root).addEventListener("click", function () {
+      S.prefs.theme = S.prefs.theme === "dark" ? "light" : "dark";
+      S.prefs = parse(call("savePrefs", JSON.stringify(S.prefs)), S.prefs);
+      applyTheme();
+      $("#themeHint", root).textContent = S.prefs.theme === "dark" ? "escuro" : "claro";
+    });
+  }
+
+  function checkUpdate(root) {
+    var hint = $("#updHint", root);
+    hint.textContent = "verificando…";
+    setTimeout(function () { checkUpdateNow(hint); }, 60);
+  }
+
+  function checkUpdateNow(hint) {
+    var r = parse(call("checkUpdate"), null);
+    if (!r) { hint.textContent = "sem conexão"; return; }
+    if (!r.ok) { hint.textContent = "sem conexão"; return; }
+    if (!r.available) { hint.textContent = "já é a " + (r.current || ""); return; }
+
+    hint.textContent = "baixar " + r.version;
+    var go = confirm("versão " + r.version + " disponível (a sua é " + r.current + "). baixar e instalar?");
+    if (!go) return;
+    var i = parse(call("installUpdate", r.apk || "ateliet.apk"), null);
+    if (i && i.ok) hint.textContent = "abrindo o instalador…";
+    else hint.textContent = "falhou: " + ((i && i.error) || "?");
+  }
+
+  /* -------------------------------------------------------------- volta */
+
+  window.atelietBack = function () {
+    if (document.querySelector(".sheet")) { closeSheet(); return true; }
+    if (S.view === "note") {
+      if (S.dirty) save();
+      renderList();
+      return true;
+    }
+    return false;
+  };
+
+  /* -------------------------------------------------------------- liga */
+
+  document.addEventListener("DOMContentLoaded", function () {
+    boot();
+    $("#back").addEventListener("click", function () { window.atelietBack(); });
+    $("#fab").addEventListener("click", newNote);
+    $("#btnSync").addEventListener("click", function () {
+      if (S.view === "note" && S.dirty) save();
+      openSync();
+    });
+    $("#btnMenu").addEventListener("click", openMenu);
+  });
+})();

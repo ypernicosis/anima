@@ -4,6 +4,8 @@
 //! apps on disk, remembers the vault and the last choice, and opens the right
 //! door. Everything here is pure enough to test without a window.
 
+pub mod update;
+
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
