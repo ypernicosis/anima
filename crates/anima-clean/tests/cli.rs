@@ -95,3 +95,25 @@ fn above_threshold_says_nothing_to_do() {
     assert!(tree.root.join("Library/Caches/velho").exists());
     assert!(tree.root.join("Library/Logs/antigo.log").exists());
 }
+
+#[test]
+fn unknown_argument_is_rejected_before_touching_the_tree() {
+    let tree = tree();
+    let out = clean(&tree, &["--nao-existe"]);
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("argumento desconhecido"), "{stderr}");
+    assert!(tree.root.join("Library/Caches/velho").exists());
+    assert!(tree.root.join("Library/Logs/antigo.log").exists());
+}
+
+#[test]
+fn dry_run_and_now_are_exclusive() {
+    let tree = tree();
+    let out = clean(&tree, &["--dry-run", "--now"]);
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("não podem ser usados juntos"), "{stderr}");
+    assert!(tree.root.join("Library/Caches/velho").exists());
+    assert!(tree.root.join("Library/Logs/antigo.log").exists());
+}

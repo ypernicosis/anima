@@ -9,10 +9,10 @@ echo "== testes =="
 cargo test --workspace
 
 echo "== modos =="
-cargo run --quiet -- --list
+cargo run --quiet -p anima -- --list
 
 echo "== ajuda =="
-cargo run --quiet -- --help | head -5
+cargo run --quiet -p anima -- --help | head -5
 
 echo "== evidência =="
 for f in docs/evidencia/anima-escuro.png docs/evidencia/anima-claro.png; do

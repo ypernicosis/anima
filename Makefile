@@ -1,7 +1,7 @@
 .PHONY: run test check shot bundle install clean
 
 run:
-	cargo run
+	cargo run -p anima
 
 test:
 	cargo test --workspace
@@ -11,7 +11,7 @@ check:
 	cargo clippy --workspace --all-targets -- -D warnings
 
 shot:
-	ANIMA_SCREENSHOT="$(PWD)/docs/evidencia/anima-escuro.png" cargo run
+	ANIMA_SCREENSHOT="$(PWD)/docs/evidencia/anima-escuro.png" cargo run -p anima
 
 bundle:
 	sh scripts/bundle-macos.sh

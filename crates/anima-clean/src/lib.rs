@@ -1033,14 +1033,16 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let outside = tempfile::tempdir().unwrap();
 
-        // Caches: um velho (candidato), um novo, um da suíte e um symlink.
+        // Caches: um velho (candidato), um novo, os da suíte e um symlink.
         write(&root.join("Library/Caches/velho/grande.bin"), 8192);
         age(&root.join("Library/Caches/velho/grande.bin"), 20);
         age(&root.join("Library/Caches/velho"), 20);
         write(&root.join("Library/Caches/novo/pequeno.bin"), 1024);
-        write(&root.join("Library/Caches/anima/obra.bin"), 4096);
-        age(&root.join("Library/Caches/anima/obra.bin"), 90);
-        age(&root.join("Library/Caches/anima"), 90);
+        for name in ["anima", "techne", "ateliet", "Cargo"] {
+            write(&root.join(format!("Library/Caches/{name}/obra.bin")), 4096);
+            age(&root.join(format!("Library/Caches/{name}/obra.bin")), 90);
+            age(&root.join(format!("Library/Caches/{name}")), 90);
+        }
         write(&root.join("Library/Caches/rustup/toolchain.bin"), 2048);
         age(&root.join("Library/Caches/rustup/toolchain.bin"), 90);
         age(&root.join("Library/Caches/rustup"), 90);
@@ -1143,16 +1145,24 @@ mod tests {
 
         assert!(!found.contains(&Path::new("Library/Caches/novo")));
         assert!(!found.contains(&Path::new("Library/Caches/anima")));
+        assert!(!found.contains(&Path::new("Library/Caches/techne")));
+        assert!(!found.contains(&Path::new("Library/Caches/ateliet")));
+        assert!(!found.contains(&Path::new("Library/Caches/Cargo")));
         assert!(!found.contains(&Path::new("Library/Caches/rustup")));
         assert!(!found.contains(&Path::new("Library/Caches/fora")));
         assert!(!found.contains(&Path::new("Library/Logs/recente.log")));
         assert!(!found.contains(&Path::new("Downloads/antigo.dmg")));
         assert!(!found.contains(&Path::new("Developer/novo/target/debug/incremental")));
 
-        assert!(scan
-            .ignored
-            .iter()
-            .any(|i| i.path.ends_with("Library/Caches/anima") && i.reason == "lista branca"));
+        for name in ["anima", "techne", "ateliet", "Cargo"] {
+            assert!(
+                scan.ignored
+                    .iter()
+                    .any(|i| i.path == fx.root.join(format!("Library/Caches/{name}"))
+                        && i.reason == "lista branca"),
+                "a lista branca deveria poupar {name}"
+            );
+        }
         assert!(scan
             .ignored
             .iter()
@@ -1211,7 +1221,12 @@ mod tests {
 
         // O que não é candidato continua no lugar.
         assert!(fx.root.join("Library/Caches/novo").exists());
-        assert!(fx.root.join("Library/Caches/anima").exists());
+        for name in ["anima", "techne", "ateliet", "Cargo"] {
+            assert!(
+                fx.root.join(format!("Library/Caches/{name}")).exists(),
+                "a lista branca perdeu {name}"
+            );
+        }
         assert!(fx.root.join("Library/Caches/rustup").exists());
         assert!(fx.root.join("Library/Logs/recente.log").exists());
         assert!(fx.root.join("Downloads/antigo.dmg").exists());
@@ -1312,6 +1327,32 @@ mod tests {
         assert!(matches!(Lock::acquire(&path), Err(Error::Locked(_))));
         drop(first);
         assert!(Lock::acquire(&path).is_ok());
+    }
+
+    #[test]
+    fn stale_lock_is_broken_and_the_run_proceeds() {
+        let fx = fixture();
+        let path = fx.root.join("Library/Application Support/anima/clean.lock");
+        write(&path, 8);
+        age(&path, 13); // LOCK_STALE_HOURS é 12
+
+        let mut out = Vec::new();
+        let outcome = run(&options(&fx.root, RunMode::DryRun, 0), &mut out).unwrap();
+        assert!(!outcome.did_nothing);
+        assert!(String::from_utf8(out).unwrap().contains("dry-run"));
+        assert!(!path.exists(), "o lock preso deveria ter sido removido");
+    }
+
+    #[test]
+    fn fresh_lock_makes_run_refuse_without_deleting() {
+        let fx = fixture();
+        let path = fx.root.join("Library/Application Support/anima/clean.lock");
+        write(&path, 8);
+        let mut out = Vec::new();
+        let error = run(&options(&fx.root, RunMode::Now, 0), &mut out).unwrap_err();
+        assert!(matches!(error, Error::Locked(_)), "{error}");
+        assert!(fx.root.join("Library/Caches/velho").exists());
+        assert!(path.exists(), "o lock vivo não pode ser removido");
     }
 
     #[test]

@@ -20,9 +20,9 @@ A anima é esse lugar, feito em rust, nativo, sem conta e sem nuvem.
 ## rodando
 
 ```sh
-cargo run --release
+cargo run --release -p anima
 # ou, com atalhos:
-make run      # cargo run
+make run      # cargo run -p anima
 make test     # cargo test --workspace
 make check    # fmt + clippy -D warnings
 make bundle   # gera dist/anima.app (ícone da marca)

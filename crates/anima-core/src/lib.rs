@@ -511,6 +511,48 @@ mod tests {
     }
 
     #[test]
+    fn nome_do_vault_cobre_espaco_barra_final_e_sem_componente() {
+        assert_eq!(
+            vault_name(Path::new("/Users/a/Documents/Meu Vault")),
+            "Meu Vault"
+        );
+        // Barra final não muda o nome: o componente ainda é Documents.
+        assert_eq!(vault_name(Path::new("/Users/a/Documents/")), "Documents");
+        // Sem componente final (`..`), o nome cai no caminho inteiro. É feio,
+        // mas é o comportamento atual; está registrado em docs/BUGS.md.
+        assert_eq!(vault_name(Path::new("/Users/a/..")), "/Users/a/..");
+        assert_eq!(vault_name(Path::new("")), "");
+    }
+
+    #[test]
+    fn config_corrompida_devolve_erro_e_cai_no_default() {
+        let (_dir, path) = temp_config();
+        std::fs::write(&path, "{ \"last_vault\": ").unwrap();
+
+        let err = Config::load_from(&path).unwrap_err();
+        assert!(
+            err.contains(&path.display().to_string()),
+            "o erro deve dizer qual arquivo falhou: {err}"
+        );
+
+        // O caminho usado por `Config::load`: erro vira default, sem panic.
+        let cfg = Config::load_from(&path).unwrap_or_default();
+        assert_eq!(cfg.version, 1);
+        assert_eq!(cfg.last_vault, None);
+        assert_eq!(cfg.last_mode, None);
+        assert_eq!(cfg.theme, Theme::Dark);
+        assert!(!cfg.stay_open);
+        assert!(cfg.vaults.is_empty());
+    }
+
+    #[test]
+    fn config_vazia_tambem_devolve_erro() {
+        let (_dir, path) = temp_config();
+        std::fs::write(&path, "").unwrap();
+        assert!(Config::load_from(&path).is_err());
+    }
+
+    #[test]
     fn config_guarda_e_lembra_o_vault() {
         let (_dir, path) = temp_config();
         let mut cfg = Config::default();
@@ -536,6 +578,16 @@ mod tests {
         }
         assert_eq!(cfg.recent().len(), 5);
         assert_eq!(cfg.recent()[0].name, "v8");
+    }
+
+    #[test]
+    fn caminho_relativo_fica_relativo_documentando_b4() {
+        let mut cfg = Config::default();
+        cfg.remember(Path::new("notas"));
+        // O config guarda o texto como veio; a próxima execução resolve
+        // contra outro cwd. Comportamento atual em docs/BUGS.md (b4).
+        assert_eq!(cfg.last_vault.as_deref(), Some(Path::new("notas")));
+        assert_eq!(cfg.recent()[0].path.as_path(), Path::new("notas"));
     }
 
     #[test]
@@ -584,6 +636,48 @@ mod tests {
                 "--studio=cinema"
             ]
         );
+    }
+
+    #[test]
+    fn bundle_sem_vault_com_estudio_mantem_a_ordem() {
+        let install = Install {
+            bundle: Some(PathBuf::from("/Applications/Techne.app")),
+            binary: Some(PathBuf::from(
+                "/Applications/Techne.app/Contents/MacOS/techne",
+            )),
+        };
+
+        // Sem vault, o único argumento depois de --args é o estúdio.
+        let spec = install
+            .launch_spec_with(None, &["--studio=cinema".into()])
+            .unwrap();
+        assert_eq!(spec.program, "open");
+        assert_eq!(
+            spec.args,
+            vec![
+                "-a",
+                "/Applications/Techne.app",
+                "--args",
+                "--studio=cinema"
+            ]
+        );
+
+        // Sem vault e sem extras, `--args` não aparece.
+        let plain = install.launch_spec_with(None, &[]).unwrap();
+        assert_eq!(plain.args, vec!["-a", "/Applications/Techne.app"]);
+    }
+
+    #[test]
+    fn binario_sem_vault_recebe_so_os_extras() {
+        let install = Install {
+            bundle: None,
+            binary: Some(PathBuf::from("/usr/local/bin/techne")),
+        };
+        let spec = install
+            .launch_spec_with(None, &["--studio=cinema".into()])
+            .unwrap();
+        assert_eq!(spec.program, "/usr/local/bin/techne");
+        assert_eq!(spec.args, vec!["--studio=cinema"]);
     }
 
     #[test]

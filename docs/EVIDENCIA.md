@@ -20,9 +20,11 @@ anima 0.1.0
 
 ```text
 $ cargo test --workspace
-anima-core: 8 passed
+anima-core: 15 passed
 anima (unit): 3 passed
-anima (cli): 4 passed
+anima (cli): 11 passed
+anima-clean (unit): 11 passed
+anima-clean (cli): 4 passed
 ```
 
 Screenshots (geradas pelo próprio app, `ANIMA_SCREENSHOT`):
@@ -85,7 +87,7 @@ cargo test: 119 passed; 0 failed; 8 ignored
 
 ```sh
 cd anima && cargo test --workspace
-ANIMA_SCREENSHOT="$PWD/docs/evidencia/anima-escuro.png" cargo run
+ANIMA_SCREENSHOT="$PWD/docs/evidencia/anima-escuro.png" cargo run -p anima
 ```
 
 No techne, os agentes usam
