@@ -182,6 +182,23 @@ pub fn plan(root: &Path) -> Vec<Step> {
             ));
         }
     }
+    // The single app: rebuild anima.app with the freshly built mode binaries
+    // beside the launcher and install it in /Applications.
+    if cfg!(target_os = "macos") {
+        let script = if monorepo {
+            root.join("scripts").join("bundle-macos.sh")
+        } else {
+            anima.join("scripts").join("bundle-macos.sh")
+        };
+        if script.is_file() {
+            steps.push(Step {
+                label: "bundle anima".into(),
+                program: "sh".into(),
+                args: vec![script.to_string_lossy().into_owned(), "--install".into()],
+                dir: root.to_path_buf(),
+            });
+        }
+    }
     steps
 }
 
@@ -391,11 +408,19 @@ mod tests {
         assert!(suite_root(&tmp.path().join("anima")).is_none());
     }
 
+    fn com_bundle(mut rotulos: Vec<&'static str>) -> Vec<&'static str> {
+        if cfg!(target_os = "macos") {
+            rotulos.push("bundle anima");
+        }
+        rotulos
+    }
+
     #[test]
     fn plan_de_irmaos_puxa_cada_repo_antes_dos_builds() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        pastas(root, &["anima/src", "ateliet", "techne"]);
+        pastas(root, &["anima/src", "anima/scripts", "ateliet", "techne"]);
+        std::fs::write(root.join("anima/scripts/bundle-macos.sh"), "").unwrap();
         for app in ["anima", "ateliet", "techne"] {
             std::fs::create_dir_all(root.join(app).join(".git")).unwrap();
         }
@@ -404,14 +429,14 @@ mod tests {
         let rotulos: Vec<&str> = passos.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(
             rotulos,
-            [
+            com_bundle(vec![
                 "git pull anima",
                 "git pull ateliet",
                 "git pull techne",
                 "build anima",
                 "build ateliet",
                 "build techne",
-            ]
+            ])
         );
 
         assert_eq!(passos[0].program, "git");
@@ -422,24 +447,57 @@ mod tests {
         assert_eq!(build.program, "cargo");
         assert_eq!(build.args, ["build", "--release"]);
         assert_eq!(build.dir, root.join("anima"));
+
+        #[cfg(target_os = "macos")]
+        {
+            let bundle = &passos[6];
+            assert_eq!(bundle.program, "sh");
+            assert_eq!(
+                bundle.args,
+                [
+                    root.join("anima/scripts/bundle-macos.sh")
+                        .to_string_lossy()
+                        .into_owned(),
+                    "--install".into()
+                ]
+            );
+        }
     }
 
     #[test]
     fn plan_de_monorepo_puxa_uma_vez_na_raiz() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        pastas(root, &[".git", "ateliet", "techne", "crates/anima/src"]);
+        pastas(
+            root,
+            &[".git", "scripts", "ateliet", "techne", "crates/anima/src"],
+        );
+        std::fs::write(root.join("scripts/bundle-macos.sh"), "").unwrap();
 
         let passos = plan(root);
         let rotulos: Vec<&str> = passos.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(
             rotulos,
-            ["git pull", "build anima", "build ateliet", "build techne"]
+            com_bundle(vec![
+                "git pull",
+                "build anima",
+                "build ateliet",
+                "build techne"
+            ])
         );
         assert_eq!(passos[0].dir, root);
         assert_eq!(passos[1].dir, root.join("crates/anima"));
         assert_eq!(passos[2].dir, root.join("ateliet"));
         assert_eq!(passos[3].dir, root.join("techne"));
+        #[cfg(target_os = "macos")]
+        {
+            let bundle = &passos[4];
+            assert_eq!(
+                bundle.args[0],
+                root.join("scripts/bundle-macos.sh").to_string_lossy()
+            );
+            assert_eq!(bundle.args[1], "--install");
+        }
     }
 
     #[test]

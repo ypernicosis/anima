@@ -97,3 +97,15 @@ rótulos genéricos e regras entram no git.
 
 **consequência.** `anima-clean` em rust, com `--dry-run` padrão, whitelist,
 proteção contra symlink e launchd. Nada fora do HOME.
+
+## d13 — um app só, derivado da anima
+
+**fato.** o usuário não quer três apps instalados (anima, ateliet, techne)
+para abrir o mesmo vault.
+
+**consequência.** `anima.app` é o produto: `Contents/MacOS/` leva `anima`,
+`ateliet` e `techne`. O lançador descobre os irmãos ao lado do próprio
+executável antes de qualquer bundle antigo, e `scripts/bundle-macos.sh`
+compila e empacota os três. O instalador aposenta `Ateliet.app` e
+`Techne.app`. No GitHub, `ateliet/` e `techne/` vivem no monorepo `anima`;
+os repositórios antigos ficam arquivados como histórico.

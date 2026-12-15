@@ -2,10 +2,11 @@
 
 > um vault. dois jeitos de trabalhar. nenhuma fricção.
 
-**anima** é a porta da suíte: escolha entre **ateliet** (pensar e escrever) e
-**techne** (fazer e produzir) e entre no mesmo vault onde tudo mora. O
-lançador acha os apps, lembra o último modo e o último vault, e abre a porta
-certa em uma tecla.
+**anima** é a suíte inteira num app só: o lançador e os dois modos —
+**ateliet** (pensar e escrever) e **techne** (fazer e produzir) — moram dentro
+do mesmo `anima.app`. Escolha o modo, entre no mesmo vault onde tudo mora, e
+o lançador lembra o último modo e o último vault e abre a porta certa em uma
+tecla. Não há apps separados para instalar.
 
 | escuro | claro |
 | --- | --- |
@@ -25,13 +26,19 @@ cargo run --release -p anima
 make run      # cargo run -p anima
 make test     # cargo test --workspace
 make check    # fmt + clippy -D warnings
-make bundle   # gera dist/anima.app (ícone da marca)
-make install  # instala em /Applications
+make bundle   # gera dist/anima.app com anima + ateliet + techne
+make install  # instala /Applications/anima.app (aposenta os apps separados)
 ```
 
-O lançador procura os apps em `/Applications` (macOS), `~/.local/bin`
-(Linux) e `%LOCALAPPDATA%\Programs` (Windows). Variáveis de ambiente
-`ANIMA_ATELIET` e `ANIMA_TECHNE` apontam para um `.app` ou binário específico.
+`make bundle` compila o lançador e os dois modos e junta os três executáveis
+em `anima.app/Contents/MacOS/` (`anima`, `ateliet`, `techne`). O instalador
+copia o app único para `/Applications/anima.app` e remove os antigos
+`Ateliet.app` e `Techne.app`, que não são mais necessários.
+
+O lançador usa primeiro os binários que estão ao lado dele dentro do
+`anima.app` (macOS), depois `~/.local/bin` (Linux) e
+`%LOCALAPPDATA%\Programs` (Windows). Variáveis de ambiente `ANIMA_ATELIET` e
+`ANIMA_TECHNE` apontam para um binário específico quando preciso.
 
 ```sh
 anima                       # a escolha do modo
@@ -48,12 +55,14 @@ Atalhos: `1` ateliet, `2` techne, `enter` abrir, `t` tema, `esc` sair.
 ```
 crates/anima        lançador egui (a porta)
 crates/anima-core   contrato: modos, descoberta, config, launch (testável)
+ateliet/            o modo pensar: notas, journal, leitor, tracker
+techne/             o modo fazer: letter, visual, cinema, audio, dev
 brand/              identidade, gerada por código
 docs/               plano, pesquisa, agentes, qa, limpeza
 ```
 
-A anima não reimplementa os motores. Ela é o contrato entre os dois apps e o
-vault. A configuração fica em
+A anima não reimplementa os motores. Ela é o contrato entre o vault e os dois
+modos, e o pacote único que leva os três juntos. A configuração fica em
 `~/Library/Application Support/anima/config.json` (macOS) e guarda o último
 modo, o último vault, os recentes e o tema.
 
@@ -61,14 +70,19 @@ modo, o último vault, os recentes e o tema.
 
 | modo | o que faz | onde |
 | --- | --- | --- |
-| **ateliet** | notas, journal, leitor, tracker, mundo | `github.com/ypernicosis/ateliet` |
-| **techne** | letter, visual, cinema, audio, dev | `github.com/ypernicosis/Techne` |
+| **ateliet** | notas, journal, leitor, tracker, mundo | `ateliet/` neste repositório |
+| **techne** | letter, visual, cinema, audio, dev | `techne/` neste repositório |
+
+Os antigos repositórios `ypernicosis/ateliet` e `ypernicosis/Techne` foram
+incorporados aqui com o histórico inteiro e estão arquivados; o
+desenvolvimento acontece só neste repositório.
 
 ## estado
 
 - [x] lançador com descoberta de apps, vault, recentes, tema e atalhos
 - [x] contrato testado (`cargo test`)
 - [x] screenshot de evidência reproduzível (`ANIMA_SCREENSHOT=…`)
+- [x] app único: `anima.app` com o lançador e os modos ateliet e techne
 - [x] instalador `.app` e ícone (script em `scripts/bundle-macos.sh`)
 - [ ] dock compartilhado entre modos (L2)
 - [ ] assinatura notarizada (quando houver conta de desenvolvedor)
@@ -96,7 +110,7 @@ sh tools/cleanup/install.sh     # instala binário + agente
 sh tools/cleanup/uninstall.sh   # desliga
 ```
 
-O `.app` fica em `/Applications/anima.app` depois de `make install`.
+O app único fica em `/Applications/anima.app` depois de `make install`.
 
 ## licença
 

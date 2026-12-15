@@ -62,6 +62,8 @@ impl Mode {
         }
     }
 
+    /// The old standalone bundle. The single app keeps both modes as
+    /// executables beside `anima` inside `anima.app/Contents/MacOS/`.
     pub fn bundle(self) -> &'static str {
         match self {
             Mode::Ateliet => "Ateliet.app",
@@ -162,9 +164,33 @@ pub struct LaunchSpec {
 }
 
 impl LaunchSpec {
+    /// The command that will be run, with the sibling hints already applied.
+    pub fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args);
+        // Inside the single anima.app the three binaries live side by side.
+        // Tell the mode where its sibling is so the bridge between ateliet
+        // and techne keeps working without the old separate bundles.
+        if let Some(dir) = Path::new(&self.program)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+        {
+            if std::env::var_os("ATELIET_BIN").is_none() {
+                if let Some(bin) = sibling_in(dir, Mode::Ateliet) {
+                    cmd.env("ATELIET_BIN", bin);
+                }
+            }
+            if std::env::var_os("TECHNE_BIN").is_none() {
+                if let Some(bin) = sibling_in(dir, Mode::Techne) {
+                    cmd.env("TECHNE_BIN", bin);
+                }
+            }
+        }
+        cmd
+    }
+
     pub fn spawn(&self) -> Result<std::process::Child, String> {
-        Command::new(&self.program)
-            .args(&self.args)
+        self.command()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -199,8 +225,40 @@ fn executable_in(bundle: &Path, mode: Mode) -> PathBuf {
         .join(mode.executable())
 }
 
-/// Finds a mode. The environment override wins, then the usual app folders,
-/// then `PATH`.
+/// The mode binary beside `dir`, if it is there. On Windows the executables
+/// carry `.exe`.
+pub fn sibling_in(dir: &Path, mode: Mode) -> Option<PathBuf> {
+    let plain = dir.join(mode.executable());
+    if plain.is_file() {
+        return Some(plain);
+    }
+    #[cfg(windows)]
+    {
+        let exe = dir.join(format!("{}.exe", mode.executable()));
+        if exe.is_file() {
+            return Some(exe);
+        }
+    }
+    None
+}
+
+/// The mode binary next to the running anima. In the single app this is
+/// `anima.app/Contents/MacOS/ateliet` or `.../techne`.
+pub fn bundled_binary(mode: Mode) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    sibling_in(exe.parent()?, mode)
+}
+
+/// The `.app` that contains the running anima, when there is one.
+pub fn running_bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors()
+        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
+        .map(Path::to_path_buf)
+}
+
+/// Finds a mode. The environment override wins, then the binary bundled in
+/// the single anima app, then the old separate app bundles, then `PATH`.
 pub fn discover(mode: Mode) -> Install {
     if let Ok(raw) = std::env::var(mode.env_key()) {
         let p = PathBuf::from(raw);
@@ -216,6 +274,12 @@ pub fn discover(mode: Mode) -> Install {
                 binary: Some(p),
             };
         }
+    }
+    if let Some(binary) = bundled_binary(mode) {
+        return Install {
+            bundle: None,
+            binary: Some(binary),
+        };
     }
     for root in install_roots() {
         let bundle = root.join(mode.bundle());
@@ -235,11 +299,12 @@ pub fn discover(mode: Mode) -> Install {
     Install::default()
 }
 
-/// The path the app would have if it were installed in the usual place. Used
-/// by the empty state, not by `discover`.
+/// Where the mode lives in the single app: `anima.app/Contents/MacOS/<modo>`.
+/// Used by the empty state, not by `discover`.
 pub fn expected_path(mode: Mode) -> PathBuf {
     if cfg!(target_os = "macos") {
-        PathBuf::from("/Applications").join(mode.bundle())
+        let bundle = running_bundle().unwrap_or_else(|| PathBuf::from("/Applications/anima.app"));
+        executable_in(&bundle, mode)
     } else {
         dirs::home_dir()
             .unwrap_or_default()
@@ -686,6 +751,46 @@ mod tests {
     fn sem_app_nao_ha_espec() {
         assert!(Install::default().launch_spec(None).is_none());
         assert!(!Install::default().found());
+    }
+
+    #[test]
+    fn irmao_embutido_e_encontrado_ao_lado_do_anima() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(sibling_in(dir.path(), Mode::Ateliet).is_none());
+        let ateliet = dir.path().join("ateliet");
+        let techne = dir.path().join("techne");
+        std::fs::write(&ateliet, "").unwrap();
+        std::fs::write(&techne, "").unwrap();
+        assert_eq!(sibling_in(dir.path(), Mode::Ateliet), Some(ateliet));
+        assert_eq!(sibling_in(dir.path(), Mode::Techne), Some(techne));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abrir_modo_embutido_aponta_o_irmao_no_ambiente() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ateliet = dir.path().join("ateliet");
+        std::fs::write(&ateliet, "#!/bin/sh\nexit 0\n").unwrap();
+        let techne = dir.path().join("techne");
+        std::fs::write(
+            &techne,
+            "#!/bin/sh\nprintf '%s|%s|%s' \"$ATELIET_BIN\" \"$TECHNE_BIN\" \"$1\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&techne, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let spec = LaunchSpec {
+            program: techne.to_string_lossy().into_owned(),
+            args: vec!["/tmp/vault".into()],
+        };
+        let out = spec.command().output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            text,
+            format!("{}|{}|/tmp/vault", ateliet.display(), techne.display())
+        );
     }
 
     #[test]

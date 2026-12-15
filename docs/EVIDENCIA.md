@@ -13,8 +13,8 @@
 ```text
 $ anima --list
 anima 0.1.0
-  ateliet  /Applications/Ateliet.app
-  techne   /Applications/Techne.app
+  ateliet  /Applications/anima.app/Contents/MacOS/ateliet
+  techne   /Applications/anima.app/Contents/MacOS/techne
   vault    /Users/omena/Documents/drive/ocean
 ```
 

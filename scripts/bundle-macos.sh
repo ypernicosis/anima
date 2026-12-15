@@ -1,19 +1,54 @@
 #!/bin/sh
-# Builds anima.app. The icon comes from brand/icon.svg, outlined by the same
-# geometry as the mark; if cairosvg is unavailable the app still builds, just
-# without the custom icon.
+# Builds the single anima.app: the launcher and both modes (ateliet and techne)
+# inside Contents/MacOS/. The icon comes from brand/icon.svg, outlined by the
+# same geometry as the mark; if cairosvg is unavailable the app still builds,
+# just without the custom icon.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
+# One repository (ateliet/ and techne/ inside the anima monorepo) or sibling
+# checkouts (../ateliet and ../techne next to anima/).
+if [ -f "$ROOT/ateliet/Cargo.toml" ]; then
+  ATELIET_DIR="$ROOT/ateliet"
+else
+  ATELIET_DIR="$ROOT/../ateliet"
+fi
+if [ -f "$ROOT/techne/Cargo.toml" ]; then
+  TECHNE_DIR="$ROOT/techne"
+else
+  TECHNE_DIR="$ROOT/../techne"
+fi
+if [ ! -f "$ATELIET_DIR/Cargo.toml" ] || [ ! -f "$TECHNE_DIR/Cargo.toml" ]; then
+  echo "anima: preciso de ateliet/ e techne/ no repositório (ou ao lado de anima/)" >&2
+  exit 1
+fi
+
 TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
-cargo build --release -p anima
 APP="$ROOT/dist/anima.app"
+
+cargo build --release -p anima
+(cd "$ATELIET_DIR" && cargo build --release)
+(cd "$TECHNE_DIR" && cargo build --release)
+
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  ATELIET_BIN="$CARGO_TARGET_DIR/release/ateliet"
+  TECHNE_BIN="$CARGO_TARGET_DIR/release/techne"
+else
+  ATELIET_BIN="$ATELIET_DIR/target/release/ateliet"
+  TECHNE_BIN="$TECHNE_DIR/target/release/techne"
+fi
+for bin in "$TARGET_DIR/release/anima" "$ATELIET_BIN" "$TECHNE_BIN"; do
+  test -x "$bin" || { echo "anima: não encontrei $bin" >&2; exit 1; }
+done
+
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TARGET_DIR/release/anima" "$APP/Contents/MacOS/anima"
-chmod +x "$APP/Contents/MacOS/anima"
+cp "$ATELIET_BIN" "$APP/Contents/MacOS/ateliet"
+cp "$TECHNE_BIN" "$APP/Contents/MacOS/techne"
+chmod +x "$APP/Contents/MacOS/anima" "$APP/Contents/MacOS/ateliet" "$APP/Contents/MacOS/techne"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,7 +94,9 @@ codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
 if [ "${1:-}" = "--install" ]; then
   rm -rf "/Applications/anima.app"
   ditto "$APP" "/Applications/anima.app"
-  echo "anima instalada em /Applications/anima.app"
+  # The old standalone bundles are retired: the suite is one app now.
+  rm -rf "/Applications/Ateliet.app" "/Applications/Techne.app"
+  echo "anima instalada em /Applications/anima.app (anima, ateliet e techne)"
 else
   echo "anima em $APP (use --install para copiar para /Applications)"
 fi

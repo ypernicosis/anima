@@ -7,8 +7,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 echo "== binários =="
 ls -lh /Applications/anima.app/Contents/MacOS/anima \
-       /Applications/Techne.app/Contents/MacOS/techne \
-       /Applications/Ateliet.app/Contents/MacOS/ateliet 2>/dev/null | awk '{print $5, $9}'
+       /Applications/anima.app/Contents/MacOS/techne \
+       /Applications/anima.app/Contents/MacOS/ateliet 2>/dev/null | awk '{print $5, $9}'
 
 echo "== cli (10x) =="
 i=0
@@ -35,5 +35,5 @@ rss() {
 
 echo "== RSS =="
 printf 'anima:   '; rss "/Applications/anima.app/Contents/MacOS/anima" /Applications/anima.app/Contents/MacOS/anima
-printf 'techne:  '; rss "/Applications/Techne.app/Contents/MacOS/techne" /Applications/Techne.app/Contents/MacOS/techne "$VAULT"
-printf 'ateliet: '; rss "/Applications/Ateliet.app/Contents/MacOS/ateliet" /Applications/Ateliet.app/Contents/MacOS/ateliet "$VAULT"
+printf 'techne:  '; rss "/Applications/anima.app/Contents/MacOS/techne" /Applications/anima.app/Contents/MacOS/techne "$VAULT"
+printf 'ateliet: '; rss "/Applications/anima.app/Contents/MacOS/ateliet" /Applications/anima.app/Contents/MacOS/ateliet "$VAULT"

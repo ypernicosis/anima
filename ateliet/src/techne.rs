@@ -77,11 +77,30 @@ enum Found {
     Bin(PathBuf),
 }
 
+fn techne_name() -> &'static str {
+    if cfg!(windows) {
+        "techne.exe"
+    } else {
+        "techne"
+    }
+}
+
+/// In the single anima.app the three binaries live side by side, so the
+/// sibling next to the running ateliet is the techne.
+fn sibling() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let candidate = exe.parent()?.join(techne_name());
+    candidate.is_file().then_some(candidate)
+}
+
 fn detect() -> Option<Found> {
     if let Some(p) = std::env::var_os("TECHNE_BIN")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
     {
+        return Some(Found::Bin(p));
+    }
+    if let Some(p) = sibling() {
         return Some(Found::Bin(p));
     }
     #[cfg(target_os = "macos")]
@@ -122,7 +141,7 @@ pub fn installed() -> bool {
 pub fn expected() -> &'static str {
     #[cfg(target_os = "macos")]
     {
-        "/Applications/Techne.app"
+        "/Applications/anima.app/Contents/MacOS/techne"
     }
     #[cfg(target_os = "windows")]
     {

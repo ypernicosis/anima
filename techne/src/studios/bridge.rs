@@ -20,20 +20,47 @@ impl Default for Bridge {
     }
 }
 
+fn ateliet_name() -> &'static str {
+    if cfg!(windows) {
+        "ateliet.exe"
+    } else {
+        "ateliet"
+    }
+}
+
 fn detect() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("ATELIET_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
+    if let Some(p) = std::env::var_os("ATELIET_BIN")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+    {
         return Some(p);
     }
+    // In the single anima.app the ateliet sits next to the running techne.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(sibling) = exe.parent().map(|dir| dir.join(ateliet_name())) {
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
     let mut candidates = vec![
+        PathBuf::from("/Applications/anima.app/Contents/MacOS/ateliet"),
         PathBuf::from("/Applications/Ateliet.app/Contents/MacOS/ateliet"),
-        PathBuf::from("/Applications/Techne.app/Contents/MacOS/ateliet"),
     ];
     if let Some(h) = dirs::home_dir() {
         candidates.push(h.join("Applications/Ateliet.app/Contents/MacOS/ateliet"));
         candidates.push(h.join("Documents/Projeto Padrão/ateliet/target/release/ateliet"));
         candidates.push(h.join("Documents/Projeto Padrão/ateliet/target/debug/ateliet"));
     }
-    candidates.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join("ateliet")).collect::<Vec<_>>()).unwrap_or_default());
+    candidates.extend(
+        std::env::var_os("PATH")
+            .map(|p| {
+                std::env::split_paths(&p)
+                    .map(|d| d.join("ateliet"))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+    );
     candidates.into_iter().find(|p| p.is_file())
 }
 
