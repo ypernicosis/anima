@@ -8,18 +8,43 @@
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
-/// A two-terminal part. Node 0 is ground.
+/// A part of the circuit. Node 0 is ground.
+///
+/// `Corrente` flows from `a` to `b` through the source (out of node `a`,
+/// the same convention as a SPICE `I` element). `FonteControlada` is a VCVS
+/// (V(a,b) = gain * V(ca,cb)); `FonteCorrenteControlada` is a VCCS
+/// (I(a->b) = gm * V(ca,cb)).
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "tipo", rename_all = "lowercase")]
+#[serde(tag = "tipo", rename_all = "snake_case")]
 pub enum Part {
     Resistor { a: usize, b: usize, ohms: f64 },
     Fonte { a: usize, b: usize, volts: f64 },
+    Corrente { a: usize, b: usize, amps: f64 },
+    Capacitor { a: usize, b: usize, farads: f64 },
+    Indutor { a: usize, b: usize, henrys: f64 },
+    FonteControlada { a: usize, b: usize, volts_per_volt: f64, ca: usize, cb: usize },
+    FonteCorrenteControlada { a: usize, b: usize, siemens: f64, ca: usize, cb: usize },
 }
 
 impl Part {
     pub fn nodes(&self) -> (usize, usize) {
         match self {
-            Part::Resistor { a, b, .. } | Part::Fonte { a, b, .. } => (*a, *b),
+            Part::Resistor { a, b, .. }
+            | Part::Fonte { a, b, .. }
+            | Part::Corrente { a, b, .. }
+            | Part::Capacitor { a, b, .. }
+            | Part::Indutor { a, b, .. }
+            | Part::FonteControlada { a, b, .. }
+            | Part::FonteCorrenteControlada { a, b, .. } => (*a, *b),
+        }
+    }
+
+    /// Control nodes (ca, cb) of a dependent source.
+    pub fn control(&self) -> Option<(usize, usize)> {
+        match self {
+            Part::FonteControlada { ca, cb, .. }
+            | Part::FonteCorrenteControlada { ca, cb, .. } => Some((*ca, *cb)),
+            _ => None,
         }
     }
 
@@ -27,7 +52,112 @@ impl Part {
         match self {
             Part::Resistor { ohms, .. } => *ohms,
             Part::Fonte { volts, .. } => *volts,
+            Part::Corrente { amps, .. } => *amps,
+            Part::Capacitor { farads, .. } => *farads,
+            Part::Indutor { henrys, .. } => *henrys,
+            Part::FonteControlada { volts_per_volt, .. } => *volts_per_volt,
+            Part::FonteCorrenteControlada { siemens, .. } => *siemens,
         }
+    }
+
+    pub fn set_value(&mut self, v: f64) {
+        match self {
+            Part::Resistor { ohms, .. } => *ohms = v,
+            Part::Fonte { volts, .. } => *volts = v,
+            Part::Corrente { amps, .. } => *amps = v,
+            Part::Capacitor { farads, .. } => *farads = v,
+            Part::Indutor { henrys, .. } => *henrys = v,
+            Part::FonteControlada { volts_per_volt, .. } => *volts_per_volt = v,
+            Part::FonteCorrenteControlada { siemens, .. } => *siemens = v,
+        }
+    }
+
+    pub fn set_nodes(&mut self, na: usize, nb: usize) {
+        match self {
+            Part::Resistor { a, b, .. }
+            | Part::Fonte { a, b, .. }
+            | Part::Corrente { a, b, .. }
+            | Part::Capacitor { a, b, .. }
+            | Part::Indutor { a, b, .. }
+            | Part::FonteControlada { a, b, .. }
+            | Part::FonteCorrenteControlada { a, b, .. } => {
+                *a = na;
+                *b = nb;
+            }
+        }
+    }
+
+    pub fn set_control(&mut self, na: usize, nb: usize) {
+        match self {
+            Part::FonteControlada { ca, cb, .. } | Part::FonteCorrenteControlada { ca, cb, .. } => {
+                *ca = na;
+                *cb = nb;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Part::Resistor { .. } => "resistor",
+            Part::Fonte { .. } => "fonte",
+            Part::Corrente { .. } => "corrente",
+            Part::Capacitor { .. } => "capacitor",
+            Part::Indutor { .. } => "indutor",
+            Part::FonteControlada { .. } => "fonte controlada",
+            Part::FonteCorrenteControlada { .. } => "fonte corrente controlada",
+        }
+    }
+
+    pub fn unit(&self) -> &'static str {
+        match self {
+            Part::Resistor { .. } => "Ω",
+            Part::Fonte { .. } => "V",
+            Part::Corrente { .. } => "A",
+            Part::Capacitor { .. } => "F",
+            Part::Indutor { .. } => "H",
+            Part::FonteControlada { .. } => "V/V",
+            Part::FonteCorrenteControlada { .. } => "A/V",
+        }
+    }
+
+    /// SPICE designator letter.
+    pub fn spice_prefix(&self) -> &'static str {
+        match self {
+            Part::Resistor { .. } => "R",
+            Part::Fonte { .. } => "V",
+            Part::Corrente { .. } => "I",
+            Part::Capacitor { .. } => "C",
+            Part::Indutor { .. } => "L",
+            Part::FonteControlada { .. } => "E",
+            Part::FonteCorrenteControlada { .. } => "G",
+        }
+    }
+
+    /// Builds a default part of the given kind for the editor.
+    pub fn from_kind(kind: &str, a: usize, b: usize) -> Option<Part> {
+        Some(match kind {
+            "resistor" => Part::Resistor { a, b, ohms: 1000.0 },
+            "fonte" => Part::Fonte { a, b, volts: 5.0 },
+            "corrente" => Part::Corrente { a, b, amps: 0.001 },
+            "capacitor" => Part::Capacitor { a, b, farads: 1e-6 },
+            "indutor" => Part::Indutor { a, b, henrys: 1e-3 },
+            "fonte controlada" => Part::FonteControlada { a, b, volts_per_volt: 10.0, ca: a, cb: 0 },
+            "fonte corrente controlada" => Part::FonteCorrenteControlada { a, b, siemens: 0.01, ca: a, cb: 0 },
+            _ => return None,
+        })
+    }
+
+    pub fn kinds() -> &'static [&'static str] {
+        &[
+            "resistor",
+            "fonte",
+            "corrente",
+            "capacitor",
+            "indutor",
+            "fonte controlada",
+            "fonte corrente controlada",
+        ]
     }
 }
 
@@ -56,80 +186,327 @@ impl Solution {
     }
 }
 
-/// Solves the circuit. A floating node, a shorted source or a missing ground
-/// comes back as an error instead of NaN.
-pub fn solve(c: &Circuit) -> Result<Solution, String> {
-    let n = c.nodes.max(2);
-    // unknown voltages: nodes 1..n-1 (node 0 is ground)
-    let m = c.parts.iter().filter(|p| matches!(p, Part::Fonte { .. })).count();
+/// Previous-step memory for a transient step (backward Euler).
+struct History {
+    dt: f64,
+    cap_v: Vec<f64>,
+    ind_i: Vec<f64>,
+}
+
+fn branch_unknowns(parts: &[Part]) -> usize {
+    parts
+        .iter()
+        .filter(|p| matches!(p, Part::Fonte { .. } | Part::FonteControlada { .. } | Part::Indutor { .. }))
+        .count()
+}
+
+/// Modified nodal analysis for DC (`hist = None`) or one backward-Euler step.
+/// Returns (voltages, currents, powers).
+fn analyze(parts: &[Part], nodes: usize, hist: Option<&History>) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>), String> {
+    let mut n = nodes.max(2);
+    for p in parts {
+        let (a, b) = p.nodes();
+        n = n.max(a + 1).max(b + 1);
+        if let Some((ca, cb)) = p.control() {
+            n = n.max(ca + 1).max(cb + 1);
+        }
+    }
+    let m = branch_unknowns(parts);
     let size = (n - 1) + m;
-    if size == 0 {
-        return Ok(Solution { volts: vec![0.0; n], amps: vec![0.0; c.parts.len()], watts: vec![0.0; c.parts.len()] });
+    if size == 0 || parts.is_empty() {
+        return Ok((vec![0.0; n], vec![0.0; parts.len()], vec![0.0; parts.len()]));
     }
     let mut a = vec![vec![0.0f64; size]; size];
     let mut z = vec![0.0f64; size];
-    let mut src = 0;
-    for p in &c.parts {
+    let mut aux = 0usize;
+    // stamp a conductance g between nodes na and nb (ground is node 0)
+    let stamp_g = |a: &mut Vec<Vec<f64>>, na: usize, nb: usize, g: f64| {
+        if na > 0 {
+            a[na - 1][na - 1] += g;
+        }
+        if nb > 0 {
+            a[nb - 1][nb - 1] += g;
+        }
+        if na > 0 && nb > 0 {
+            a[na - 1][nb - 1] -= g;
+            a[nb - 1][na - 1] -= g;
+        }
+    };
+    for (idx, p) in parts.iter().enumerate() {
         let (na, nb) = p.nodes();
         if na >= n || nb >= n {
             return Err(format!("componente em nó inexistente ({na}–{nb})"));
         }
-        match *p {
-            Part::Resistor { a: ra, b: rb, ohms } => {
-                if ohms <= 0.0 {
+        match p {
+            Part::Resistor { ohms, .. } => {
+                if *ohms <= 0.0 {
                     return Err("um resistor precisa de resistência maior que zero".into());
                 }
-                let g = 1.0 / ohms;
-                if ra > 0 {
-                    a[ra - 1][ra - 1] += g;
+                stamp_g(&mut a, na, nb, 1.0 / *ohms);
+            }
+            Part::Fonte { volts, .. } => {
+                let k = (n - 1) + aux;
+                aux += 1;
+                if na > 0 {
+                    a[na - 1][k] += 1.0;
+                    a[k][na - 1] += 1.0;
                 }
-                if rb > 0 {
-                    a[rb - 1][rb - 1] += g;
+                if nb > 0 {
+                    a[nb - 1][k] -= 1.0;
+                    a[k][nb - 1] -= 1.0;
                 }
-                if ra > 0 && rb > 0 {
-                    a[ra - 1][rb - 1] -= g;
-                    a[rb - 1][ra - 1] -= g;
+                z[k] += *volts;
+            }
+            Part::Corrente { amps, .. } => {
+                // current a -> b through the source leaves node a, enters node b
+                if na > 0 {
+                    z[na - 1] -= *amps;
+                }
+                if nb > 0 {
+                    z[nb - 1] += *amps;
                 }
             }
-            Part::Fonte { a: va, b: vb, volts } => {
-                let k = (n - 1) + src;
-                if va > 0 {
-                    a[va - 1][k] += 1.0;
-                    a[k][va - 1] += 1.0;
+            Part::Capacitor { farads, .. } => {
+                if *farads <= 0.0 {
+                    return Err("um capacitor precisa de capacitância maior que zero".into());
                 }
-                if vb > 0 {
-                    a[vb - 1][k] -= 1.0;
-                    a[k][vb - 1] -= 1.0;
+                if let Some(h) = hist {
+                    if h.dt <= 0.0 {
+                        return Err("o passo de tempo precisa ser maior que zero".into());
+                    }
+                    let g = *farads / h.dt;
+                    stamp_g(&mut a, na, nb, g);
+                    let ieq = g * h.cap_v[idx];
+                    if na > 0 {
+                        z[na - 1] += ieq;
+                    }
+                    if nb > 0 {
+                        z[nb - 1] -= ieq;
+                    }
                 }
-                z[k] = volts;
-                src += 1;
+                // DC: open circuit
+            }
+            Part::Indutor { henrys, .. } => {
+                if *henrys <= 0.0 {
+                    return Err("um indutor precisa de indutância maior que zero".into());
+                }
+                let k = (n - 1) + aux;
+                aux += 1;
+                if na > 0 {
+                    a[na - 1][k] += 1.0;
+                    a[k][na - 1] += 1.0;
+                }
+                if nb > 0 {
+                    a[nb - 1][k] -= 1.0;
+                    a[k][nb - 1] -= 1.0;
+                }
+                if let Some(h) = hist {
+                    if h.dt <= 0.0 {
+                        return Err("o passo de tempo precisa ser maior que zero".into());
+                    }
+                    let r = *henrys / h.dt;
+                    a[k][k] -= r;
+                    z[k] -= r * h.ind_i[idx];
+                }
+                // DC: ideal short (0 V source)
+            }
+            Part::FonteControlada { volts_per_volt, ca, cb, .. } => {
+                if *ca >= n || *cb >= n {
+                    return Err(format!("fonte controlada em nó de controle inexistente ({ca}–{cb})"));
+                }
+                let k = (n - 1) + aux;
+                aux += 1;
+                if na > 0 {
+                    a[na - 1][k] += 1.0;
+                    a[k][na - 1] += 1.0;
+                }
+                if nb > 0 {
+                    a[nb - 1][k] -= 1.0;
+                    a[k][nb - 1] -= 1.0;
+                }
+                // V(na) - V(nb) - gain * (V(ca) - V(cb)) = 0
+                if *ca > 0 {
+                    a[k][ca - 1] -= *volts_per_volt;
+                }
+                if *cb > 0 {
+                    a[k][cb - 1] += *volts_per_volt;
+                }
+            }
+            Part::FonteCorrenteControlada { siemens, ca, cb, .. } => {
+                if *ca >= n || *cb >= n {
+                    return Err(format!("fonte controlada em nó de controle inexistente ({ca}–{cb})"));
+                }
+                // current na -> nb = gm * (V(ca) - V(cb))
+                let gm = *siemens;
+                if na > 0 && *ca > 0 {
+                    a[na - 1][ca - 1] += gm;
+                }
+                if na > 0 && *cb > 0 {
+                    a[na - 1][cb - 1] -= gm;
+                }
+                if nb > 0 && *ca > 0 {
+                    a[nb - 1][ca - 1] -= gm;
+                }
+                if nb > 0 && *cb > 0 {
+                    a[nb - 1][cb - 1] += gm;
+                }
             }
         }
     }
-    let x = gauss(a, z).ok_or_else(|| "o circuito não fecha: confira o terra, um caminho aberto ou uma fonte em curto".to_string())?;
+    let x = gauss(a, z).ok_or_else(|| {
+        "o circuito não fecha: confira o terra, um caminho aberto ou uma fonte em curto".to_string()
+    })?;
     let mut volts = vec![0.0f64; n];
     volts[1..].copy_from_slice(&x[..n - 1]);
-    let mut amps = Vec::with_capacity(c.parts.len());
-    let mut watts = Vec::with_capacity(c.parts.len());
-    let mut k = 0;
-    for p in &c.parts {
+    let mut amps = Vec::with_capacity(parts.len());
+    let mut watts = Vec::with_capacity(parts.len());
+    let mut aux = 0usize;
+    for (idx, p) in parts.iter().enumerate() {
         let (na, nb) = p.nodes();
-        match *p {
+        let vab = volts[na] - volts[nb];
+        match p {
             Part::Resistor { ohms, .. } => {
-                let i = (volts[na] - volts[nb]) / ohms;
+                let i = vab / *ohms;
                 amps.push(i);
-                watts.push(i * i * ohms);
+                watts.push(i * i * *ohms);
             }
-            Part::Fonte { volts: v, .. } => {
-                // the source current variable leaves the positive terminal
-                let i = x[(n - 1) + k];
-                k += 1;
+            Part::Fonte { .. } => {
+                let i = x[(n - 1) + aux];
+                aux += 1;
                 amps.push(i);
-                watts.push(v * i);
+                watts.push(vab * i);
+            }
+            Part::Corrente { amps: value, .. } => {
+                let i = *value;
+                amps.push(i);
+                watts.push(vab * i);
+            }
+            Part::Capacitor { farads, .. } => {
+                let i = match hist {
+                    Some(h) => (*farads / h.dt) * (vab - h.cap_v[idx]),
+                    None => 0.0,
+                };
+                amps.push(i);
+                watts.push(vab * i);
+            }
+            Part::Indutor { .. } => {
+                let i = x[(n - 1) + aux];
+                aux += 1;
+                amps.push(i);
+                watts.push(vab * i);
+            }
+            Part::FonteControlada { .. } => {
+                let i = x[(n - 1) + aux];
+                aux += 1;
+                amps.push(i);
+                watts.push(vab * i);
+            }
+            Part::FonteCorrenteControlada { siemens, ca, cb, .. } => {
+                let i = *siemens * (volts[*ca] - volts[*cb]);
+                amps.push(i);
+                watts.push(vab * i);
             }
         }
     }
+    Ok((volts, amps, watts))
+}
+
+/// Solves the DC operating point. A floating node, a shorted source or a
+/// missing ground comes back as an error instead of NaN. Capacitors are open
+/// and inductors are ideal shorts in DC.
+pub fn solve(c: &Circuit) -> Result<Solution, String> {
+    let (volts, amps, watts) = analyze(&c.parts, c.nodes, None)?;
     Ok(Solution { volts, amps, watts })
+}
+
+/// Options for the transient analysis (backward Euler, zero initial state).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TransientOptions {
+    pub dt: f64,
+    pub steps: usize,
+}
+
+impl Default for TransientOptions {
+    fn default() -> Self {
+        TransientOptions { dt: 1e-5, steps: 500 }
+    }
+}
+
+/// Samples of a transient run. `times[0] = dt`; sample `k` holds the state at
+/// `t = (k + 1) * dt`, starting from an uncharged capacitor / zero inductor
+/// current.
+#[derive(Clone, Debug, Default)]
+pub struct TransientResult {
+    pub times: Vec<f64>,
+    pub volts: Vec<Vec<f64>>,
+    pub amps: Vec<Vec<f64>>,
+}
+
+/// Steps the circuit in time from a zero initial state (uncharged capacitor,
+/// zero inductor current). Independent sources hold their DC value.
+pub fn transient(c: &Circuit, opts: &TransientOptions) -> Result<TransientResult, String> {
+    if opts.dt <= 0.0 || !opts.dt.is_finite() {
+        return Err("o passo de tempo precisa ser maior que zero".into());
+    }
+    if opts.steps == 0 || opts.steps > 200_000 {
+        return Err("número de passos inválido (use de 1 a 200000)".into());
+    }
+    let mut cap_v = vec![0.0; c.parts.len()];
+    let mut ind_i = vec![0.0; c.parts.len()];
+    let mut out = TransientResult::default();
+    for step in 1..=opts.steps {
+        let hist = History { dt: opts.dt, cap_v: cap_v.clone(), ind_i: ind_i.clone() };
+        let (volts, amps, _) = analyze(&c.parts, c.nodes, Some(&hist))?;
+        for (i, p) in c.parts.iter().enumerate() {
+            match p {
+                Part::Capacitor { a, b, .. } => cap_v[i] = volts[*a] - volts[*b],
+                Part::Indutor { .. } => ind_i[i] = amps[i],
+                _ => {}
+            }
+        }
+        out.times.push(step as f64 * opts.dt);
+        out.volts.push(volts);
+        out.amps.push(amps);
+    }
+    Ok(out)
+}
+
+/// Samples of a DC sweep of one part's value.
+#[derive(Clone, Debug, Default)]
+pub struct SweepResult {
+    pub values: Vec<f64>,
+    pub solutions: Vec<Solution>,
+}
+
+/// Sweeps one part's value (a source's volts or a resistor's ohms) from
+/// `from` to `to` in steps of `step`.
+pub fn sweep(c: &Circuit, part: usize, from: f64, to: f64, step: f64) -> Result<SweepResult, String> {
+    if step <= 0.0 || !step.is_finite() {
+        return Err("o passo da varredura precisa ser maior que zero".into());
+    }
+    if from > to {
+        return Err("o início da varredura é maior que o fim".into());
+    }
+    if part >= c.parts.len() {
+        return Err(format!("componente {part} não existe no circuito"));
+    }
+    if (to - from) / step > 10_000.0 {
+        return Err("varredura longa demais (mais de 10000 pontos)".into());
+    }
+    let mut work = c.clone();
+    let mut out = SweepResult::default();
+    let mut k = 0u32;
+    loop {
+        let v = from + step * k as f64;
+        if v > to + step * 1e-6 {
+            break;
+        }
+        work.parts[part].set_value(v);
+        out.values.push(v);
+        out.solutions.push(solve(&work)?);
+        k += 1;
+    }
+    Ok(out)
 }
 
 fn gauss(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {

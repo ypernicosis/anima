@@ -12,6 +12,9 @@
 //! The EDA model lives in `techne_core::eda`; the game scene in `game.rs`; the
 //! text engine (buffers, tree, tokenizer) in `text.rs`.
 
+mod board_drc;
+mod board_lib;
+mod board_spice;
 mod game;
 mod text;
 
@@ -26,11 +29,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use board_lib::library_match;
+#[allow(unused_imports)]
+use board_lib::{LIB_FOOTPRINTS, LIB_SYMBOLS};
 use techne_core::dev::{solve, Circuit, Part, Solution};
 use techne_core::eda::{
-    from_kicad_pcb, Comp, DrcError, Footprint, Label, Layer, Pad, Pcb, Schematic, Symbol, Track,
-    Via, Wire,
+    from_kicad_pcb, Comp, DrcError, DrcReport, DrcRules, Label, Layer, Pad, Pcb, Schematic, Symbol,
+    Track, Via, Wire,
 };
+use techne_core::spice::AnalysisResult;
 use techne_core::native::{Kind as NativeKind, Package};
 use text::{Buffer, Lang};
 
@@ -199,86 +206,6 @@ enum AskChoice {
     Cancel,
 }
 
-/// One row of the KiCad library: the six symbols the schematic understands.
-#[derive(Clone, Copy, Debug)]
-struct LibSymbol {
-    symbol: Symbol,
-    name: &'static str,
-    tags: &'static str,
-}
-
-const LIB_SYMBOLS: [LibSymbol; 6] = [
-    LibSymbol { symbol: Symbol::Resistor, name: "resistor", tags: "r resistencia ohm" },
-    LibSymbol { symbol: Symbol::Capacitor, name: "capacitor", tags: "c farad" },
-    LibSymbol { symbol: Symbol::Led, name: "led", tags: "diodo emissor luz" },
-    LibSymbol { symbol: Symbol::Diode, name: "diodo", tags: "d retificador" },
-    LibSymbol { symbol: Symbol::Transistor, name: "transistor", tags: "q bjt npn" },
-    LibSymbol { symbol: Symbol::Ic, name: "CI", tags: "u circuito integrado chip" },
-];
-
-/// A pad of a library footprint, in mm and local to the footprint.
-#[derive(Clone, Copy, Debug)]
-struct PadSpec {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    round: bool,
-}
-
-const LIB_0603: [PadSpec; 2] = [
-    PadSpec { x: -0.8, y: 0.0, w: 0.9, h: 0.95, round: false },
-    PadSpec { x: 0.8, y: 0.0, w: 0.9, h: 0.95, round: false },
-];
-const LIB_0805: [PadSpec; 2] = [
-    PadSpec { x: -1.0, y: 0.0, w: 1.0, h: 1.05, round: false },
-    PadSpec { x: 1.0, y: 0.0, w: 1.0, h: 1.05, round: false },
-];
-const LIB_SOIC8: [PadSpec; 8] = [
-    PadSpec { x: -2.7, y: -1.905, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: -2.7, y: -0.635, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: -2.7, y: 0.635, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: -2.7, y: 1.905, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: 2.7, y: 1.905, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: 2.7, y: 0.635, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: 2.7, y: -0.635, w: 1.5, h: 0.6, round: false },
-    PadSpec { x: 2.7, y: -1.905, w: 1.5, h: 0.6, round: false },
-];
-const LIB_DIP8: [PadSpec; 8] = [
-    PadSpec { x: -3.81, y: -3.81, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: -3.81, y: -1.27, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: -3.81, y: 1.27, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: -3.81, y: 3.81, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: 3.81, y: 3.81, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: 3.81, y: 1.27, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: 3.81, y: -1.27, w: 1.6, h: 1.6, round: true },
-    PadSpec { x: 3.81, y: -3.81, w: 1.6, h: 1.6, round: true },
-];
-
-#[derive(Clone, Copy, Debug)]
-struct LibFootprint {
-    name: &'static str,
-    prefix: &'static str,
-    tags: &'static str,
-    pads: &'static [PadSpec],
-}
-
-const LIB_FOOTPRINTS: [LibFootprint; 4] = [
-    LibFootprint { name: "0603", prefix: "R", tags: "smd resistor capacitor 1608", pads: &LIB_0603 },
-    LibFootprint { name: "0805", prefix: "R", tags: "smd resistor capacitor 2012", pads: &LIB_0805 },
-    LibFootprint { name: "SOIC-8", prefix: "U", tags: "smd ci integrado 8 pinos", pads: &LIB_SOIC8 },
-    LibFootprint { name: "DIP-8", prefix: "U", tags: "tht ci integrado 8 pinos", pads: &LIB_DIP8 },
-];
-
-/// Case/accent-insensitive search of the library rows.
-fn library_match(query: &str, name: &str, tags: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return true;
-    }
-    name.to_lowercase().contains(&q) || tags.to_lowercase().contains(&q)
-}
-
 /// Bytes first, rename last: a save that dies halfway leaves the old file.
 fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -410,6 +337,14 @@ pub struct Dev {
     pub circuit: Circuit,
     pub solution: Option<Solution>,
     pub circuit_error: Option<String>,
+    /// Analysis fields and last non-DC result shown in the simulation panel.
+    pub sim_setup: board_spice::SimSetup,
+    pub sim_lines: Vec<String>,
+    /// Configurable DRC rules, the last report grouped by rule and the
+    /// project's own library entries.
+    pub drc_rules: DrcRules,
+    pub drc_report: DrcReport,
+    pub user_library: board_lib::UserLibrary,
     pub scene: GameScene,
     pub sel_node: Option<u64>,
     pub expanded: BTreeSet<String>,
@@ -468,7 +403,9 @@ impl Default for Dev {
         let schematic = Schematic::add_demo();
         let mut pcb = Pcb::new("placa", 100.0, 80.0);
         pcb.update_from_schematic(&schematic);
-        let drc = pcb.drc();
+        let drc_rules = DrcRules::default();
+        let drc = pcb.drc_with(&drc_rules);
+        let drc_report = DrcReport::from_violations(drc.clone());
         let scene = GameScene::demo();
         let sel_node = scene
             .nodes
@@ -519,6 +456,11 @@ impl Default for Dev {
             circuit,
             solution: None,
             circuit_error: None,
+            sim_setup: board_spice::SimSetup::default(),
+            sim_lines: Vec::new(),
+            drc_rules,
+            drc_report,
+            user_library: board_lib::UserLibrary::default(),
             scene,
             sel_node,
             expanded: BTreeSet::new(),
@@ -610,6 +552,8 @@ impl Dev {
                 self.circuit = c;
             }
         }
+        self.user_library = board_lib::UserLibrary::load(root);
+        self.drc_rules = board_drc::load(root);
         if let Ok(text) = std::fs::read_to_string(root.join("Dev/jogo.json")) {
             if let Ok(s) = serde_json::from_str::<GameScene>(&text) {
                 if !s.nodes.is_empty() {
@@ -619,7 +563,8 @@ impl Dev {
         }
         self.scene.normalize();
         self.sel_node = self.scene.selected_or_first(self.sel_node);
-        self.drc = self.pcb.drc();
+        self.drc = self.pcb.drc_with(&self.drc_rules);
+        self.drc_report = DrcReport::from_violations(self.drc.clone());
         if self.solution.is_none() {
             self.solution = solve(&self.circuit).ok();
         }
@@ -719,6 +664,8 @@ impl Dev {
             &root.join("Dev/circuito.json"),
             &serde_json::to_string_pretty(&self.circuit).unwrap_or_default(),
         );
+        let _ = self.user_library.save(root);
+        let _ = board_drc::save(root, &self.drc_rules);
         self.save_scene(root);
         if let Some(rel) = &self.pcb_rel {
             let _ = self.pcb.save(root, rel);
@@ -861,7 +808,7 @@ impl Dev {
         };
         self.pcb_redo.push(self.pcb.clone());
         self.pcb = prev;
-        self.drc = self.pcb.drc();
+        self.recompute_drc();
         self.save_pcb(root);
         self.status = Some("placa restaurada.".into());
         true
@@ -874,7 +821,7 @@ impl Dev {
         };
         self.pcb_undo.push(self.pcb.clone());
         self.pcb = next;
-        self.drc = self.pcb.drc();
+        self.recompute_drc();
         self.save_pcb(root);
         self.status = Some("placa refeita.".into());
         true
@@ -997,8 +944,26 @@ impl Dev {
     }
 
     fn insert_library_symbol(&mut self, root: &Path, symbol: Symbol) -> usize {
+        let value = board_lib::symbol_views(&self.user_library)
+            .into_iter()
+            .find(|v| v.symbol == symbol)
+            .map(|v| v.value);
+        self.insert_library_symbol_value(root, symbol, value)
+    }
+
+    fn insert_library_symbol_value(
+        &mut self,
+        root: &Path,
+        symbol: Symbol,
+        value: Option<String>,
+    ) -> usize {
         let (x, y) = self.free_schematic_spot();
         let i = self.schematic.add(symbol, x, y);
+        if let Some(v) = value {
+            if !v.is_empty() {
+                self.schematic.comps[i].value = v;
+            }
+        }
         self.sel_comp = Some(i);
         let _ = write_atomic(
             &root.join("Dev/esquema.json"),
@@ -1043,43 +1008,21 @@ impl Dev {
     }
 
     fn insert_library_footprint(&mut self, root: &Path, name: &str) -> Option<usize> {
-        let spec = LIB_FOOTPRINTS
-            .iter()
-            .find(|f| f.name.eq_ignore_ascii_case(name))?;
-        let reference = self.next_reference(spec.prefix);
+        let view = board_lib::find_footprint(&self.user_library, name)?;
+        let reference = self.next_reference(&view.prefix);
         let (x, y) = self.free_board_spot();
-        let pads = spec
-            .pads
-            .iter()
-            .enumerate()
-            .map(|(i, p)| Pad {
-                number: (i + 1).to_string(),
-                net: String::new(),
-                x: p.x,
-                y: p.y,
-                w: p.w,
-                h: p.h,
-                round: p.round,
-            })
-            .collect();
         self.remember_pcb();
-        self.pcb.footprints.push(Footprint {
-            reference: reference.clone(),
-            value: spec.name.into(),
-            x,
-            y,
-            rotation: 0,
-            pads,
-        });
+        let fp = board_lib::make_footprint(&view, &reference, x, y);
+        let pads = fp.pads.len();
+        self.pcb.footprints.push(fp);
         self.sel_fp = Some(self.pcb.footprints.len() - 1);
         self.sel_pad = None;
         self.sel_track = None;
-        self.drc = self.pcb.drc();
+        self.recompute_drc();
         self.save_pcb(root);
         self.status = Some(format!(
-            "{reference} ({}) inserida na placa · {} pads.",
-            spec.name,
-            spec.pads.len()
+            "{reference} ({}) inserida na placa · {pads} pads.",
+            view.name
         ));
         Some(self.pcb.footprints.len() - 1)
     }
@@ -1524,8 +1467,13 @@ impl Dev {
         ));
     }
 
+    fn recompute_drc(&mut self) {
+        self.drc_report = board_drc::run(&self.pcb, &self.drc_rules);
+        self.drc = self.drc_report.violations.clone();
+    }
+
     fn drc(&mut self) {
-        self.drc = self.pcb.drc();
+        self.recompute_drc();
         let (errors, warnings) = drc_summary(&self.drc);
         self.status = Some(format!("DRC: {errors} erros, {warnings} avisos."));
     }
@@ -3191,14 +3139,16 @@ impl Dev {
                     );
                 });
                 crate::kit::hairline(ui, p);
-                self.sim(ui, p);
+                self.sim(ui, root, p);
             }
         }
     }
 
     fn library(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let mut place: Option<Symbol> = None;
-        let mut foot: Option<&'static str> = None;
+        let mut place: Option<(Symbol, String)> = None;
+        let mut foot: Option<String> = None;
+        let syms = board_lib::symbol_views(&self.user_library);
+        let lib_fps = board_lib::footprint_views(&self.user_library);
         egui::ScrollArea::vertical()
             .id_salt("dev-library")
             .auto_shrink([false, false])
@@ -3214,8 +3164,8 @@ impl Dev {
                         ui.label(
                             egui::RichText::new(format!(
                                 "{} símbolos · {} pegadas",
-                                LIB_SYMBOLS.len(),
-                                LIB_FOOTPRINTS.len()
+                                syms.len(),
+                                lib_fps.len()
                             ))
                             .monospace()
                             .size(9.5)
@@ -3238,8 +3188,8 @@ impl Dev {
                 ui.add_space(3.0);
                 let q = self.library_query.clone();
                 ui.horizontal_wrapped(|ui| {
-                    for entry in LIB_SYMBOLS {
-                        if !library_match(&q, entry.name, entry.tags) {
+                    for entry in &syms {
+                        if !library_match(&q, &entry.name, &entry.tags) {
                             continue;
                         }
                         let (rect, r) =
@@ -3257,7 +3207,7 @@ impl Dev {
                         );
                         let comp = Comp {
                             reference: entry.symbol.label().into(),
-                            value: default_value(entry.symbol),
+                            value: entry.value.clone(),
                             symbol: entry.symbol,
                             x: 60.0,
                             y: 40.0,
@@ -3272,13 +3222,13 @@ impl Dev {
                             p.muted,
                         );
                         if r.clicked() {
-                            place = Some(entry.symbol);
+                            place = Some((entry.symbol, entry.value.clone()));
                         }
                         r.on_hover_text(format!("colocar {} no esquema", entry.name));
                     }
-                    if !LIB_SYMBOLS
+                    if !syms
                         .iter()
-                        .any(|e| library_match(&q, e.name, e.tags))
+                        .any(|e| library_match(&q, &e.name, &e.tags))
                     {
                         ui.label(
                             egui::RichText::new("nenhum símbolo com esse nome.")
@@ -3300,8 +3250,8 @@ impl Dev {
                 ui.add_space(3.0);
                 ui.horizontal_wrapped(|ui| {
                     let q = self.library_query.clone();
-                    for entry in LIB_FOOTPRINTS {
-                        if !library_match(&q, entry.name, entry.tags) {
+                    for entry in &lib_fps {
+                        if !library_match(&q, &entry.name, &entry.tags) {
                             continue;
                         }
                         let (rect, r) =
@@ -3322,7 +3272,7 @@ impl Dev {
                         let cx = draw.center().x;
                         let cy = draw.center().y - 5.0;
                         let scale = (draw.width() / 12.0).min(draw.height() / 10.0).max(1.0);
-                        for pad in entry.pads {
+                        for pad in &entry.pads {
                             let c = egui::pos2(cx + pad.x * scale, cy + pad.y * scale);
                             let sz = egui::vec2(pad.w.max(0.6) * scale, pad.h.max(0.6) * scale);
                             let pr = egui::Rect::from_center_size(c, sz);
@@ -3340,19 +3290,74 @@ impl Dev {
                             p.muted,
                         );
                         if r.clicked() {
-                            foot = Some(entry.name);
+                            foot = Some(entry.name.clone());
                         }
                         r.on_hover_text(format!("inserir {} na placa", entry.name));
                     }
-                    if !LIB_FOOTPRINTS
+                    if !lib_fps
                         .iter()
-                        .any(|e| library_match(&q, e.name, e.tags))
+                        .any(|e| library_match(&q, &e.name, &e.tags))
                     {
                         ui.label(
                             egui::RichText::new("nenhuma pegada com esse nome.")
                                 .size(10.5)
                                 .color(p.faint),
                         );
+                    }
+                });
+
+                ui.add_space(8.0);
+                crate::kit::section(ui, "minha biblioteca", p);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} símbolos e {} pegadas próprios em {}",
+                        self.user_library.symbols.len(),
+                        self.user_library.footprints.len(),
+                        board_lib::UserLibrary::REL
+                    ))
+                    .size(10.0)
+                    .color(p.faint),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let mut changed = false;
+                    if crate::kit::quiet(ui, Some(crate::icons::PLUS), "pegada 2p", p).clicked() {
+                        let fp = board_lib::CustomFootprint {
+                            name: "MINHA-2P".into(),
+                            prefix: "J".into(),
+                            tags: "minha custom conector 2 pinos".into(),
+                            pads: vec![
+                                board_lib::PadSpec { x: -1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
+                                board_lib::PadSpec { x: 1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
+                            ],
+                        };
+                        match self.user_library.add_footprint(fp) {
+                            Ok(()) => {
+                                changed = true;
+                                self.status = Some("pegada MINHA-2P salva em Dev/biblioteca.json.".into());
+                            }
+                            Err(e) => self.status = Some(e),
+                        }
+                    }
+                    if crate::kit::quiet(ui, Some(crate::icons::PLUS), "símbolo 10k", p).clicked() {
+                        let sym = board_lib::CustomSymbol {
+                            name: "resistor 10k".into(),
+                            symbol: Symbol::Resistor,
+                            tags: "meu resistor 10k".into(),
+                            value: "10k".into(),
+                        };
+                        match self.user_library.add_symbol(sym) {
+                            Ok(()) => {
+                                changed = true;
+                                self.status = Some("símbolo resistor 10k salvo em Dev/biblioteca.json.".into());
+                            }
+                            Err(e) => self.status = Some(e),
+                        }
+                    }
+                    if changed {
+                        match self.user_library.save(root) {
+                            Ok(()) => {}
+                            Err(e) => self.status = Some(e),
+                        }
                     }
                 });
 
@@ -3439,96 +3444,133 @@ impl Dev {
                     self.drc();
                 }
             });
-        if let Some(sym) = place {
-            self.insert_library_symbol(root, sym);
+        if let Some((sym, value)) = place {
+            self.insert_library_symbol_value(root, sym, Some(value));
         }
         if let Some(name) = foot {
-            self.insert_library_footprint(root, name);
+            self.insert_library_footprint(root, &name);
         }
     }
 
-    fn sim(&mut self, ui: &mut egui::Ui, p: Palette) {
+    fn sim(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("malha DC")
+                egui::RichText::new("simulador spice")
                     .font(crate::kit::medium(13.0))
                     .color(p.text),
             );
             ui.label(
-                egui::RichText::new("nó 0 é o terra; resistores em ohm, fontes em volt")
-                    .size(11.0)
-                    .color(p.faint),
+                egui::RichText::new(
+                    "nó 0 é o terra; R em ohm, V em volt, I em ampère, C em farad, L em henry",
+                )
+                .size(11.0)
+                .color(p.faint),
             );
+        });
+        ui.add_space(4.0);
+        let mut export = false;
+        let mut import = false;
+        ui.horizontal_wrapped(|ui| {
+            for mode in board_spice::SimMode::all() {
+                if crate::kit::chip(ui, None, mode.label(), self.sim_setup.mode == mode, p)
+                    .clicked()
+                {
+                    self.sim_setup.mode = mode;
+                }
+            }
+            ui.separator();
+            if crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), "exportar .cir", p).clicked() {
+                export = true;
+            }
+            if crate::kit::quiet(ui, Some(crate::icons::UPLOAD), "abrir .cir", p).clicked() {
+                import = true;
+            }
         });
         ui.add_space(6.0);
         let mut remove = None;
+        let max_node = self.circuit.nodes.saturating_sub(1);
         egui::Grid::new("circuit-parts")
-            .num_columns(5)
+            .num_columns(6)
             .spacing([10.0, 6.0])
             .striped(true)
             .show(ui, |ui| {
                 ui.label(egui::RichText::new("componente").size(11.0).color(p.faint));
                 ui.label(egui::RichText::new("nó A").size(11.0).color(p.faint));
                 ui.label(egui::RichText::new("nó B").size(11.0).color(p.faint));
+                ui.label(egui::RichText::new("controle").size(11.0).color(p.faint));
                 ui.label(egui::RichText::new("valor").size(11.0).color(p.faint));
                 ui.label("");
                 ui.end_row();
                 for (i, part) in self.circuit.parts.iter_mut().enumerate() {
-                    let fonte = matches!(part, Part::Fonte { .. });
+                    let label = part.label();
                     egui::ComboBox::from_id_salt(("tipo", i))
-                        .width(96.0)
-                        .selected_text(if fonte { "fonte" } else { "resistor" })
+                        .width(126.0)
+                        .selected_text(label)
                         .show_ui(ui, |ui| {
-                            if ui.selectable_label(!fonte, "resistor").clicked() {
-                                if let Part::Fonte { a, b, .. } = *part {
-                                    *part = Part::Resistor { a, b, ohms: 1000.0 };
-                                }
-                            }
-                            if ui.selectable_label(fonte, "fonte").clicked() {
-                                if let Part::Resistor { a, b, .. } = *part {
-                                    *part = Part::Fonte { a, b, volts: 5.0 };
+                            for kind in Part::kinds() {
+                                if ui.selectable_label(label == *kind, *kind).clicked() && label != *kind {
+                                    let (a, b) = part.nodes();
+                                    if let Some(np) = Part::from_kind(kind, a, b) {
+                                        *part = np;
+                                    }
                                 }
                             }
                         });
-                    let (mut a, mut b, mut v) = match *part {
-                        Part::Resistor { a, b, ohms } => (a, b, ohms),
-                        Part::Fonte { a, b, volts } => (a, b, volts),
+                    let (mut a, mut b) = part.nodes();
+                    let mut nodes_changed = false;
+                    if ui
+                        .add(egui::DragValue::new(&mut a).range(0..=max_node))
+                        .changed()
+                    {
+                        nodes_changed = true;
+                    }
+                    if ui
+                        .add(egui::DragValue::new(&mut b).range(0..=max_node))
+                        .changed()
+                    {
+                        nodes_changed = true;
+                    }
+                    if nodes_changed {
+                        part.set_nodes(a, b);
+                    }
+                    if let Some((mut ca, mut cb)) = part.control() {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut ca).range(0..=max_node));
+                            ui.add(egui::DragValue::new(&mut cb).range(0..=max_node));
+                        });
+                        if part.control() != Some((ca, cb)) {
+                            part.set_control(ca, cb);
+                        }
+                    } else {
+                        ui.label(egui::RichText::new("—").size(10.0).color(p.faint));
+                    }
+                    let mut v = part.value();
+                    let unit = part.unit();
+                    let speed = match part {
+                        Part::Resistor { .. } => 10.0,
+                        Part::Corrente { .. } => 0.001,
+                        Part::Capacitor { .. } => 1e-7,
+                        Part::Indutor { .. } => 1e-4,
+                        _ => 0.1,
                     };
                     if ui
                         .add(
-                            egui::DragValue::new(&mut a)
-                                .range(0..=self.circuit.nodes.saturating_sub(1)),
-                        )
-                        .changed()
-                    {
-                        match part {
-                            Part::Resistor { a: x, .. } | Part::Fonte { a: x, .. } => *x = a,
-                        }
-                    }
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut b)
-                                .range(0..=self.circuit.nodes.saturating_sub(1)),
-                        )
-                        .changed()
-                    {
-                        match part {
-                            Part::Resistor { b: x, .. } | Part::Fonte { b: x, .. } => *x = b,
-                        }
-                    }
-                    if ui
-                        .add(
                             egui::DragValue::new(&mut v)
-                                .speed(if fonte { 0.1 } else { 10.0 })
-                                .suffix(if fonte { " V" } else { " Ω" }),
+                                .speed(speed)
+                                .suffix(format!(" {unit}")),
                         )
                         .changed()
                     {
-                        match part {
-                            Part::Resistor { ohms, .. } => *ohms = v.max(0.001),
-                            Part::Fonte { volts, .. } => *volts = v,
-                        }
+                        let v = if matches!(
+                            part,
+                            Part::Resistor { .. } | Part::Capacitor { .. } | Part::Indutor { .. }
+                        ) {
+                            v.max(1e-9)
+                        } else {
+                            v
+                        };
+                        part.set_value(v);
                     }
                     if ui.button("×").clicked() {
                         remove = Some(i);
@@ -3539,47 +3581,142 @@ impl Dev {
         if let Some(i) = remove {
             self.circuit.parts.remove(i);
             self.solution = None;
+            self.sim_lines.clear();
         }
-        ui.horizontal(|ui| {
-            if crate::kit::button(ui, Some(crate::icons::PLUS), "resistor", p).clicked() {
-                let n = self.circuit.nodes.max(2);
-                self.circuit.parts.push(Part::Resistor {
-                    a: 1,
-                    b: n - 1,
-                    ohms: 1000.0,
-                });
-            }
-            if crate::kit::button(ui, Some(crate::icons::ZAP), "fonte", p).clicked() {
-                self.circuit.parts.push(Part::Fonte {
-                    a: 1,
-                    b: 0,
-                    volts: 5.0,
-                });
+        ui.horizontal_wrapped(|ui| {
+            let n = self.circuit.nodes.max(2);
+            for (label, part) in [
+                ("resistor", Part::Resistor { a: 1, b: n - 1, ohms: 1000.0 }),
+                ("fonte", Part::Fonte { a: 1, b: 0, volts: 5.0 }),
+                ("corrente", Part::Corrente { a: 0, b: 1, amps: 0.001 }),
+                ("capacitor", Part::Capacitor { a: 1, b: 0, farads: 1e-6 }),
+                ("indutor", Part::Indutor { a: 1, b: 2.min(n - 1), henrys: 1e-3 }),
+                (
+                    "fonte controlada",
+                    Part::FonteControlada { a: 2.min(n - 1), b: 0, volts_per_volt: 10.0, ca: 1, cb: 0 },
+                ),
+                (
+                    "corrente controlada",
+                    Part::FonteCorrenteControlada { a: 2.min(n - 1), b: 0, siemens: 0.01, ca: 1, cb: 0 },
+                ),
+            ] {
+                if crate::kit::button(ui, Some(crate::icons::PLUS), label, p).clicked() {
+                    self.circuit.parts.push(part);
+                }
             }
             let mut nodes = self.circuit.nodes;
             if ui
-                .add(
-                    egui::DragValue::new(&mut nodes)
-                        .range(2..=16)
-                        .prefix("nós "),
-                )
+                .add(egui::DragValue::new(&mut nodes).range(2..=16).prefix("nós "))
                 .changed()
             {
                 self.circuit.nodes = nodes;
             }
+        });
+        ui.add_space(4.0);
+        match self.sim_setup.mode {
+            board_spice::SimMode::Dc => {}
+            board_spice::SimMode::Tran => {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("passo dt (s)").size(10.5).color(p.faint));
+                    ui.add(
+                        egui::DragValue::new(&mut self.sim_setup.dt)
+                            .speed(1e-5)
+                            .range(1e-9..=1.0),
+                    );
+                    ui.label(egui::RichText::new("passos").size(10.5).color(p.faint));
+                    ui.add(egui::DragValue::new(&mut self.sim_setup.steps).range(1..=200_000));
+                });
+            }
+            board_spice::SimMode::Sweep => {
+                let names: Vec<String> = self
+                    .circuit
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, part)| format!("#{} {}", i + 1, part.label()))
+                    .collect();
+                let sel = names
+                    .get(self.sim_setup.part)
+                    .cloned()
+                    .unwrap_or_else(|| "—".into());
+                ui.horizontal_wrapped(|ui| {
+                    egui::ComboBox::from_id_salt("sweep-part")
+                        .width(150.0)
+                        .selected_text(sel)
+                        .show_ui(ui, |ui| {
+                            for (i, name) in names.iter().enumerate() {
+                                if ui.selectable_label(self.sim_setup.part == i, name).clicked() {
+                                    self.sim_setup.part = i;
+                                }
+                            }
+                        });
+                    ui.label(egui::RichText::new("de").size(10.5).color(p.faint));
+                    ui.add(egui::DragValue::new(&mut self.sim_setup.from).speed(0.1));
+                    ui.label(egui::RichText::new("até").size(10.5).color(p.faint));
+                    ui.add(egui::DragValue::new(&mut self.sim_setup.to).speed(0.1));
+                    ui.label(egui::RichText::new("passo").size(10.5).color(p.faint));
+                    ui.add(
+                        egui::DragValue::new(&mut self.sim_setup.step)
+                            .speed(0.05)
+                            .range(1e-6..=1e6),
+                    );
+                });
+            }
+        }
+        ui.horizontal(|ui| {
             if crate::kit::primary(ui, "calcular", p).clicked() {
-                match solve(&self.circuit) {
-                    Ok(s) => {
-                        self.solution = Some(s);
+                match board_spice::run(&self.circuit, &self.sim_setup) {
+                    Ok(outcome) => {
                         self.circuit_error = None;
+                        match outcome {
+                            AnalysisResult::Dc(s) => {
+                                self.solution = Some(s);
+                                self.sim_lines.clear();
+                            }
+                            other => {
+                                self.solution = None;
+                                self.sim_lines = board_spice::summary_lines(&other);
+                            }
+                        }
                     }
                     Err(e) => {
                         self.circuit_error = Some(e);
                         self.solution = None;
+                        self.sim_lines.clear();
                     }
                 }
             }
         });
+        if export {
+            match board_spice::export_file(root, &self.circuit, &self.sim_setup) {
+                Ok(rel) => self.status = Some(format!("netlist salva em {rel}")),
+                Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
+            }
+        }
+        if import {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("SPICE netlist", &["cir", "sp", "net"])
+                .pick_file()
+            {
+                match std::fs::read_to_string(&f)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| board_spice::import_text(&t))
+                {
+                    Ok(parsed) => {
+                        board_spice::apply_directive(&mut self.sim_setup, &parsed);
+                        self.circuit = parsed.circuit;
+                        self.solution = None;
+                        self.sim_lines.clear();
+                        self.circuit_error = None;
+                        self.status = Some(format!(
+                            "netlist importada: {} componentes",
+                            self.circuit.parts.len()
+                        ));
+                    }
+                    Err(e) => self.circuit_error = Some(e),
+                }
+            }
+        }
         if let Some(e) = &self.circuit_error {
             ui.label(egui::RichText::new(e).size(12.0).color(p.error));
         }
@@ -3604,8 +3741,9 @@ impl Dev {
                     let (na, nb) = part.nodes();
                     ui.label(
                         egui::RichText::new(format!(
-                            "#{}  {}→{}  {:.4} A  ·  {:.4} W",
+                            "#{}  {}  {}→{}  {:.4} A  ·  {:.4} W",
                             i + 1,
+                            part.label(),
                             na,
                             nb,
                             a,
@@ -3617,6 +3755,23 @@ impl Dev {
                     );
                 }
             }
+        }
+        if !self.sim_lines.is_empty() {
+            ui.add_space(8.0);
+            crate::kit::section(ui, "resultado", p);
+            egui::ScrollArea::vertical()
+                .id_salt("dev-sim-lines")
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for line in &self.sim_lines {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .monospace()
+                                .size(11.0)
+                                .color(p.muted),
+                        );
+                    }
+                });
         }
     }
 
@@ -3883,6 +4038,10 @@ impl Dev {
                 (Symbol::Inductor, "L"),
                 (Symbol::Diode, "D"),
                 (Symbol::Led, "LED"),
+                (Symbol::Transistor, "NPN"),
+                (Symbol::Pnp, "PNP"),
+                (Symbol::Crystal, "Y"),
+                (Symbol::Connector, "J"),
                 (Symbol::Source, "V"),
                 (Symbol::Ground, "GND"),
                 (Symbol::Ic, "IC"),
@@ -4777,7 +4936,7 @@ impl Dev {
                             || self.drag_track.take().is_some()
                             || self.drag_fp.take().is_some()
                         {
-                            self.drc = self.pcb.drc();
+                            self.recompute_drc();
                             self.save_pcb(root);
                             self.status = Some("placa salva.".into());
                         }
@@ -4997,6 +5156,60 @@ impl Dev {
                     });
                 }
             });
+            ui.separator();
+            crate::kit::section(ui, "regras drc", p);
+            let mut rules_changed = false;
+            {
+                let r = &mut self.drc_rules;
+                for (label, value, speed, max) in [
+                    ("clearance", &mut r.clearance, 0.01, 5.0),
+                    ("trilha mín.", &mut r.min_track_width, 0.01, 5.0),
+                    ("via mín.", &mut r.min_via_size, 0.02, 5.0),
+                    ("furo mín.", &mut r.min_via_drill, 0.01, 5.0),
+                    ("anel mín.", &mut r.min_annular_ring, 0.01, 2.0),
+                    ("pad mín.", &mut r.min_pad_size, 0.01, 5.0),
+                    ("borda", &mut r.edge_clearance, 0.01, 5.0),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(label).size(9.5).color(p.faint));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            rules_changed |= ui
+                                .add(
+                                    egui::DragValue::new(value)
+                                        .speed(speed)
+                                        .range(0.0..=max)
+                                        .suffix(" mm"),
+                                )
+                                .changed();
+                        });
+                    });
+                }
+            }
+            if rules_changed {
+                self.recompute_drc();
+            }
+            ui.horizontal(|ui| {
+                if crate::kit::quiet(ui, Some(crate::icons::SAVE), "salvar regras", p).clicked() {
+                    match board_drc::save(root, &self.drc_rules) {
+                        Ok(()) => {
+                            self.status = Some("regras de DRC salvas em Dev/drc-regras.json".into())
+                        }
+                        Err(e) => self.status = Some(e),
+                    }
+                }
+                if crate::kit::quiet(ui, Some(crate::icons::REFRESH_CW), "padrão", p).clicked() {
+                    self.drc_rules = DrcRules::default();
+                    self.recompute_drc();
+                }
+            });
+            let rule_lines = board_drc::report_lines(&self.drc_report);
+            if rule_lines.is_empty() {
+                ui.label(egui::RichText::new("nenhuma violação nas regras atuais.").size(9.5).color(p.faint));
+            } else {
+                for line in rule_lines {
+                    ui.label(egui::RichText::new(line).monospace().size(9.5).color(p.muted));
+                }
+            }
             ui.label(egui::RichText::new("rota: clique no pad de origem, nos pontos e no pad de destino. botão direito termina. via fura a placa. kicad/gerber/svg saem em Dev/placas.").size(9.5).color(p.faint));
         });
     }
@@ -5399,6 +5612,38 @@ fn draw_symbol(
                 egui::Stroke::NONE,
             ));
         }
+        Symbol::Pnp => {
+            line(&[(0.0, -6.0), (0.0, -3.0)]);
+            line(&[(0.0, 3.0), (0.0, 6.0)]);
+            line(&[(-2.2, -3.2), (-2.2, 3.2)]);
+            line(&[(-6.0, 0.0), (-2.2, 0.0)]);
+            line(&[(-2.2, -1.5), (-0.4, -3.0), (0.0, -3.0)]);
+            line(&[(-2.2, 1.5), (-0.4, 3.0), (0.0, 3.0)]);
+            // PNP: the emitter arrow points toward the base
+            let tip = xf(-2.05, 1.35);
+            let a = xf(-1.1, 1.4);
+            let b = xf(-1.75, 2.25);
+            painter.add(egui::Shape::convex_polygon(
+                vec![tip, a, b],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Symbol::Crystal => {
+            line(&[(-5.0, 0.0), (-2.4, 0.0)]);
+            line(&[(2.4, 0.0), (5.0, 0.0)]);
+            line(&[(-1.6, -2.6), (-1.6, 2.6)]);
+            line(&[(1.6, -2.6), (1.6, 2.6)]);
+            line(&[(-1.0, -3.0), (1.0, -3.0), (1.0, 3.0), (-1.0, 3.0), (-1.0, -3.0)]);
+        }
+        Symbol::Connector => {
+            line(&[(-5.0, 0.0), (-2.6, 0.0)]);
+            line(&[(2.6, 0.0), (5.0, 0.0)]);
+            let r = egui::Rect::from_two_pos(xf(-2.6, -2.6), xf(2.6, 2.6));
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.circle_filled(xf(-1.2, 0.0), 0.9 * s.max(1.0), color);
+            painter.circle_filled(xf(1.2, 0.0), 0.9 * s.max(1.0), color);
+        }
     }
     for (_, px, py) in comp.pins() {
         painter.circle_filled(
@@ -5419,6 +5664,9 @@ fn default_value(sym: Symbol) -> String {
         Symbol::Ground => "GND".into(),
         Symbol::Ic => "CI".into(),
         Symbol::Transistor => "BC547".into(),
+        Symbol::Pnp => "BC557".into(),
+        Symbol::Crystal => "16MHz".into(),
+        Symbol::Connector => "2P".into(),
     }
 }
 
@@ -5849,14 +6097,20 @@ mod tests {
 
     #[test]
     fn a_biblioteca_lista_busca_e_insere_símbolos_e_pegadas() {
-        assert_eq!(LIB_SYMBOLS.len(), 6);
-        assert_eq!(LIB_FOOTPRINTS.len(), 4);
+        assert_eq!(LIB_SYMBOLS.len(), 12);
+        assert_eq!(LIB_FOOTPRINTS.len(), 10);
         let nomes: Vec<&str> = LIB_SYMBOLS.iter().map(|s| s.name).collect();
-        for n in ["resistor", "capacitor", "led", "diodo", "transistor", "CI"] {
+        for n in [
+            "resistor", "capacitor", "indutor", "diodo", "led", "transistor", "transistor pnp",
+            "CI", "cristal", "conector", "fonte", "terra",
+        ] {
             assert!(nomes.contains(&n), "falta {n}");
         }
         let fps: Vec<&str> = LIB_FOOTPRINTS.iter().map(|f| f.name).collect();
-        for n in ["0603", "0805", "SOIC-8", "DIP-8"] {
+        for n in [
+            "0402", "0603", "0805", "1206", "SOT-23", "SOIC-8", "DIP-8", "QFP-32", "PAD-1x1",
+            "HC-49",
+        ] {
             assert!(fps.contains(&n), "falta {n}");
         }
         assert!(library_match("", "LED", "diodo emissor"));
@@ -5934,5 +6188,124 @@ mod tests {
         let pcb: Pcb = serde_json::from_value(back.content).unwrap();
         assert_eq!(pcb.footprints.len(), dev.pcb.footprints.len());
         assert_eq!(pcb.tracks.len(), dev.pcb.tracks.len());
+    }
+    #[test]
+    fn a_biblioteca_custom_persiste_e_insere_no_esquema_e_na_placa() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.user_library
+            .add_footprint(board_lib::CustomFootprint {
+                name: "MINHA-2P".into(),
+                prefix: "J".into(),
+                tags: "custom conector".into(),
+                pads: vec![
+                    board_lib::PadSpec { x: -1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
+                    board_lib::PadSpec { x: 1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
+                ],
+            })
+            .unwrap();
+        dev.user_library
+            .add_symbol(board_lib::CustomSymbol {
+                name: "resistor 10k".into(),
+                symbol: Symbol::Resistor,
+                tags: "meu resistor".into(),
+                value: "10k".into(),
+            })
+            .unwrap();
+        dev.save(d.path());
+        assert!(d.path().join("Dev/biblioteca.json").is_file());
+
+        let fi = dev.insert_library_footprint(d.path(), "MINHA-2P").unwrap();
+        assert_eq!(dev.pcb.footprints[fi].pads.len(), 2);
+        assert_eq!(dev.pcb.footprints[fi].value, "MINHA-2P");
+        assert_eq!(dev.pcb.footprints[fi].reference, "J1");
+
+        let qfp = dev.insert_library_footprint(d.path(), "QFP-32").unwrap();
+        assert_eq!(dev.pcb.footprints[qfp].pads.len(), 32);
+        let pad = dev.insert_library_footprint(d.path(), "PAD-1x1").unwrap();
+        assert_eq!(dev.pcb.footprints[pad].pads.len(), 1);
+        assert!(dev.pcb.footprints[pad].pads[0].round);
+        assert!(dev.insert_library_footprint(d.path(), "NAO-EXISTE").is_none());
+
+        let view = board_lib::find_symbol(&dev.user_library, "resistor 10k").unwrap();
+        let i = dev.insert_library_symbol_value(d.path(), view.symbol, Some(view.value.clone()));
+        assert_eq!(dev.schematic.comps[i].value, "10k");
+        assert_eq!(dev.schematic.comps[i].symbol, Symbol::Resistor);
+        let p = dev.insert_library_symbol(d.path(), Symbol::Crystal);
+        assert_eq!(dev.schematic.comps[p].value, "16MHz");
+        assert_eq!(dev.schematic.comps[p].reference, "Y1");
+        let q1 = dev.insert_library_symbol(d.path(), Symbol::Transistor);
+        let q2 = dev.insert_library_symbol(d.path(), Symbol::Pnp);
+        assert_eq!(dev.schematic.comps[q1].reference, "Q1");
+        assert_eq!(dev.schematic.comps[q2].reference, "Q2", "NPN e PNP compartilham a numeração Q");
+        assert!(dev.schematic.to_spice().contains("QNPN"));
+        assert!(dev.schematic.to_spice().contains("QPNP"));
+
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.user_library, dev.user_library);
+        assert!(back.pcb.footprints.iter().any(|f| f.value == "MINHA-2P" && f.pads.len() == 2));
+        assert!(back.pcb.footprints.iter().any(|f| f.value == "QFP-32" && f.pads.len() == 32));
+        assert!(back.schematic.comps.iter().any(|c| c.symbol == Symbol::Crystal));
+        assert!(back.schematic.comps.iter().any(|c| c.value == "10k"));
+    }
+
+    #[test]
+    fn as_regras_de_drc_persistem_e_mudam_o_resultado() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.update_pcb();
+        dev.pcb.tracks.push(Track {
+            a: (5.0, 5.0),
+            b: (20.0, 5.0),
+            width: 0.12,
+            layer: Layer::Top,
+            net: "x".into(),
+        });
+        dev.drc_rules.min_track_width = 0.2;
+        dev.recompute_drc();
+        assert_eq!(dev.drc_report.count("largura_trilha"), 1);
+        assert!(dev.drc.iter().any(|e| e.rule == "largura_trilha"));
+        dev.drc_rules.min_track_width = 0.1;
+        dev.recompute_drc();
+        assert_eq!(dev.drc_report.count("largura_trilha"), 0);
+
+        dev.drc_rules.edge_clearance = 6.0;
+        dev.recompute_drc();
+        assert!(dev.drc_report.count("borda") >= 1, "{:?}", dev.drc_report.by_rule);
+        dev.save(d.path());
+        assert!(d.path().join("Dev/drc-regras.json").is_file());
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.drc_rules.edge_clearance, 6.0);
+        assert!(back.drc_report.count("borda") >= 1);
+        assert!(board_drc::report_lines(&back.drc_report).iter().any(|l| l.contains("borda")));
+    }
+
+    #[test]
+    fn o_simulador_roda_transiente_e_varredura_pelo_painel() {
+        let c = Circuit {
+            nodes: 3,
+            parts: vec![
+                Part::Fonte { a: 1, b: 0, volts: 10.0 },
+                Part::Resistor { a: 1, b: 2, ohms: 1000.0 },
+                Part::Capacitor { a: 2, b: 0, farads: 1e-6 },
+            ],
+        };
+        let mut setup = board_spice::SimSetup::default();
+        setup.mode = board_spice::SimMode::Tran;
+        setup.dt = 1e-5;
+        setup.steps = 50;
+        let out = board_spice::run(&c, &setup).unwrap();
+        let lines = board_spice::summary_lines(&out);
+        assert!(lines.iter().any(|l| l.contains("nó 2")), "{lines:?}");
+        setup.mode = board_spice::SimMode::Sweep;
+        setup.part = 0;
+        setup.from = 0.0;
+        setup.to = 10.0;
+        setup.step = 2.5;
+        let out = board_spice::run(&c, &setup).unwrap();
+        let lines = board_spice::summary_lines(&out);
+        assert!(lines[0].contains("5 pontos"), "{lines:?}");
     }
 }
