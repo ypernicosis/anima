@@ -86,6 +86,39 @@ impl NodeKind {
     }
 }
 
+/// A slow back-and-forth motion of a node: the position at time `t` is the
+/// node's scene position plus `offset(t)`. Moving platforms use it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMotion {
+    #[serde(default)]
+    pub dx: f32,
+    #[serde(default)]
+    pub dy: f32,
+    /// Seconds for a full cycle.
+    #[serde(default = "one")]
+    pub period: f32,
+    /// 0..1 fraction of the cycle at time zero.
+    #[serde(default)]
+    pub phase: f32,
+}
+
+impl NodeMotion {
+    pub fn offset(&self, time: f32) -> (f32, f32) {
+        let period = self.period.max(0.0001);
+        let wave = (time / period + self.phase) * std::f32::consts::TAU;
+        let s = wave.sin();
+        (self.dx * s, self.dy * s)
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.dx.abs() > f32::EPSILON || self.dy.abs() > f32::EPSILON
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GameNode {
     pub id: u64,
@@ -105,6 +138,12 @@ pub struct GameNode {
     pub visible: bool,
     #[serde(default)]
     pub script: Option<String>,
+    /// Moving platform / moving area motion; `None` keeps the node still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<NodeMotion>,
+    /// One-way solid: passable from below, solid from above.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_way: bool,
 }
 
 fn one() -> f32 {
@@ -134,6 +173,8 @@ impl GameNode {
             scale: 1.0,
             visible: true,
             script: None,
+            motion: None,
+            one_way: false,
         }
     }
 }
@@ -391,246 +432,12 @@ impl GameScene {
 
 // ── o play: um runner 2d de verdade ─────────────────────────────────────
 
-/// Pixels per second², px/s and px/s. The demo scene is 960×540, so the
-/// player falls the 54 px to the floor in a bit under half a second.
-pub const GRAVITY: f32 = 1800.0;
-pub const MOVE_SPEED: f32 = 300.0;
-pub const JUMP_SPEED: f32 = 640.0;
-pub const PLAYER_SIZE: (f32, f32) = (46.0, 64.0);
+pub mod debug;
+pub mod export;
+pub mod physics;
 
-/// What the keyboard (or the screenshot driver) asks for this frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PlayInput {
-    pub left: bool,
-    pub right: bool,
-    pub jump: bool,
-}
-
-/// A solid rectangle the player cannot pass. Centred, like the scene nodes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Solid {
-    pub name: String,
-    pub x: f32,
-    pub y: f32,
-    pub hw: f32,
-    pub hh: f32,
-}
-
-impl Solid {
-    fn overlaps(&self, px: f32, py: f32, hw: f32, hh: f32) -> bool {
-        (px - hw) < (self.x + self.hw)
-            && (px + hw) > (self.x - self.hw)
-            && (py - hh) < (self.y + self.hh)
-            && (py + hh) > (self.y - self.hh)
-    }
-}
-
-/// The collision rectangles of a scene: `chao` is a wide floor, `porta` a
-/// door-sized wall, and every `colisao` node its 44×44 box. Positions are in
-/// scene space, parents summed, exactly as the viewport draws them.
-pub fn solids(scene: &GameScene) -> Vec<Solid> {
-    let mut out = Vec::new();
-    for n in &scene.nodes {
-        if !n.visible {
-            continue;
-        }
-        let name = n.name.to_lowercase().replace('ã', "a").replace('á', "a");
-        let (hw, hh) = match (name.as_str(), n.kind) {
-            ("chao", _) | ("floor", _) | ("chão", _) => (210.0 * n.scale, 16.0 * n.scale),
-            ("porta", _) | ("door", _) => (28.0 * n.scale, 48.0 * n.scale),
-            (_, NodeKind::Collision) => (22.0 * n.scale, 22.0 * n.scale),
-            _ => continue,
-        };
-        let (x, y) = scene.world_pos(n.id);
-        out.push(Solid {
-            name: n.name.clone(),
-            x,
-            y,
-            hw,
-            hh,
-        });
-    }
-    out
-}
-
-/// Which node is the player: the one named `player`, else the first sprite.
-pub fn player_id(scene: &GameScene) -> Option<u64> {
-    scene
-        .nodes
-        .iter()
-        .find(|n| n.name.to_lowercase() == "player")
-        .or_else(|| scene.nodes.iter().find(|n| n.kind == NodeKind::Sprite))
-        .map(|n| n.id)
-}
-
-/// What happened in one simulated step, for the output panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StepEvents {
-    pub jumped: bool,
-    pub landed: bool,
-    pub blocked: bool,
-}
-
-/// The play state of the game workspace. It owns the simulated position; the
-/// scene (and `Dev/jogo.json`) is only the starting point, so stopping always
-/// brings the player back to where the file put it.
-#[derive(Clone, Debug)]
-pub struct Runner {
-    pub active: bool,
-    pub paused: bool,
-    pub pos: (f32, f32),
-    pub vel: (f32, f32),
-    pub start: (f32, f32),
-    pub on_ground: bool,
-    pub time: f32,
-    pub steps: u64,
-    pub jumps: u32,
-    pub bumps: u32,
-    pub message: String,
-}
-
-impl Default for Runner {
-    fn default() -> Self {
-        Runner {
-            active: false,
-            paused: false,
-            pos: (480.0, 240.0),
-            vel: (0.0, 0.0),
-            start: (480.0, 240.0),
-            on_ground: false,
-            time: 0.0,
-            steps: 0,
-            jumps: 0,
-            bumps: 0,
-            message: String::new(),
-        }
-    }
-}
-
-impl Runner {
-    /// Starts at the player node's world position (the scene is untouched).
-    pub fn start(scene: &GameScene) -> Runner {
-        let pos = player_id(scene)
-            .map(|id| scene.world_pos(id))
-            .unwrap_or((480.0, 240.0));
-        Runner {
-            active: true,
-            paused: false,
-            pos,
-            vel: (0.0, 0.0),
-            start: pos,
-            on_ground: false,
-            time: 0.0,
-            steps: 0,
-            jumps: 0,
-            bumps: 0,
-            message: "play · começou".into(),
-        }
-    }
-
-    /// Stops and resets: the player goes back to the scene position.
-    pub fn stop(&mut self) {
-        self.active = false;
-        self.paused = false;
-        self.pos = self.start;
-        self.vel = (0.0, 0.0);
-        self.on_ground = false;
-        self.time = 0.0;
-        self.steps = 0;
-        self.jumps = 0;
-        self.bumps = 0;
-        self.message = "parado · reset".into();
-    }
-
-    pub fn reset(&mut self) {
-        self.stop();
-    }
-
-    /// One fixed-ish step. `dt` is clamped so a stalled window cannot tunnel
-    /// the player through the floor.
-    pub fn step(&mut self, scene: &GameScene, dt: f32, input: PlayInput) -> StepEvents {
-        let mut ev = StepEvents::default();
-        if !self.active || self.paused {
-            return ev;
-        }
-        let dt = dt.clamp(0.0, 0.05);
-        if dt <= 0.0 {
-            return ev;
-        }
-        self.time += dt;
-        self.steps += 1;
-
-        let dir = input.right as i32 as f32 - input.left as i32 as f32;
-        self.vel.0 = dir * MOVE_SPEED;
-        if input.jump && self.on_ground {
-            self.vel.1 = -JUMP_SPEED;
-            self.on_ground = false;
-            self.jumps += 1;
-            ev.jumped = true;
-        }
-        self.vel.1 += GRAVITY * dt;
-
-        let (hw, hh) = (PLAYER_SIZE.0 / 2.0, PLAYER_SIZE.1 / 2.0);
-        let solids = solids(scene);
-        let was_ground = self.on_ground;
-
-        // horizontal first: a wall stops x, the floor does not block walking
-        self.pos.0 += self.vel.0 * dt;
-        for s in &solids {
-            if s.overlaps(self.pos.0, self.pos.1, hw, hh) {
-                if self.vel.0 > 0.0 {
-                    self.pos.0 = s.x - s.hw - hw;
-                } else if self.vel.0 < 0.0 {
-                    self.pos.0 = s.x + s.hw + hw;
-                }
-                self.vel.0 = 0.0;
-                self.bumps += 1;
-                ev.blocked = true;
-            }
-        }
-
-        // then vertical: landing sets on_ground and zeroes the fall
-        self.pos.1 += self.vel.1 * dt;
-        self.on_ground = false;
-        for s in &solids {
-            if s.overlaps(self.pos.0, self.pos.1, hw, hh) {
-                if self.vel.1 > 0.0 {
-                    self.pos.1 = s.y - s.hh - hh;
-                    self.on_ground = true;
-                } else if self.vel.1 < 0.0 {
-                    self.pos.1 = s.y + s.hh + hh;
-                }
-                self.vel.1 = 0.0;
-            }
-        }
-        if self.on_ground && !was_ground {
-            ev.landed = true;
-        }
-        if ev.jumped {
-            self.message = format!("pulo · {:.1}s", self.time);
-        } else if ev.landed {
-            self.message = format!("pousou · {:.1}s", self.time);
-        } else if ev.blocked {
-            self.message = format!("colisão · {:.1}s", self.time);
-        }
-        ev
-    }
-
-    /// The line the output panel shows while playing.
-    pub fn state(&self) -> String {
-        let chao = if self.on_ground { "no chão" } else { "no ar" };
-        format!(
-            "play · t {:.2}s · player {:.0},{:.0} · vel {:.0},{:.0} · {chao} · {} pulos · {} colisões",
-            self.time,
-            self.pos.0,
-            self.pos.1,
-            self.vel.0,
-            self.vel.1,
-            self.jumps,
-            self.bumps
-        )
-    }
-}
+pub use export::{export_dir_for, export_game};
+pub use physics::{player_id, solids, solids_at, triggers, PlayInput, Runner, StepEvents};
 
 #[cfg(test)]
 mod tests {
@@ -819,6 +626,9 @@ mod tests {
         s.node_mut(c).unwrap().x = 100.0;
         s.node_mut(c).unwrap().y = 100.0;
         assert!(solids(&s).iter().any(|x| x.name == "colisao"));
-        assert_eq!(player_id(&s), s.nodes.iter().find(|n| n.name == "player").map(|n| n.id));
+        assert_eq!(
+            player_id(&s),
+            s.nodes.iter().find(|n| n.name == "player").map(|n| n.id)
+        );
     }
 }
