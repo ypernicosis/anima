@@ -140,6 +140,95 @@ impl Midi {
     }
 }
 
+/// Encode notes (absolute seconds) as a Standard MIDI File: format 1, two
+/// tracks — the tempo/meter track and one note track on channel 0 — with
+/// PPQ ticks per quarter. Note starts and lengths are rounded to ticks.
+pub fn encode_smf(notes: &[crate::daw::session::MidiNote], bpm: f64, ppq: u16, name: &str) -> Vec<u8> {
+    let ppq = ppq.max(1);
+    let bpm = if bpm.is_finite() && bpm > 0.0 { bpm } else { 120.0 };
+    let us_per_beat = (60_000_000.0 / bpm).round().clamp(1.0, 4_294_967_295.0) as u32;
+    let ticks_per_sec = bpm / 60.0 * ppq as f64;
+    let tick_of = |sec: f64| -> u64 { (sec.max(0.0) * ticks_per_sec).round().max(0.0) as u64 };
+
+    let mut events: Vec<(u64, u8, [u8; 3])> = Vec::with_capacity(notes.len() * 2);
+    for n in notes {
+        let on = tick_of(n.start);
+        let len = ((n.duration.max(0.0) * ticks_per_sec).round() as u64).max(1);
+        let off = on + len;
+        let key = n.key.min(127);
+        let vel = n.velocity.clamp(1, 127);
+        events.push((on, 1, [0x90, key, vel]));
+        events.push((off, 0, [0x80, key, 0]));
+    }
+    // Offs before ons at the same tick so a repeated key retriggers cleanly.
+    events.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+
+    let mut head = Vec::new();
+    push_vlq(&mut head, 0);
+    push_meta_text(&mut head, 0x03, name);
+    push_vlq(&mut head, 0);
+    head.extend_from_slice(&[0xFF, 0x51, 0x03, (us_per_beat >> 16) as u8, (us_per_beat >> 8) as u8, us_per_beat as u8]);
+    push_vlq(&mut head, 0);
+    head.extend_from_slice(&[0xFF, 0x58, 0x04, 4, 2, 24, 8]);
+    push_vlq(&mut head, 0);
+    head.extend_from_slice(&[0xFF, 0x2F, 0x00]);
+
+    let mut body = Vec::new();
+    push_vlq(&mut body, 0);
+    push_meta_text(&mut body, 0x03, "notas");
+    let mut at = 0u64;
+    for (tick, _, ev) in &events {
+        push_vlq(&mut body, tick.saturating_sub(at));
+        body.extend_from_slice(ev);
+        at = *tick;
+    }
+    push_vlq(&mut body, 0);
+    body.extend_from_slice(&[0xFF, 0x2F, 0x00]);
+
+    let mut out = Vec::with_capacity(14 + 8 + head.len() + 8 + body.len());
+    out.extend_from_slice(b"MThd");
+    out.extend_from_slice(&6u32.to_be_bytes());
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(&2u16.to_be_bytes());
+    out.extend_from_slice(&ppq.to_be_bytes());
+    for trk in [&head, &body] {
+        out.extend_from_slice(b"MTrk");
+        out.extend_from_slice(&(trk.len() as u32).to_be_bytes());
+        out.extend_from_slice(trk);
+    }
+    out
+}
+
+/// Write notes to a `.mid` file (see [`encode_smf`]).
+pub fn write(path: &Path, notes: &[crate::daw::session::MidiNote], bpm: f64, ppq: u16, name: &str) -> Result<(), String> {
+    let bytes = encode_smf(notes, bpm, ppq, name);
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn push_vlq(out: &mut Vec<u8>, mut v: u64) {
+    let mut buf = vec![(v & 0x7F) as u8];
+    v >>= 7;
+    while v > 0 {
+        buf.push(((v & 0x7F) as u8) | 0x80);
+        v >>= 7;
+    }
+    buf.reverse();
+    out.extend_from_slice(&buf);
+}
+
+fn push_meta_text(out: &mut Vec<u8>, kind: u8, text: &str) {
+    let bytes = text.as_bytes();
+    let take = bytes.len().min(127);
+    out.extend_from_slice(&[0xFF, kind]);
+    push_vlq(out, take as u64);
+    out.extend_from_slice(&bytes[..take]);
+}
+
 pub fn parse(bytes: &[u8]) -> Result<Midi, String> {
     if bytes.len() < 14 || &bytes[0..4] != b"MThd" {
         return Err("não é um MIDI (MThd ausente)".into());
@@ -378,5 +467,56 @@ mod tests {
         assert_eq!(m.tracks[1].notes.len(), 1);
         assert_eq!(m.tracks[1].notes[0].key, 60);
         assert!((m.tracks[1].notes[0].duration as f64 - 480.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn escreve_e_le_de_volta_um_midi_com_notas() {
+        use crate::daw::session::MidiNote;
+        let notes = vec![
+            MidiNote { start: 0.0, duration: 0.5, key: 69, velocity: 100 },
+            MidiNote { start: 0.5, duration: 0.25, key: 60, velocity: 80 },
+            MidiNote { start: 1.0, duration: 1.5, key: 64, velocity: 127 },
+        ];
+        let bytes = encode_smf(&notes, 120.0, 480, "transcrição");
+        assert_eq!(&bytes[0..4], b"MThd");
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("notas.mid");
+        write(&path, &notes, 120.0, 480, "transcrição").unwrap();
+        let m = Midi::read(&path).unwrap();
+        assert_eq!(m.format, 1);
+        assert_eq!(m.ppq, 480);
+        assert!((m.bpm() - 120.0).abs() < 1e-6);
+        assert_eq!(m.time_sig(), (4, 4));
+        assert_eq!(m.tracks.len(), 2);
+        let back = m.session_notes();
+        assert_eq!(back.len(), 3);
+        for (a, b) in notes.iter().zip(back.iter()) {
+            assert!((a.start - b.start).abs() < 0.002, "{} vs {}", a.start, b.start);
+            assert!((a.duration - b.duration).abs() < 0.002, "{} vs {}", a.duration, b.duration);
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.velocity, b.velocity);
+        }
+        assert!((m.length_secs - 2.5).abs() < 0.005, "{}", m.length_secs);
+    }
+
+    #[test]
+    fn midi_vazio_ou_com_notas_repetidas_ainda_volta_do_leitor() {
+        use crate::daw::session::MidiNote;
+        let bytes = encode_smf(&[], 90.0, 96, "vazio");
+        let m = parse(&bytes).unwrap();
+        assert!(m.tracks.iter().all(|t| t.notes.is_empty()));
+        assert!((m.bpm() - 90.0).abs() < 0.01);
+        // mesma nota duas vezes encostada: o note-off vem antes do note-on no mesmo tick
+        let notes = vec![
+            MidiNote { start: 0.0, duration: 1.0, key: 57, velocity: 90 },
+            MidiNote { start: 1.0, duration: 0.5, key: 57, velocity: 70 },
+        ];
+        let m = parse(&encode_smf(&notes, 120.0, 480, "repetida")).unwrap();
+        let back = m.session_notes();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].key, 57);
+        assert_eq!(back[1].key, 57);
+        assert!((back[1].start - 1.0).abs() < 0.002);
+        assert!((back[1].duration - 0.5).abs() < 0.002);
     }
 }

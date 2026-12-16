@@ -13,6 +13,7 @@ mod clip_ui;
 mod mixer;
 mod plugins_ui;
 mod record_ui;
+mod transcribe_ui;
 mod waveform;
 
 use crate::app::App;
@@ -200,6 +201,9 @@ pub struct Audio {
     pub export_normalize: bool,
     pub status: Option<String>,
 
+    // ── audio → midi (transcription dialog, job and last result) ─────
+    transcribe: transcribe_ui::TranscribeUi,
+
     // ── playback ─────────────────────────────────────────────────────
     #[cfg(feature = "audio")]
     stream: Option<rodio::OutputStream>,
@@ -295,6 +299,7 @@ impl Default for Audio {
             export_depth: Depth::Pcm24,
             export_normalize: false,
             status: None,
+            transcribe: transcribe_ui::TranscribeUi::new(),
             #[cfg(feature = "audio")]
             stream: None,
             #[cfg(feature = "audio")]
@@ -1507,6 +1512,7 @@ impl Audio {
         self.pump_peaks();
         self.poll_plugins(ctx, root);
         self.poll_player(ctx);
+        self.poll_transcribe(ctx);
         // the old waveform of the trim editor
         if let Some(rx) = &self.peaks_job {
             match rx.try_recv() {
@@ -1977,6 +1983,10 @@ impl Audio {
                         self.export_open = true;
                     }
                 }
+                let transcribe_label = if self.transcribe.job.is_some() { "transcrevendo…" } else { "áudio → midi" };
+                if crate::kit::quiet(ui, Some(crate::icons::MUSIC), transcribe_label, p).clicked() {
+                    self.transcribe.open = true;
+                }
                 if crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), "baixar", p).clicked() {
                     self.downloads.open_audio();
                 }
@@ -2204,6 +2214,7 @@ impl App {
             }
         }
         st.audio.export_window(ui.ctx(), p);
+        st.audio.transcribe_window(ui.ctx(), p);
         if st.audio.recording() || st.audio.playing {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
