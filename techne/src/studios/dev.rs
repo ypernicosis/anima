@@ -12,6 +12,10 @@
 //! The EDA model lives in `techne_core::eda`; the game scene in `game.rs`; the
 //! text engine (buffers, tree, tokenizer) in `text.rs`.
 
+mod code_lsp;
+mod code_parse;
+mod code_search;
+mod code_terminal;
 mod game;
 mod text;
 
@@ -421,6 +425,12 @@ pub struct Dev {
     pub find_at: usize,
     find_jump: Option<(usize, usize)>,
     editor_id: Option<egui::Id>,
+    /// Code mode: global search panel, integrated terminal and optional LSP.
+    code_search: code_search::SearchPanel,
+    terminal: code_terminal::Terminal,
+    lsp: code_lsp::LspPanel,
+    /// Lines (0-based fold heads) collapsed in the active editor.
+    folded: BTreeSet<usize>,
     pub anim_time: f32,
     pub anim_playing: bool,
     drag_comp: Option<(usize, egui::Pos2, f32, f32)>,
@@ -530,6 +540,10 @@ impl Default for Dev {
             find_at: 0,
             find_jump: None,
             editor_id: None,
+            code_search: code_search::SearchPanel::new(),
+            terminal: code_terminal::Terminal::new(),
+            lsp: code_lsp::LspPanel::default(),
+            folded: BTreeSet::new(),
             anim_time: 0.0,
             anim_playing: false,
             drag_comp: None,
@@ -2639,6 +2653,8 @@ impl Dev {
         let mut save = false;
         let mut undo = false;
         let mut redo = false;
+        let mut open_search = false;
+        let mut toggle_terminal = false;
         ui.input_mut(|i| {
             let shift_cmd = egui::Modifiers {
                 command: true,
@@ -2657,7 +2673,12 @@ impl Dev {
             };
             open_palette =
                 i.consume_key(shift_cmd, egui::Key::P) || i.consume_key(shift_ctrl, egui::Key::P);
-            open_find = i.consume_key(cmd, egui::Key::F) || i.consume_key(ctrl, egui::Key::F);
+            open_search =
+                i.consume_key(shift_cmd, egui::Key::F) || i.consume_key(shift_ctrl, egui::Key::F);
+            open_find = !open_search
+                && (i.consume_key(cmd, egui::Key::F) || i.consume_key(ctrl, egui::Key::F));
+            toggle_terminal = i.consume_key(cmd, egui::Key::Backtick)
+                || i.consume_key(ctrl, egui::Key::Backtick);
             save = i.consume_key(cmd, egui::Key::S) || i.consume_key(ctrl, egui::Key::S);
             redo = i.consume_key(shift_cmd, egui::Key::Z)
                 || i.consume_key(shift_ctrl, egui::Key::Z);
@@ -2671,6 +2692,12 @@ impl Dev {
         }
         if open_find {
             self.find_open = true;
+        }
+        if open_search {
+            self.code_search.open = true;
+        }
+        if toggle_terminal {
+            self.terminal.open = !self.terminal.open;
         }
         if save {
             self.save_active(root);
@@ -2736,6 +2763,18 @@ impl Dev {
                     self.palette_query.clear();
                     self.palette_sel = 0;
                 }
+                if crate::kit::quiet(ui, None, "busca", p)
+                    .on_hover_text("busca global no projeto (⌘⇧F)")
+                    .clicked()
+                {
+                    self.code_search.open = true;
+                }
+                if crate::kit::quiet(ui, None, "terminal", p)
+                    .on_hover_text("terminal integrado (⌘`)")
+                    .clicked()
+                {
+                    self.terminal.open = !self.terminal.open;
+                }
                 ui.add(
                     egui::TextEdit::singleline(&mut self.command)
                         .desired_width(140.0)
@@ -2770,10 +2809,15 @@ impl Dev {
             egui::Stroke::new(1.0_f32, p.border),
         );
 
-        // file tree
+        // file tree (or the project-wide search panel when it is open)
+        let mut search_hit: Option<code_search::Hit> = None;
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(6.0, 4.0))),
             |ui| {
+                if self.code_search.open {
+                    search_hit = self.code_search.ui(ui, root, p);
+                    return;
+                }
                 ui.horizontal(|ui| {
                     crate::studios::chrome::panel_head(
                         ui,
@@ -2849,10 +2893,19 @@ impl Dev {
                     }
                 }
                 if let Some(path) = open {
+                    self.folded.clear();
                     self.open_file(root, &path);
                 }
             },
         );
+        if let Some(hit) = search_hit {
+            self.open_file(root, &hit.file);
+            if let Some(buf) = self.buffers.get(self.active) {
+                self.folded.clear();
+                self.find_jump = Some(code_search::jump_range(&buf.text, &hit));
+                self.status = Some(format!("{}:{}", hit.file, hit.line));
+            }
+        }
 
         // tabs, breadcrumbs, find and editor
         ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(4.0, 4.0))), |ui| {
@@ -2878,10 +2931,14 @@ impl Dev {
                 });
             });
             if let Some(i) = select {
+                if i != self.active {
+                    self.folded.clear();
+                }
                 self.active = i;
             }
             if let Some(i) = close {
                 self.active = i;
+                self.folded.clear();
                 self.close_active();
             }
             let Some(buf) = self.buffers.get(self.active) else {
@@ -2944,12 +3001,106 @@ impl Dev {
                 }
             }
             ui.add_space(2.0);
-            let line_count = buf.text.split('\n').count().max(1);
-            let digits = line_count.to_string().len().max(2);
-            let numbers: String = (1..=line_count).map(|i| format!("{i:>digits$}", digits = digits)).collect::<Vec<_>>().join("\n");
-            let changed = text::changed_lines(&buf.text, &buf.saved);
+            // real syntax tree: highlight, symbols, folds and syntax errors
             let lang = Lang::from_path(&buf.rel);
-            let max_chars = buf.text.split('\n').map(|l| l.chars().count()).max().unwrap_or(0).min(400).max(40);
+            let parsed = code_parse::parse(lang, &buf.text);
+            let mut sym_jump: Option<(usize, usize)> = None;
+            let mut expand_all = false;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.menu_button(
+                    egui::RichText::new(format!("símbolos · {}", parsed.symbols.len()))
+                        .size(9.5)
+                        .color(p.faint),
+                    |ui| {
+                        if parsed.symbols.is_empty() {
+                            ui.label(
+                                egui::RichText::new("nenhum símbolo").size(10.0).color(p.faint),
+                            );
+                        }
+                        for s in parsed.symbols.iter().take(80) {
+                            let label = format!("{} · {}  {}", s.kind, s.name, s.line + 1);
+                            if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                                let start =
+                                    code_search::line_start_char(&buf.text, s.line + 1);
+                                sym_jump = Some((start, start));
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+                if parsed.has_error {
+                    ui.label(
+                        egui::RichText::new("· erro de sintaxe")
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                }
+                if !self.folded.is_empty() && crate::kit::quiet(ui, None, "expandir tudo", p).clicked() {
+                    expand_all = true;
+                }
+            });
+            if expand_all {
+                self.folded.clear();
+            }
+            if let Some((s, e)) = sym_jump {
+                self.find_jump = Some((s, e));
+            }
+            let pending_insert = self.lsp.ui(ui, root, Some(&rel), &buf.text, self.editor_id, p);
+
+            let folded_now = self
+                .folded
+                .iter()
+                .any(|l| parsed.folds.iter().any(|f| f.start_line == *l && f.end_line > *l));
+            let orig_lines = buf.text.split('\n').count().max(1);
+            let (view_text, line_map): (String, Vec<usize>) = if folded_now {
+                code_parse::fold_text(&buf.text, &parsed.folds, &self.folded)
+            } else {
+                (buf.text.clone(), (0..orig_lines).collect())
+            };
+            let changed_orig = text::changed_lines(&buf.text, &buf.saved);
+            let parsed_view = if folded_now {
+                code_parse::parse(lang, &view_text)
+            } else {
+                parsed.clone()
+            };
+            let parsed_ref = if matches!(lang, Lang::Rust | Lang::Gd) && parsed_view.has_spans() {
+                Some(&parsed_view)
+            } else {
+                None
+            };
+            let line_count = line_map.len().max(1);
+            let digits = line_count.to_string().len().max(2);
+            let numbers: String = (1..=line_count)
+                .map(|i| format!("{i:>digits$}", digits = digits))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let changed: Vec<bool> = line_map
+                .iter()
+                .map(|&i| changed_orig.get(i).copied().unwrap_or(false))
+                .collect();
+            let fold_col: String = (0..line_map.len())
+                .map(|i| {
+                    let src = line_map[i];
+                    let is_fold = parsed
+                        .folds
+                        .iter()
+                        .any(|f| f.start_line == src && f.end_line > src);
+                    if !is_fold {
+                        " ".to_string()
+                    } else if folded_now && self.folded.contains(&src) {
+                        if i > 0 && line_map[i - 1] == src {
+                            " ".to_string()
+                        } else {
+                            "▸".to_string()
+                        }
+                    } else {
+                        "▾".to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let max_chars = view_text.split('\n').map(|l| l.chars().count()).max().unwrap_or(0).min(400).max(40);
             let char_w = ui.fonts_mut(|f| f.layout_no_wrap("m".repeat(max_chars), egui::FontId::monospace(12.0), egui::Color32::WHITE).size().x);
             let editor_w = (char_w + 30.0).max(ui.available_width());
             let mut jump = self.find_jump.take();
@@ -2962,32 +3113,71 @@ impl Dev {
                     diff_job.append("\n", 0.0, egui::TextFormat { font_id: mono.clone(), color: egui::Color32::TRANSPARENT, ..Default::default() });
                 }
             }
-            let editor_h = (ui.available_height() - if self.output.is_empty() { 0.0 } else { 112.0 }).max(100.0);
+            let editor_h = (ui.available_height() - if self.output.is_empty() { 0.0 } else { 112.0 } - if self.terminal.open { 176.0 } else { 0.0 }).max(100.0);
+            let mut fold_toggle: Option<usize> = None;
             egui::ScrollArea::both().id_salt(("dev-code-scroll", self.active)).auto_shrink([false, false]).max_height(editor_h).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.add(egui::Label::new(diff_job).selectable(false));
                     ui.add(egui::Label::new(egui::RichText::new(numbers).font(egui::FontId::monospace(12.0)).color(p.faint)).selectable(false));
+                    if !parsed.folds.is_empty() {
+                        let fr = ui.add(
+                            egui::Label::new(egui::RichText::new(&fold_col).font(egui::FontId::monospace(12.0)).color(p.faint))
+                                .selectable(false)
+                                .sense(egui::Sense::click()),
+                        );
+                        if fr.clicked() {
+                            if let Some(pos) = fr.interact_pointer_pos() {
+                                let row_h = ui.fonts_mut(|f| f.row_height(&mono)).max(1.0);
+                                let li = (((pos.y - fr.rect.top()) / row_h).floor() as usize)
+                                    .min(line_map.len().saturating_sub(1));
+                                fold_toggle = Some(line_map[li]);
+                            }
+                        }
+                    }
                     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
-                        let mut job = text::highlight(buf.as_str(), lang, p);
+                        let mut job = match parsed_ref {
+                            Some(pp) => code_parse::highlight(pp, buf.as_str(), lang, p),
+                            None => text::highlight(buf.as_str(), lang, p),
+                        };
                         job.wrap.max_width = f32::INFINITY;
                         ui.fonts_mut(|f| f.layout_job(job))
                     };
-                    let resp = ui.add(
-                        egui::TextEdit::multiline(&mut self.buffers[self.active].text)
-                            .code_editor()
-                            .frame(egui::Frame::NONE)
-                            .id_salt("dev-code-editor")
-                            .desired_width(editor_w)
-                            .desired_rows(line_count)
-                            .layouter(&mut layouter),
-                    );
-                    if resp.changed() {
-                        self.buffers[self.active].observe();
+                    if folded_now {
+                        let mut view_mut = view_text.clone();
+                        let resp = ui.add(
+                            egui::TextEdit::multiline(&mut view_mut)
+                                .code_editor()
+                                .interactive(false)
+                                .frame(egui::Frame::NONE)
+                                .id_salt("dev-code-editor")
+                                .desired_width(editor_w)
+                                .desired_rows(line_count)
+                                .layouter(&mut layouter),
+                        );
+                        new_id = Some(resp.id);
+                    } else {
+                        let resp = ui.add(
+                            egui::TextEdit::multiline(&mut self.buffers[self.active].text)
+                                .code_editor()
+                                .frame(egui::Frame::NONE)
+                                .id_salt("dev-code-editor")
+                                .desired_width(editor_w)
+                                .desired_rows(line_count)
+                                .layouter(&mut layouter),
+                        );
+                        if resp.changed() {
+                            self.buffers[self.active].observe();
+                        }
+                        new_id = Some(resp.id);
                     }
-                    new_id = Some(resp.id);
                 });
             });
+            if let Some(src) = fold_toggle {
+                if parsed.folds.iter().any(|f| f.start_line == src && f.end_line > src) && !self.folded.remove(&src) {
+                    self.folded.insert(src);
+                }
+            }
             if let Some(id) = new_id {
                 self.editor_id = Some(id);
             }
@@ -3011,6 +3201,19 @@ impl Dev {
                     ui.add(egui::Label::new(egui::RichText::new(&self.output).monospace().size(10.0).color(p.muted)).wrap());
                 });
             }
+            if let Some(ins) = pending_insert {
+                if let Some(b) = self.buffers.get_mut(self.active) {
+                    let byte = b.text.char_indices().nth(ins.at).map(|(i, _)| i).unwrap_or(b.text.len());
+                    b.text.insert_str(byte, &ins.text);
+                    b.observe();
+                    let end = ins.at + ins.text.chars().count();
+                    self.find_jump = Some((ins.at, end));
+                }
+            }
+            let dir = self.base(root).to_path_buf();
+            if self.terminal.open {
+                self.terminal.ui(ui, &dir, p);
+            }
         });
 
         if self.palette_open {
@@ -3030,6 +3233,8 @@ impl Dev {
             CloseTab,
             SaveScene,
             NewScript,
+            Search,
+            Terminal,
         }
         let mut entries: Vec<(String, Act)> = vec![
             ("salvar arquivo".into(), Act::Save),
@@ -3039,6 +3244,8 @@ impl Dev {
             ("fechar a aba".into(), Act::CloseTab),
             ("salvar a cena do jogo".into(), Act::SaveScene),
             ("novo script do nó selecionado".into(), Act::NewScript),
+            ("busca global no projeto".into(), Act::Search),
+            ("terminal integrado".into(), Act::Terminal),
             ("ir para o modo jogo".into(), Act::Mode(Mode::Jogo)),
             ("ir para o modo código".into(), Act::Mode(Mode::Codigo)),
             ("ir para o modo placa".into(), Act::Mode(Mode::Placa)),
@@ -3145,6 +3352,12 @@ impl Dev {
                 if let Some(id) = self.scene.selected_or_first(self.sel_node) {
                     self.new_node_script(root, id);
                 }
+            }
+            Act::Search => {
+                self.code_search.open = true;
+            }
+            Act::Terminal => {
+                self.terminal.open = !self.terminal.open;
             }
         }
     }
