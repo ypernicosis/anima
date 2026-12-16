@@ -75,8 +75,7 @@ impl BoardEditor {
         }
         self.rf.current = self.references().len() - 1;
         let after = self.doc.board.clone();
-        self.undo.push(Edit::Structure { before, after, tiles: Vec::new() });
-        self.redo.clear();
+        self.push_history(Edit::Structure { before, after, tiles: Vec::new() }, "editar referências");
         self.changed();
     }
 
@@ -251,8 +250,7 @@ impl BoardEditor {
             }
         }
         let after = self.doc.board.clone();
-        self.undo.push(Edit::Structure { before, after, tiles: Vec::new() });
-        self.redo.clear();
+        self.push_history(Edit::Structure { before, after, tiles: Vec::new() }, "editar referências");
         self.changed();
     }
 
@@ -269,8 +267,7 @@ impl BoardEditor {
         }
         self.rf.current = 0;
         let after = self.doc.board.clone();
-        self.undo.push(Edit::Structure { before, after, tiles: Vec::new() });
-        self.redo.clear();
+        self.push_history(Edit::Structure { before, after, tiles: Vec::new() }, "editar referências");
         self.changed();
     }
 

@@ -379,6 +379,44 @@ impl Model {
         self.gesture = None;
     }
 
+    // ── histórico unificado (ganchos para `studios::history`) ───────────
+
+    /// O que a pilha local do `Main` conta ao histórico unificado.
+    pub(crate) fn history_probe(&self) -> crate::studios::history::Probe {
+        let m = &self.scene.main;
+        crate::studios::history::Probe::from_parts(
+            m.history_epoch(),
+            m.history_pushes(),
+            m.history_undone(),
+            m.history_redone(),
+            m.history_labels(),
+        )
+    }
+
+    /// Desfaz pelo histórico unificado (o mesmo passo do botão local).
+    pub(crate) fn undo_history(&mut self) -> bool {
+        let ok = self.scene.main.undo();
+        if ok {
+            self.touch(true);
+        }
+        ok
+    }
+
+    /// Refaz pelo histórico unificado.
+    pub(crate) fn redo_history(&mut self) -> bool {
+        let ok = self.scene.main.redo();
+        if ok {
+            self.touch(true);
+        }
+        ok
+    }
+
+    /// Limpa a pilha local (botão "limpar" do histórico unificado).
+    pub(crate) fn clear_undo(&mut self) {
+        self.scene.main.clear_history();
+        self.gesture = None;
+    }
+
     /// Asks to leave the screen. True when it may go now; false when the exit
     /// dialog has to answer first (the model is dirty).
     pub fn request_leave(&mut self, to: Leave) -> bool {

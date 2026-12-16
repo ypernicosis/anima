@@ -120,11 +120,10 @@ impl BoardEditor {
         let facing = self.settle_spread(layer, &mut tiles);
         self.doc.mark_layer(layer);
         let edit = Edit::Tiles { layer: layer.to_string(), tiles };
-        self.undo.push(match facing {
+        self.push_history(match facing {
             Some((t, ch)) => Edit::Group(vec![edit, Edit::Tiles { layer: t, tiles: ch }]),
             None => edit,
-        });
-        self.redo.clear();
+        }, "traço entre páginas");
         self.changed();
     }
 

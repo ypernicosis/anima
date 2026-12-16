@@ -154,6 +154,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anima-core"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5406,6 +5415,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "ahash",
+ "anima-core",
  "arboard",
  "chrono",
  "dirs",

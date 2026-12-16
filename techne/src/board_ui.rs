@@ -92,6 +92,8 @@ pub struct BoardEditor {
     stale: HashSet<(usize, i32, i32)>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    /// O que esta pilha conta ao histórico unificado do techne.
+    pub(crate) history: crate::studios::history::Feed,
     pub dirty: bool,
     last_change: Option<Instant>,
     playing: Option<(Instant, usize)>,
@@ -171,6 +173,7 @@ impl BoardEditor {
             stale: HashSet::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            history: crate::studios::history::Feed::fresh(),
             dirty: false,
             last_change: None,
             playing: None,
@@ -293,6 +296,13 @@ impl BoardEditor {
         self.set_palette(doc::DEFAULT_PALETTE.iter().map(|c| c.to_string()).collect());
     }
 
+    /// Pushes one local edit and its label into the unified history.
+    fn push_history(&mut self, edit: Edit, label: &str) {
+        self.undo.push(edit);
+        self.redo.clear();
+        self.history.push(label);
+    }
+
     fn structure(&mut self, f: impl FnOnce(&mut BoardDoc)) {
         let before = self.doc.board.clone();
         let tiles_before: Vec<TileKey> = self.doc.tiles.keys().cloned().collect();
@@ -307,8 +317,7 @@ impl BoardEditor {
         let after = self.doc.board.clone();
         // keep the tiles a deletion dropped, so undo brings them back
         let gone: Vec<(TileKey, Option<Tile>)> = snapshot.into_iter().filter(|(k, _)| !self.doc.tiles.contains_key(k)).collect();
-        self.undo.push(Edit::Structure { before, after, tiles: gone });
-        self.redo.clear();
+        self.push_history(Edit::Structure { before, after, tiles: gone }, "editar quadro");
         self.frame = self.frame.min(self.doc.frame_count().saturating_sub(1));
         self.invalidate();
         self.changed();
@@ -334,8 +343,7 @@ impl BoardEditor {
         let gone: Vec<(TileKey, Option<Tile>)> = snapshot.into_iter().filter(|(k, _)| !self.doc.tiles.contains_key(k)).collect();
         self.doc.mark_layer(&lower);
         self.doc.mark_frame(f);
-        self.undo.push(Edit::Group(vec![Edit::Tiles { layer: lower, tiles }, Edit::Structure { before, after, tiles: gone }]));
-        self.redo.clear();
+        self.push_history(Edit::Group(vec![Edit::Tiles { layer: lower, tiles }, Edit::Structure { before, after, tiles: gone }]), "juntar camadas");
         self.invalidate();
         self.changed();
     }
@@ -384,17 +392,25 @@ impl BoardEditor {
         self.changed();
     }
 
-    fn undo(&mut self) {
+    pub(crate) fn undo(&mut self) -> bool {
         if let Some(e) = self.undo.pop() {
             self.apply_edit(&e, true);
             self.redo.push(e);
+            self.history.note_undo();
+            true
+        } else {
+            false
         }
     }
 
-    fn redo(&mut self) {
+    pub(crate) fn redo(&mut self) -> bool {
         if let Some(e) = self.redo.pop() {
             self.apply_edit(&e, false);
             self.undo.push(e);
+            self.history.note_redo();
+            true
+        } else {
+            false
         }
     }
 
@@ -501,10 +517,16 @@ impl BoardEditor {
             }
         }
         if !edits.is_empty() {
-            self.undo.push(Edit::Group(edits));
-            self.redo.clear();
+            self.push_history(Edit::Group(edits), "traço");
             self.changed();
         }
+    }
+
+    /// Empties the local stack and tells the unified history.
+    pub(crate) fn clear_undo(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.history.clear();
     }
 
     // ── drawing the canvas ─────────────────────────────────────────────────

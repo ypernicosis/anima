@@ -40,6 +40,13 @@ fn main() -> eframe::Result {
         list();
         return Ok(());
     }
+    if args
+        .iter()
+        .any(|a| a == "--history" || a == "--history-clear" || a == "--limpar-historico")
+    {
+        history_cli(&args);
+        return Ok(());
+    }
 
     let mut cfg = Config::load();
     let mut open: Option<Mode> = None;
@@ -290,7 +297,10 @@ fn print_help() {
          anima --verify-update <pasta>  confere manifesto, assinatura e artefato\n  \
          anima --open techne --studio cinema --vault ~/notas\n  \
          anima --open ateliet --file ~/notas/nota.md\n  \
-         anima --open ateliet --continue\n\
+         anima --open ateliet --continue\n  \
+         anima --open ateliet --vault ~/notas\n  \
+         anima --history [--vault <caminho>]   consulta o histórico unificado do techne\n  \
+         anima --history-clear [--vault <caminho>]  limpa o histórico unificado\n\
          \n\
          atalhos: 1 ateliet · 2 techne · enter abrir · t tema · esc sair",
         anima_core::VERSION
@@ -316,6 +326,60 @@ fn list() {
         if let Some(file) = cfg.continue_file(mode, cfg.last_vault.as_deref()) {
             println!("  continuar {:<8} {}", mode.id(), file.display());
         }
+    }
+}
+
+/// `anima --history` lê o diário unificado que o techne grava no cofre;
+/// `--history-clear` apaga. Não abre janela nem toca no config além de ler.
+fn history_cli(args: &[String]) {
+    let mut vault: Option<PathBuf> = None;
+    let mut clear = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--history" => {
+                clear = false;
+                i += 1;
+            }
+            "--history-clear" | "--limpar-historico" => {
+                clear = true;
+                i += 1;
+            }
+            "--vault" | "-v" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("anima: --vault precisa de um caminho");
+                    std::process::exit(2);
+                };
+                let path = PathBuf::from(v);
+                if !path.is_dir() {
+                    eprintln!("anima: vault não encontrado: {}", path.display());
+                    std::process::exit(2);
+                }
+                vault = Some(path);
+                i += 2;
+            }
+            other => {
+                eprintln!("anima: argumento desconhecido: {other} (use --help)");
+                std::process::exit(2);
+            }
+        }
+    }
+    let vault = vault.or_else(|| Config::load().last_vault.filter(|p| p.is_dir()));
+    let Some(vault) = vault else {
+        eprintln!("anima: nenhum vault aberto; use --vault <caminho>");
+        std::process::exit(2);
+    };
+    if clear {
+        match anima_core::history::clear(&vault) {
+            Ok(()) => println!("anima: histórico unificado limpo em {}", vault.display()),
+            Err(e) => {
+                eprintln!("anima: não consegui limpar o histórico: {e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        let log = anima_core::history::load(&vault);
+        println!("{}", anima_core::history::describe(&log));
     }
 }
 

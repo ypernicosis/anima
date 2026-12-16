@@ -96,8 +96,7 @@ impl BoardEditor {
         }
         let all_pages = before["page"] != self.doc.board["page"] || before["background"] != self.doc.board["background"];
         let after = self.doc.board.clone();
-        self.undo.push(Edit::Structure { before, after, tiles: Vec::new() });
-        self.redo.clear();
+        self.push_history(Edit::Structure { before, after, tiles: Vec::new() }, "editar página");
         for i in 0..self.doc.frame_count() {
             if !all_pages && i != self.frame { continue; }
             self.doc.mark_frame(i);

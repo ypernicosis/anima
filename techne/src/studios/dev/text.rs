@@ -64,6 +64,8 @@ pub struct Buffer {
     undo: Vec<String>,
     redo: Vec<String>,
     last: String,
+    /// O que esta pilha conta ao histórico unificado do techne.
+    pub(crate) history: crate::studios::history::Feed,
 }
 
 impl Buffer {
@@ -75,6 +77,7 @@ impl Buffer {
             text,
             undo: Vec::new(),
             redo: Vec::new(),
+            history: crate::studios::history::Feed::fresh(),
         }
     }
 
@@ -97,6 +100,8 @@ impl Buffer {
         }
         self.undo.push(self.last.clone());
         self.redo.clear();
+        let name = self.rel.rsplit('/').next().unwrap_or(&self.rel);
+        self.history.push(format!("editar {name}"));
         self.last = self.text.clone();
     }
 
@@ -115,6 +120,7 @@ impl Buffer {
         self.redo.push(self.text.clone());
         self.text = prev;
         self.last = self.text.clone();
+        self.history.note_undo();
         true
     }
 
@@ -128,6 +134,7 @@ impl Buffer {
         self.undo.push(self.text.clone());
         self.text = next;
         self.last = self.text.clone();
+        self.history.note_redo();
         true
     }
 
@@ -136,8 +143,14 @@ impl Buffer {
     pub fn discard_changes(&mut self) {
         self.text = self.saved.clone();
         self.last = self.text.clone();
+        self.clear_history();
+    }
+
+    /// Empties this buffer's undo stack and tells the unified history.
+    pub fn clear_history(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.history.clear();
     }
 }
 
