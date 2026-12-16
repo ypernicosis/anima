@@ -5,19 +5,24 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anima_clean::{run, Error, Options, RunMode, DEFAULT_THRESHOLD_MB};
+use anima_clean::{run, Error, Options, RunMode, DEFAULT_THRESHOLD_MB, WORK_AGE_DAYS};
 
 const USAGE: &str = "\
 anima-clean — libera espaço com segurança no macOS
 
 uso:
   anima-clean [--dry-run | --now] [opções]
+  anima-clean --dev [--dry-run | --now] [opções]
 
 modos:
   --dry-run            lista o que apagaria e não apaga nada (padrão)
   --now                executa a limpeza
 
 opções:
+  --dev                inclui lixo de desenvolvimento (dist antigo, temporários
+                       de build, .DS_Store, .work antigo com worktree limpo) e
+                       ignora o limiar de espaço livre
+  --work-age-days <n>  idade mínima em dias para entradas de .work (padrão: 5)
   --threshold-mb <n>   limiar de espaço livre em MiB (padrão: 2048 = 2 GB)
   --root <dir>         raiz alternativa (testes); padrão: $HOME
   --log <path>         arquivo de log; padrão: <root>/Library/Logs/anima-clean.log
@@ -28,7 +33,8 @@ opções:
 segurança:
   nunca toca em /System, /Library, /Applications ou fora do HOME;
   nunca segue symlinks; nunca apaga dotfiles da raiz;
-  só age quando o volume livre está no limiar ou abaixo.
+  só age quando o volume livre está no limiar ou abaixo (exceto --dev);
+  em --dev, worktree git com alterações não commitadas é poupado.
 ";
 
 fn main() -> ExitCode {
@@ -69,6 +75,8 @@ fn real_main() -> Result<(), CliError> {
     let mut root_arg: Option<PathBuf> = None;
     let mut log_arg: Option<PathBuf> = None;
     let mut downloads = false;
+    let mut dev = false;
+    let mut work_age_days = WORK_AGE_DAYS;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -90,7 +98,8 @@ fn real_main() -> Result<(), CliError> {
                 mode = RunMode::Now;
             }
             "--downloads" => downloads = true,
-            "--threshold-mb" | "--root" | "--log" => {
+            "--dev" => dev = true,
+            "--threshold-mb" | "--root" | "--log" | "--work-age-days" => {
                 index += 1;
                 let value = args
                     .get(index)
@@ -100,6 +109,13 @@ fn real_main() -> Result<(), CliError> {
                         threshold_mb = value.parse::<u64>().map_err(|_| {
                             CliError::Message(format!(
                                 "--threshold-mb inválido: {value:?} (use um inteiro)"
+                            ))
+                        })?;
+                    }
+                    "--work-age-days" => {
+                        work_age_days = value.parse::<u64>().map_err(|_| {
+                            CliError::Message(format!(
+                                "--work-age-days inválido: {value:?} (use um inteiro)"
                             ))
                         })?;
                     }
@@ -134,6 +150,8 @@ fn real_main() -> Result<(), CliError> {
         threshold_bytes,
         mode,
         downloads,
+        dev,
+        work_age_days,
         free_override: None,
     };
 
