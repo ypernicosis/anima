@@ -42,13 +42,45 @@ O lançador usa primeiro os binários que estão ao lado dele dentro do
 
 ```sh
 anima                       # a escolha do modo
-anima --list                # o que está instalado e o último vault
+anima --list                # o que está instalado, o último vault e o continuar
 anima --open techne         # abre um modo direto
 anima --vault ~/notas       # escolhe o vault
 anima --open ateliet --vault ~/notas
+anima --open ateliet --file ~/notas/nota.md   # abre o arquivo direto
+anima --continue            # retoma o último arquivo do modo/vault
+anima --file ~/notas/outra.md # abre no último modo (ou no modo do arquivo)
+anima --verify-update <pasta> # confere manifesto, assinatura e artefato
 ```
 
-Atalhos: `1` ateliet, `2` techne, `enter` abrir, `t` tema, `esc` sair.
+Atalhos: `1` ateliet, `2` techne, `enter` abrir, `t` tema, `esc` sair. O
+cartão do modo mostra `continuar: <arquivo>` quando há um último arquivo
+daquele modo no vault atual; `enter` abre esse arquivo.
+
+### atualizações assinadas
+
+A atualização só roda depois de conferir um manifesto (`manifest.json`) e a
+assinatura destacada Ed25519 (`manifest.json.sig`, via `ssh-keygen -Y verify`)
+contra a chave pública fixada em `anima-core` (`PINNED_UPDATE_KEY`; builds
+locais podem fixar outra em `update_key` na config). O manifesto também traz o
+sha256 do artefato, conferido antes de aplicar. Sem assinatura válida, o botão
+"atualizar" recusa com mensagem clara e nenhum passo roda. A pasta procurada é
+`~/Library/Application Support/anima/update` (sobrescrevível por
+`ANIMA_UPDATE_DIR`). Para assinar:
+
+```sh
+scripts/sign-update.sh keygen /caminho/fora/do/repo/release
+scripts/sign-update.sh --key /caminho/fora/do/repo/release \
+  --version 0.2.0 --artifact dist/anima-0.2.0.zip --out dist/update
+```
+
+### config v2 e migração
+
+A config (`config.json`) está na versão 2: além de `last_vault`, `last_mode`,
+`theme`, `stay_open` e `vaults`, guarda `last_file`, `recent_files` (por modo e
+vault) e `update_key`. Uma config v1 é migrada automaticamente ao carregar: o
+original fica em `config.json.v1.bak`, os campos antigos são preservados e a
+migração é idempotente. JSON corrompido continua caindo no default sem panic.
+Detalhes em `docs/ATUALIZACOES.md`.
 
 ## arquitetura
 
@@ -84,6 +116,9 @@ desenvolvimento acontece só neste repositório.
 - [x] screenshot de evidência reproduzível (`ANIMA_SCREENSHOT=…`)
 - [x] app único: `anima.app` com o lançador e os modos ateliet e techne
 - [x] instalador `.app` e ícone (script em `scripts/bundle-macos.sh`)
+- [x] atualizações assinadas (Ed25519 via `ssh-keygen`, chave fixada, sha256 do artefato)
+- [x] migração de config v1 → v2 com backup (`config.json.v1.bak`)
+- [x] "continuar" com o último arquivo por modo/vault (UI e `--file`/`--continue`)
 - [ ] dock compartilhado entre modos (L2)
 - [ ] assinatura notarizada (quando houver conta de desenvolvedor)
 
@@ -98,6 +133,7 @@ desenvolvimento acontece só neste repositório.
 - `docs/ROADMAP.md` — o que vem depois e as dívidas conhecidas.
 - `docs/INTEGRACAO.md` — como as branches viram main.
 - `docs/RELATORIO.md` — o balanço da rodada, com provas e lacunas.
+- `docs/ATUALIZACOES.md` — manifesto assinado, chave fixada, migração de config e "continuar".
 
 ## limpeza e instalação
 
