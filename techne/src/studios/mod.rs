@@ -9,6 +9,7 @@ pub mod bridge;
 pub mod chrome;
 pub mod cinema;
 pub mod dev;
+pub mod dock;
 pub mod download;
 pub mod history;
 pub mod home;
@@ -231,6 +232,9 @@ pub struct Studio {
     pub recent: Recent,
     /// The unified undo/redo history shared by every studio.
     pub history: history::History,
+    /// The dockable panel workspace of the open studio, saved per studio in
+    /// the vault (`.obsidian/techne/workspaces/<studio>.json`).
+    pub dock: dock::Dock,
 }
 
 impl Studio {
@@ -254,6 +258,7 @@ impl Studio {
             switch_vault: false,
             recent: Recent::load(root),
             history: history::History::default(),
+            dock: dock::Dock::load(root),
         };
         // A fresh process has no live undo stacks: a log left by a previous
         // run would only point at steps that no longer exist.
@@ -330,6 +335,11 @@ impl Studio {
         self.audio.save(root);
         self.dev.save(root);
         self.recent.save(root);
+        if self.dock.dirty {
+            if let Err(e) = self.dock.save(root) {
+                self.toast = Some(format!("Não foi possível salvar o workspace: {e}"));
+            }
+        }
         if self.works_dirty {
             if let Err(e) = self.works.save(root) {
                 self.toast = Some(format!("Não foi possível salvar as obras: {e}"));
@@ -525,6 +535,7 @@ impl Default for Studio {
             switch_vault: false,
             recent: Recent::default(),
             history: history::History::default(),
+            dock: dock::Dock::default(),
         }
     }
 }
@@ -548,6 +559,11 @@ pub fn header(
     use eframe::egui::{self, RichText};
     let p = app.palette;
     let mut act = HeaderAction::default();
+    // The dock workspace follows the open studio; load it before the menu
+    // reads (or closes/opens) its panels.
+    if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
+        st.dock.sync(&root, st.kind);
+    }
     // One thin line, not a toolbar: the breadcrumb carries the hierarchy and
     // the two doors sit at the far right where the hand already is.
     let (rect, _) =
@@ -630,6 +646,10 @@ pub fn header(
         .clicked()
         {
             st.history.open = !st.history.open;
+        }
+        // The dock's workspace menu: panels to open/close, presets, restore.
+        if crate::studios::chrome::workspace_menu(ui, p, &mut st.dock.ws) {
+            st.dock.dirty = true;
         }
     });
     ui.painter().hline(
