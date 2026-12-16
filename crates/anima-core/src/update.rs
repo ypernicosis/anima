@@ -202,6 +202,32 @@ pub fn plan(root: &Path) -> Vec<Step> {
     steps
 }
 
+/// O plano de atualização depois de a assinatura e o artefato (se houver)
+/// terem sido conferidos contra a chave pública fixada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedPlan {
+    pub update: crate::signed::VerifiedUpdate,
+    pub steps: Vec<Step>,
+}
+
+/// Porta de entrada da atualização: só monta o plano se a pasta
+/// `manifest_dir` tiver um manifesto com assinatura válida para `trusted_key`
+/// e o artefato (quando listado) bater com o sha256. Sem isso, recusa com
+/// mensagem clara e nenhum passo roda.
+pub fn prepare_verified(
+    root: &Path,
+    manifest_dir: &Path,
+    trusted_key: &str,
+    verifier: &dyn crate::signed::Verifier,
+) -> Result<VerifiedPlan, String> {
+    let update = crate::signed::verify_update_dir(manifest_dir, trusted_key, verifier)
+        .map_err(|e| format!("atualização recusada: {e}"))?;
+    Ok(VerifiedPlan {
+        update,
+        steps: plan(root),
+    })
+}
+
 /// O resultado de uma atualização.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -561,5 +587,90 @@ mod tests {
         assert!(report.ok);
         assert!(report.steps.is_empty());
         assert!(report.output.is_empty());
+    }
+
+    fn raiz_de_monorepo(tmp: &Path) -> PathBuf {
+        let root = tmp.join("suite");
+        pastas(
+            &root,
+            &[".git", "scripts", "ateliet", "techne", "crates/anima/src"],
+        );
+        std::fs::write(root.join("scripts/bundle-macos.sh"), "").unwrap();
+        root
+    }
+
+    #[test]
+    fn prepare_verified_recusa_sem_assinatura_valida() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = raiz_de_monorepo(tmp.path());
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        let verifier = |_k: &crate::signed::TrustedKey, _n: &str, _m: &[u8], sig: &str| {
+            if sig.trim() == "boa" {
+                Ok(())
+            } else {
+                Err("assinatura não confere".into())
+            }
+        };
+        let key = crate::signed::PINNED_UPDATE_KEY;
+
+        // sem manifesto: recusa e não monta passos
+        let err = prepare_verified(&root, &update_dir, key, &verifier).unwrap_err();
+        assert!(err.starts_with("atualização recusada:"), "{err}");
+        assert!(err.contains("manifesto assinado ausente"), "{err}");
+
+        std::fs::write(
+            update_dir.join(crate::signed::MANIFEST_FILE),
+            r#"{"schema":1,"version":"0.2.0"}"#,
+        )
+        .unwrap();
+        // sem assinatura: recusa
+        let err = prepare_verified(&root, &update_dir, key, &verifier).unwrap_err();
+        assert!(err.contains("assinatura ausente"), "{err}");
+
+        // assinatura inválida: recusa
+        std::fs::write(update_dir.join(crate::signed::SIGNATURE_FILE), "má").unwrap();
+        let err = prepare_verified(&root, &update_dir, key, &verifier).unwrap_err();
+        assert!(err.contains("assinatura de atualização inválida"), "{err}");
+    }
+
+    #[test]
+    fn prepare_verified_aceita_assinatura_e_devolve_plano() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = raiz_de_monorepo(tmp.path());
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        std::fs::write(
+            update_dir.join(crate::signed::MANIFEST_FILE),
+            r#"{"schema":1,"version":"0.2.0","artifact":null}"#,
+        )
+        .unwrap();
+        std::fs::write(update_dir.join(crate::signed::SIGNATURE_FILE), "boa").unwrap();
+        let verifier = |_k: &crate::signed::TrustedKey, n: &str, _m: &[u8], sig: &str| {
+            if n == crate::signed::UPDATE_NAMESPACE && sig.trim() == "boa" {
+                Ok(())
+            } else {
+                Err("não confere".into())
+            }
+        };
+        let prepared = prepare_verified(
+            &root,
+            &update_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verifier,
+        )
+        .unwrap();
+        assert_eq!(prepared.update.manifest.version, "0.2.0");
+        assert!(!prepared.update.artifact_verified);
+        let labels: Vec<&str> = prepared.steps.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            com_bundle(vec![
+                "git pull",
+                "build anima",
+                "build ateliet",
+                "build techne"
+            ])
+        );
     }
 }

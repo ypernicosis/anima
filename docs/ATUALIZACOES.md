@@ -1,0 +1,119 @@
+# atualizações assinadas, config v2 e "continuar"
+
+> item 8 da próxima onda (l2). tudo aqui tem teste em `cargo test --workspace`.
+
+## 1. atualização assinada
+
+O botão "atualizar" da anima não roda mais nenhum passo antes de conferir a
+assinatura do manifesto de atualização e o hash do artefato (quando há um).
+
+### formato
+
+`manifest.json` (schema 1):
+
+```json
+{
+  "schema": 1,
+  "version": "0.2.0",
+  "channel": "stable",
+  "artifact": { "name": "anima-0.2.0.zip", "sha256": "<64 hex>" },
+  "notes": "opcional",
+  "issued_at": "2026-12-16T05:10:35Z"
+}
+```
+
+- `schema` precisa ser `1`; schema desconhecido é recusado.
+- `version` é `x.y.z` com sufixo `-pre` opcional.
+- `artifact` pode ser `null` (atualização por git) ou um arquivo com nome
+  simples (sem `/`, `\`, `.`/`..` ou começo com `.`) e sha256 de 64 hex.
+- `manifest.json.sig` é a assinatura destacada do OpenSSH:
+  `ssh-keygen -Y sign -f <chave> -n anima-update manifest.json`, sobre os
+  bytes exatos do arquivo.
+
+### chave fixada (pinned)
+
+- `anima_core::signed::PINNED_UPDATE_KEY` é a chave pública Ed25519 da suíte
+  (linha `ssh-ed25519 ...`). A chave privada não vive no repositório.
+- `Config::update_key` permite fixar outra chave pública em builds locais; se
+  for `null`, vale a constante.
+- Só `ssh-ed25519` é aceito. A chave tem formato e prefixo validados.
+
+### verificação
+
+- `anima_core::signed::verify_manifest_text(manifesto, assinatura, chave,
+  verificador)` é pura em relação ao disco e recebe o verificador injetado
+  (`Verifier`); `ssh-keygen` só é chamado pelo `SshKeygenVerifier` real.
+- `verify_update_dir` lê `manifest.json` e `manifest.json.sig` de uma pasta e
+  confere o sha256 do artefato listado (sha256 implementado em Rust puro).
+- `update::prepare_verified(root, pasta, chave, verificador)` é a porta usada
+  pelo botão "atualizar": sem manifesto, sem assinatura, com assinatura
+  inválida ou artefato divergente devolve `atualização recusada: <motivo>` e
+  nenhum passo é montado/executado.
+- `anima --verify-update <pasta>` expõe a mesma conferência no CLI (exit 0 se
+  aceita; exit 1 com `anima: atualização recusada: ...` se não).
+- A pasta padrão do manifesto é `<config_dir>/anima/update`
+  (`~/Library/Application Support/anima/update` no macOS), sobrescrevível por
+  `ANIMA_UPDATE_DIR`.
+
+### assinando
+
+```sh
+scripts/sign-update.sh keygen /fora/do/repo/release
+# cole a linha impressa (release.pub) em Config::update_key ou PINNED_UPDATE_KEY
+scripts/sign-update.sh --key /fora/do/repo/release \
+  --version 0.2.0 --artifact dist/anima-0.2.0.zip \
+  --notes "notas da versão" --out dist/update
+```
+
+O script copia o artefato para a pasta de saída, calcula o sha256
+(`shasum`/`sha256sum`/`openssl`), escreve `manifest.json` e assina com
+`ssh-keygen -Y sign -n anima-update`.
+
+## 2. config v2 e migração
+
+`config.json` passou da versão 1 para a 2.
+
+| campo | v1 | v2 |
+| --- | --- | --- |
+| `version` | 1 | 2 |
+| `last_vault`, `last_mode`, `theme`, `stay_open`, `vaults` | sim | preservados |
+| `last_file` | — | último arquivo aberto (qualquer modo) |
+| `recent_files` | — | `[{path, mode, vault, opened_ms}]`, até 8, mais recente primeiro |
+| `update_key` | — | chave pública Ed25519 opcional (override da fixada) |
+
+- `migrate_config(&Value) -> (Value, changed)` é pura e idempotente: v1 (ou
+  sem `version`) vira v2 com os campos novos default; v2 volta idêntica com
+  `changed = false`; versão futura (`> 2`) é erro claro e o arquivo não é
+  tocado.
+- `Config::load_from` migra ao ler: antes de regravar, copia o texto original
+  para `config.json.v1.bak` (não sobrescreve backup existente) e grava a v2
+  atomicamente (`config.json.tmp` + rename).
+- JSON corrompido continua sendo erro em `load_from` (com o caminho no erro)
+  e `Config::load` cai no default, sem panic e sem mexer no arquivo.
+- `Config::save_to` agora grava por arquivo temporário + rename.
+
+## 3. "continuar" com último arquivo
+
+- `Config::remember_file(path, mode, vault)` atualiza `last_file`, sobe a
+  entrada para o topo de `recent_files` (sem duplicar por caminho+modo) e
+  limita a 8.
+- `Config::last_file_for(mode, vault)` casa o par exato (modo, vault);
+  `Config::continue_file(mode, vault)` só devolve caminho que ainda existe no
+  disco; `Config::mode_for_file(path)` diz em que modo o arquivo foi aberto.
+- **UI**: o cartão do modo mostra `continuar: <arquivo>` quando há último
+  arquivo daquele modo no vault atual; `enter`, duplo clique ou "abrir"
+  passam o arquivo como argumento posicional do modo (no lugar do vault),
+  porque ateliet e techne aceitam `<vault>` ou `<nota>` no primeiro argumento.
+  Ao abrir com arquivo, a config grava o arquivo e o modo.
+- **CLI**:
+  - `anima --open ateliet --file nota.md` abre o arquivo no ateliet;
+    `--file` sem `--open` usa o modo em que o arquivo foi aberto por último
+    (ou `last_mode`, ou ateliet).
+  - `anima --open ateliet --continue` e `anima --continue` retomam o último
+    arquivo do modo no vault atual; sem arquivo recente ou com arquivo
+    apagado, saem com código 2 e mensagem clara.
+  - `--file` e `--continue` juntos = erro de uso; `--file` inexistente = erro
+    de uso; `--list` imprime a linha `continuar <modo> <caminho>` quando há.
+- **LaunchSpec**: `Install::launch_spec_with_file(vault, file, extra)` usa
+  `file.or(vault)` como argumento posicional (bundle macOS via `open ...
+  --args` ou binário direto); sem arquivo o comportamento antigo não muda.

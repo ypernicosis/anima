@@ -109,3 +109,20 @@ executável antes de qualquer bundle antigo, e `scripts/bundle-macos.sh`
 compila e empacota os três. O instalador aposenta `Ateliet.app` e
 `Techne.app`. No GitHub, `ateliet/` e `techne/` vivem no monorepo `anima`;
 os repositórios antigos ficam arquivados como histórico.
+
+## d14 — atualização assinada com ssh-keygen, sem dependência nova
+
+**fato.** a atualização roda `git pull` e compila a suíte; um manifesto ou
+artefato sem assinatura permitiria trocar o que será aplicado. O sistema já
+tem `ssh-keygen` (OpenSSH) e não precisa de rede para verificar.
+
+**consequência.** o manifesto JSON (`schema: 1`, versão, artefato + sha256
+opcional) é assinado com Ed25519 por `ssh-keygen -Y sign -n anima-update`
+(`scripts/sign-update.sh`). A verificação é pura em `anima-core::signed`, com o
+verificador real (`SshKeygenVerifier`) injetado; a chave pública é fixada em
+`PINNED_UPDATE_KEY` (override local só via `update_key` na config) e o sha256
+do artefato é calculado em Rust. `update::prepare_verified` recusa com
+`atualização recusada: ...` antes de montar os passos. A config vira v2 (v1 é
+migrada com backup `config.json.v1.bak`) e guarda `last_file`/`recent_files`
+por modo e vault — o cartão do modo mostra `continuar: <arquivo>` e
+`--file`/`--continue` passam o arquivo como argumento posicional do modo.

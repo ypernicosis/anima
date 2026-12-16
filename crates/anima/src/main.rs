@@ -10,13 +10,13 @@
 
 use anima_core::update::{self, Report, Suite};
 use anima_core::{
-    choose_folder, discover, expected_path, vault_name, Config, Install, Mode, Theme,
+    choose_folder, discover, expected_path, signed, vault_name, Config, Install, Mode, Theme,
 };
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect, Sense, Stroke, StrokeKind,
     Vec2,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -45,6 +45,9 @@ fn main() -> eframe::Result {
     let mut open: Option<Mode> = None;
     let mut studio: Option<String> = None;
     let mut theme_set = false;
+    let mut file_arg: Option<PathBuf> = None;
+    let mut continue_flag = false;
+    let mut verify_update: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -104,8 +107,104 @@ fn main() -> eframe::Result {
                 cfg.remember(&path);
                 i += 2;
             }
+            "--file" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("anima: --file precisa de um caminho");
+                    std::process::exit(2);
+                };
+                let path = PathBuf::from(v);
+                if !path.is_file() {
+                    eprintln!("anima: arquivo não encontrado: {}", path.display());
+                    std::process::exit(2);
+                }
+                // Absolute path: the mode may be launched from another cwd.
+                let path = std::fs::canonicalize(&path).unwrap_or(path);
+                file_arg = Some(path);
+                i += 2;
+            }
+            "--continue" => {
+                continue_flag = true;
+                i += 1;
+            }
+            "--verify-update" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("anima: --verify-update precisa de uma pasta");
+                    std::process::exit(2);
+                };
+                if v.starts_with("--") {
+                    eprintln!("anima: --verify-update precisa de uma pasta");
+                    std::process::exit(2);
+                }
+                verify_update = Some(PathBuf::from(v));
+                i += 2;
+            }
             other => {
                 eprintln!("anima: argumento desconhecido: {other} (use --help)");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    if let Some(dir) = verify_update {
+        let key = cfg
+            .update_key
+            .clone()
+            .unwrap_or_else(|| signed::PINNED_UPDATE_KEY.to_string());
+        return match signed::verify_update_dir(&dir, &key, &signed::SshKeygenVerifier) {
+            Ok(verified) => {
+                println!(
+                    "anima: atualização {} aceita · chave {} · schema {}{}",
+                    verified.manifest.version,
+                    verified.key_id,
+                    signed::MANIFEST_SCHEMA,
+                    if verified.artifact_verified {
+                        " · artefato confere (sha256)"
+                    } else {
+                        ""
+                    }
+                );
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("anima: atualização recusada: {e}");
+                std::process::exit(1);
+            }
+        };
+    }
+
+    if file_arg.is_some() && continue_flag {
+        eprintln!("anima: use --file ou --continue, não os dois");
+        std::process::exit(2);
+    }
+    if file_arg.is_some() && open.is_none() {
+        // Sem --open: o modo em que o arquivo foi aberto da última vez, ou o
+        // último modo, ou ateliet.
+        let mode = file_arg
+            .as_ref()
+            .and_then(|f| cfg.mode_for_file(f))
+            .or(cfg.last_mode)
+            .unwrap_or(Mode::Ateliet);
+        open = Some(mode);
+    }
+    if continue_flag {
+        let mode = open.unwrap_or_else(|| cfg.last_mode.unwrap_or(Mode::Ateliet));
+        open = Some(mode);
+        let vault = cfg.last_vault.clone().filter(|p| p.is_dir());
+        match cfg.last_file_for(mode, vault.as_deref()) {
+            Some(entry) if entry.path.is_file() => file_arg = Some(entry.path.clone()),
+            Some(entry) => {
+                eprintln!(
+                    "anima: o último arquivo de {} não existe mais: {}",
+                    mode.id(),
+                    entry.path.display()
+                );
+                std::process::exit(2);
+            }
+            None => {
+                eprintln!(
+                    "anima: nenhum arquivo recente para {}; abra um com --file <caminho>",
+                    mode.id()
+                );
                 std::process::exit(2);
             }
         }
@@ -129,17 +228,25 @@ fn main() -> eframe::Result {
             }
             extra.push(format!("--studio={s}"));
         }
-        return match install.launch_with(vault.as_deref(), &extra) {
+        let file = file_arg;
+        return match install.launch_with_file(vault.as_deref(), file.as_deref(), &extra) {
             Ok(()) => {
                 cfg.last_mode = Some(mode);
+                if let Some(f) = file.as_deref() {
+                    cfg.remember_file(f, Some(mode), vault.as_deref());
+                }
                 if let Err(e) = cfg.save() {
                     eprintln!("anima: aviso: não gravei a config: {e}");
                 }
                 println!(
-                    "anima: {} aberto{}",
+                    "anima: {} aberto{}{}",
                     mode.id(),
                     vault
+                        .as_deref()
                         .map(|v| format!(" em {}", v.display()))
+                        .unwrap_or_default(),
+                    file.as_deref()
+                        .map(|f| format!(" · arquivo {}", f.display()))
                         .unwrap_or_default()
                 );
                 Ok(())
@@ -178,8 +285,12 @@ fn print_help() {
          anima --open techne            abre um modo direto\n  \
          anima --vault <caminho>        escolhe o vault\n  \
          anima --theme light            força o tema\n  \
+         anima --file <caminho>         abre um arquivo no último modo (ou --open)\n  \
+         anima --continue               retoma o último arquivo do modo/vault\n  \
+         anima --verify-update <pasta>  confere manifesto, assinatura e artefato\n  \
          anima --open techne --studio cinema --vault ~/notas\n  \
-         anima --open ateliet --vault ~/notas\n\
+         anima --open ateliet --file ~/notas/nota.md\n  \
+         anima --open ateliet --continue\n\
          \n\
          atalhos: 1 ateliet · 2 techne · enter abrir · t tema · esc sair",
         anima_core::VERSION
@@ -197,9 +308,14 @@ fn list() {
         println!("  {:<8} {state}", mode.id());
     }
     let cfg = Config::load();
-    match cfg.last_vault {
+    match &cfg.last_vault {
         Some(v) => println!("  vault    {}", v.display()),
         None => println!("  vault    (nenhum; o app abre o seletor)"),
+    }
+    for mode in Mode::ALL {
+        if let Some(file) = cfg.continue_file(mode, cfg.last_vault.as_deref()) {
+            println!("  continuar {:<8} {}", mode.id(), file.display());
+        }
     }
 }
 
@@ -705,12 +821,21 @@ impl Anima {
             return;
         }
         let vault = self.vault.clone().filter(|p| p.is_dir());
-        match install.launch(vault.as_deref()) {
+        // "continuar": se há um último arquivo deste modo neste vault e ele
+        // ainda existe, ele vira o argumento do modo (abre o arquivo direto).
+        let file = self
+            .config
+            .continue_file(mode, vault.as_deref())
+            .map(Path::to_path_buf);
+        match install.launch_with_file(vault.as_deref(), file.as_deref(), &[]) {
             Ok(()) => {
                 self.config.last_mode = Some(mode);
                 if let Some(v) = vault.as_deref() {
                     self.config.remember(v);
                     self.vault = Some(v.to_path_buf());
+                }
+                if let Some(f) = file.as_deref() {
+                    self.config.remember_file(f, Some(mode), vault.as_deref());
                 }
                 self.save_config();
                 if self.config.stay_open {
@@ -765,13 +890,52 @@ impl Anima {
             return;
         };
 
-        let passos = update::plan(&suite.root);
         self.update.log.push(format!(
             "suíte em {} ({})",
             suite.root.display(),
             suite.layout.label()
         ));
-        self.update.suite = Some(suite);
+        self.update.suite = Some(suite.clone());
+
+        // A atualização só começa depois de a assinatura do manifesto e o
+        // hash do artefato (quando houver) conferirem com a chave fixada.
+        let key_text = self
+            .config
+            .update_key
+            .clone()
+            .unwrap_or_else(|| signed::PINNED_UPDATE_KEY.to_string());
+        let manifest_dir = signed::manifest_dir();
+        self.update.log.push(format!(
+            "conferindo assinatura em {}",
+            manifest_dir.display()
+        ));
+        let prepared = match update::prepare_verified(
+            &suite.root,
+            &manifest_dir,
+            &key_text,
+            &signed::SshKeygenVerifier,
+        ) {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                self.update.log.push(e.clone());
+                self.update.log.push(
+                    "nenhum passo rodou: atualização sem assinatura válida é recusada.".into(),
+                );
+                self.update.status = Some(Err(e));
+                return;
+            }
+        };
+        self.update.log.push(format!(
+            "assinatura válida · chave {} · versão {}{}",
+            prepared.update.key_id,
+            prepared.update.manifest.version,
+            if prepared.update.artifact_verified {
+                " · artefato confere (sha256)"
+            } else {
+                ""
+            }
+        ));
+        let passos = prepared.steps;
 
         let (tx, rx) = mpsc::channel();
         self.update.rx = Some(rx);
@@ -1145,6 +1309,16 @@ impl Anima {
         );
         p.galley(Pos2::new(x, y + 120.0), desc, skin.muted);
 
+        if let Some(label) = continue_label(&self.config, mode, self.vault.as_deref()) {
+            p.text(
+                Pos2::new(x, rect.bottom() - 84.0),
+                Align2::LEFT_TOP,
+                elide(&label, 54),
+                medium(10.5),
+                skin.accent_text,
+            );
+        }
+
         if let Some(path) = install.display_path() {
             let text = path.to_string_lossy();
             p.text(
@@ -1511,7 +1685,7 @@ impl eframe::App for Anima {
                 let cards_w = total + gap;
                 let cx = rect.left() + (rect.width() - cards_w) / 2.0;
                 let cards_y = y + 28.0;
-                let ch = 240.0;
+                let ch = 268.0;
                 let left_card = Rect::from_min_size(Pos2::new(cx, cards_y), Vec2::new(w_left, ch));
                 let right_card = Rect::from_min_size(
                     Pos2::new(cx + w_left + gap, cards_y),
@@ -1520,11 +1694,11 @@ impl eframe::App for Anima {
                 self.card(ui, left_card, Mode::Ateliet, skin);
                 self.card(ui, right_card, Mode::Techne, skin);
 
-                let vault_y = cards_y + ch + 22.0;
+                let vault_y = cards_y + ch + 16.0;
                 let vault = Rect::from_min_size(Pos2::new(cx, vault_y), Vec2::new(cards_w, 66.0));
                 self.vault_panel(ui, vault, skin);
                 let recent =
-                    Rect::from_min_size(Pos2::new(cx, vault_y + 86.0), Vec2::new(cards_w, 24.0));
+                    Rect::from_min_size(Pos2::new(cx, vault_y + 78.0), Vec2::new(cards_w, 24.0));
                 self.recent(ui, recent, skin);
 
                 self.footer(ui, rect, skin);
@@ -1579,6 +1753,14 @@ fn elide(text: &str, max: usize) -> String {
     out
 }
 
+/// O texto "continuar: <arquivo>" do cartão do modo: último arquivo daquele
+/// modo no vault atual, se ainda existir.
+fn continue_label(config: &Config, mode: Mode, vault: Option<&Path>) -> Option<String> {
+    config
+        .continue_file(mode, vault)
+        .map(|path| format!("continuar: {}", anima_core::file_name(path)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1602,5 +1784,42 @@ mod tests {
     fn mix_fica_entre_as_cores() {
         assert_eq!(mix(Color32::BLACK, Color32::WHITE, 0.0), Color32::BLACK);
         assert_eq!(mix(Color32::BLACK, Color32::WHITE, 1.0), Color32::WHITE);
+    }
+
+    #[test]
+    fn rotulo_continuar_mostra_o_arquivo_do_modo_no_vault() {
+        let root = std::env::temp_dir().join(format!(
+            "anima-continuar-ui-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let vault = root.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let nota = vault.join("nota.md");
+        let filme = vault.join("filme.tcinema");
+        std::fs::write(&nota, "oi").unwrap();
+        std::fs::write(&filme, "cena").unwrap();
+
+        let mut cfg = Config::default();
+        assert_eq!(continue_label(&cfg, Mode::Ateliet, Some(&vault)), None);
+        cfg.remember_file(&nota, Some(Mode::Ateliet), Some(&vault));
+        assert_eq!(
+            continue_label(&cfg, Mode::Ateliet, Some(&vault)).as_deref(),
+            Some("continuar: nota.md")
+        );
+        assert_eq!(continue_label(&cfg, Mode::Techne, Some(&vault)), None);
+        // outro vault não mostra o arquivo deste
+        assert_eq!(continue_label(&cfg, Mode::Ateliet, None), None);
+
+        cfg.remember_file(&filme, Some(Mode::Techne), Some(&vault));
+        assert_eq!(
+            continue_label(&cfg, Mode::Techne, Some(&vault)).as_deref(),
+            Some("continuar: filme.tcinema")
+        );
+        // some quando o arquivo deixa de existir
+        std::fs::remove_file(&nota).unwrap();
+        assert_eq!(continue_label(&cfg, Mode::Ateliet, Some(&vault)), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
