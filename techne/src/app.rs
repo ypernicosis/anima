@@ -2151,6 +2151,9 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         if let (Some(st), Some(root)) = (self.studio.as_mut(), self.vault.as_ref().map(|v| v.root.clone())) {
             st.save(&root);
+            // The live undo stacks die with the process; the journal on disk
+            // must not point the anima at steps that no longer exist.
+            crate::studios::history::clear_log(&root);
         }
         if let Some(cfg) = &self.cfg {
             self.wallpaper.save(cfg);
@@ -2235,6 +2238,11 @@ impl App {
     pub fn studio_ui(&mut self, ui: &mut egui::Ui) {
         let Some(mut st) = self.studio.take() else { return };
         let p = self.palette;
+        let history_root = self.vault.as_ref().map(|v| v.root.clone());
+        // The host owns ⌘Z / ⇧⌘Z for every studio, so one shortcut undoes the
+        // last action across the whole suite, whichever studio made it.
+        let mut history_dirty =
+            crate::studios::history::handle_shortcuts(&mut st, history_root.as_deref(), ui.ctx());
         // The studios are sheets of paper laid on the desk: a margin of the
         // desk shows around them, and every screen happens inside the sheet.
         let card = ui.available_rect_before_wrap().shrink2(egui::vec2(14.0, 10.0));
@@ -2265,6 +2273,7 @@ impl App {
             st.switch_vault = false;
             if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
                 st.save(&root);
+                crate::studios::history::clear_log(&root);
             }
             self.vault = None;
             self.tabs.clear();
@@ -2273,6 +2282,17 @@ impl App {
             return;
         }
         if keep {
+            // Pull what the studios did this frame into the unified stack,
+            // draw the shared history panel, then reconcile once more.
+            history_dirty |= st.sync_history();
+            history_dirty |=
+                crate::studios::history::panel(&mut st, history_root.as_deref(), ui.ctx(), p);
+            history_dirty |= st.sync_history();
+            if history_dirty {
+                if let Some(root) = history_root.as_deref() {
+                    st.history.save_log(root);
+                }
+            }
             st.save_works_if_dirty(self.vault.as_ref().map(|v| v.root.as_path()));
             self.studio_dialogs(&mut st, ui.ctx());
             self.studio = Some(st);

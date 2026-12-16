@@ -606,8 +606,7 @@ impl BoardEditor {
                             let after = self.doc.board.clone();
                             if after != before {
                                 self.doc.mark_layer(&id);
-                                self.undo.push(Edit::Structure { before, after, tiles: Vec::new() });
-                                self.redo.clear();
+                                self.push_history(Edit::Structure { before, after, tiles: Vec::new() }, "mover camada");
                                 self.changed();
                             }
                         }

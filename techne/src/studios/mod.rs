@@ -10,6 +10,7 @@ pub mod chrome;
 pub mod cinema;
 pub mod dev;
 pub mod download;
+pub mod history;
 pub mod home;
 pub mod lace;
 pub mod light;
@@ -228,6 +229,8 @@ pub struct Studio {
     pub switch_vault: bool,
     /// What the person touched last, for the hub's continuation line.
     pub recent: Recent,
+    /// The unified undo/redo history shared by every studio.
+    pub history: history::History,
 }
 
 impl Studio {
@@ -250,7 +253,11 @@ impl Studio {
             toast: None,
             switch_vault: false,
             recent: Recent::load(root),
+            history: history::History::default(),
         };
+        // A fresh process has no live undo stacks: a log left by a previous
+        // run would only point at steps that no longer exist.
+        history::clear_log(root);
         st.refresh(root);
         if let Ok(tab) = std::env::var("TECHNE_VISUAL_TAB") {
             match tab.as_str() {
@@ -517,6 +524,7 @@ impl Default for Studio {
             toast: None,
             switch_vault: false,
             recent: Recent::default(),
+            history: history::History::default(),
         }
     }
 }
@@ -611,6 +619,17 @@ pub fn header(
             .clicked()
         {
             act.notes = true;
+        }
+        if crate::kit::icon_button(
+            ui,
+            crate::icons::CLOCK,
+            "histórico unificado (⌘Z · ⇧⌘Z)",
+            st.history.open,
+            p,
+        )
+        .clicked()
+        {
+            st.history.open = !st.history.open;
         }
     });
     ui.painter().hline(

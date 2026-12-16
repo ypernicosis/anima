@@ -75,6 +75,8 @@ pub struct Cinema {
     /// The pointer/focus that owns the current undo entry, so a drag or a
     /// typed word is one step and not one per frame.
     undo_gesture: Option<egui::Id>,
+    /// What this stack tells the unified history of the suite.
+    pub(crate) history: crate::studios::history::Feed,
     /// The `salvar / descartar / cancelar` dialog for leaving the studio.
     leave: Option<Leave>,
     /// Answered "descartar": the automatic save on the way out must not run.
@@ -196,6 +198,7 @@ impl Default for Cinema {
             undo: Vec::new(),
             redo: Vec::new(),
             undo_gesture: None,
+            history: crate::studios::history::Feed::fresh(),
             leave: None,
             discard: false,
             status: None,
@@ -263,10 +266,17 @@ impl Cinema {
     }
 
     fn clear_history(&mut self) {
+        self.clear_undo();
+        self.leave = None;
+    }
+
+    /// Empties the local stack and tells the unified history (new document,
+    /// or the "limpar" button of the history panel).
+    pub(crate) fn clear_undo(&mut self) {
         self.undo.clear();
         self.redo.clear();
         self.undo_gesture = None;
-        self.leave = None;
+        self.history.clear();
     }
 
     /// One undo entry for a whole gesture. Called before the mutation, with
@@ -286,6 +296,7 @@ impl Cinema {
             self.undo.remove(0);
         }
         self.redo.clear();
+        self.history.push("editar composição");
     }
 
     /// The pointer came up (or the field lost focus): the next edit is a new
@@ -309,16 +320,17 @@ impl Cinema {
         !self.redo.is_empty()
     }
 
-    fn undo(&mut self) -> bool {
+    pub(crate) fn undo(&mut self) -> bool {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
         self.redo.push(std::mem::replace(&mut self.comp, previous));
+        self.history.note_undo();
         self.after_history("desfeito.");
         true
     }
 
-    fn redo(&mut self) -> bool {
+    pub(crate) fn redo(&mut self) -> bool {
         let Some(next) = self.redo.pop() else {
             return false;
         };
@@ -326,6 +338,7 @@ impl Cinema {
         if self.undo.len() > 32 {
             self.undo.remove(0);
         }
+        self.history.note_redo();
         self.after_history("refeito.");
         true
     }

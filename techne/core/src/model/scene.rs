@@ -14,6 +14,17 @@ use motor::math::{v3, V3, M4};
 
 pub type Id = u32;
 
+// ── histórico local exposto ao histórico unificado ───────────────────────
+
+static NEXT_HISTORY_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn fresh_history_epoch() -> u64 {
+    NEXT_HISTORY_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Quantos rótulos recentes o `Main` guarda para o host reconciliar.
+const HISTORY_LABELS: usize = 64;
+
 // ── materials ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
@@ -156,6 +167,13 @@ pub struct Main {
     pub geometry_revision: u64,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    /// Contadores que o histórico unificado do techne lê para saber o que
+    /// mudou na pilha local sem ganchos em cada botão.
+    history_epoch: u64,
+    history_pushes: u64,
+    history_undone: u64,
+    history_redone: u64,
+    history_labels: Vec<String>,
 }
 
 impl Default for Main {
@@ -177,6 +195,11 @@ impl Main {
             geometry_revision: 1,
             undo: Vec::new(),
             redo: Vec::new(),
+            history_epoch: fresh_history_epoch(),
+            history_pushes: 0,
+            history_undone: 0,
+            history_redone: 0,
+            history_labels: Vec::new(),
         };
         let root = m.id();
         m.collections.push(Collection { id: root, name: "Cena".into(), parent: None, visible: true, expanded: true });
@@ -255,6 +278,7 @@ impl Main {
     // ── undo (whole-Main snapshots, like Blender's memfile undo) ─────────
 
     pub fn push_undo(&mut self, label: impl Into<String>) {
+        let label = label.into();
         let snap = Snapshot {
             objects: self.objects.clone(),
             meshes: self.meshes.clone(),
@@ -262,18 +286,53 @@ impl Main {
             collections: self.collections.clone(),
             active_collection: self.active_collection,
             next_id: self.next_id,
-            label: label.into(),
+            label: label.clone(),
         };
         self.undo.push(snap);
         if self.undo.len() > 32 {
             self.undo.remove(0);
         }
         self.redo.clear();
+        self.history_pushes += 1;
+        self.history_labels.push(label);
+        if self.history_labels.len() > HISTORY_LABELS {
+            self.history_labels.remove(0);
+        }
     }
 
     pub fn clear_history(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.history_epoch = fresh_history_epoch();
+        self.history_pushes = 0;
+        self.history_undone = 0;
+        self.history_redone = 0;
+        self.history_labels.clear();
+    }
+
+    /// Época da pilha local: muda quando o histórico é zerado.
+    pub fn history_epoch(&self) -> u64 {
+        self.history_epoch
+    }
+
+    /// Quantos passos locais foram empilhados desde o início da época.
+    pub fn history_pushes(&self) -> u64 {
+        self.history_pushes
+    }
+
+    /// Quantos desfazeres locais aconteceram (inclui os roteados pelo host).
+    pub fn history_undone(&self) -> u64 {
+        self.history_undone
+    }
+
+    /// Quantos refazeres locais aconteceram.
+    pub fn history_redone(&self) -> u64 {
+        self.history_redone
+    }
+
+    /// Os últimos rótulos empilhados na pilha local.
+    pub fn history_labels(&self) -> &[String] {
+        &self.history_labels
     }
 
     pub fn can_undo(&self) -> bool {
@@ -308,6 +367,7 @@ impl Main {
         self.redo.push(now);
         self.revision += 1;
         self.geometry_revision += 1;
+        self.history_undone += 1;
         true
     }
 
@@ -331,6 +391,7 @@ impl Main {
         self.undo.push(now);
         self.revision += 1;
         self.geometry_revision += 1;
+        self.history_redone += 1;
         true
     }
 

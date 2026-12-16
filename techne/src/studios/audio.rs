@@ -171,6 +171,8 @@ pub struct Audio {
     pub drag: Option<Drag>,
     undo: Vec<Session>,
     redo: Vec<Session>,
+    /// O que esta pilha conta ao histórico unificado da suíte.
+    pub(crate) history: crate::studios::history::Feed,
 
     // ── peaks and media facts, cached off the UI thread ──────────────
     peak_dir: PathBuf,
@@ -271,6 +273,7 @@ impl Default for Audio {
             drag: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            history: crate::studios::history::Feed::fresh(),
             peak_dir: PathBuf::new(),
             peaks_cache: HashMap::new(),
             peaks_failed: HashSet::new(),
@@ -507,8 +510,7 @@ impl Audio {
         self.scroll = 0.0;
         self.track_scroll = 0.0;
         self.fit_pending = 3;
-        self.undo.clear();
-        self.redo.clear();
+        self.clear_undo();
         self.invalidate(false);
         self.ensure_all_peaks();
         self.status = Some(format!("{} — {}", self.session.as_ref().map(|s| s.name.clone()).unwrap_or_default(), imported.note));
@@ -546,8 +548,7 @@ impl Audio {
             self.scroll = 0.0;
             self.track_scroll = 0.0;
             self.fit_pending = 3;
-            self.undo.clear();
-            self.redo.clear();
+            self.clear_undo();
             self.stop_playback(true);
             self.invalidate(false);
             self.ensure_all_peaks();
@@ -657,7 +658,7 @@ impl Audio {
             self.status = Some(format!("{} faixas na sessão", self.session.as_ref().map(|s| s.tracks.len()).unwrap_or(0)));
             return;
         }
-        self.push_undo();
+        self.push_undo_label("adicionar faixas");
         let at = self.playhead;
         let mut added = 0;
         for p in &audio {
@@ -841,7 +842,7 @@ impl Audio {
             Ok(midi) => {
                 let notes = midi.session_notes();
                 let n = notes.len();
-                self.push_undo();
+                self.push_undo_label("importar midi");
                 if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(track)) {
                     t.midi = notes;
                     if t.instrument.is_none() {
@@ -1320,31 +1321,48 @@ impl Audio {
     // ── undo ─────────────────────────────────────────────────────────
 
     pub(crate) fn push_undo(&mut self) {
+        self.push_undo_label("editar sessão");
+    }
+
+    pub(crate) fn push_undo_label(&mut self, label: &str) {
         if let Some(s) = &self.session {
             self.undo.push(s.clone());
             if self.undo.len() > 60 {
                 self.undo.remove(0);
             }
             self.redo.clear();
+            self.history.push(label);
         }
     }
 
-    pub(crate) fn undo(&mut self) {
-        let Some(prev) = self.undo.pop() else { return };
+    /// Empties the local stack and tells the unified history (another session
+    /// opened, or the "limpar" button of the history panel).
+    pub(crate) fn clear_undo(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.history.clear();
+    }
+
+    pub(crate) fn undo(&mut self) -> bool {
+        let Some(prev) = self.undo.pop() else { return false };
         if let Some(cur) = self.session.replace(prev) {
             self.redo.push(cur);
         }
+        self.history.note_undo();
         self.after_undo();
         self.status = Some("Desfeito.".into());
+        true
     }
 
-    pub(crate) fn redo(&mut self) {
-        let Some(next) = self.redo.pop() else { return };
+    pub(crate) fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else { return false };
         if let Some(cur) = self.session.replace(next) {
             self.undo.push(cur);
         }
+        self.history.note_redo();
         self.after_undo();
         self.status = Some("Refeito.".into());
+        true
     }
 
     fn after_undo(&mut self) {
@@ -1359,7 +1377,7 @@ impl Audio {
     }
 
     pub(crate) fn add_marker(&mut self) {
-        self.push_undo();
+        self.push_undo_label("criar marcador");
         let t = self.position();
         if let Some(s) = &mut self.session {
             let n = s.markers.iter().filter(|m| m.kind == "user").count() + 1;
@@ -1863,7 +1881,7 @@ impl Audio {
             self.stop_playback(true);
         } else if s && self.session.is_some() {
             if let Some((t, c)) = self.selected_clip {
-                self.push_undo();
+                self.push_undo_label("dividir clipe");
                 let at = self.position();
                 if let Some(sess) = &mut self.session {
                     if let Some(i) = sess.split_clip(t, c, at) {
@@ -1875,7 +1893,7 @@ impl Audio {
             }
         } else if (del || bs) && self.session.is_some() {
             if let Some((t, c)) = self.selected_clip {
-                self.push_undo();
+                self.push_undo_label("excluir clipe");
                 if let Some(sess) = &mut self.session {
                     if t < sess.tracks.len() && c < sess.tracks[t].clips.len() {
                         sess.tracks[t].clips.remove(c);

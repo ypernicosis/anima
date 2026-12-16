@@ -34,6 +34,7 @@ vision-dynamic = ["clip", "techne_core/ort-dynamic"]
 screenshot = ["eframe/__screenshot"]
 
 [dependencies]
+anima-core = { path = "../crates/anima-core" }
 techne_core = { path = "core" }
 motor = { path = "motor" }
 # `clipboard` and `links` connect egui to the system (copy/paste, `http(s)`

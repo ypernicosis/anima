@@ -435,6 +435,9 @@ pub struct Dev {
     /// Board snapshots before moving a track/pad/footprint or routing.
     pcb_undo: Vec<Pcb>,
     pcb_redo: Vec<Pcb>,
+    /// What the scene and board stacks tell the unified history.
+    pub(crate) scene_history: crate::studios::history::Feed,
+    pub(crate) pcb_history: crate::studios::history::Feed,
     /// One frame had an explicit snapshot: don't add a second at the end.
     scene_pushed: bool,
     /// The embedded runner that the play button drives.
@@ -542,6 +545,8 @@ impl Default for Dev {
             scene_redo: Vec::new(),
             pcb_undo: Vec::new(),
             pcb_redo: Vec::new(),
+            scene_history: crate::studios::history::Feed::fresh(),
+            pcb_history: crate::studios::history::Feed::fresh(),
             scene_pushed: false,
             play: Runner::default(),
             library_query: String::new(),
@@ -785,6 +790,7 @@ impl Dev {
         }
         self.scene_undo.push(self.scene.clone());
         self.scene_redo.clear();
+        self.scene_history.push("editar cena");
         self.scene_pushed = true;
     }
 
@@ -798,11 +804,12 @@ impl Dev {
             }
             self.scene_undo.push(before.clone());
             self.scene_redo.clear();
+            self.scene_history.push("editar cena");
         }
         true
     }
 
-    fn undo_scene(&mut self, root: &Path) -> bool {
+    pub(crate) fn undo_scene(&mut self, root: &Path) -> bool {
         let Some(prev) = self.scene_undo.pop() else {
             self.status = Some("nada para desfazer na cena.".into());
             return false;
@@ -813,11 +820,12 @@ impl Dev {
         self.sel_node = self.scene.selected_or_first(self.sel_node);
         self.save_scene(root);
         self.play.stop();
+        self.scene_history.note_undo();
         self.status = Some("cena restaurada.".into());
         true
     }
 
-    fn redo_scene(&mut self, root: &Path) -> bool {
+    pub(crate) fn redo_scene(&mut self, root: &Path) -> bool {
         let Some(next) = self.scene_redo.pop() else {
             self.status = Some("nada para refazer na cena.".into());
             return false;
@@ -828,6 +836,7 @@ impl Dev {
         self.sel_node = self.scene.selected_or_first(self.sel_node);
         self.save_scene(root);
         self.play.stop();
+        self.scene_history.note_redo();
         self.status = Some("cena refeita.".into());
         true
     }
@@ -841,6 +850,7 @@ impl Dev {
         }
         self.pcb_undo.push(self.pcb.clone());
         self.pcb_redo.clear();
+        self.pcb_history.push("editar placa");
     }
 
     fn save_pcb(&mut self, root: &Path) {
@@ -854,7 +864,7 @@ impl Dev {
         }
     }
 
-    fn undo_pcb(&mut self, root: &Path) -> bool {
+    pub(crate) fn undo_pcb(&mut self, root: &Path) -> bool {
         let Some(prev) = self.pcb_undo.pop() else {
             self.status = Some("nada para desfazer na placa.".into());
             return false;
@@ -863,11 +873,12 @@ impl Dev {
         self.pcb = prev;
         self.drc = self.pcb.drc();
         self.save_pcb(root);
+        self.pcb_history.note_undo();
         self.status = Some("placa restaurada.".into());
         true
     }
 
-    fn redo_pcb(&mut self, root: &Path) -> bool {
+    pub(crate) fn redo_pcb(&mut self, root: &Path) -> bool {
         let Some(next) = self.pcb_redo.pop() else {
             self.status = Some("nada para refazer na placa.".into());
             return false;
@@ -876,8 +887,39 @@ impl Dev {
         self.pcb = next;
         self.drc = self.pcb.drc();
         self.save_pcb(root);
+        self.pcb_history.note_redo();
         self.status = Some("placa refeita.".into());
         true
+    }
+
+    /// Empties the scene, board and code stacks and tells the unified history.
+    pub(crate) fn clear_undo(&mut self) {
+        self.scene_undo.clear();
+        self.scene_redo.clear();
+        self.scene_history.clear();
+        self.pcb_undo.clear();
+        self.pcb_redo.clear();
+        self.pcb_history.clear();
+        self.scene_pushed = false;
+        for b in &mut self.buffers {
+            b.clear_history();
+        }
+    }
+
+    /// Undoes / redoes one code buffer by its vault-relative path (the key of
+    /// the unified history entry).
+    pub(crate) fn undo_buffer(&mut self, key: &str) -> bool {
+        match self.buffers.iter_mut().find(|b| b.rel == key) {
+            Some(b) => b.undo(),
+            None => false,
+        }
+    }
+
+    pub(crate) fn redo_buffer(&mut self, key: &str) -> bool {
+        match self.buffers.iter_mut().find(|b| b.rel == key) {
+            Some(b) => b.redo(),
+            None => false,
+        }
     }
 
     // ── saída com alterações não salvas ─────────────────────────────────
