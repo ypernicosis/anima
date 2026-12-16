@@ -65,9 +65,17 @@ rodio = { version = "0.21", optional = true, default-features = false, features 
 # Only so the old web-view version's updater (`--features tauri/custom-protocol`)
 # can build this one; it has no code.
 tauri = { path = "compat/tauri", package = "tauri-compat" }
+# Real syntax trees for the dev studio's code mode (rust and gdscript).
+tree-sitter = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-gdscript = "6"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Kill the terminal's whole process group on unix (`kill(-pid, SIGKILL)`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # Icon, version fields and the DPI/long-path manifest of ateliet.exe.
 [target.'cfg(target_os = "macos")'.dependencies]
