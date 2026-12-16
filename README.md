@@ -133,6 +133,7 @@ desenvolvimento acontece só neste repositório.
 - `docs/ROADMAP.md` — o que vem depois e as dívidas conhecidas.
 - `docs/INTEGRACAO.md` — como as branches viram main.
 - `docs/RELATORIO.md` — o balanço da rodada, com provas e lacunas.
+- `docs/L2_DELEGACOES.md` — a onda l2: próximos passos, agentes, provas e lacunas.
 - `docs/ATUALIZACOES.md` — manifesto assinado, chave fixada, migração de config e "continuar".
 
 ## limpeza e instalação

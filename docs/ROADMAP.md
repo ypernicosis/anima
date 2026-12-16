@@ -46,3 +46,9 @@
 
 Nenhuma linha desta lista entra em `PARIDADE.md` como feita antes de ter teste
 ou screenshot. A tentação de dizer "quase pronto" é o maior risco do projeto.
+
+## l2 executado (2026-12-16)
+
+Os itens 1–8 desta onda foram delegados um por agente e integrados no `main`;
+o item 9 segue sem agente por decisão (local-first). O mapa de branches,
+commits, provas e lacunas está em `docs/L2_DELEGACOES.md`.
