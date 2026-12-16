@@ -4,6 +4,11 @@
 //! lista tudo antes de apagar, nunca sai do HOME do usuário e registra cada
 //! decisão no log. O modo padrão é `dry-run`: nada é apagado sem `--now`.
 //!
+//! O modo `--dev` (opt-in) estende o scan ao lixo de desenvolvimento
+//! (dist antigo, temporários de build, `.DS_Store` e entradas antigas de
+//! `.work`, poupando worktrees com alterações não commitadas) e ignora o
+//! limiar de espaço, porque é uma ação explícita no workspace.
+//!
 //! Regras que este módulo garante, e que os testes provam:
 //!
 //! - symlinks nunca são seguidos nem apagados; um link para fora do HOME é
@@ -28,6 +33,13 @@ pub const CACHE_AGE_DAYS: u64 = 14;
 pub const OLD_AGE_DAYS: u64 = 30;
 /// Downloads só saem depois de 90 dias e só com `--downloads`.
 pub const DOWNLOAD_AGE_DAYS: u64 = 90;
+/// Temporários de build (`*.tmp`, `*.rs.bk`, …) e `dist/` gerado: 7 dias.
+pub const TEMP_AGE_DAYS: u64 = 7;
+/// `dist/` gerado só sai depois de 7 dias sem atividade na árvore.
+pub const DIST_AGE_DAYS: u64 = 7;
+/// Entradas antigas de `.work` (worktrees/scratch): 5 dias por padrão,
+/// configurável com `--work-age-days`.
+pub const WORK_AGE_DAYS: u64 = 5;
 
 const DAY_SECS: u64 = 86_400;
 const LOCK_STALE_HOURS: u64 = 12;
@@ -97,6 +109,10 @@ pub struct Options {
     pub threshold_bytes: u64,
     pub mode: RunMode,
     pub downloads: bool,
+    /// Inclui lixo do workspace de desenvolvimento e ignora o limiar.
+    pub dev: bool,
+    /// Idade mínima (em dias) para entradas antigas de `.work`.
+    pub work_age_days: u64,
     pub free_override: Option<u64>,
 }
 
@@ -104,22 +120,52 @@ pub struct Options {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Cache,
+    AnimaCache,
     DerivedData,
     Log,
     CrashReporter,
     Incremental,
     Download,
+    Dist,
+    TempFile,
+    DsStore,
+    Work,
 }
 
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Cache => "cache",
+            Kind::AnimaCache => "anima-cache",
             Kind::DerivedData => "deriveddata",
             Kind::Log => "log",
             Kind::CrashReporter => "crash",
             Kind::Incremental => "incremental",
             Kind::Download => "download",
+            Kind::Dist => "dist",
+            Kind::TempFile => "temp",
+            Kind::DsStore => "ds-store",
+            Kind::Work => "worktree",
+        }
+    }
+}
+
+/// Parâmetros do scan. `ScanConfig::default()` é o agente de disco normal.
+#[derive(Clone, Debug)]
+pub struct ScanConfig {
+    pub downloads: bool,
+    pub dev: bool,
+    pub work_age_days: u64,
+    pub protected: Vec<PathBuf>,
+}
+
+impl Default for ScanConfig {
+    fn default() -> Self {
+        Self {
+            downloads: false,
+            dev: false,
+            work_age_days: WORK_AGE_DAYS,
+            protected: Vec::new(),
         }
     }
 }
@@ -212,15 +258,18 @@ pub fn free_bytes(path: &Path) -> Result<u64, Error> {
 }
 
 /// Lista candidatos sob `root`. Não apaga nada.
-pub fn scan(root: &Path, downloads: bool, protected: &[PathBuf]) -> Scan {
+pub fn scan(root: &Path, config: &ScanConfig) -> Scan {
     let mut scan = Scan::default();
     scan_caches(root, &mut scan);
     scan_derived_data(root, &mut scan);
-    scan_logs(root, &mut scan, protected);
+    scan_logs(root, &mut scan, &config.protected);
     scan_crash_reporter(root, &mut scan);
     scan_incrementals(root, &mut scan);
-    if downloads {
+    if config.downloads {
         scan_downloads(root, &mut scan);
+    }
+    if config.dev {
+        scan_dev(root, &mut scan, config.work_age_days);
     }
     scan.candidates
         .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
@@ -265,7 +314,9 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
         ..Outcome::default()
     };
 
-    if free > opts.threshold_bytes {
+    // Em `--dev` o limiar de disco não se aplica: o modo é uma limpeza
+    // explícita do workspace, sempre com dry-run como padrão.
+    if !opts.dev && free > opts.threshold_bytes {
         writeln!(
             out,
             "nada a fazer: {} livres (limiar {}).",
@@ -276,14 +327,26 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
         return Ok(outcome);
     }
 
-    let protected = vec![log.clone()];
-    let scan = scan(&root, opts.downloads, &protected);
+    let scan_config = ScanConfig {
+        downloads: opts.downloads,
+        dev: opts.dev,
+        work_age_days: opts.work_age_days,
+        protected: vec![log.clone()],
+    };
+    let scan = scan(&root, &scan_config);
     outcome.scan = scan.clone();
     let is_home = real_home().as_deref() == Some(root.as_path());
     let show = |p: &Path| display_path(&root, is_home, p);
 
     writeln!(out, "anima-clean — {}", opts.mode.id())?;
     writeln!(out, "raiz: {}", root.display())?;
+    if opts.dev {
+        writeln!(
+            out,
+            "escopo: dev (dist/tmp/.DS_Store/.work antigos; limiar de disco ignorado, .work > {} dias)",
+            opts.work_age_days
+        )?;
+    }
     writeln!(
         out,
         "volume livre: {} (limiar {})",
@@ -420,6 +483,29 @@ fn remove_candidate(root: &Path, candidate: &Candidate) -> Result<Removed, Strin
             if !meta.is_dir() {
                 return Err("não é diretório".into());
             }
+            // Worktree git só sai via `git worktree remove`, depois de
+            // reconferir que não há alterações não commitadas.
+            if candidate.kind == Kind::Work && is_git_worktree(&real) {
+                match worktree_clean(&real) {
+                    Ok(true) => {}
+                    Ok(false) => return Err("worktree com alterações não commitadas".into()),
+                    Err(reason) => return Err(format!("git status falhou: {reason}")),
+                }
+                let output = Command::new("git")
+                    .arg("-C")
+                    .arg(&real)
+                    .args(["worktree", "remove"])
+                    .arg(&real)
+                    .output()
+                    .map_err(|e| format!("git worktree remove: {e}"))?;
+                if !output.status.success() {
+                    return Err(format!(
+                        "git worktree remove: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                return Ok(Removed::Deleted);
+            }
             // Removemos o caminho canonicalizado, o mesmo que foi validado.
             fs::remove_dir_all(&real).map_err(|e| e.to_string())?;
         }
@@ -458,13 +544,18 @@ fn scan_caches(root: &Path, scan: &mut Scan) {
         if !meta.is_dir() {
             continue;
         }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        // O diretório `anima` nunca sai inteiro (é lista branca), mas os
+        // subcaches antigos que a suíte deixou dentro dele podem sair.
+        if name == "anima" {
+            scan_anima_cache(&path, scan);
+        }
         let Some(age) = age_days(&meta) else {
             continue;
         };
         if age <= CACHE_AGE_DAYS {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().to_lowercase();
         let protected = CACHE_PROTECTED.contains(&name.as_str());
         let whitelisted = CACHE_WHITELIST.contains(&name.as_str());
         let (bytes, files) = measure(&path);
@@ -483,6 +574,37 @@ fn scan_caches(root: &Path, scan: &mut Scan) {
         scan.candidates.push(Candidate {
             path,
             kind: Kind::Cache,
+            target: Target::Dir,
+            bytes,
+            files,
+            age_days: age,
+        });
+    }
+}
+
+/// Dentro de `~/Library/Caches/anima`, só subdiretórios antigos são
+/// candidatos; o diretório pai e arquivos soltos ficam. Usa o mtime mais novo
+/// da árvore para nunca apagar um target em uso.
+fn scan_anima_cache(dir: &Path, scan: &mut Scan) {
+    for entry in sorted_entries(dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Some(newest) = newest_mtime(&path) else {
+            continue;
+        };
+        let age = age_of(newest);
+        if age <= CACHE_AGE_DAYS {
+            continue;
+        }
+        let (bytes, files) = measure(&path);
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::AnimaCache,
             target: Target::Dir,
             bytes,
             files,
@@ -604,7 +726,8 @@ fn scan_incrementals(root: &Path, scan: &mut Scan) {
     }
 }
 
-/// Anda até achar um diretório `target`; só o `debug/incremental` é candidato.
+/// Anda até achar um diretório `target`; só `<profile>/incremental` é
+/// candidato (inclusive alvos cruzados `target/<triple>/<profile>/incremental`).
 /// O `target` inteiro nunca é apagado, nem com flag.
 fn walk_for_targets(dir: &Path, scan: &mut Scan, depth: u32) {
     if depth > 6 {
@@ -614,25 +737,7 @@ fn walk_for_targets(dir: &Path, scan: &mut Scan, depth: u32) {
         .file_name()
         .is_some_and(|name| name.to_string_lossy() == "target")
     {
-        let incremental = dir.join("debug").join("incremental");
-        if let Ok(meta) = fs::symlink_metadata(&incremental) {
-            if meta.is_dir() && !meta.file_type().is_symlink() {
-                if let Some(newest) = newest_mtime(&incremental) {
-                    let age = age_of(newest);
-                    if age > OLD_AGE_DAYS {
-                        let (bytes, files) = measure(&incremental);
-                        scan.candidates.push(Candidate {
-                            path: incremental,
-                            kind: Kind::Incremental,
-                            target: Target::Dir,
-                            bytes,
-                            files,
-                            age_days: age,
-                        });
-                    }
-                }
-            }
-        }
+        scan_target_incrementals(dir, scan);
         return;
     }
     for entry in sorted_entries(dir) {
@@ -649,6 +754,270 @@ fn walk_for_targets(dir: &Path, scan: &mut Scan, depth: u32) {
         }
         walk_for_targets(&path, scan, depth + 1);
     }
+}
+
+fn scan_target_incrementals(target: &Path, scan: &mut Scan) {
+    for profile in sorted_entries(target) {
+        let profile_path = profile.path();
+        let Ok(meta) = fs::symlink_metadata(&profile_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        consider_incremental(&profile_path.join("incremental"), scan);
+        // Alvos cruzados: target/<triple>/<profile>/incremental.
+        for sub in sorted_entries(&profile_path) {
+            let sub_path = sub.path();
+            let Ok(sub_meta) = fs::symlink_metadata(&sub_path) else {
+                continue;
+            };
+            if sub_meta.file_type().is_symlink() || !sub_meta.is_dir() {
+                continue;
+            }
+            consider_incremental(&sub_path.join("incremental"), scan);
+        }
+    }
+}
+
+fn consider_incremental(path: &Path, scan: &mut Scan) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return;
+    }
+    let Some(newest) = newest_mtime(path) else {
+        return;
+    };
+    let age = age_of(newest);
+    if age <= OLD_AGE_DAYS {
+        return;
+    }
+    let (bytes, files) = measure(path);
+    scan.candidates.push(Candidate {
+        path: path.to_path_buf(),
+        kind: Kind::Incremental,
+        target: Target::Dir,
+        bytes,
+        files,
+        age_days: age,
+    });
+}
+
+/// Lixo do workspace de desenvolvimento: `dist/` gerado, temporários de
+/// build, `.DS_Store` e entradas antigas de `.work`. Só roda com `--dev`.
+fn scan_dev(root: &Path, scan: &mut Scan, work_age_days: u64) {
+    for base in ["Documents", "Developer"] {
+        let dir = root.join(base);
+        if dir.is_dir() {
+            walk_dev(&dir, scan, work_age_days, 0);
+        }
+    }
+}
+
+fn walk_dev(dir: &Path, scan: &mut Scan, work_age_days: u64, depth: u32) {
+    if depth > 8 {
+        return;
+    }
+    for entry in sorted_entries(dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if meta.is_dir() {
+            if name == ".work" {
+                if depth <= 4 {
+                    scan_work_dir(&path, scan, work_age_days);
+                }
+                continue;
+            }
+            if name.ends_with(".tmp") {
+                consider_temp_dir(&path, scan);
+                continue;
+            }
+            if name == "dist" {
+                consider_dist(&path, scan);
+                continue;
+            }
+            if name == "target" || name == ".git" || name == "node_modules" || name.starts_with('.')
+            {
+                continue;
+            }
+            walk_dev(&path, scan, work_age_days, depth + 1);
+        } else if meta.is_file() {
+            if name == ".DS_Store" {
+                scan.candidates.push(Candidate {
+                    path,
+                    kind: Kind::DsStore,
+                    target: Target::File,
+                    bytes: meta.len(),
+                    files: 1,
+                    age_days: age_days(&meta).unwrap_or(0),
+                });
+                continue;
+            }
+            if !is_temp_name(&name) {
+                continue;
+            }
+            let Some(age) = age_days(&meta) else {
+                continue;
+            };
+            if age <= TEMP_AGE_DAYS {
+                continue;
+            }
+            scan.candidates.push(Candidate {
+                path,
+                kind: Kind::TempFile,
+                target: Target::File,
+                bytes: meta.len(),
+                files: 1,
+                age_days: age,
+            });
+        }
+    }
+}
+
+fn is_temp_name(name: &str) -> bool {
+    name.ends_with(".tmp")
+        || name.ends_with(".rs.bk")
+        || name.ends_with(".orig")
+        || name.ends_with(".rej")
+        || name.ends_with(".swp")
+        || name.ends_with(".swo")
+        || (name.ends_with('~') && name.len() > 1)
+}
+
+fn consider_temp_dir(path: &Path, scan: &mut Scan) {
+    let Some(newest) = newest_mtime(path) else {
+        return;
+    };
+    let age = age_of(newest);
+    if age <= TEMP_AGE_DAYS {
+        return;
+    }
+    let (bytes, files) = measure(path);
+    scan.candidates.push(Candidate {
+        path: path.to_path_buf(),
+        kind: Kind::TempFile,
+        target: Target::Dir,
+        bytes,
+        files,
+        age_days: age,
+    });
+}
+
+fn consider_dist(path: &Path, scan: &mut Scan) {
+    let Some(newest) = newest_mtime(path) else {
+        return;
+    };
+    let age = age_of(newest);
+    if age <= DIST_AGE_DAYS {
+        return;
+    }
+    let (bytes, files) = measure(path);
+    scan.candidates.push(Candidate {
+        path: path.to_path_buf(),
+        kind: Kind::Dist,
+        target: Target::Dir,
+        bytes,
+        files,
+        age_days: age,
+    });
+}
+
+/// Entradas antigas de `.work`: worktrees git só são candidatas quando
+/// `git status --porcelain` está vazio; scratch sem `.git` sai pela idade.
+/// O `.work` em si nunca é apagado.
+fn scan_work_dir(work: &Path, scan: &mut Scan, work_age_days: u64) {
+    for entry in sorted_entries(work) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if meta.is_file() && name == ".DS_Store" {
+            scan.candidates.push(Candidate {
+                path,
+                kind: Kind::DsStore,
+                target: Target::File,
+                bytes: meta.len(),
+                files: 1,
+                age_days: age_days(&meta).unwrap_or(0),
+            });
+            continue;
+        }
+        if !meta.is_dir() {
+            continue;
+        }
+        let Some(newest) = newest_mtime(&path) else {
+            continue;
+        };
+        let age = age_of(newest);
+        if age <= work_age_days {
+            continue;
+        }
+        if is_git_worktree(&path) {
+            match worktree_clean(&path) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let (bytes, _) = measure(&path);
+                    scan.ignored.push(Ignored {
+                        path,
+                        reason: "worktree com alterações não commitadas".into(),
+                        bytes,
+                    });
+                    continue;
+                }
+                Err(reason) => {
+                    let (bytes, _) = measure(&path);
+                    scan.ignored.push(Ignored {
+                        path,
+                        reason: format!("worktree não verificado: {reason}"),
+                        bytes,
+                    });
+                    continue;
+                }
+            }
+        }
+        let (bytes, files) = measure(&path);
+        scan.candidates.push(Candidate {
+            path,
+            kind: Kind::Work,
+            target: Target::Dir,
+            bytes,
+            files,
+            age_days: age,
+        });
+    }
+}
+
+fn is_git_worktree(path: &Path) -> bool {
+    fs::symlink_metadata(path.join(".git")).is_ok()
+}
+
+/// `true` só quando o worktree existe e não tem alterações nem arquivos
+/// não rastreados (ignorados não contam). `Err` quando o git não respondeu.
+fn worktree_clean(path: &Path) -> Result<bool, String> {
+    let output = Command::new("git")
+        .current_dir(path)
+        .args(["--no-optional-locks", "status", "--porcelain"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(stderr.trim().to_string());
+    }
+    Ok(output.stdout.iter().all(|b| b.is_ascii_whitespace()))
 }
 
 fn scan_downloads(root: &Path, scan: &mut Scan) {
@@ -869,8 +1238,9 @@ fn log_run(
     let started = timestamp(SystemTime::now());
     let mut lines = Vec::new();
     lines.push(format!(
-        "{started} anima-clean mode={} root={} free={} threshold={} candidates={} bytes={}",
+        "{started} anima-clean mode={} dev={} root={} free={} threshold={} candidates={} bytes={}",
         opts.mode.id(),
+        opts.dev,
         root.display(),
         free,
         opts.threshold_bytes,
@@ -1027,6 +1397,27 @@ mod tests {
             .unwrap();
     }
 
+    /// Envelhece a árvore inteira (filhos antes dos pais), sem seguir symlinks.
+    fn age_tree(path: &Path, days: u64) {
+        fn walk(path: &Path, days: u64) {
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                return;
+            };
+            if meta.file_type().is_symlink() {
+                return;
+            }
+            if meta.is_dir() {
+                if let Ok(read) = fs::read_dir(path) {
+                    for entry in read.flatten() {
+                        walk(&entry.path(), days);
+                    }
+                }
+            }
+            age(path, days);
+        }
+        walk(path, days);
+    }
+
     fn fixture() -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("home");
@@ -1117,6 +1508,8 @@ mod tests {
             threshold_bytes: DEFAULT_THRESHOLD_MB * 1024 * 1024,
             mode,
             downloads: false,
+            dev: false,
+            work_age_days: WORK_AGE_DAYS,
             free_override: Some(free),
         }
     }
@@ -1128,7 +1521,7 @@ mod tests {
     #[test]
     fn scan_respects_ages_whitelist_and_symlinks() {
         let fx = fixture();
-        let scan = scan(&fx.root, false, &[]);
+        let scan = scan(&fx.root, &ScanConfig::default());
         let found: Vec<&Path> = scan
             .candidates
             .iter()
@@ -1365,5 +1758,325 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2.0 KB");
         assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+    }
+
+    #[test]
+    fn anima_cache_old_subdir_is_cleaned_but_parent_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+
+        write(
+            &root.join("Library/Caches/anima/target-velho/chunk.o"),
+            4096,
+        );
+        age_tree(&root.join("Library/Caches/anima/target-velho"), 20);
+        write(&root.join("Library/Caches/anima/target-novo/chunk.o"), 1024);
+        write(&root.join("Library/Caches/anima/solto.bin"), 512);
+        age(&root.join("Library/Caches/anima/solto.bin"), 90);
+        age(&root.join("Library/Caches/anima"), 90);
+
+        let scan = scan(&root, &ScanConfig::default());
+        let found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
+        assert_eq!(found, vec![Path::new("Library/Caches/anima/target-velho")]);
+        assert!(scan.candidates[0].kind == Kind::AnimaCache);
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.path == root.join("Library/Caches/anima") && i.reason == "lista branca"));
+
+        let mut opts = options(&root, RunMode::Now, 0);
+        opts.log = tmp.path().join("clean.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert!(!root.join("Library/Caches/anima/target-velho").exists());
+        assert!(root.join("Library/Caches/anima/target-novo").exists());
+        assert!(root.join("Library/Caches/anima/solto.bin").exists());
+        assert!(root.join("Library/Caches/anima").is_dir());
+    }
+
+    #[test]
+    fn incremental_profiles_are_cleaned_and_target_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+
+        write(
+            &root.join("Documents/proj/target/release/incremental/app-1/chunk.o"),
+            2048,
+        );
+        age_tree(&root.join("Documents/proj/target/release/incremental"), 40);
+        write(
+            &root.join("Documents/proj/target/debug/incremental/recente/chunk.o"),
+            256,
+        );
+        write(&root.join("Documents/proj/target/deps/velho.bin"), 512);
+
+        let scan = scan(&root, &ScanConfig::default());
+        let found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
+        assert_eq!(
+            found,
+            vec![Path::new("Documents/proj/target/release/incremental")]
+        );
+
+        let mut opts = options(&root, RunMode::Now, 0);
+        opts.log = tmp.path().join("clean.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert!(!root
+            .join("Documents/proj/target/release/incremental")
+            .exists());
+        assert!(root.join("Documents/proj/target/release").is_dir());
+        assert!(root
+            .join("Documents/proj/target/debug/incremental/recente/chunk.o")
+            .exists());
+        assert!(root.join("Documents/proj/target/deps/velho.bin").exists());
+    }
+
+    #[test]
+    fn dev_scan_finds_junk_respects_ages_and_dry_run_deletes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write(&outside.path().join("precioso.txt"), 32);
+
+        write(&root.join("Documents/proj/src/main.rs"), 100);
+        write(&root.join("Documents/proj/dist/velho/app.bin"), 8192);
+        age_tree(&root.join("Documents/proj/dist"), 12);
+        write(&root.join("Documents/outro/dist/novo/app.bin"), 1024);
+        write(&root.join("Documents/proj/velho.tmp"), 600);
+        age(&root.join("Documents/proj/velho.tmp"), 10);
+        write(&root.join("Documents/proj/cache.tmp/parte.bin"), 700);
+        age_tree(&root.join("Documents/proj/cache.tmp"), 10);
+        write(&root.join("Documents/proj/notas.rs.bk"), 300);
+        age(&root.join("Documents/proj/notas.rs.bk"), 10);
+        write(&root.join("Documents/proj/recente.tmp"), 200);
+        write(&root.join("Documents/proj/.DS_Store"), 100);
+        write(&root.join("Documents/proj/src/.DS_Store"), 50);
+        write(
+            &root.join("Documents/proj/.work/velho-scratch/dados.bin"),
+            4096,
+        );
+        age_tree(&root.join("Documents/proj/.work/velho-scratch"), 10);
+        write(
+            &root.join("Documents/proj/.work/recente-scratch/dados.bin"),
+            2048,
+        );
+        write(&root.join("Documents/proj/.work/.DS_Store"), 40);
+        write(&root.join("Developer/app/antigo.orig"), 350);
+        age(&root.join("Developer/app/antigo.orig"), 10);
+
+        // Symlinks (inclusive com nome de alvo dev) nunca entram.
+        symlink(outside.path(), root.join("Documents/fora")).unwrap();
+        symlink(
+            outside.path().join("precioso.txt"),
+            root.join("Documents/outro/.DS_Store"),
+        )
+        .unwrap();
+
+        // Sem --dev, nada disso é candidato.
+        let base = scan(&root, &ScanConfig::default());
+        assert!(
+            base.candidates.is_empty(),
+            "scan base achou lixo dev: {:?}",
+            base.candidates
+        );
+
+        let dev_config = ScanConfig {
+            dev: true,
+            ..ScanConfig::default()
+        };
+        let dev = scan(&root, &dev_config);
+        let found: Vec<&Path> = dev.candidates.iter().map(|c| relative(&root, c)).collect();
+        for expected in [
+            "Documents/proj/dist",
+            "Documents/proj/velho.tmp",
+            "Documents/proj/cache.tmp",
+            "Documents/proj/notas.rs.bk",
+            "Documents/proj/.DS_Store",
+            "Documents/proj/src/.DS_Store",
+            "Documents/proj/.work/velho-scratch",
+            "Documents/proj/.work/.DS_Store",
+            "Developer/app/antigo.orig",
+        ] {
+            assert!(
+                found.contains(&Path::new(expected)),
+                "faltou candidato {expected}: {found:?}"
+            );
+        }
+        assert_eq!(found.len(), 9, "{found:?}");
+        assert!(!found.contains(&Path::new("Documents/outro/dist/novo")));
+        assert!(!found.contains(&Path::new("Documents/proj/recente.tmp")));
+        assert!(!found.contains(&Path::new("Documents/proj/.work/recente-scratch")));
+        assert!(!found.contains(&Path::new("Documents/proj/src/main.rs")));
+
+        // Dry-run em modo dev lista e não apaga; limiar alto é ignorado.
+        let mut dry_opts = options(&root, RunMode::DryRun, 10 * 1024 * 1024 * 1024);
+        dry_opts.dev = true;
+        dry_opts.log = tmp.path().join("clean.log");
+        let mut out = Vec::new();
+        let dry = run(&dry_opts, &mut out).unwrap();
+        assert!(!dry.did_nothing);
+        assert!(dry.deleted.is_empty());
+        assert_eq!(dry.scan.candidates.len(), 9);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("escopo: dev"), "{text}");
+        assert!(text.contains("nada foi apagado"), "{text}");
+        assert!(root.join("Documents/proj/velho.tmp").exists());
+        assert!(root.join("Documents/proj/dist/velho/app.bin").exists());
+        assert!(root
+            .join("Documents/proj/.work/velho-scratch/dados.bin")
+            .exists());
+        let log = fs::read_to_string(tmp.path().join("clean.log")).unwrap();
+        assert!(log.contains("mode=dry-run dev=true"), "{log}");
+
+        // --now com o mesmo limiar alto age mesmo assim (modo dev explícito).
+        let mut now_opts = dry_opts.clone();
+        now_opts.mode = RunMode::Now;
+        now_opts.log = tmp.path().join("clean-now.log");
+        let mut out = Vec::new();
+        let now = run(&now_opts, &mut out).unwrap();
+        assert!(now.failed.is_empty(), "{:?}", now.failed);
+        assert_eq!(now.deleted.len(), 9);
+        assert!(now.freed_bytes() >= 8192 + 600 + 700 + 300 + 100 + 50 + 4096 + 40 + 350);
+        for gone in [
+            "Documents/proj/dist",
+            "Documents/proj/velho.tmp",
+            "Documents/proj/cache.tmp",
+            "Documents/proj/notas.rs.bk",
+            "Documents/proj/.DS_Store",
+            "Documents/proj/src/.DS_Store",
+            "Documents/proj/.work/velho-scratch",
+            "Documents/proj/.work/.DS_Store",
+            "Developer/app/antigo.orig",
+        ] {
+            assert!(!root.join(gone).exists(), "{gone} ficou para trás");
+        }
+        assert!(root.join("Documents/proj/src/main.rs").exists());
+        assert!(root.join("Documents/outro/dist/novo/app.bin").exists());
+        assert!(root.join("Documents/proj/recente.tmp").exists());
+        assert!(root
+            .join("Documents/proj/.work/recente-scratch/dados.bin")
+            .exists());
+        assert!(root.join("Documents/proj/.work").is_dir());
+        assert!(root.join("Documents/fora").is_symlink());
+        assert!(outside.path().join("precioso.txt").exists());
+    }
+
+    #[test]
+    fn old_git_worktree_is_removed_only_when_clean() {
+        assert!(Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(root.join("Documents/proj/.work")).unwrap();
+        let repo = root.join("Documents/proj/repo");
+        fs::create_dir_all(&repo).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args([
+                    "-c",
+                    "user.name=teste",
+                    "-c",
+                    "user.email=teste@example.invalid",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap()
+        };
+        assert!(git(&repo, &["init", "-q"]).status.success());
+        write(&repo.join("a.txt"), 10);
+        assert!(git(&repo, &["add", "a.txt"]).status.success());
+        assert!(git(&repo, &["commit", "-qm", "init"]).status.success());
+
+        let clean = root.join("Documents/proj/.work/limpo");
+        let dirty = root.join("Documents/proj/.work/sujo");
+        let clean_s = clean.to_str().unwrap().to_string();
+        let dirty_s = dirty.to_str().unwrap().to_string();
+        assert!(
+            git(&repo, &["worktree", "add", "-q", &clean_s, "-b", "limpo"])
+                .status
+                .success()
+        );
+        assert!(
+            git(&repo, &["worktree", "add", "-q", &dirty_s, "-b", "sujo"])
+                .status
+                .success()
+        );
+        write(&dirty.join("a.txt"), 20);
+        write(&dirty.join("novo.txt"), 5);
+        age_tree(&clean, 10);
+        age_tree(&dirty, 10);
+
+        let dev_config = ScanConfig {
+            dev: true,
+            ..ScanConfig::default()
+        };
+        let scan = scan(&root, &dev_config);
+        let found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
+        assert_eq!(found, vec![Path::new("Documents/proj/.work/limpo")]);
+        assert!(scan
+            .ignored
+            .iter()
+            .any(|i| i.path.ends_with(".work/sujo") && i.reason.contains("alterações")));
+
+        let mut opts = options(&root, RunMode::Now, 0);
+        opts.dev = true;
+        opts.log = tmp.path().join("clean.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert!(outcome
+            .deleted
+            .iter()
+            .any(|c| c.path.ends_with(".work/limpo")));
+        assert!(!clean.exists());
+        assert!(dirty.exists());
+        assert!(dirty.join("novo.txt").exists());
+        assert!(repo.join("a.txt").exists());
+        let list = git(&repo, &["worktree", "list", "--porcelain"]);
+        let text = String::from_utf8_lossy(&list.stdout);
+        assert!(!text.contains("limpo"), "{text}");
+        assert!(text.contains("sujo"), "{text}");
+    }
+
+    #[test]
+    fn work_age_days_is_configurable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        write(&root.join("Documents/proj/.work/meio/dados.bin"), 1024);
+        age_tree(&root.join("Documents/proj/.work/meio"), 6);
+
+        let strict = scan(
+            &root,
+            &ScanConfig {
+                dev: true,
+                work_age_days: 10,
+                ..ScanConfig::default()
+            },
+        );
+        assert!(strict.candidates.is_empty());
+        let loose = scan(
+            &root,
+            &ScanConfig {
+                dev: true,
+                work_age_days: 3,
+                ..ScanConfig::default()
+            },
+        );
+        assert_eq!(loose.candidates.len(), 1);
+        assert_eq!(loose.candidates[0].kind, Kind::Work);
     }
 }
