@@ -153,6 +153,13 @@ fn dev_tree() -> Tree {
         &root.join("Documents/proj/.work/recente-scratch/dados.bin"),
         1024,
     );
+    write(&root.join("Documents/proj/.work/venv/bin/python"), 1024);
+    age_tree(&root.join("Documents/proj/.work/venv"), 10);
+    write(
+        &root.join("Documents/proj/.work/l2/agente-antigo/dados.bin"),
+        1024,
+    );
+    age_tree(&root.join("Documents/proj/.work/l2"), 10);
 
     Tree {
         log: tmp.path().join("clean.log"),
@@ -209,6 +216,15 @@ fn dev_mode_dry_run_then_now_ignores_threshold_and_only_deletes_dev_junk() {
         .root
         .join("Documents/proj/.work/recente-scratch/dados.bin")
         .exists());
+    assert!(tree
+        .root
+        .join("Documents/proj/.work/venv/bin/python")
+        .exists());
+    assert!(tree
+        .root
+        .join("Documents/proj/.work/l2/agente-antigo/dados.bin")
+        .exists());
+    assert!(stdout.contains("protegido, nunca apagar"), "{stdout}");
     assert!(tree.root.join("Documents/proj/.work").is_dir());
 }
 
