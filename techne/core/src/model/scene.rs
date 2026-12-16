@@ -8,6 +8,7 @@
 //! slots, and `Main::eval_mesh` is the copy-on-write evaluation the renderer
 //! consumes.
 
+use super::anim::{AnimTrack, Interp};
 use super::bmesh::{BMesh, Element};
 use super::modifiers::Modifier;
 use motor::math::{v3, V3, M4};
@@ -46,7 +47,7 @@ impl Material {
 
 // ── transforms ───────────────────────────────────────────────────────────
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
     pub location: V3,
     pub rotation: V3,
@@ -108,6 +109,8 @@ pub struct Object {
     /// Material slots: ids into `Main::materials`.
     pub materials: Vec<Id>,
     pub color: [f32; 3],
+    /// Transform keyframes of this object (`AnimTrack::is_empty` = static).
+    pub anim: AnimTrack,
 }
 
 impl Object {
@@ -453,6 +456,7 @@ impl Main {
             collection,
             materials,
             color,
+            anim: AnimTrack::default(),
         });
         for o in &mut self.objects {
             if o.id != obj_id {
@@ -479,6 +483,7 @@ impl Main {
             collection,
             materials: Vec::new(),
             color: [0.9, 0.7, 0.4],
+            anim: AnimTrack::default(),
         });
         for o in &mut self.objects {
             if o.id != id {
@@ -634,6 +639,68 @@ impl Main {
             o.name = name.into();
         }
         self.revision += 1;
+    }
+
+    // ── object animation (transform keyframes) ───────────────────────────
+
+    /// Inserts or replaces a key at `time` (seconds) holding the object's
+    /// current transform. Returns false when the object does not exist.
+    pub fn key_object(&mut self, id: Id, time: f32, interp: Interp) -> bool {
+        let Some(o) = self.object_mut(id) else { return false };
+        let key = super::anim::Keyframe::from_transform(time, &o.transform, interp);
+        o.anim.insert(key);
+        self.revision += 1;
+        true
+    }
+
+    pub fn remove_key(&mut self, id: Id, time: f32) -> bool {
+        let Some(o) = self.object_mut(id) else { return false };
+        let removed = o.anim.remove_at(time);
+        if removed {
+            self.revision += 1;
+        }
+        removed
+    }
+
+    pub fn clear_animation(&mut self, id: Id) -> bool {
+        let Some(o) = self.object_mut(id) else { return false };
+        let had = !o.anim.is_empty();
+        o.anim.keys.clear();
+        if had {
+            self.revision += 1;
+        }
+        had
+    }
+
+    /// Evaluates every animated object's track at `time` and writes the result
+    /// into its transform (the dependency-graph side of the playhead). Returns
+    /// how many objects were updated. Undo snapshots keep the keys, so an
+    /// evaluation is not an undo step and never touches the undo stack.
+    pub fn apply_animation(&mut self, time: f32) -> usize {
+        let mut n = 0;
+        for o in &mut self.objects {
+            if o.anim.is_empty() {
+                continue;
+            }
+            if let Some(tf) = o.anim.evaluate(time) {
+                o.transform = tf;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.revision += 1;
+        }
+        n
+    }
+
+    /// Largest key time across all objects (0 when nothing is animated).
+    pub fn animation_duration(&self) -> f32 {
+        self.objects.iter().map(|o| o.anim.duration()).fold(0.0, f32::max)
+    }
+
+    /// Total number of keys in the scene.
+    pub fn key_count(&self) -> usize {
+        self.objects.iter().map(|o| o.anim.len()).sum()
     }
 
     // ── RNA-style property access ───────────────────────────────────────
@@ -896,6 +963,50 @@ mod tests {
         let world = m.object_world(id).unwrap();
         assert!((world.m[0] - 2.0).abs() < 1e-5);
         assert!((world.m[3] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn animar_um_objeto_avalia_a_trilha_e_escreve_o_transform_na_cena() {
+        let mut m = Main::new();
+        let id = m.add_primitive(Primitive::Cube, 2.0);
+        assert_eq!(m.animation_duration(), 0.0);
+        assert_eq!(m.apply_animation(1.0), 0, "sem chaves nada é tocado");
+
+        // key 1 at t=0: origin, unit scale
+        assert!(m.key_object(id, 0.0, Interp::Linear));
+        // key 2 at t=2: moved and scaled
+        {
+            let o = m.object_mut(id).unwrap();
+            o.transform.location = v3(4.0, 0.0, 2.0);
+            o.transform.scale = v3(2.0, 2.0, 2.0);
+        }
+        assert!(m.key_object(id, 2.0, Interp::Linear));
+        assert_eq!(m.key_count(), 2);
+        assert!((m.animation_duration() - 2.0).abs() < 1e-5);
+
+        // moving the playhead to t=1 interpolates halfway
+        assert_eq!(m.apply_animation(1.0), 1);
+        let tf = m.object(id).unwrap().transform.clone();
+        assert!((tf.location.x - 2.0).abs() < 1e-4, "{:?}", tf.location);
+        assert!((tf.location.z - 1.0).abs() < 1e-4, "{:?}", tf.location);
+        assert!((tf.scale.x - 1.5).abs() < 1e-4);
+        // t=0 returns to the first key; t=5 clamps to the last one
+        m.apply_animation(0.0);
+        assert!(m.object(id).unwrap().transform.location.len() < 1e-5);
+        m.apply_animation(5.0);
+        assert!((m.object(id).unwrap().transform.location.x - 4.0).abs() < 1e-4);
+
+        // undo keeps the keys: the track lives on the object, inside the snapshot
+        assert_eq!(m.key_count(), 2);
+        m.push_undo("inserir chave");
+        m.key_object(id, 1.0, Interp::Constant);
+        assert_eq!(m.key_count(), 3);
+        assert!(m.undo());
+        assert_eq!(m.object(id).unwrap().anim.len(), 2, "o desfazer volta as chaves junto");
+        assert!(m.remove_key(id, 2.0));
+        assert_eq!(m.object(id).unwrap().anim.len(), 1);
+        assert!(m.clear_animation(id));
+        assert_eq!(m.key_count(), 0);
     }
 
     #[test]

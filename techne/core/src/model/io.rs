@@ -65,6 +65,7 @@ pub fn save(main: &Main, path: &Path) -> Result<(), String> {
             "collection": o.collection,
             "materials": o.materials,
             "modifiers": serde_json::to_value(&o.modifiers).map_err(|e| e.to_string())?,
+            "anim": serde_json::to_value(&o.anim).map_err(|e| e.to_string())?,
         });
         if let Some(mesh) = mesh {
             v["mesh_name"] = json!(mesh.name);
@@ -72,6 +73,9 @@ pub fn save(main: &Main, path: &Path) -> Result<(), String> {
             v["faces"] = json!(mesh.bm.faces.iter().map(|f| f.verts.clone()).collect::<Vec<_>>());
             v["face_materials"] = json!(mesh.bm.faces.iter().map(|f| f.material).collect::<Vec<_>>());
             v["face_smooth"] = json!(mesh.bm.faces.iter().map(|f| f.smooth).collect::<Vec<_>>());
+            if !mesh.bm.uvs.is_empty() {
+                v["uvs"] = json!(mesh.bm.uvs);
+            }
         }
         objects.push(v);
     }
@@ -160,6 +164,10 @@ pub fn load(main: &mut Main, path: &Path) -> Result<(), String> {
                         f.smooth = *s;
                     }
                 }
+                mesh.uvs = o["uvs"].as_array().map(|a| a.iter().map(|uv| [uv[0].as_f64().unwrap_or(0.0) as f32, uv[1].as_f64().unwrap_or(0.0) as f32]).collect::<Vec<_>>()).unwrap_or_default();
+                if mesh.uvs.len() != mesh.verts.len() {
+                    mesh.uvs.clear();
+                }
                 fresh.add_mesh_object_with_materials(name.clone(), mesh, mats.clone())
             } else {
                 let at = point(&o["location"]);
@@ -182,6 +190,9 @@ pub fn load(main: &mut Main, path: &Path) -> Result<(), String> {
                 obj.collection = collection;
                 if let Ok(mods) = serde_json::from_value::<Vec<Modifier>>(o["modifiers"].clone()) {
                     obj.modifiers = mods;
+                }
+                if let Ok(anim) = serde_json::from_value::<super::anim::AnimTrack>(o["anim"].clone()) {
+                    obj.anim = anim;
                 }
             }
         }
@@ -331,6 +342,32 @@ mod tests {
         assert_eq!(n.object(n.objects[0].id).unwrap().name, "cubo");
         assert!((n.object(n.objects[0].id).unwrap().transform.location.x - 1.0).abs() < 1e-4);
         assert_eq!(n.eval_mesh(n.objects[0].id).unwrap().faces.len(), 26);
+    }
+
+    #[test]
+    fn o_tmodel_preserva_uv_e_chaves_de_animacao() {
+        use crate::model::{Interp, UvProjection};
+        let mut m = Main::new();
+        let id = m.add_primitive(Primitive::Cube, 2.0);
+        let o = m.object_mut(id).unwrap();
+        o.transform.location = v3(0.0, 0.0, 0.0);
+        m.object_mesh_mut(id).unwrap().uv_project(UvProjection::Sphere);
+        m.key_object(id, 0.0, Interp::Linear);
+        m.object_mut(id).unwrap().transform.location = v3(3.0, 1.0, -2.0);
+        m.object_mut(id).unwrap().transform.rotation = v3(0.0, 45.0, 0.0);
+        m.key_object(id, 2.0, Interp::Ease);
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("anim.tmodel");
+        save(&m, &p).unwrap();
+        let mut n = Main::new();
+        load(&mut n, &p).unwrap();
+        let o = n.object(n.objects[0].id).unwrap();
+        assert_eq!(o.anim.len(), 2, "as duas chaves voltam do arquivo");
+        assert_eq!(o.anim.keys[0].interp, Interp::Linear);
+        assert_eq!(o.anim.keys[1].interp, Interp::Ease);
+        let bm = n.object_mesh(o.id).unwrap();
+        assert_eq!(bm.uvs.len(), bm.verts.len());
+        assert_eq!(bm.uvs, m.object_mesh(id).unwrap().uvs);
     }
 
     #[test]

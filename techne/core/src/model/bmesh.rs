@@ -36,6 +36,11 @@ pub struct BMesh {
     pub verts: Vec<BMVert>,
     pub edges: Vec<BMEdge>,
     pub faces: Vec<BMFace>,
+    /// Optional UV coordinate per vertex (same index as `verts`). Empty means
+    /// the mesh has no UV layer yet; [`BMesh::ensure_uvs`] or the projections
+    /// in [`super::uv`] fill it. When non-empty the invariant
+    /// `uvs.len() == verts.len()` is kept by `compact`.
+    pub uvs: Vec<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +78,7 @@ impl BMesh {
                 .enumerate()
                 .map(|(i, verts)| BMFace { verts, sel: false, material: face_material.as_ref().and_then(|m| m.get(i).copied()).unwrap_or(0), smooth: false })
                 .collect(),
+            uvs: Vec::new(),
         };
         m.rebuild_edges();
         m
@@ -430,13 +436,22 @@ impl BMesh {
         }
         let mut remap = vec![u32::MAX; self.verts.len()];
         let mut verts = Vec::with_capacity(self.verts.len());
+        let had_uvs = !self.uvs.is_empty();
+        let old_uvs = std::mem::take(&mut self.uvs);
+        let mut uvs: Vec<[f32; 2]> = if had_uvs { Vec::with_capacity(verts.capacity()) } else { Vec::new() };
         for (i, v) in self.verts.iter().enumerate() {
             if used[i] {
                 remap[i] = verts.len() as u32;
                 verts.push(v.clone());
+                if had_uvs {
+                    uvs.push(old_uvs.get(i).copied().unwrap_or([0.0, 0.0]));
+                }
             }
         }
         self.verts = verts;
+        if had_uvs {
+            self.uvs = uvs;
+        }
         let mut faces = Vec::with_capacity(self.faces.len());
         for f in &self.faces {
             let mut vs = Vec::with_capacity(f.verts.len());
