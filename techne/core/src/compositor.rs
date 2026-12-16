@@ -1282,8 +1282,19 @@ impl Comp {
         Some(())
     }
 
+    /// Output dimensions of an export in `proxy` mode (even, at least 2).
+    pub fn export_dims(&self, proxy: crate::cinema::ProxyMode) -> (u32, u32) {
+        proxy.dims(self.width, self.height)
+    }
+
     /// Renders the comp to an MP4 with ffmpeg. Blocking; call from a worker.
     pub fn export(&self, root: &Path, _rel: &str, out: &Path) -> Result<PathBuf, String> {
+        self.export_scaled(root, out, 1.0, &mut |_| {})
+    }
+
+    /// Like `export`, but renders at `scale` (the proxy mode's scale, 1.0 for
+    /// full size) and calls `progress` with 0..=1 after every frame.
+    pub fn export_scaled(&self, root: &Path, out: &Path, scale: f32, progress: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
         let ff = crate::board::export::ffmpeg_path().ok_or_else(|| {
             let hint = if cfg!(windows) { "winget install Gyan.FFmpeg" } else if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "sudo apt install ffmpeg" };
             format!("Para exportar o filme, instale o ffmpeg ({hint}).")
@@ -1291,8 +1302,9 @@ impl Comp {
         if let Some(dir) = out.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let w = (self.width & !1).max(2);
-        let h = (self.height & !1).max(2);
+        let scale = scale.clamp(0.25, 1.0);
+        let w = (((self.width as f32 * scale).round() as u32) & !1).max(2);
+        let h = (((self.height as f32 * scale).round() as u32) & !1).max(2);
         let fps = self.fps.clamp(1.0, 120.0);
         let mut cmd = crate::util::command(&ff);
         cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &format!("{fps:.3}"), "-i", "-"]);
@@ -1312,19 +1324,29 @@ impl Comp {
         use std::io::Write as _;
         let total = (self.duration * fps).ceil().max(1.0) as u64;
         let mut cache = RenderCache::default();
+        let (wu, hu) = (w as usize, h as usize);
+        let mut rgba = vec![0u8; wu * hu * 4];
         for i in 0..total {
             let t = i as f64 / fps;
-            let frame = self.render(root, t, 1.0, &mut cache).ok_or("não consegui desenhar o quadro")?;
-            // tiny-skia stores premultiplied pixels; ffmpeg wants straight RGBA
-            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-            for px in frame.data().chunks_exact(4) {
-                let a = px[3] as u16;
-                if a == 0 {
-                    rgba.extend_from_slice(&[0, 0, 0, 0]);
-                } else {
-                    rgba.extend_from_slice(&[((px[0] as u16 * 255) / a).min(255) as u8, ((px[1] as u16 * 255) / a).min(255) as u8, ((px[2] as u16 * 255) / a).min(255) as u8, px[3]]);
+            let frame = self.render(root, t, scale, &mut cache).ok_or("não consegui desenhar o quadro")?;
+            // tiny-skia stores premultiplied pixels; ffmpeg wants straight RGBA.
+            // Copied cell by cell so an odd composition size crops to the even
+            // encoder size instead of shifting rows.
+            let (fw, fh) = (frame.width() as usize, frame.height() as usize);
+            let src = frame.data();
+            for y in 0..hu.min(fh) {
+                for x in 0..wu.min(fw) {
+                    let s = &src[(y * fw + x) * 4..][..4];
+                    let a = s[3] as u16;
+                    let d = &mut rgba[(y * wu + x) * 4..][..4];
+                    if a == 0 {
+                        d.copy_from_slice(&[0, 0, 0, 0]);
+                    } else {
+                        d.copy_from_slice(&[((s[0] as u16 * 255) / a).min(255) as u8, ((s[1] as u16 * 255) / a).min(255) as u8, ((s[2] as u16 * 255) / a).min(255) as u8, s[3]]);
+                    }
                 }
             }
+            progress((i + 1) as f32 / total as f32);
             stdin.write_all(&rgba).map_err(|e| format!("ffmpeg fechou: {e}"))?;
         }
         drop(stdin);

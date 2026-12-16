@@ -13,11 +13,14 @@ use eframe::egui::{self, Color32, FontId, Rect, RichText, Sense, Stroke, Vec2};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
+use techne_core::cinema::{CinemaPrefs, EffectLibrary, JobStatus, ProxyMode, RenderQueue};
 use techne_core::compositor::{
     Animated, Blend, Comp, Effect, FontFace, Interp, Interpolate, Layer, LayerKind, RenderCache,
     ShapeKind, ShapeSpec, TextSpec,
 };
-use techne_core::motion::{AlignEdge, Bounds, EaseCurve, Response, ResponseMode, PRESETS};
+use techne_core::motion::{
+    AlignEdge, Bounds, EaseCurve, HandleSide, Response, ResponseMode, ValueCurve, PRESETS,
+};
 use techne_core::native::{Kind, Package};
 
 pub struct Cinema {
@@ -69,6 +72,24 @@ pub struct Cinema {
     pub tl_scroll: f32,
     pub last_export: Option<String>,
     pub dirty: bool,
+    /// Preview and render resolution: full, half or quarter (persisted).
+    pub proxy: ProxyMode,
+    /// The persistent render queue (`.obsidian/techne/cinema-queue.json`).
+    pub queue: RenderQueue,
+    /// Named effect presets: builtins plus the user's (persisted).
+    pub presets: EffectLibrary,
+    /// The name typed for "save the layer's effects as a preset".
+    pub preset_name: String,
+    /// Which scalar property the value-curve editor is shaping.
+    pub curve_prop: ScalarProp,
+    /// Selected key in the value-curve editor.
+    pub curve_sel: Option<usize>,
+    /// Owner (layer id, property) of `curve_sel`, to reset it on a change.
+    curve_owner: Option<(u64, ScalarProp)>,
+    /// The vault the state above was loaded from.
+    state_root: Option<PathBuf>,
+    prefs_dirty: bool,
+    queue_dirty: bool,
     /// Snapshots before each gesture, newest last; `redo` mirrors them.
     undo: Vec<Comp>,
     redo: Vec<Comp>,
@@ -82,7 +103,7 @@ pub struct Cinema {
     pub status: Option<String>,
     #[allow(dead_code)]
     pub exported: bool,
-    export: Option<Receiver<Result<PathBuf, String>>>,
+    worker: Option<Worker>,
     preview: Option<(u64, f64, egui::TextureHandle)>,
     cache: RenderCache,
     revision: u64,
@@ -135,6 +156,64 @@ pub struct ProjectRow {
     pub width: u32,
     pub height: u32,
     pub duration: f64,
+}
+
+/// What the render worker sends back while a job runs.
+enum JobEvent {
+    Progress(f32),
+    Done(Result<PathBuf, String>),
+}
+
+/// The render thread currently running one queue job.
+struct Worker {
+    id: u64,
+    rx: Receiver<JobEvent>,
+}
+
+/// The animated scalar properties the value-curve editor can shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarProp {
+    Opacity,
+    Rotation,
+}
+
+impl ScalarProp {
+    pub const ALL: [ScalarProp; 2] = [ScalarProp::Opacity, ScalarProp::Rotation];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ScalarProp::Opacity => "opacidade",
+            ScalarProp::Rotation => "rotação",
+        }
+    }
+
+    pub fn anim<'a>(self, l: &'a Layer) -> &'a Animated<f32> {
+        match self {
+            ScalarProp::Opacity => &l.opacity,
+            ScalarProp::Rotation => &l.transform.rotation,
+        }
+    }
+
+    pub fn anim_mut<'a>(self, l: &'a mut Layer) -> &'a mut Animated<f32> {
+        match self {
+            ScalarProp::Opacity => &mut l.opacity,
+            ScalarProp::Rotation => &mut l.transform.rotation,
+        }
+    }
+}
+
+/// Loads the composition a queue job points at: a `.comp.json`, a `.tcinema`
+/// package or an EffectCraft `.ecproj`.
+fn load_comp_for(root: &Path, rel: &str) -> Result<Comp, String> {
+    if rel.ends_with(".tcinema") {
+        let pkg = Package::load(&root.join(rel))?;
+        serde_json::from_value(pkg.content).map_err(|e| format!("{rel}: {e}"))
+    } else if rel.ends_with(".ecproj") {
+        let text = std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        techne_core::compositor::from_ecproj(&text)
+    } else {
+        Comp::load(root, rel)
+    }
 }
 
 impl Default for Cinema {
@@ -193,6 +272,16 @@ impl Default for Cinema {
             tl_scroll: 0.0,
             last_export: None,
             dirty: false,
+            proxy: ProxyMode::Off,
+            queue: RenderQueue::default(),
+            presets: EffectLibrary::new(),
+            preset_name: String::new(),
+            curve_prop: ScalarProp::Opacity,
+            curve_sel: None,
+            curve_owner: None,
+            state_root: None,
+            prefs_dirty: false,
+            queue_dirty: false,
             undo: Vec::new(),
             redo: Vec::new(),
             undo_gesture: None,
@@ -200,7 +289,7 @@ impl Default for Cinema {
             discard: false,
             status: None,
             exported: false,
-            export: None,
+            worker: None,
             preview: None,
             cache: RenderCache::default(),
             revision: 1,
@@ -224,6 +313,7 @@ impl Default for Cinema {
 
 impl Cinema {
     pub fn refresh(&mut self, root: &Path) {
+        self.ensure_state_loaded(root);
         self.projects = Comp::list(root);
         self.project_rows = self
             .projects
@@ -233,13 +323,68 @@ impl Cinema {
             .collect();
     }
 
+    /// Loads the queue and the preferences the first time the studio sees a
+    /// vault (and again if the vault changed). Restoring the queue also
+    /// resets a job that was left "rendering" so the pump resumes it.
+    fn ensure_state_loaded(&mut self, root: &Path) {
+        if self.state_root.as_deref() == Some(root) {
+            return;
+        }
+        self.load_state(root);
+    }
+
+    pub fn load_state(&mut self, root: &Path) {
+        let prefs = CinemaPrefs::load(root);
+        self.proxy = prefs.proxy;
+        self.presets = prefs.presets;
+        self.queue = RenderQueue::load(root);
+        self.state_root = Some(root.to_path_buf());
+        self.prefs_dirty = false;
+        self.queue_dirty = false;
+        self.cache.clear();
+        self.revision += 1;
+        self.preview = None;
+    }
+
+    /// Writes the preferences (proxy + presets) and the queue to the vault
+    /// config.
+    pub fn save_state(&mut self, root: &Path) {
+        let prefs = CinemaPrefs {
+            proxy: self.proxy,
+            presets: self.presets.clone(),
+        };
+        let _ = prefs.save(root);
+        let _ = self.queue.save(root);
+        self.prefs_dirty = false;
+        self.queue_dirty = false;
+    }
+
     /// The automatic save of a studio switch or of the app closing. It
     /// respects an answered "descartar": the document is not written.
     pub fn save(&mut self, root: &Path) {
+        if self.prefs_dirty || self.queue_dirty || self.state_root.is_some() {
+            self.save_state(root);
+        }
         if self.discard {
             return;
         }
         let _ = self.save_document(root);
+    }
+
+    /// Switches the preview/render proxy. Clears the preview so the next
+    /// frame renders at the new scale.
+    pub fn set_proxy(&mut self, mode: ProxyMode) {
+        self.proxy = mode;
+        self.cache.clear();
+        self.revision += 1;
+        self.preview = None;
+        self.prefs_dirty = true;
+        self.status = Some(format!("qualidade: {}", mode.label()));
+    }
+
+    /// The scale the preview frame is rendered at (fit scale × proxy).
+    pub fn preview_scale(&self) -> f32 {
+        self.proxy.preview_scale(self.comp.width)
     }
 
     /// The explicit save (`⌘S`, `salvar` in the dialog): always writes, and
@@ -649,7 +794,7 @@ impl Cinema {
         {
             return;
         }
-        let scale = (720.0 / self.comp.width.max(1) as f32).clamp(0.2, 1.0);
+        let scale = self.preview_scale();
         if let Some(p) = self.comp.render(root, t, scale, &mut self.cache) {
             let (w, h) = (p.width() as usize, p.height() as usize);
             let mut rgba = Vec::with_capacity(w * h * 4);
@@ -667,51 +812,167 @@ impl Cinema {
                 }
             }
             let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
-            let tex = ctx.load_texture("cinema-frame", img, egui::TextureOptions::LINEAR);
+            // proxy frames use nearest sampling: cheaper and honestly coarse
+            let opts = if self.proxy.nearest() {
+                egui::TextureOptions::NEAREST
+            } else {
+                egui::TextureOptions::LINEAR
+            };
+            let tex = ctx.load_texture("cinema-frame", img, opts);
             self.preview = Some((key.0, key.1, tex));
         }
     }
 
+    /// True while the worker thread is rendering a job.
+    fn busy(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    /// Adds the open composition to the render queue. The document is saved
+    /// first so the worker renders what is on screen now.
+    pub fn enqueue_current(&mut self) -> Option<u64> {
+        let rel = self.rel.clone()?;
+        if let Some(root) = self.state_root.clone() {
+            if !self.save_document(&root) {
+                return None;
+            }
+        }
+        let out_rel = Comp::export_rel(&rel);
+        let id = self.queue.enqueue(&self.comp, &rel, &out_rel, self.proxy);
+        self.queue_dirty = true;
+        self.status = Some(format!("{} entrou na fila (#{id}).", self.comp.name));
+        Some(id)
+    }
+
+    /// Starts the next queued job when the worker is free. A job left in
+    /// `Running` (restored from disk, though `load` already requeues it) is
+    /// put back in the queue first.
+    fn pump_queue(&mut self, root: &Path) {
+        if self.worker.is_some() {
+            return;
+        }
+        if self.queue.running().is_some() {
+            self.queue.requeue_interrupted();
+            self.queue_dirty = true;
+        }
+        let Some(job) = self.queue.next_queued().cloned() else {
+            if self.queue_dirty {
+                let _ = self.queue.save(root);
+                self.queue_dirty = false;
+            }
+            return;
+        };
+        if !self.queue.start(job.id) {
+            return;
+        }
+        let (dw, dh) = job.dims();
+        self.status = Some(format!(
+            "renderizando {} · {}×{} · {}",
+            job.name,
+            dw,
+            dh,
+            job.proxy.label()
+        ));
+        self.error = None;
+        let root2 = root.to_path_buf();
+        let (tx, rx) = mpsc::channel();
+        self.worker = Some(Worker { id: job.id, rx });
+        let queued = self.queue.clone();
+        let _ = queued.save(root);
+        self.queue_dirty = false;
+        std::thread::spawn(move || {
+            let out = root2.join(&job.output);
+            let res = load_comp_for(&root2, &job.comp).and_then(|comp| {
+                comp.export_scaled(&root2, &out, job.proxy.scale(), &mut |p| {
+                    let _ = tx.send(JobEvent::Progress(p));
+                })
+            });
+            let _ = tx.send(JobEvent::Done(res));
+        });
+    }
+
     fn poll_export(&mut self, root: &Path) {
-        let Some(rx) = &self.export else { return };
-        match rx.try_recv() {
-            Ok(Ok(path)) => {
-                self.last_export = Some(path.display().to_string());
-                self.status = Some(format!("filme exportado: {}", path.display()));
-                self.export = None;
-                self.exported = true;
+        let Some(worker_id) = self.worker.as_ref().map(|w| w.id) else {
+            return;
+        };
+        let mut events = Vec::new();
+        let mut disconnected = false;
+        if let Some(w) = &self.worker {
+            loop {
+                match w.rx.try_recv() {
+                    Ok(ev) => events.push(ev),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let mut progress_changed = false;
+        let mut finished = false;
+        for ev in events {
+            match ev {
+                JobEvent::Progress(p) => {
+                    let rounded = (p * 100.0).round() / 100.0;
+                    let due = self
+                        .queue
+                        .get(worker_id)
+                        .is_some_and(|j| (j.progress - rounded).abs() >= 0.04);
+                    if due && self.queue.set_progress(worker_id, rounded) {
+                        progress_changed = true;
+                    }
+                }
+                JobEvent::Done(res) => {
+                    finished = true;
+                    match res {
+                        Ok(path) => {
+                            self.queue.mark_done(worker_id);
+                            self.last_export = Some(path.display().to_string());
+                            self.status = Some(format!("filme exportado: {}", path.display()));
+                            self.exported = true;
+                            self.queue_dirty = true;
+                        }
+                        Err(e) => {
+                            self.queue.mark_failed(worker_id, &e);
+                            self.error = Some(e);
+                            self.queue_dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+        if finished || disconnected {
+            if disconnected && !finished {
+                if self.queue.get(worker_id).is_some() {
+                    self.queue
+                        .mark_failed(worker_id, "a exportação terminou sem resposta.");
+                    self.error = Some("a exportação terminou sem resposta.".into());
+                    self.queue_dirty = true;
+                }
+            }
+            self.worker = None;
+            let _ = self.queue.save(root);
+            self.queue_dirty = false;
+            if self.exported && self.error.is_none() {
                 self.refresh(root);
             }
-            Ok(Err(e)) => {
-                self.error = Some(e);
-                self.export = None;
-            }
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.error = Some("a exportação terminou sem resposta.".into());
-                self.export = None;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
+            self.pump_queue(root);
+        } else if progress_changed {
+            let _ = self.queue.save(root);
+            self.queue_dirty = false;
         }
     }
 
+    /// "exportar MP4": queues the open composition and lets the pump start
+    /// it as soon as the worker is free.
     fn request_export(&mut self, root: &Path) {
         self.error = None;
-        if self.export.is_some() {
-            return;
-        }
         let _ = self.save_document(root);
-        if let Some(rel) = self.rel.clone() {
-            let comp = self.comp.clone();
-            let out_rel = Comp::export_rel(&rel);
-            let out = root.join(&out_rel);
-            let root2 = root.to_path_buf();
-            let (tx, rx) = mpsc::channel();
-            self.export = Some(rx);
-            self.status = Some("renderizando o MP4…".into());
-            self.error = None;
-            std::thread::spawn(move || {
-                let _ = tx.send(comp.export(&root2, &rel, &out));
-            });
+        if self.enqueue_current().is_some() {
+            let _ = self.queue.save(root);
+            self.queue_dirty = false;
+            self.pump_queue(root);
         }
     }
 
@@ -2390,6 +2651,321 @@ fn prop_vec2(
 
 // ── EaseIt, AlignIt, QuickIt ──────────────────────────────────────────────
 
+/// The curve tab: the value-graph editor with handles on top, the per-key
+/// ease/response editor below.
+fn curve_tab(ui: &mut egui::Ui, c: &mut Cinema, p: Palette) -> bool {
+    let mut changed = value_curve_panel(ui, c, p);
+    ui.add_space(6.0);
+    crate::kit::hairline(ui, p);
+    ui.add_space(4.0);
+    changed |= ease_panel(ui, c, p);
+    changed
+}
+
+/// Value-graph editor for a scalar property of the selected layer: keys with
+/// in/out bezier handles. Edits are applied straight back to the layer's
+/// `Animated<f32>`, so the viewer and the render use the curve at once.
+fn value_curve_panel(ui: &mut egui::Ui, c: &mut Cinema, p: Palette) -> bool {
+    let Some(i) = c.selected.filter(|i| *i < c.comp.layers.len()) else {
+        ui.label(
+            RichText::new("escolha uma camada para editar a curva de valor")
+                .size(11.5)
+                .color(p.faint),
+        );
+        return false;
+    };
+    let mut layer = c.comp.layers[i].clone();
+    let layer_id = layer.id;
+    let owner = (layer_id, c.curve_prop);
+    if c.curve_owner != Some(owner) {
+        c.curve_owner = Some(owner);
+        c.curve_sel = None;
+    }
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("curva de valor · alças")
+                .font(crate::kit::medium(12.0))
+                .color(p.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new("bezier cúbica").size(9.0).color(p.faint));
+        });
+    });
+    ui.horizontal(|ui| {
+        for prop in ScalarProp::ALL {
+            if crate::kit::chip(ui, None, prop.label(), c.curve_prop == prop, p).clicked()
+                && c.curve_prop != prop
+            {
+                c.curve_prop = prop;
+                c.curve_sel = None;
+            }
+        }
+    });
+    let anim = c.curve_prop.anim(&layer);
+    if anim.keys.iter().any(|k| k.interp == Interp::Hold) {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("esta propriedade tem chave em hold; a curva de valor trabalha com bezier e linear.")
+                .size(9.5)
+                .color(p.faint),
+        );
+        return false;
+    }
+    let mut curve = ValueCurve::from_animated(anim);
+    if c.curve_sel.is_some_and(|s| s >= curve.len()) {
+        c.curve_sel = None;
+    }
+    let dur = c.comp.duration.max(0.1);
+    let playhead = (c.time - layer.start).clamp(0.0, dur);
+    let mut sel = c.curve_sel;
+    let mut changed = value_curve_widget(ui, &mut curve, &mut sel, playhead, dur, p);
+    c.curve_sel = sel;
+
+    ui.horizontal_wrapped(|ui| {
+        if crate::kit::quiet(ui, Some(crate::icons::PLUS), "chave no playhead", p).clicked() {
+            let v = curve.eval(playhead);
+            let idx = curve.add_key(playhead, v);
+            c.curve_sel = Some(idx);
+            changed = true;
+        }
+        if let Some(s) = c.curve_sel {
+            if crate::kit::quiet(ui, Some(crate::icons::X), "remover chave", p).clicked() {
+                curve.remove_key(s);
+                c.curve_sel = curve.len().checked_sub(1);
+                changed = true;
+            }
+            if crate::kit::quiet(ui, None, "soltar alças", p)
+                .on_hover_text("volta a chave para a reta entre as vizinhas")
+                .clicked()
+            {
+                curve.clear_handle(s, HandleSide::In);
+                curve.clear_handle(s, HandleSide::Out);
+                changed = true;
+            }
+        }
+    });
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new("arraste as alças · duplo clique no gráfico adiciona chave · arraste a chave para mover")
+            .size(9.0)
+            .color(p.faint),
+    );
+
+    if changed {
+        c.note_undo(
+            ui.ctx()
+                .memory(|m| m.focused())
+                .unwrap_or_else(|| ui.scope_id().with("value-curve")),
+        );
+        curve.apply_to(c.curve_prop.anim_mut(&mut layer));
+        c.comp.layers[i] = layer;
+        return true;
+    }
+    false
+}
+
+/// The value-graph widget: draws the cubic bezier, its keys and the in/out
+/// handles of the selected key, and turns pointer gestures into edits on
+/// `curve`. Returns true when the curve changed this frame.
+fn value_curve_widget(
+    ui: &mut egui::Ui,
+    curve: &mut ValueCurve,
+    sel: &mut Option<usize>,
+    playhead: f64,
+    duration: f64,
+    p: Palette,
+) -> bool {
+    let height = 168.0;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    let plot = Rect::from_min_max(
+        rect.min + egui::vec2(8.0, 8.0),
+        rect.max - egui::vec2(8.0, 8.0),
+    );
+    let (_, tmax, vmin, vmax) = curve.bounds();
+    let pad = ((vmax - vmin).abs() * 0.25).max(1.0);
+    let lo_y = vmin - pad;
+    let hi_y = vmax + pad;
+    let t0 = 0.0_f64;
+    let t1 = duration.max(tmax).max(0.1);
+    let map = |t: f64, v: f32| -> egui::Pos2 {
+        egui::pos2(
+            plot.left() + ((t - t0) / (t1 - t0)).clamp(0.0, 1.0) as f32 * plot.width(),
+            plot.bottom() - ((v - lo_y) / (hi_y - lo_y).max(1e-4)).clamp(0.0, 1.0) * plot.height(),
+        )
+    };
+    let unmap = |pos: egui::Pos2| -> (f64, f32) {
+        let t =
+            t0 + ((pos.x - plot.left()) / plot.width().max(1.0)).clamp(0.0, 1.0) as f64 * (t1 - t0);
+        let v = lo_y
+            + (1.0 - ((pos.y - plot.top()) / plot.height().max(1.0)).clamp(0.0, 1.0))
+                * (hi_y - lo_y);
+        (t, v)
+    };
+
+    // ── interactions first, so the painting below shows the new curve ──
+    let mut changed = false;
+    let mut key_drag: Option<(usize, f64, f32)> = None;
+    let mut handle_drag: Option<(HandleSide, f64, f32)> = None;
+    let mut select: Option<usize> = None;
+    let mut add_at: Option<(f64, f32)> = None;
+    let mut clear = false;
+
+    let plot_resp = ui.interact(plot, ui.scope_id().with("vc-plot"), Sense::click());
+    if plot_resp.double_clicked() {
+        if let Some(pos) = plot_resp.interact_pointer_pos() {
+            add_at = Some(unmap(pos));
+        }
+    } else if plot_resp.clicked() {
+        clear = true;
+    }
+    let n = curve.len();
+    for i in 0..n {
+        let k = curve.keys[i];
+        let pos = map(k.time, k.value);
+        let r = ui.interact(
+            Rect::from_center_size(pos, egui::vec2(16.0, 16.0)),
+            ui.scope_id().with(("vc-key", i)),
+            Sense::click_and_drag(),
+        );
+        if r.clicked() {
+            select = Some(i);
+        }
+        if r.dragged() {
+            if let Some(pp) = r.interact_pointer_pos() {
+                let (t, v) = unmap(pp);
+                key_drag = Some((i, t, v));
+                select = Some(i);
+            }
+        }
+    }
+    if let Some(s) = *sel {
+        if s < n {
+            for side in [HandleSide::In, HandleSide::Out] {
+                let at = curve
+                    .handle_position(s, side)
+                    .or_else(|| curve.default_handle_position(s, side));
+                if let Some((ht, hv)) = at {
+                    let pos = map(ht, hv);
+                    let r = ui.interact(
+                        Rect::from_center_size(pos, egui::vec2(18.0, 18.0)),
+                        ui.scope_id().with(("vc-handle", side == HandleSide::In)),
+                        Sense::drag(),
+                    );
+                    if r.dragged() {
+                        if let Some(pp) = r.interact_pointer_pos() {
+                            let (t, v) = unmap(pp);
+                            handle_drag = Some((side, t, v));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(i) = select {
+        *sel = Some(i);
+    }
+    if clear && key_drag.is_none() && handle_drag.is_none() {
+        *sel = None;
+    }
+    if let Some((t, v)) = add_at {
+        let i = curve.add_key(t, v);
+        *sel = Some(i);
+        changed = true;
+    }
+    if let Some((i, t, v)) = key_drag {
+        if let Some(k) = curve.keys.get(i).copied() {
+            if (k.time - t).abs() > 1e-9 || (k.value - v).abs() > 1e-6 {
+                curve.move_key(i, t, v);
+                changed = true;
+            }
+        }
+    }
+    if let Some((side, t, v)) = handle_drag {
+        if let Some(s) = *sel {
+            if curve.keys.get(s).is_some() && curve.drag_handle(s, side, t, v) {
+                changed = true;
+            }
+        }
+    }
+
+    // ── painting ──
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 6.0, p.bg_secondary);
+    for k in 0..=4 {
+        let t = t0 + (t1 - t0) * k as f64 / 4.0;
+        let x = map(t, lo_y).x;
+        painter.line_segment(
+            [egui::pos2(x, plot.top()), egui::pos2(x, plot.bottom())],
+            Stroke::new(0.6_f32, p.border.linear_multiply(0.7)),
+        );
+    }
+    for k in 0..=2 {
+        let v = lo_y + (hi_y - lo_y) * k as f32 / 2.0;
+        let y = map(t0, v).y;
+        painter.line_segment(
+            [egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)],
+            Stroke::new(0.6_f32, p.border.linear_multiply(0.7)),
+        );
+    }
+    let ph = map(playhead.clamp(t0, t1), lo_y);
+    painter.line_segment(
+        [
+            egui::pos2(ph.x, plot.top()),
+            egui::pos2(ph.x, plot.bottom()),
+        ],
+        Stroke::new(0.9_f32, p.accent_soft),
+    );
+    let mut pts = Vec::with_capacity(161);
+    for k in 0..=160 {
+        let t = t0 + (t1 - t0) * k as f64 / 160.0;
+        pts.push(map(t, curve.eval(t)));
+    }
+    painter.add(egui::epaint::PathShape::line(
+        pts,
+        Stroke::new(1.7_f32, p.accent_strong),
+    ));
+    if let Some(s) = *sel {
+        if let Some(k) = curve.keys.get(s).copied() {
+            let kp = map(k.time, k.value);
+            for side in [HandleSide::In, HandleSide::Out] {
+                let explicit = curve.handle_position(s, side);
+                let at = explicit.or_else(|| curve.default_handle_position(s, side));
+                if let Some((ht, hv)) = at {
+                    let hp = map(ht, hv);
+                    painter.line_segment([kp, hp], Stroke::new(0.9_f32, p.faint));
+                    if explicit.is_some() {
+                        painter.circle_filled(hp, 4.0, p.accent_strong);
+                        painter.circle_stroke(hp, 4.0, Stroke::new(1.0_f32, p.bg));
+                    } else {
+                        painter.circle_stroke(hp, 3.5, Stroke::new(1.0_f32, p.faint));
+                    }
+                }
+            }
+        }
+    }
+    for (i, k) in curve.keys.iter().enumerate() {
+        let pos = map(k.time, k.value);
+        if *sel == Some(i) {
+            painter.circle_filled(pos, 4.5, p.accent_strong);
+            painter.circle_stroke(pos, 4.5, Stroke::new(1.0_f32, p.bg));
+        } else {
+            painter.circle_filled(pos, 3.5, p.text);
+        }
+    }
+    if curve.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "duplo clique adiciona a primeira chave",
+            FontId::proportional(9.5),
+            p.faint,
+        );
+    }
+    changed
+}
+
 fn ease_panel(ui: &mut egui::Ui, c: &mut Cinema, p: Palette) -> bool {
     let Some(i) = c.selected.filter(|i| *i < c.comp.layers.len()) else {
         ui.label(
@@ -3736,13 +4312,13 @@ impl Cinema {
                 self.snap = !self.snap;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if self.export.is_some() {
-                    "exportando…"
+                let label = if self.busy() {
+                    "renderizando…"
                 } else {
                     "exportar MP4"
                 };
                 if crate::kit::primary_icon(ui, crate::icons::DOWNLOAD, label, p).clicked()
-                    && self.export.is_none()
+                    && !self.busy()
                 {
                     act.export = true;
                 }
@@ -4109,13 +4685,29 @@ impl Cinema {
             if crate::kit::chip(ui, Some(crate::icons::RULER), "régua", self.ruler, p).clicked() {
                 self.ruler = !self.ruler;
             }
+            if crate::kit::chip(
+                ui,
+                Some(crate::icons::FRAME),
+                self.proxy.label(),
+                self.proxy.on(),
+                p,
+            )
+            .on_hover_text("qualidade da prévia e do render: completo, 1/2 ou 1/4")
+            .clicked()
+            {
+                self.set_proxy(self.proxy.next());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("{}×{}", self.comp.width, self.comp.height))
-                        .monospace()
-                        .size(9.0)
-                        .color(p.faint),
-                );
+                let (pw, ph) = self.proxy.dims(self.comp.width, self.comp.height);
+                let size = if self.proxy.on() {
+                    format!(
+                        "{}×{} · proxy {}×{}",
+                        self.comp.width, self.comp.height, pw, ph
+                    )
+                } else {
+                    format!("{}×{}", self.comp.width, self.comp.height)
+                };
+                ui.label(RichText::new(size).monospace().size(9.0).color(p.faint));
                 ui.label(
                     RichText::new(format!("{} camadas", self.comp.layers.len()))
                         .size(9.0)
@@ -4711,7 +5303,7 @@ impl Cinema {
             .show(ui, |ui| {
                 changed |= match tab {
                     Tab::Layer => self.layer_props(ui, p),
-                    Tab::Curve => ease_panel(ui, self, p),
+                    Tab::Curve => curve_tab(ui, self, p),
                     Tab::Align => align_panel(ui, self, root, p),
                     Tab::Quick => quick_panel(ui, self, p),
                     Tab::Light => {
@@ -5102,6 +5694,17 @@ impl Cinema {
         ui.add_space(3.0);
         let q = self.effect_search.to_lowercase();
         let mut apply: Option<EffectPreset> = None;
+        let mut apply_named: Option<String> = None;
+        let mut delete_named: Option<String> = None;
+        let mut save_named = false;
+        let presets_snapshot = self.presets.all();
+        let user_keys: Vec<String> = self
+            .presets
+            .user
+            .iter()
+            .map(|x| x.name.to_lowercase())
+            .collect();
+        let preset_name = &mut self.preset_name;
         let mut layer = self.selected.and_then(|i| self.comp.layers.get(i).cloned());
         egui::ScrollArea::vertical()
             .id_salt("cinema-effects-list")
@@ -5199,11 +5802,124 @@ impl Cinema {
                             .color(p.faint),
                     );
                 }
+
+                // named presets: builtins plus what the person saved
+                ui.add_space(6.0);
+                crate::kit::hairline(ui, p);
+                ui.label(
+                    RichText::new("presets nomeados")
+                        .font(crate::kit::medium(10.5))
+                        .color(p.muted),
+                );
+                for preset in presets_snapshot.iter() {
+                    let is_user = user_keys.contains(&preset.name.to_lowercase());
+                    let (rect, r) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 22.0),
+                        Sense::click(),
+                    );
+                    if r.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, p.bg_hover);
+                    }
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 4.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &preset.name,
+                        FontId::proportional(10.5),
+                        p.text,
+                    );
+                    ui.painter().text(
+                        egui::pos2(
+                            rect.right() - if is_user { 24.0 } else { 8.0 },
+                            rect.center().y,
+                        ),
+                        egui::Align2::RIGHT_CENTER,
+                        format!(
+                            "{} efeito{}",
+                            preset.effects.len(),
+                            if preset.effects.len() == 1 { "" } else { "s" }
+                        ),
+                        FontId::monospace(8.5),
+                        p.faint,
+                    );
+                    if r.on_hover_text("aplicar à camada").clicked() {
+                        apply_named = Some(preset.name.clone());
+                    }
+                    if is_user {
+                        let xr = Rect::from_center_size(
+                            egui::pos2(rect.right() - 10.0, rect.center().y),
+                            egui::vec2(16.0, 16.0),
+                        );
+                        let x = ui.interact(
+                            xr,
+                            ui.scope_id().with(("preset-del", preset.name.as_str())),
+                            Sense::click(),
+                        );
+                        ui.painter().text(
+                            xr.center(),
+                            egui::Align2::CENTER_CENTER,
+                            crate::icons::X,
+                            crate::kit::icon_font(10.0),
+                            if x.hovered() { p.text } else { p.faint },
+                        );
+                        if x.on_hover_text("excluir preset").clicked() {
+                            delete_named = Some(preset.name.clone());
+                        }
+                    }
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(preset_name)
+                            .hint_text("nome do preset")
+                            .desired_width(112.0),
+                    );
+                    if crate::kit::quiet(ui, Some(crate::icons::SAVE), "salvar efeitos", p)
+                        .on_hover_text("guarda os efeitos da camada como preset nomeado")
+                        .clicked()
+                    {
+                        save_named = true;
+                    }
+                });
             });
         if let Some(preset) = apply {
             if let Some(l) = layer.as_mut() {
                 push_preset(l, preset);
                 changed = true;
+            }
+        }
+        if let Some(name) = apply_named {
+            if let Some(l) = layer.as_mut() {
+                if let Some(n) = self.presets.apply(&name, l) {
+                    changed = true;
+                    self.status = Some(format!(
+                        "preset '{name}' aplicado ({n} efeito{}).",
+                        if n == 1 { "" } else { "s" }
+                    ));
+                }
+            } else {
+                self.status = Some("escolha uma camada antes de aplicar um preset.".into());
+            }
+        }
+        if let Some(name) = delete_named {
+            if self.presets.delete_user(&name) {
+                self.prefs_dirty = true;
+                self.status = Some(format!("preset '{name}' excluído."));
+            }
+        }
+        if save_named {
+            let name = self.preset_name.clone();
+            match layer.as_ref() {
+                Some(l) => match self.presets.save_user(&name, &l.effects) {
+                    Ok(()) => {
+                        self.prefs_dirty = true;
+                        self.preset_name.clear();
+                        self.status = Some(format!("preset '{}' salvo.", name.trim()));
+                    }
+                    Err(e) => self.status = Some(e),
+                },
+                None => {
+                    self.status = Some("escolha uma camada para salvar os efeitos dela.".into())
+                }
             }
         }
         if changed {
@@ -5825,98 +6541,200 @@ impl Cinema {
 
     fn render_queue(&mut self, ui: &mut egui::Ui, p: Palette) -> bool {
         let mut export = false;
+        let mut add = false;
+        let mut act: Option<QueueAct> = None;
         crate::studios::chrome::panel_head(ui, Some(crate::icons::FILM), "fila de renderização", p);
-        if self.rel.is_none() {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new("fila vazia. crie ou abra uma composição para renderizar.")
-                    .size(11.0)
-                    .color(p.faint),
-            );
-            return false;
-        }
-        ui.add_space(4.0);
-        let (head, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), Sense::hover());
-        let mono = FontId::monospace(8.5);
-        ui.painter().text(
-            egui::pos2(head.left() + 4.0, head.center().y),
-            egui::Align2::LEFT_CENTER,
-            "composição",
-            mono.clone(),
-            p.faint,
-        );
-        ui.painter().text(
-            egui::pos2(head.right() - 230.0, head.center().y),
-            egui::Align2::LEFT_CENTER,
-            "especificação",
-            mono.clone(),
-            p.faint,
-        );
-        ui.painter().text(
-            egui::pos2(head.right() - 4.0, head.center().y),
-            egui::Align2::RIGHT_CENTER,
-            "estado",
-            mono,
-            p.faint,
-        );
-        let (row, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), Sense::hover());
-        ui.painter().rect_filled(row, 4.0, p.bg);
-        ui.painter().text(
-            egui::pos2(row.left() + 8.0, row.center().y),
-            egui::Align2::LEFT_CENTER,
-            &self.comp.name,
-            FontId::proportional(11.0),
-            p.text,
-        );
-        ui.painter().text(
-            egui::pos2(row.right() - 230.0, row.center().y),
-            egui::Align2::LEFT_CENTER,
-            format!(
-                "{}×{} · {:.0} fps · {:.2} s · h.264",
-                self.comp.width, self.comp.height, self.comp.fps, self.comp.duration
-            ),
-            FontId::monospace(9.0),
-            p.muted,
-        );
-        let state = if self.export.is_some() {
-            "renderizando…"
-        } else if self.last_export.is_some() {
-            "pronto"
-        } else {
-            "na fila"
-        };
-        ui.painter().text(
-            egui::pos2(row.right() - 8.0, row.center().y),
-            egui::Align2::RIGHT_CENTER,
-            state,
-            FontId::proportional(9.5),
-            if self.export.is_some() {
-                p.accent_strong
-            } else {
-                p.faint
-            },
-        );
-
-        ui.add_space(8.0);
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            let label = if self.export.is_some() {
+            let can_export = self.rel.is_some();
+            let label = if self.busy() {
                 "renderizando…"
             } else {
                 "exportar MP4"
             };
-            if crate::kit::primary(ui, label, p).clicked() && self.export.is_none() {
+            if crate::kit::primary(ui, label, p).clicked() && can_export {
                 export = true;
             }
+            if crate::kit::quiet(ui, Some(crate::icons::PLUS), "adicionar à fila", p)
+                .on_hover_text("enfileira a composição aberta; o render começa quando chegar a vez")
+                .clicked()
+                && can_export
+            {
+                add = true;
+            }
+            let done = self
+                .queue
+                .jobs
+                .iter()
+                .filter(|j| j.status == JobStatus::Done)
+                .count();
+            let failed = self
+                .queue
+                .jobs
+                .iter()
+                .filter(|j| j.status == JobStatus::Failed)
+                .count();
             ui.label(
-                RichText::new("ffmpeg · a composição inteira")
-                    .size(9.0)
+                RichText::new(format!(
+                    "{} na fila · {done} prontos · {failed} falharam",
+                    self.queue.pending()
+                ))
+                .size(9.0)
+                .color(p.faint),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (w, h) = self.proxy.dims(self.comp.width, self.comp.height);
+                ui.label(
+                    RichText::new(format!("{} · {}×{} · h.264", self.proxy.label(), w, h))
+                        .monospace()
+                        .size(9.0)
+                        .color(p.faint),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        if self.queue.jobs.is_empty() {
+            ui.label(
+                RichText::new("fila vazia. exporte a composição aberta ou adicione-a à fila: os trabalhos ficam guardados no cofre e retomam ao abrir.")
+                    .size(10.5)
                     .color(p.faint),
             );
-        });
+            if add {
+                self.enqueue_current();
+            }
+            return export;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("cinema-queue-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for job in &self.queue.jobs {
+                    let (row, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 30.0),
+                        Sense::hover(),
+                    );
+                    ui.painter().rect_filled(row, 4.0, p.bg);
+                    let (dw, dh) = job.dims();
+                    let state = match job.status {
+                        JobStatus::Queued => "na fila".to_string(),
+                        JobStatus::Running => format!("{:.0}%", job.progress * 100.0),
+                        JobStatus::Done => "pronto".to_string(),
+                        JobStatus::Failed => "falhou".to_string(),
+                    };
+                    let buttons_w = 92.0_f32;
+                    ui.painter().text(
+                        egui::pos2(row.left() + 8.0, row.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        format!("#{} {}", job.id, job.name),
+                        FontId::proportional(11.0),
+                        p.text,
+                    );
+                    let mut spec = format!(
+                        "{}×{} · {:.0} fps · {:.2} s · {} → {}",
+                        dw,
+                        dh,
+                        job.fps,
+                        job.duration,
+                        job.proxy.label(),
+                        job.output
+                    );
+                    if let Some(e) = &job.error {
+                        spec.push_str(&format!(" · {e}"));
+                    }
+                    ui.painter().text(
+                        egui::pos2(row.left() + 190.0, row.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        spec,
+                        FontId::monospace(8.5),
+                        p.muted,
+                    );
+                    ui.painter().text(
+                        egui::pos2(row.right() - buttons_w - 4.0, row.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        state,
+                        FontId::proportional(9.5),
+                        if job.status == JobStatus::Running {
+                            p.accent_strong
+                        } else if job.status == JobStatus::Failed {
+                            p.text
+                        } else {
+                            p.faint
+                        },
+                    );
+                    if job.status == JobStatus::Running {
+                        let bar = Rect::from_min_size(
+                            egui::pos2(row.left() + 2.0, row.bottom() - 2.0),
+                            egui::vec2((row.width() - 4.0) * job.progress.clamp(0.0, 1.0), 1.5),
+                        );
+                        ui.painter().rect_filled(bar, 0.5, p.accent_strong);
+                    }
+                    let by = row.center().y;
+                    let bx0 = row.right() - buttons_w + 4.0;
+                    let mut btn =
+                        |ui: &mut egui::Ui, idx: f32, icon: &str, enabled: bool| -> bool {
+                            let rect = Rect::from_center_size(
+                                egui::pos2(bx0 + 10.0 + idx * 22.0, by),
+                                egui::vec2(20.0, 20.0),
+                            );
+                            let text = RichText::new(icon).font(crate::kit::icon_font(11.0)).color(
+                                if enabled {
+                                    p.muted
+                                } else {
+                                    p.faint.linear_multiply(0.5)
+                                },
+                            );
+                            let r = ui.put(rect, egui::Button::new(text).frame(false));
+                            enabled && r.clicked()
+                        };
+                    if btn(ui, 0.0, crate::icons::ARROW_UP, true) {
+                        act = Some(QueueAct::Up(job.id));
+                    }
+                    if btn(ui, 1.0, crate::icons::ARROW_DOWN, true) {
+                        act = Some(QueueAct::Down(job.id));
+                    }
+                    if btn(
+                        ui,
+                        2.0,
+                        crate::icons::REFRESH_CW,
+                        job.status != JobStatus::Running,
+                    ) {
+                        act = Some(QueueAct::Retry(job.id));
+                    }
+                    if btn(ui, 3.0, crate::icons::X, true) {
+                        act = Some(QueueAct::Remove(job.id));
+                    }
+                }
+            });
+        match act {
+            Some(QueueAct::Up(id)) => {
+                if self.queue.reorder(id, -1) {
+                    self.queue_dirty = true;
+                }
+            }
+            Some(QueueAct::Down(id)) => {
+                if self.queue.reorder(id, 1) {
+                    self.queue_dirty = true;
+                }
+            }
+            Some(QueueAct::Retry(id)) => {
+                if self.queue.requeue(id) {
+                    self.queue_dirty = true;
+                    self.error = None;
+                    self.status = Some(format!("#{id} voltou para a fila."));
+                }
+            }
+            Some(QueueAct::Remove(id)) => {
+                if self.queue.remove(id) {
+                    self.queue_dirty = true;
+                }
+            }
+            None => {}
+        }
+        if add {
+            self.enqueue_current();
+        }
         if let Some(path) = &self.last_export {
-            ui.add_space(4.0);
+            ui.add_space(3.0);
             ui.label(
                 RichText::new(format!("último: {path}"))
                     .size(9.0)
@@ -5929,6 +6747,14 @@ impl Cinema {
         }
         export
     }
+}
+
+/// What a click on the render-queue rows asks for.
+enum QueueAct {
+    Up(u64),
+    Down(u64),
+    Retry(u64),
+    Remove(u64),
 }
 
 impl App {
@@ -5962,10 +6788,14 @@ impl App {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return true;
         };
+        st.cinema.ensure_state_loaded(&root);
         st.cinema.poll_export(&root);
         st.cinema.sync_multi();
-        if st.cinema.export.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(400));
+        if st.cinema.busy() {
+            st.cinema.pump_queue(&root);
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
+        } else {
+            st.cinema.pump_queue(&root);
         }
         if st.cinema.playing {
             let dt = st.cinema.tick.elapsed().as_secs_f64();
@@ -6116,6 +6946,10 @@ impl App {
         }
         if export {
             st.cinema.request_export(&root);
+        }
+        // preferences (proxy, presets) and queue edits made in the panels
+        if st.cinema.prefs_dirty || st.cinema.queue_dirty {
+            st.cinema.save_state(&root);
         }
 
         let downloaded = st.cinema.downloads.ui(ui.ctx(), &root, p);
@@ -6589,5 +7423,313 @@ mod tests {
         let saved = std::fs::read_to_string(&path).unwrap();
         assert_ne!(saved, baseline);
         assert!(saved.contains("sólido") || saved.contains("camada"));
+    }
+
+    #[test]
+    fn a_fila_de_render_persiste_e_retoma_ao_abrir() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = Cinema::default();
+        c.create(d.path(), "curta", 1080, 1920, 30.0, 4.0);
+        c.add_menu_layer(LayerKind::Solid {
+            color: [1.0, 0.0, 0.0],
+        });
+        assert!(c.save_document(d.path()));
+        let rel = c.rel.clone().unwrap();
+
+        c.proxy = ProxyMode::Half;
+        let a = c.enqueue_current().expect("a composição aberta entra na fila");
+        c.proxy = ProxyMode::Off;
+        let b = c.enqueue_current().unwrap();
+        assert_eq!(c.queue.jobs.len(), 2);
+        let (ja_comp, ja_output, ja_dims) = {
+            let ja = c.queue.get(a).unwrap();
+            (ja.comp.clone(), ja.output.clone(), ja.dims())
+        };
+        assert_eq!(ja_comp, rel);
+        assert!(ja_output.ends_with("curta.mp4"));
+        assert_eq!(
+            ja_dims,
+            (540, 960),
+            "o job guarda o proxy do enfileiramento"
+        );
+
+        // simulate: first job running at 40%, second already done, app closes
+        assert!(c.queue.start(a));
+        assert!(c.queue.set_progress(a, 0.4));
+        assert!(c.queue.mark_done(b));
+        c.save_state(d.path());
+        assert!(d.path().join(".obsidian/techne/cinema-queue.json").is_file());
+
+        // another Cinema opens the same vault: the queue comes back
+        let mut c2 = Cinema::default();
+        c2.refresh(d.path());
+        assert_eq!(c2.queue.jobs.len(), 2, "a fila é restaurada ao abrir");
+        let ra = c2.queue.get(a).expect("o trabalho interrompido volta");
+        assert_eq!(ra.status, JobStatus::Queued);
+        assert_eq!(ra.progress, 0.0);
+        assert_eq!(ra.proxy, ProxyMode::Half);
+        assert_eq!(ra.output, ja_output);
+        assert_eq!(c2.queue.next_queued().map(|j| j.id), Some(a));
+        assert_eq!(c2.queue.get(b).unwrap().status, JobStatus::Done);
+
+        // reordenar, re-executar e remover funcionam na fila restaurada
+        assert!(c2.queue.requeue(b));
+        assert_eq!(c2.queue.get(b).unwrap().status, JobStatus::Queued);
+        let cid = c2
+            .queue
+            .enqueue(&c2.comp, &rel, "Filmes/outra.mp4", ProxyMode::Quarter);
+        assert!(c2.queue.reorder(cid, -1));
+        assert_eq!(c2.queue.jobs.iter().map(|j| j.id).collect::<Vec<_>>(), vec![a, cid, b]);
+        assert!(c2.queue.remove(cid));
+        assert_eq!(c2.queue.jobs.len(), 2);
+
+        // the automatic save on leaving also writes prefs/queue
+        c2.save_state(d.path());
+        let mut c3 = Cinema::default();
+        c3.refresh(d.path());
+        assert_eq!(c3.queue.jobs.len(), 2);
+        assert_eq!(c3.queue.get(b).unwrap().status, JobStatus::Queued);
+    }
+
+    #[test]
+    fn o_proxy_reduz_a_previa_e_fica_persistido() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = Cinema::default();
+        c.comp = Comp::new("proxy", 1080, 1920, 30.0, 2.0);
+        assert_eq!(c.proxy, ProxyMode::Off);
+        let full = c.preview_scale();
+        let mut cache = RenderCache::default();
+        let p_full = c
+            .comp
+            .render(d.path(), 0.0, full, &mut cache)
+            .unwrap();
+        assert_eq!((p_full.width(), p_full.height()), (720, 1280));
+
+        c.set_proxy(ProxyMode::Half);
+        assert!(c.prefs_dirty);
+        assert!((c.preview_scale() - full / 2.0).abs() < 1e-6);
+        let p_half = c
+            .comp
+            .render(d.path(), 0.0, c.preview_scale(), &mut cache)
+            .unwrap();
+        assert_eq!(
+            (p_half.width(), p_half.height()),
+            (360, 640),
+            "proxy 1/2 reduz a prévia pela metade"
+        );
+
+        c.set_proxy(ProxyMode::Quarter);
+        let p_q = c
+            .comp
+            .render(d.path(), 0.0, c.preview_scale(), &mut cache)
+            .unwrap();
+        assert_eq!((p_q.width(), p_q.height()), (180, 320));
+        assert_eq!(c.proxy.dims(c.comp.width, c.comp.height), (270, 480));
+
+        // the proxy choice is saved in the vault config and restored
+        c.save_state(d.path());
+        assert!(d.path().join(".obsidian/techne/cinema.json").is_file());
+        let mut c2 = Cinema::default();
+        c2.refresh(d.path());
+        assert_eq!(c2.proxy, ProxyMode::Quarter);
+        assert!((c2.preview_scale() - c.preview_scale()).abs() < 1e-9);
+
+        // changing the proxy throws away the cached preview frame
+        c2.revision = 7;
+        c2.preview = None;
+        c2.set_proxy(ProxyMode::Off);
+        assert_eq!(c2.revision, 8);
+        assert!(c2.preview.is_none());
+        assert_eq!(c2.proxy, ProxyMode::Off);
+    }
+
+    #[test]
+    fn a_curva_de_valor_edita_a_animacao_e_sobrevive_ao_salvar() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = Cinema::default();
+        c.create(d.path(), "curva", 640, 360, 30.0, 2.0);
+        let i = c.comp.add(LayerKind::Solid {
+            color: [0.2, 0.4, 0.8],
+        });
+        c.selected = Some(i);
+        c.multi = vec![c.comp.layers[i].id];
+        {
+            let layer = &mut c.comp.layers[i];
+            layer.opacity.set(0.0, 0.0, Interp::EaseInOut);
+            layer.opacity.set(1.0, 100.0, Interp::EaseInOut);
+            layer.opacity.keys[0].ease = Some(EaseCurve::LINEAR);
+        }
+        assert!((c.comp.layers[i].opacity.at(0.25) - 25.0).abs() < 0.01);
+
+        // open the value curve and pull the in/out handles of the segment
+        c.push_undo();
+        let mut curve = ValueCurve::from_animated(&c.comp.layers[i].opacity);
+        assert_eq!(curve.len(), 2);
+        assert!(curve.drag_handle(0, HandleSide::Out, 0.6, 0.0));
+        assert!(curve.drag_handle(1, HandleSide::In, 0.4, 100.0));
+        curve.apply_to(&mut c.comp.layers[i].opacity);
+
+        let v = c.comp.layers[i].opacity.at(0.25);
+        assert!(
+            (v - curve.eval(0.25)).abs() < 0.05,
+            "a animação segue a curva: {v} vs {}",
+            curve.eval(0.25)
+        );
+        assert!(v < 20.0, "a entrada ficou lenta: {v}");
+        let ease = c.comp.layers[i].opacity.keys[0].ease.expect("a curva vira ease");
+        assert!(matches!(ease, EaseCurve::Bezier { .. }));
+        assert!(c.undo(), "a edição é um passo de desfazer");
+        assert!((c.comp.layers[i].opacity.at(0.25) - 25.0).abs() < 0.01);
+        assert!(c.redo());
+
+        // the response tail is kept when the curve is reapplied, and adding a
+        // key in the middle really animates through it
+        c.comp.layers[i].opacity.keys[1].response = Some(Response::default());
+        let mut again = ValueCurve::from_animated(&c.comp.layers[i].opacity);
+        let mid = again.add_key(0.5, 30.0);
+        assert_eq!(mid, 1);
+        again.apply_to(&mut c.comp.layers[i].opacity);
+        assert_eq!(c.comp.layers[i].opacity.keys.len(), 3);
+        let tail = c.comp.layers[i]
+            .opacity
+            .keys
+            .iter()
+            .find(|k| (k.time - 1.0).abs() < 1e-6)
+            .and_then(|k| k.response);
+        assert!(tail.is_some(), "a resposta da chave em 1.0 continua");
+        let v_after = c.comp.layers[i].opacity.at(0.25);
+
+        // and the edited curve survives saving and reopening the composition
+        c.bump();
+        assert!(c.save_document(d.path()));
+        let rel = c.rel.clone().unwrap();
+        let back = Comp::load(d.path(), &rel).unwrap();
+        let v2 = back.layers[i].opacity.at(0.25);
+        assert!((v2 - v_after).abs() < 0.05, "salvo: {v2} vs {v_after}");
+        assert!((back.layers[i].opacity.at(0.5) - 30.0).abs() < 0.05);
+        assert!((back.layers[i].opacity.at(0.25) - again.eval(0.25)).abs() < 0.05);
+
+        // the editor selection resets when the layer has a hold key: guarded
+        let mut h = ValueCurve::from_animated(&Animated::new(50.0f32));
+        assert_eq!(h.len(), 1);
+        h.add_key(1.0, 80.0);
+        h.set_handle(0, HandleSide::Out, 0.4, 60.0);
+        assert!(h.eval(0.4) > 55.0, "a alça puxa para cima: {}", h.eval(0.4));
+    }
+
+    #[test]
+    fn os_presets_nomeados_persistem_e_aplicam_na_camada() {
+        let d = tempfile::tempdir().unwrap();
+        let mut c = cine_uma_camada();
+        c.selected = Some(0);
+        let effects = vec![EffectPreset::Blur.effect(), EffectPreset::Glow.effect()];
+        c.presets.save_user("meu brilho", &effects).unwrap();
+        assert!(c.presets.save_user("  ", &effects).is_err());
+        assert!(c.presets.save_user("vazio", &[]).is_err());
+        c.prefs_dirty = true;
+        c.save_state(d.path());
+        assert!(d.path().join(".obsidian/techne/cinema.json").is_file());
+
+        // another session opens the same vault
+        let mut c2 = Cinema::default();
+        c2.comp = Comp::new("p", 640, 360, 30.0, 2.0);
+        let j = c2.comp.add(LayerKind::Solid {
+            color: [1.0, 1.0, 1.0],
+        });
+        c2.selected = Some(j);
+        c2.refresh(d.path());
+        assert!(c2.presets.is_user("meu brilho"));
+        assert!(c2.presets.find("bruma").is_some(), "os builtins continuam");
+        let n = c2.presets.apply("meu brilho", &mut c2.comp.layers[j]);
+        assert_eq!(n, Some(2));
+        assert_eq!(c2.comp.layers[j].effects.len(), 2);
+        assert!(matches!(
+            c2.comp.layers[j].effects[0],
+            Effect::Blur { .. }
+        ));
+        assert!(matches!(
+            c2.comp.layers[j].effects[1],
+            Effect::Glow { .. }
+        ));
+        assert!(c2.presets.apply("não existe", &mut c2.comp.layers[j]).is_none());
+        assert_eq!(c2.comp.layers[j].effects.len(), 2);
+
+        // delete a user preset: persists; builtins cannot be deleted
+        assert!(c2.presets.delete_user("meu brilho"));
+        assert!(!c2.presets.delete_user("bruma"));
+        c2.prefs_dirty = true;
+        c2.save_state(d.path());
+        let c3 = CinemaPrefs::load(d.path());
+        assert!(c3.presets.find("meu brilho").is_none());
+        assert!(c3.presets.user.is_empty());
+        assert_eq!(c3.presets.find("zine").map(|p| p.effects.len()), Some(2));
+    }
+
+    #[test]
+    fn arrastar_a_alca_no_editor_muda_a_curva() {
+        let ctx = egui::Context::default();
+        let app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        let p = app.palette;
+        let mut curve = ValueCurve::new();
+        curve.add_key(0.0, 0.0);
+        curve.add_key(2.0, 100.0);
+        let mut sel = Some(0usize);
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(300.0, 168.0));
+        let screen = rect;
+        // geometry mirrors value_curve_widget: plot = rect inset by 8, the
+        // bounds of this curve are t max 2, v 0..100 → padding 25, t1 = 5
+        let plot = Rect::from_min_max(
+            rect.min + egui::vec2(8.0, 8.0),
+            rect.max - egui::vec2(8.0, 8.0),
+        );
+        let map = |t: f64, v: f32| -> egui::Pos2 {
+            egui::pos2(
+                plot.left() + (t / 5.0) as f32 * plot.width(),
+                plot.bottom() - ((v + 25.0) / 150.0) * plot.height(),
+            )
+        };
+        let (ht, hv) = curve.default_handle_position(0, HandleSide::Out).unwrap();
+        let from = map(ht, hv);
+        let to = map(1.0, 80.0);
+        let mut frame = |events: Vec<egui::Event>| -> bool {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut changed = false;
+            let mut out = ctx.run_ui(input, |ui| {
+                changed |= value_curve_widget(ui, &mut curve, &mut sel, 0.0, 5.0, p);
+            });
+            // no backend here to apply the font atlas delta
+            out.textures_delta.clear();
+            changed
+        };
+        let _ = frame(vec![egui::Event::PointerMoved(from)]);
+        let _ = frame(vec![egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let moved = frame(vec![egui::Event::PointerMoved(to)]);
+        let _ = frame(vec![egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let (at, av) = curve
+            .handle_position(0, HandleSide::Out)
+            .expect("arrastar a alça fantasma cria a alça explícita");
+        assert!(moved, "o widget avisa que a curva mudou");
+        assert!((at - 1.0).abs() < 0.06, "tempo da alça: {at}");
+        assert!((av - 80.0).abs() < 4.0, "valor da alça: {av}");
+        assert!(
+            curve.eval(0.25) > 14.0,
+            "a alça puxada para cima adianta a curva (reta = 12.5): {}",
+            curve.eval(0.25)
+        );
+        assert_eq!(sel, Some(0));
     }
 }

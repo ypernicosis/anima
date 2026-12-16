@@ -60,6 +60,7 @@ pub mod reader;
 pub mod tracker;
 pub mod techne;
 pub mod compositor;
+pub mod cinema;
 pub mod motion;
 pub mod halftone;
 pub mod mesh;
