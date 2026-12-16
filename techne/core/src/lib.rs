@@ -70,6 +70,7 @@ pub mod sprite_light;
 pub mod fetch;
 pub mod opencode;
 pub mod eda;
+pub mod spice;
 pub mod native;
 pub mod psd;
 pub mod docx_import;

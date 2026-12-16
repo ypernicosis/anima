@@ -19,6 +19,9 @@ pub enum Symbol {
     Ground,
     Ic,
     Transistor,
+    Pnp,
+    Crystal,
+    Connector,
 }
 
 impl Symbol {
@@ -33,22 +36,25 @@ impl Symbol {
             Symbol::Ground => "GND",
             Symbol::Ic => "U",
             Symbol::Transistor => "Q",
+            Symbol::Pnp => "Q",
+            Symbol::Crystal => "Y",
+            Symbol::Connector => "J",
         }
     }
 
     /// Pin local positions in mm, before the component rotation.
     pub fn pins(self) -> &'static [(u8, f32, f32)] {
         match self {
-            Symbol::Resistor | Symbol::Capacitor | Symbol::Inductor | Symbol::Diode | Symbol::Led => &[(1, -5.0, 0.0), (2, 5.0, 0.0)],
+            Symbol::Resistor | Symbol::Capacitor | Symbol::Inductor | Symbol::Diode | Symbol::Led | Symbol::Crystal | Symbol::Connector => &[(1, -5.0, 0.0), (2, 5.0, 0.0)],
             Symbol::Source => &[(1, 0.0, -6.0), (2, 0.0, 6.0)],
             Symbol::Ground => &[(1, 0.0, 0.0)],
             Symbol::Ic => &[(1, -10.0, -5.0), (2, -10.0, 5.0), (3, 10.0, -5.0), (4, 10.0, 5.0)],
-            Symbol::Transistor => &[(1, 0.0, -6.0), (2, -6.0, 0.0), (3, 0.0, 6.0)],
+            Symbol::Transistor | Symbol::Pnp => &[(1, 0.0, -6.0), (2, -6.0, 0.0), (3, 0.0, 6.0)],
         }
     }
 
     pub fn two_pin(self) -> bool {
-        matches!(self, Symbol::Resistor | Symbol::Capacitor | Symbol::Inductor | Symbol::Diode | Symbol::Led | Symbol::Source)
+        matches!(self, Symbol::Resistor | Symbol::Capacitor | Symbol::Inductor | Symbol::Diode | Symbol::Led | Symbol::Source | Symbol::Crystal | Symbol::Connector)
     }
 }
 
@@ -118,8 +124,10 @@ pub struct Netlist {
 
 impl Schematic {
     pub fn add(&mut self, symbol: Symbol, x: f32, y: f32) -> usize {
-        let n = self.comps.iter().filter(|c| c.symbol == symbol).count() + 1;
-        let reference = format!("{}{n}", symbol.label());
+        // same prefix shares the numbering: NPN and PNP are both Q1, Q2...
+        let label = symbol.label();
+        let n = self.comps.iter().filter(|c| c.symbol.label() == label).count() + 1;
+        let reference = format!("{label}{n}");
         self.comps.push(Comp { reference, value: default_value(symbol).into(), symbol, x, y, rotation: 0 });
         self.comps.len() - 1
     }
@@ -217,6 +225,8 @@ impl Schematic {
             pin_nets.get(&(c.reference.clone(), pin)).and_then(|name| ids.get(name)).copied().unwrap_or(0)
         };
         let mut out = String::from("* techne schematic\n");
+        let mut has_npn = false;
+        let mut has_pnp = false;
         for c in &self.comps {
             match c.symbol {
                 Symbol::Resistor => { let _ = writeln!(out, "R{} {} {} {}", c.reference, node(c, 1), node(c, 2), c.value); }
@@ -225,10 +235,23 @@ impl Schematic {
                 Symbol::Diode => { let _ = writeln!(out, "D{} {} {} DMOD", c.reference, node(c, 1), node(c, 2)); }
                 Symbol::Led => { let _ = writeln!(out, "D{} {} {} LED", c.reference, node(c, 1), node(c, 2)); }
                 Symbol::Source => { let _ = writeln!(out, "V{} {} {} {}", c.reference, node(c, 1), node(c, 2), c.value); }
-                Symbol::Ground | Symbol::Ic | Symbol::Transistor => {}
+                Symbol::Transistor => {
+                    has_npn = true;
+                    let _ = writeln!(out, "Q{} {} {} {} QNPN", c.reference, node(c, 1), node(c, 2), node(c, 3));
+                }
+                Symbol::Pnp => {
+                    has_pnp = true;
+                    let _ = writeln!(out, "Q{} {} {} {} QPNP", c.reference, node(c, 1), node(c, 2), node(c, 3));
+                }
+                Symbol::Ground | Symbol::Ic => {}
+                Symbol::Crystal => { let _ = writeln!(out, "* {} cristal (subcircuito xtal nao embutido)", c.reference); }
+                Symbol::Connector => { let _ = writeln!(out, "* {} conector (sem modelo eletrico)", c.reference); }
             }
         }
-        out.push_str(".model DMOD D\n.model LED D\n.end\n");
+        out.push_str(".model DMOD D\n.model LED D\n");
+        if has_npn { out.push_str(".model QNPN NPN\n"); }
+        if has_pnp { out.push_str(".model QPNP PNP\n"); }
+        out.push_str(".end\n");
         out
     }
 
@@ -253,6 +276,9 @@ fn default_value(s: Symbol) -> &'static str {
         Symbol::Ground => "GND",
         Symbol::Ic => "IC",
         Symbol::Transistor => "BC547",
+        Symbol::Pnp => "BC557",
+        Symbol::Crystal => "16MHz",
+        Symbol::Connector => "2P",
     }
 }
 
@@ -460,39 +486,123 @@ impl Pcb {
         out
     }
 
+    /// Runs the DRC with the default rules (clearance 0.2 mm etc.).
     pub fn drc(&self) -> Vec<DrcError> {
+        self.drc_with(&DrcRules::default())
+    }
+
+    /// Runs the DRC with the given rules.
+    pub fn drc_with(&self, rules: &DrcRules) -> Vec<DrcError> {
+        self.drc_report(rules).violations
+    }
+
+    /// Runs the DRC and groups the violations by rule id.
+    pub fn drc_report(&self, rules: &DrcRules) -> DrcReport {
         let mut e = Vec::new();
         let pads = self.pad_worlds();
+        let clearance = rules.clearance.max(0.0);
+        let edge = rules.edge_clearance.max(0.0);
+        let push = |e: &mut Vec<DrcError>, rule: &'static str, error: bool, text: String| {
+            e.push(DrcError { error, text, rule });
+        };
         for (x, y, p, f) in &pads {
             if *x < 0.0 || *y < 0.0 || *x > self.width || *y > self.height {
-                e.push(DrcError { error: true, text: format!("{}: pad {} fora da placa", f.reference, p.number) });
+                push(&mut e, "fora_da_placa", true, format!("{}: pad {} fora da placa", f.reference, p.number));
+            }
+            let (hw, hh) = pad_half_extents(p, f.rotation);
+            if p.w.min(p.h) < rules.min_pad_size {
+                push(&mut e, "pad_tamanho", true, format!("{}: pad {} menor que o mínimo ({:.2} mm < {:.2} mm)", f.reference, p.number, p.w.min(p.h), rules.min_pad_size));
+            }
+            if edge > 0.0 && *x >= 0.0 && *y >= 0.0 && *x <= self.width && *y <= self.height {
+                let d = (x - hw).min(self.width - (x + hw)).min(y - hh).min(self.height - (y + hh));
+                if d < edge {
+                    push(&mut e, "borda", true, format!("{}: pad {} a {:.2} mm da borda (mínimo {:.2} mm)", f.reference, p.number, d.max(0.0), edge));
+                }
+            }
+        }
+        // pad-pad clearance between pads of different nets
+        for i in 0..pads.len() {
+            for j in i + 1..pads.len() {
+                let (xa, ya, pa, fa) = &pads[i];
+                let (xb, yb, pb, fb) = &pads[j];
+                if !pa.net.is_empty() && pa.net == pb.net {
+                    continue;
+                }
+                if pa.net.is_empty() && pb.net.is_empty() {
+                    continue;
+                }
+                let (hwa, hha) = pad_half_extents(pa, fa.rotation);
+                let (hwb, hhb) = pad_half_extents(pb, fb.rotation);
+                let dx = ((xa - xb).abs() - (hwa + hwb)).max(0.0);
+                let dy = ((ya - yb).abs() - (hha + hhb)).max(0.0);
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < clearance {
+                    push(&mut e, "clearance_pad_pad", true, format!("pads {} de {} e {} de {} perto demais ({d:.2} mm)", pa.number, fa.reference, pb.number, fb.reference));
+                }
             }
         }
         for (i, a) in self.tracks.iter().enumerate() {
+            if a.width < rules.min_track_width {
+                push(&mut e, "largura_trilha", true, format!("trilha {} mais estreita que o mínimo ({:.2} mm < {:.2} mm)", i + 1, a.width, rules.min_track_width));
+            }
             for (j, b) in self.tracks.iter().enumerate().skip(i + 1) {
-                if a.layer != b.layer || (!a.net.is_empty() && a.net == b.net) { continue; }
+                if a.layer != b.layer || (!a.net.is_empty() && a.net == b.net) {
+                    continue;
+                }
                 let d = seg_seg(a.a, a.b, b.a, b.b);
-                if d < (a.width + b.width) / 2.0 + 0.2 {
-                    e.push(DrcError { error: true, text: format!("trilhas {} e {} perto demais ({d:.2} mm)", i + 1, j + 1) });
+                if d < (a.width + b.width) / 2.0 + clearance {
+                    push(&mut e, "clearance_trilha_trilha", true, format!("trilhas {} e {} perto demais ({d:.2} mm)", i + 1, j + 1));
                 }
             }
             for (x, y, p, f) in &pads {
-                if !a.net.is_empty() && a.net == p.net { continue; }
+                if !a.net.is_empty() && a.net == p.net {
+                    continue;
+                }
                 let d = seg_point(a.a, a.b, (*x, *y));
-                let r = a.width / 2.0 + p.w.max(p.h) / 2.0 + 0.2;
+                let r = a.width / 2.0 + p.w.max(p.h) / 2.0 + clearance;
                 if d < r {
-                    e.push(DrcError { error: true, text: format!("trilha {} perto do pad {} de {} ({d:.2} mm)", i + 1, p.number, f.reference) });
+                    push(&mut e, "clearance_trilha_pad", true, format!("trilha {} perto do pad {} de {} ({d:.2} mm)", i + 1, p.number, f.reference));
                 }
             }
             if a.a.0 < 0.0 || a.a.1 < 0.0 || a.b.0 < 0.0 || a.b.1 < 0.0 || a.a.0 > self.width || a.a.1 > self.height || a.b.0 > self.width || a.b.1 > self.height {
-                e.push(DrcError { error: true, text: format!("trilha {} fora da placa", i + 1) });
+                push(&mut e, "fora_da_placa", true, format!("trilha {} fora da placa", i + 1));
+            } else if edge > 0.0 {
+                let d = a.a.0.min(a.a.1).min(a.b.0).min(a.b.1)
+                    .min(self.width - a.a.0).min(self.width - a.b.0)
+                    .min(self.height - a.a.1).min(self.height - a.b.1)
+                    - a.width / 2.0;
+                if d < edge {
+                    push(&mut e, "borda", true, format!("trilha {} a {:.2} mm da borda (mínimo {:.2} mm)", i + 1, d.max(0.0), edge));
+                }
+            }
+        }
+        for (i, v) in self.vias.iter().enumerate() {
+            if v.x < 0.0 || v.y < 0.0 || v.x > self.width || v.y > self.height {
+                push(&mut e, "fora_da_placa", true, format!("via {} fora da placa", i + 1));
+            }
+            if v.size < rules.min_via_size {
+                push(&mut e, "via_tamanho", true, format!("via {} menor que o mínimo ({:.2} mm < {:.2} mm)", i + 1, v.size, rules.min_via_size));
+            }
+            if v.drill < rules.min_via_drill {
+                push(&mut e, "via_furo", true, format!("via {} com furo menor que o mínimo ({:.2} mm < {:.2} mm)", i + 1, v.drill, rules.min_via_drill));
+            }
+            let ring = (v.size - v.drill) / 2.0;
+            if ring < rules.min_annular_ring || v.drill >= v.size {
+                push(&mut e, "via_anel", true, format!("via {} com anel insuficiente ({:.2} mm < {:.2} mm)", i + 1, ring.max(0.0), rules.min_annular_ring));
+            }
+            if edge > 0.0 && v.x >= 0.0 && v.y >= 0.0 && v.x <= self.width && v.y <= self.height {
+                let d = (v.x - v.size / 2.0).min(self.width - v.x - v.size / 2.0)
+                    .min(v.y - v.size / 2.0).min(self.height - v.y - v.size / 2.0);
+                if d < edge {
+                    push(&mut e, "borda", true, format!("via {} a {:.2} mm da borda (mínimo {:.2} mm)", i + 1, d.max(0.0), edge));
+                }
             }
         }
         let air = self.ratsnest();
         if !air.is_empty() {
-            e.push(DrcError { error: false, text: format!("{} conexões ainda sem trilha (ratsnest)", air.len()) });
+            push(&mut e, "ratsnest", false, format!("{} conexões ainda sem trilha (ratsnest)", air.len()));
         }
-        e
+        DrcReport::from_violations(e)
     }
 
     pub fn rel(name: &str) -> String {
@@ -616,6 +726,104 @@ impl Pcb {
 pub struct DrcError {
     pub error: bool,
     pub text: String,
+    /// Machine-readable rule id (e.g. "clearance_trilha_trilha", "borda").
+    pub rule: &'static str,
+}
+
+/// Configurable DRC rules, persisted as JSON in the project
+/// (`Dev/drc-regras.json`). All distances are millimetres.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DrcRules {
+    /// Minimum copper clearance between tracks, pad-to-pad and track-to-pad.
+    pub clearance: f32,
+    /// Minimum track width.
+    pub min_track_width: f32,
+    /// Minimum via outer diameter.
+    pub min_via_size: f32,
+    /// Minimum via drill diameter.
+    pub min_via_drill: f32,
+    /// Minimum annular ring ((size - drill) / 2).
+    pub min_annular_ring: f32,
+    /// Minimum pad side (the smaller of width and height).
+    pub min_pad_size: f32,
+    /// Minimum distance from copper to the board edge (0 disables the rule).
+    pub edge_clearance: f32,
+}
+
+impl Default for DrcRules {
+    fn default() -> Self {
+        DrcRules {
+            clearance: 0.2,
+            min_track_width: 0.1,
+            min_via_size: 0.6,
+            min_via_drill: 0.3,
+            min_annular_ring: 0.15,
+            min_pad_size: 0.5,
+            edge_clearance: 0.0,
+        }
+    }
+}
+
+impl DrcRules {
+    pub fn rel() -> &'static str {
+        "Dev/drc-regras.json"
+    }
+
+    pub fn load(root: &std::path::Path, rel: &str) -> Result<DrcRules, String> {
+        let text = std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("{rel}: {e}"))
+    }
+
+    /// Loads the project rules; a missing or broken file falls back to defaults.
+    pub fn load_or_default(root: &std::path::Path) -> DrcRules {
+        Self::load(root, Self::rel()).unwrap_or_default()
+    }
+
+    pub fn save(&self, root: &std::path::Path, rel: &str) -> Result<(), String> {
+        let path = root.join(rel);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        crate::vault::write_atomic(&path, &text).map_err(|e| e.to_string())
+    }
+}
+
+/// DRC result grouped by rule id for the report panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DrcReport {
+    pub violations: Vec<DrcError>,
+    pub by_rule: BTreeMap<String, usize>,
+}
+
+impl DrcReport {
+    pub fn from_violations(violations: Vec<DrcError>) -> DrcReport {
+        let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
+        for v in &violations {
+            *by_rule.entry(v.rule.to_string()).or_insert(0) += 1;
+        }
+        DrcReport { violations, by_rule }
+    }
+
+    pub fn errors(&self) -> usize {
+        self.violations.iter().filter(|v| v.error).count()
+    }
+
+    pub fn warnings(&self) -> usize {
+        self.violations.len() - self.errors()
+    }
+
+    pub fn count(&self, rule: &str) -> usize {
+        self.by_rule.get(rule).copied().unwrap_or(0)
+    }
+}
+
+fn pad_half_extents(p: &Pad, rotation: i32) -> (f32, f32) {
+    match ((rotation % 360) + 360) % 360 {
+        90 | 270 => (p.h / 2.0, p.w / 2.0),
+        _ => (p.w / 2.0, p.h / 2.0),
+    }
 }
 
 fn seg_point(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
@@ -691,6 +899,240 @@ mod tests {
         p.tracks.push(Track { a: (10.0, 10.0), b: (10.0, 70.0), width: 0.25, layer: Layer::Top, net: "X".into() });
         let e = p.drc();
         assert!(e.iter().any(|x| x.text.contains("fora da placa")), "{e:?}");
+    }
+
+    fn pad_board() -> Pcb {
+        let mut p = Pcb::new("regras", 60.0, 60.0);
+        p.footprints.push(Footprint {
+            reference: "R1".into(),
+            value: "1k".into(),
+            x: 20.0,
+            y: 20.0,
+            rotation: 0,
+            pads: vec![
+                Pad { number: "1".into(), net: "A".into(), x: -2.0, y: 0.0, w: 1.2, h: 1.2, round: false },
+                Pad { number: "2".into(), net: "B".into(), x: 2.0, y: 0.0, w: 1.2, h: 1.2, round: false },
+            ],
+        });
+        p
+    }
+
+    #[test]
+    fn a_placa_limpa_passa_em_todas_as_regras() {
+        let p = pad_board();
+        let report = p.drc_report(&DrcRules::default());
+        assert!(report.violations.is_empty(), "{:?}", report.violations);
+        assert_eq!(report.errors(), 0);
+        assert_eq!(report.warnings(), 0);
+        assert_eq!(report.count("walrus"), 0);
+    }
+
+    #[test]
+    fn a_regra_de_clearance_entre_trilhas_aceita_e_reprova() {
+        let mut p = pad_board();
+        p.tracks.push(Track { a: (5.0, 40.0), b: (40.0, 40.0), width: 0.3, layer: Layer::Top, net: "A".into() });
+        p.tracks.push(Track { a: (5.0, 40.5), b: (40.0, 40.5), width: 0.3, layer: Layer::Top, net: "B".into() });
+        let mut rules = DrcRules::default();
+        rules.clearance = 0.1;
+        assert_eq!(p.drc_report(&rules).count("clearance_trilha_trilha"), 0);
+        rules.clearance = 0.3;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("clearance_trilha_trilha"), 1);
+        assert!(report.violations.iter().any(|v| v.text.contains("perto demais")));
+        // same net is not a violation even when touching
+        p.tracks[1].net = "A".into();
+        assert_eq!(p.drc_report(&rules).count("clearance_trilha_trilha"), 0);
+    }
+
+    #[test]
+    fn a_regra_de_clearance_trilha_pad_aceita_e_reprova() {
+        let mut p = pad_board();
+        p.tracks.push(Track { a: (18.0, 22.0), b: (19.5, 22.0), width: 0.3, layer: Layer::Top, net: "C".into() });
+        assert_eq!(p.drc_report(&DrcRules::default()).count("clearance_trilha_pad"), 0);
+        p.tracks[0].a = (18.0, 20.9);
+        p.tracks[0].b = (19.5, 20.9);
+        let report = p.drc_report(&DrcRules::default());
+        assert_eq!(report.count("clearance_trilha_pad"), 1, "{:?}", report.violations);
+        // same net is skipped
+        p.tracks[0].net = "A".into();
+        assert_eq!(p.drc_report(&DrcRules::default()).count("clearance_trilha_pad"), 0);
+    }
+
+    #[test]
+    fn a_regra_de_clearance_pad_pad_aceita_e_reprova() {
+        let mut p = Pcb::new("pads", 60.0, 60.0);
+        p.footprints.push(Footprint {
+            reference: "R1".into(),
+            value: "1k".into(),
+            x: 20.0,
+            y: 20.0,
+            rotation: 0,
+            pads: vec![
+                Pad { number: "1".into(), net: "A".into(), x: -0.45, y: 0.0, w: 0.6, h: 0.6, round: false },
+                Pad { number: "2".into(), net: "B".into(), x: 0.45, y: 0.0, w: 0.6, h: 0.6, round: false },
+            ],
+        });
+        let mut rules = DrcRules::default();
+        rules.clearance = 0.1;
+        assert_eq!(p.drc_report(&rules).count("clearance_pad_pad"), 0);
+        rules.clearance = 0.5;
+        assert_eq!(p.drc_report(&rules).count("clearance_pad_pad"), 1);
+        // pads without net (a fresh library footprint) do not trigger it
+        p.footprints[0].pads[0].net.clear();
+        p.footprints[0].pads[1].net.clear();
+        assert_eq!(p.drc_report(&rules).count("clearance_pad_pad"), 0);
+    }
+
+    #[test]
+    fn a_regra_de_largura_minima_de_trilha_aceita_e_reprova() {
+        let mut p = pad_board();
+        p.tracks.push(Track { a: (5.0, 40.0), b: (40.0, 40.0), width: 0.15, layer: Layer::Top, net: "A".into() });
+        let mut rules = DrcRules::default();
+        rules.min_track_width = 0.1;
+        assert_eq!(p.drc_report(&rules).count("largura_trilha"), 0);
+        rules.min_track_width = 0.2;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("largura_trilha"), 1);
+        assert!(report.violations[0].text.contains("mais estreita"));
+    }
+
+    #[test]
+    fn as_regras_de_via_reprovam_tamanho_furo_e_anel() {
+        let mut p = pad_board();
+        p.vias.push(Via { x: 30.0, y: 30.0, size: 0.6, drill: 0.4, net: "A".into() });
+        let mut rules = DrcRules::default();
+        rules.min_via_size = 0.5;
+        rules.min_via_drill = 0.2;
+        rules.min_annular_ring = 0.04;
+        assert!(p.drc_report(&rules).violations.is_empty(), "{:?}", p.drc_report(&rules).violations);
+        // too small outer diameter
+        p.vias[0].size = 0.45;
+        p.vias[0].drill = 0.35;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("via_tamanho"), 1);
+        assert_eq!(report.count("via_furo"), 0);
+        assert_eq!(report.count("via_anel"), 0);
+        // drill too small
+        p.vias[0].size = 0.8;
+        p.vias[0].drill = 0.1;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("via_furo"), 1);
+        assert_eq!(report.count("via_tamanho"), 0);
+        // annular ring too thin
+        rules.min_annular_ring = 0.2;
+        p.vias[0].size = 0.8;
+        p.vias[0].drill = 0.5;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("via_anel"), 1, "{:?}", report.violations);
+        assert_eq!(report.count("via_tamanho"), 0);
+        assert_eq!(report.count("via_furo"), 0);
+    }
+
+    #[test]
+    fn a_regra_de_pad_minimo_aceita_e_reprova() {
+        let mut p = pad_board();
+        p.footprints[0].pads[0].w = 0.4;
+        let mut rules = DrcRules::default();
+        rules.min_pad_size = 0.3;
+        assert_eq!(p.drc_report(&rules).count("pad_tamanho"), 0);
+        rules.min_pad_size = 0.5;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("pad_tamanho"), 1);
+        assert!(report.violations[0].text.contains("R1"));
+    }
+
+    #[test]
+    fn a_regra_de_borda_aceita_e_reprova_pad_trilha_e_via() {
+        let mut p = pad_board();
+        let mut rules = DrcRules::default();
+        rules.edge_clearance = 0.5;
+        assert!(p.drc_report(&rules).violations.is_empty());
+        // footprint at x=2.7 puts the left pad centre at 0.7 (edge at 0.1 < 0.5)
+        p.footprints[0].x = 2.7;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("borda"), 1, "{:?}", report.violations);
+        p.footprints[0].x = 20.0;
+        // track close to the bottom edge
+        p.tracks.push(Track { a: (20.0, 0.5), b: (40.0, 0.5), width: 0.3, layer: Layer::Top, net: "A".into() });
+        assert_eq!(p.drc_report(&rules).count("borda"), 1);
+        p.tracks[0].a.1 = 5.0;
+        p.tracks[0].b.1 = 5.0;
+        assert_eq!(p.drc_report(&rules).count("borda"), 0);
+        // via near the right edge
+        p.vias.push(Via { x: 59.6, y: 30.0, size: 0.8, drill: 0.4, net: "A".into() });
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("borda"), 1, "{:?}", report.violations);
+        // edge rule disabled by default (0)
+        assert_eq!(p.drc_report(&DrcRules::default()).count("borda"), 0);
+    }
+
+    #[test]
+    fn o_drc_agrupa_por_regra_e_as_regras_persistem_em_json() {
+        let mut p = pad_board();
+        p.tracks.push(Track { a: (5.0, 40.0), b: (40.0, 40.0), width: 0.05, layer: Layer::Top, net: "A".into() });
+        p.tracks.push(Track { a: (5.0, 40.3), b: (40.0, 40.3), width: 0.05, layer: Layer::Top, net: "B".into() });
+        let mut rules = DrcRules::default();
+        rules.min_track_width = 0.1;
+        rules.clearance = 0.5;
+        let report = p.drc_report(&rules);
+        assert_eq!(report.count("largura_trilha"), 2);
+        assert_eq!(report.count("clearance_trilha_trilha"), 1);
+        assert_eq!(report.errors(), 3);
+        assert_eq!(report.warnings(), 0);
+        assert_eq!(p.drc_with(&rules), report.violations);
+        assert_eq!(p.drc(), p.drc_with(&DrcRules::default()));
+
+        let d = tempfile::tempdir().unwrap();
+        let mut custom = DrcRules::default();
+        custom.clearance = 0.33;
+        custom.edge_clearance = 0.75;
+        custom.min_pad_size = 0.4;
+        custom.save(d.path(), DrcRules::rel()).unwrap();
+        assert!(d.path().join("Dev/drc-regras.json").is_file());
+        assert_eq!(DrcRules::load(d.path(), DrcRules::rel()).unwrap(), custom);
+        let text = std::fs::read_to_string(d.path().join("Dev/drc-regras.json")).unwrap();
+        assert!(text.contains("\"clearance\": 0.33"), "{text}");
+        // partial JSON keeps defaults for missing fields
+        std::fs::write(d.path().join(DrcRules::rel()), r#"{"min_via_size": 0.7}"#).unwrap();
+        let partial = DrcRules::load(d.path(), DrcRules::rel()).unwrap();
+        assert_eq!(partial.min_via_size, 0.7);
+        assert_eq!(partial.clearance, DrcRules::default().clearance);
+        assert_eq!(DrcRules::load_or_default(d.path()), partial);
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(DrcRules::load_or_default(empty.path()), DrcRules::default());
+    }
+
+    #[test]
+    fn os_simbolos_novos_numeram_e_saem_no_spice() {
+        let mut s = Schematic::default();
+        let n = s.add(Symbol::Transistor, 10.0, 10.0);
+        let p = s.add(Symbol::Pnp, 30.0, 10.0);
+        let y = s.add(Symbol::Crystal, 50.0, 10.0);
+        let j = s.add(Symbol::Connector, 70.0, 10.0);
+        assert_eq!(s.comps[n].reference, "Q1");
+        assert_eq!(s.comps[p].reference, "Q2");
+        assert_eq!(s.comps[y].reference, "Y1");
+        assert_eq!(s.comps[j].reference, "J1");
+        assert_eq!(s.comps[p].value, "BC557");
+        assert_eq!(s.comps[y].value, "16MHz");
+        assert_eq!(s.comps[j].value, "2P");
+        assert_eq!(s.comps[y].symbol.pins().len(), 2);
+        assert_eq!(s.comps[j].symbol.pins().len(), 2);
+        assert_eq!(s.comps[p].symbol.pins().len(), 3);
+        assert!(s.comps[y].symbol.two_pin());
+        assert!(s.comps[j].symbol.two_pin());
+        assert!(!s.comps[p].symbol.two_pin());
+        let spice = s.to_spice();
+        assert!(spice.contains("QNPN"), "{spice}");
+        assert!(spice.contains("QPNP"), "{spice}");
+        assert!(spice.contains(".model QNPN NPN"), "{spice}");
+        assert!(spice.contains(".model QPNP PNP"), "{spice}");
+        assert!(spice.contains("cristal"), "{spice}");
+        assert!(spice.contains("conector"), "{spice}");
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Schematic = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.comps.len(), 4);
+        assert_eq!(back.comps[p].symbol, Symbol::Pnp);
     }
 
     #[test]
