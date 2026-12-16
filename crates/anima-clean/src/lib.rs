@@ -48,6 +48,10 @@ const LOCK_STALE_HOURS: u64 = 12;
 const CACHE_WHITELIST: [&str; 4] = ["anima", "techne", "ateliet", "cargo"];
 /// Nunca apagar; aparecem no relatório para o usuário saber que foram vistos.
 const CACHE_PROTECTED: [&str; 1] = ["rustup"];
+/// Entradas de `.work` que nunca saem automaticamente, mesmo antigas:
+/// `l2` guarda os worktrees da onda atual (remoção é decisão do orquestrador)
+/// e `venv` é usado pelo `scripts/bundle-macos.sh` para gerar o ícone.
+const WORK_WHITELIST: [&str; 2] = ["l2", "venv"];
 
 /// Erros do agente. Nenhum deles apaga nada por si só.
 #[derive(Debug)]
@@ -559,6 +563,11 @@ fn scan_caches(root: &Path, scan: &mut Scan) {
         let protected = CACHE_PROTECTED.contains(&name.as_str());
         let whitelisted = CACHE_WHITELIST.contains(&name.as_str());
         let (bytes, files) = measure(&path);
+        // Diretório vazio (ou ilegível, ex.: caches protegidos pelo macOS)
+        // não libera espaço; pular evita falhas de permissão repetidas no log.
+        if files == 0 && bytes == 0 {
+            continue;
+        }
         if protected || whitelisted {
             scan.ignored.push(Ignored {
                 path,
@@ -945,6 +954,14 @@ fn scan_work_dir(work: &Path, scan: &mut Scan, work_age_days: u64) {
         }
         let name = entry.file_name();
         let name = name.to_string_lossy();
+        if meta.is_dir() && WORK_WHITELIST.contains(&name.to_lowercase().as_str()) {
+            scan.ignored.push(Ignored {
+                path,
+                reason: "protegido, nunca apagar".into(),
+                bytes: 0,
+            });
+            continue;
+        }
         if meta.is_file() && name == ".DS_Store" {
             scan.candidates.push(Candidate {
                 path,
@@ -1761,6 +1778,23 @@ mod tests {
     }
 
     #[test]
+    fn empty_cache_dir_is_not_a_candidate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        let empty = root.join("Library/Caches/vazio");
+        fs::create_dir_all(&empty).unwrap();
+        age_tree(&empty, 60);
+
+        let scan = scan(&root, &ScanConfig::default());
+        assert!(
+            scan.candidates.is_empty(),
+            "cache vazio não deveria ser candidato: {:?}",
+            scan.candidates
+        );
+    }
+
+    #[test]
     fn anima_cache_old_subdir_is_cleaned_but_parent_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("home");
@@ -1866,6 +1900,13 @@ mod tests {
             2048,
         );
         write(&root.join("Documents/proj/.work/.DS_Store"), 40);
+        write(&root.join("Documents/proj/.work/venv/bin/python"), 1024);
+        age_tree(&root.join("Documents/proj/.work/venv"), 10);
+        write(
+            &root.join("Documents/proj/.work/l2/agente-antigo/dados.bin"),
+            2048,
+        );
+        age_tree(&root.join("Documents/proj/.work/l2/agente-antigo"), 10);
         write(&root.join("Developer/app/antigo.orig"), 350);
         age(&root.join("Developer/app/antigo.orig"), 10);
 
@@ -1912,6 +1953,16 @@ mod tests {
         assert!(!found.contains(&Path::new("Documents/proj/recente.tmp")));
         assert!(!found.contains(&Path::new("Documents/proj/.work/recente-scratch")));
         assert!(!found.contains(&Path::new("Documents/proj/src/main.rs")));
+        assert!(!found.contains(&Path::new("Documents/proj/.work/venv")));
+        assert!(!found.contains(&Path::new("Documents/proj/.work/l2")));
+        for protected in ["Documents/proj/.work/venv", "Documents/proj/.work/l2"] {
+            assert!(
+                dev.ignored
+                    .iter()
+                    .any(|i| { i.path == root.join(protected) && i.reason.contains("protegido") }),
+                "a lista branca deveria poupar {protected}"
+            );
+        }
 
         // Dry-run em modo dev lista e não apaga; limiar alto é ignorado.
         let mut dry_opts = options(&root, RunMode::DryRun, 10 * 1024 * 1024 * 1024);
@@ -1960,6 +2011,10 @@ mod tests {
         assert!(root.join("Documents/proj/recente.tmp").exists());
         assert!(root
             .join("Documents/proj/.work/recente-scratch/dados.bin")
+            .exists());
+        assert!(root.join("Documents/proj/.work/venv/bin/python").exists());
+        assert!(root
+            .join("Documents/proj/.work/l2/agente-antigo/dados.bin")
             .exists());
         assert!(root.join("Documents/proj/.work").is_dir());
         assert!(root.join("Documents/fora").is_symlink());

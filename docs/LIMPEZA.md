@@ -5,8 +5,10 @@
 > padrão é `dry-run`; nada some sem `--now`.
 
 O binário é Rust puro (`crates/anima-clean`). Shell aparece só no instalador,
-no LaunchAgent e no atalho `tools/cleanup/clean-dev.sh` — o trabalho de verdade
-não depende de script.
+nos LaunchAgents e no atalho `tools/cleanup/clean-dev.sh` — o trabalho de
+verdade não depende de script. Além do agente de disco horário (`ai.anima.clean`),
+um agente de desenvolvimento (`ai.anima.clean.dev`) roda `--dev --now` a cada
+15 minutos para o workspace não encher de novo.
 
 ## uso
 
@@ -76,8 +78,10 @@ Só roda com `--dev`. Varre `~/Documents` e `~/Developer` (pulando `.git`,
 
 Regras do `.work`:
 
-- o diretório `.work` em si **nunca** é apagado; `l2/` e worktrees ativos
-  (recentes) ficam pela regra de idade;
+- o diretório `.work` em si **nunca** é apagado; `.work/l2` (worktrees da onda
+  atual, removidos só pelo orquestrador) e `.work/venv` (usado pelo
+  `scripts/bundle-macos.sh` para gerar o ícone) são **lista branca** e ficam
+  mesmo antigos; worktrees ativos recentes ficam pela regra de idade;
 - worktree git (tem `.git`) só é candidato se `git --no-optional-locks status
   --porcelain` estiver **vazio**; a checagem é refeita na hora de apagar;
 - worktree com alteração não commitada, arquivo não rastreado ou git que não
@@ -117,7 +121,10 @@ com alterações não commitadas.
 - dotfiles na raiz do HOME (`.ssh`, `.config`, `.zshrc`…).
 - o próprio log do agente, mesmo com 30 dias.
 - `target/` inteiro de qualquer projeto; só `.../incremental`.
-- `.work` inteiro e worktrees git com alterações não commitadas.
+- `.work` inteiro, `.work/l2`, `.work/venv` e worktrees git com alterações não
+  commitadas.
+- caches vazios/ilegíveis (0 bytes), para não repetir falha de permissão no
+  log.
 - arquivos/pastas com menos idade que a regra.
 - qualquer coisa quando o volume livre está acima do limiar fora do `--dev`.
 
@@ -139,27 +146,86 @@ com alterações não commitadas.
    stderr.
 8. **`--dev` é opt-in** e ignora o limiar de disco de propósito; worktree git
    é conferido duas vezes (scan e remoção) antes de sair.
+9. **agente dev constante**: roda o mesmo binário com `--dev --now` a cada
+   900 s; as idades mínimas (5 dias para `.work`, 7 para `dist`/temporários,
+   14/30 para caches) e o mtime mais novo da árvore fazem com que artefato em
+   uso ou recém-gerado nunca entre; `.work/l2` e `.work/venv` são whitelist.
+   O lock compartilhado com o agente horário evita duas execuções simultâneas
+   (se colidirem, a segunda sai em silêncio e a próxima tentativa pega).
 
-## auditoria do workspace (2026-12-16, somente leitura)
+## limpeza constante no macOS
 
-Medido com `du -sh` antes de qualquer limpeza desta rodada. Nada foi apagado
-na fase 1.
+Dois LaunchAgents de usuário compartilham o mesmo binário instalado em
+`~/Library/Application Support/anima/bin/anima-clean` e o mesmo lock:
+
+| agente | quando | comando | log |
+| --- | --- | --- | --- |
+| `ai.anima.clean` | a cada 3600 s (`RunAtLoad`) | `--now --threshold-mb 2048` | `~/Library/Logs/anima-clean.log` |
+| `ai.anima.clean.dev` | a cada 900 s / 15 min (`RunAtLoad`) | `--dev --now --log ~/Library/Logs/anima-clean-dev.log` | `~/Library/Logs/anima-clean-dev.log` |
+
+Ambos usam `LowPriorityIO` e `Nice 10`. O agente dev é a limpeza constante do
+workspace: a cada 15 minutos ele varre `~/Documents` e `~/Developer`, remove
+`dist/` e temporários antigos, `.DS_Store`, entradas antigas de `.work` que
+passam pela regra de idade (worktree git só se estiver limpo) e caches antigos
+do agente de disco. Ele não toca em `.work/l2`, `.work/venv`, worktrees sujos,
+worktrees recentes, `target/` inteiro nem nos targets compartilhados
+(`~/Library/Caches/anima/target-*` em uso ficam protegidos pelo mtime mais novo
+e pela whitelist). O `install.sh` escreve os dois plists, valida com
+`plutil -lint` e faz `launchctl bootout`/`bootstrap`/`enable` de cada um.
+
+Para conferir:
+
+```sh
+launchctl print gui/$UID/ai.anima.clean | head -30
+launchctl print gui/$UID/ai.anima.clean.dev | head -30
+tail -n 20 ~/Library/Logs/anima-clean-dev.log
+```
+
+Para desligar **só** o agente dev (mantendo o horário):
+
+```sh
+launchctl bootout gui/$UID/ai.anima.clean.dev
+# opcional: rm ~/Library/LaunchAgents/ai.anima.clean.dev.plist
+```
+
+## auditoria e passada real (2026-12-16)
+
+Antes (somente leitura): `df -h /` mostrava **8.5 GB livres**. A primeira
+passada real foi `anima-clean --dev --dry-run` (160 candidatos, 264.0 MB) e
+depois `anima-clean --dev --now` com o binário release; em seguida o
+`install.sh` instalou/recarregou os agentes. Nada dos worktrees `l2`, dos
+targets compartilhados, do checkout principal nem de trabalho não commitado
+foi tocado.
 
 | caminho | tamanho | situação |
 | --- | --- | --- |
-| `anima/target` (checkout principal) | 2.7 GB (debug 2.0 GB + release 680 MB) | gerado; não apagar na fase 1 (regra do agente: `target` inteiro nunca sai; avaliar na fase 2) |
-| `~/Library/Caches/anima/target-techne` | 770 MB (crescendo) | em uso pelos outros agentes (`rustc`/`cargo test`); não tocar |
-| `anima/dist` | 114 MB | gerado e gitignored; binários frescos (15/12), protegido pela idade de 7 dias do `--dev`; regenerável |
-| `anima/mobile/dist` | 276 KB | gerado e gitignored; recente (5 dias); sai quando passar de 7 dias |
-| `.work/l2/*` (10 worktrees ativos) | 697 MB (~70 MB cada) | em uso na fase 1; não tocar |
-| `.work` antigo (wt-*, venv, refs, brand-check, insp, vault*) | ~444 MB | idade 6–7 dias; candidato do `--dev` na fase 2 |
-| ├ worktrees limpos (wt-chrome, wt-cinema, wt-dedup, wt-dev2, wt-home, wt-visual, wt-visual2) | ~227 MB | seguros (worktree git limpo; sai por `git worktree remove`) |
-| ├ worktrees sujos (wt-ateliet-ux, wt-cinema2, wt-dev) | ~100 MB | **recusados** pelo agente (3, 2 e 2 alterações não commitadas); revisar à mão |
-| └ scratch (venv 71 MB, refs 42 MB, brand-check 3 MB, insp 1.3 MB, vault* 64 KB) | ~117 MB | antigos; `venv` é usado como opcional pelo `scripts/bundle-macos.sh` para gerar ícone (recriável) |
-| `T/opencode` (`/private/var/folders/.../T/opencode`) | 235 MB | temporário do harness; em uso pela sessão atual; não é alvo do agente (fora do escopo Documents/Developer); só limpar arquivos antigos na fase 2 |
-| `.DS_Store` no `Projeto Padrão` (49 arquivos) | 444 KB | seguros; saem com `--dev` (sem idade) |
-| `~/Library/Logs/anima-clean.log` | 37 KB | log vivo do agente; preservado |
-| `~/Library/LaunchAgents/ai.anima.clean.plist` | — | agente carregado (`StartInterval` 3600, `--now --threshold-mb 2048`); não desinstalar |
+| `~/Library/Caches/anima/target-techne` | ~10 GB | em uso pelos agentes/builds; **não tocar** |
+| `~/Library/Caches/anima/target-anima` | ~1.7 GB | em uso; **não tocar** |
+| `~/Library/Caches/anima/target-clean` | ~68 MB | build/testes deste agente; preservado |
+| `.work/l2/*` (10 worktrees `agent/l2-*`) | 698 MB | whitelist do `--dev`; preservado (remoção só quando o orquestrador avisar) |
+| `.work/venv` | 71 MB | whitelist; usado pelo `scripts/bundle-macos.sh` para o ícone |
+| `.work/wt-cinema2` (sujo, 2 alterações) | 49 MB | ignorado pelo agente; revisar à mão |
+| `.work/wt-dev` (sujo, 2 alterações) | 37 MB | ignorado pelo agente; revisar à mão |
+| `.work/wt-ateliet-ux` (sujo, 3 alterações) | 14 MB | ignorado pelo agente; revisar à mão |
+| `anima/dist` | 114 MB | gerado e gitignored; binários frescos (15/12) < 7 dias, protegido pela idade |
+| `anima/mobile/dist` | 276 KB | gerado e gitignored; recente (5 dias) < 7 dias |
+| `T/opencode` | ~248 MB | temp do harness; em uso pela sessão; fora do escopo Documents/Developer |
+| `~/Library/Logs/anima-clean.log` / `anima-clean-dev.log` | ~37 KB / ~42 KB | logs vivos dos agentes; preservados |
+
+**Removido na passada real (154 itens, 264.0 MB, `freed=276785144`):**
+
+| item | tamanho | prova |
+| --- | --- | --- |
+| 7 worktrees antigos limpos (`wt-chrome`, `wt-cinema`, `wt-dedup`, `wt-dev2`, `wt-home`, `wt-visual`, `wt-visual2`) | ~227 MB | `git worktree remove`; saíram de `git worktree list` de `ateliet` e `techne` |
+| scratch antigo descartável (`refs` 38.8 MB, `brand-check` 2.7 MB, `insp` 1.2 MB, `vault` 253 B, `vault-home` 2 KB) | ~42.7 MB | conferidos antes (referência EffectCraft sem trabalho próprio, PNGs de estudo e vaults de teste) |
+| 142 arquivos `.DS_Store` em `Documents`/`Developer` | ~1.4 MB | lista no log; sem regra de idade |
+| 6 caches vazios protegidos (`CloudKit`, `HomeKit`, `Safari`, …) | 0 B | falha `Operation not permitted` registrada; depois o agente passou a pular cache vazio/ilegível |
+
+Depois: **8.8–9.0 GB livres** (`df -h /`), cerca de **+0.3–0.5 GB** (o valor
+exato oscila com builds em andamento). Verificação do agente: `launchctl
+kickstart -k gui/$UID/ai.anima.clean.dev` → `runs = 3`, `last exit code = 0`,
+log com `mode=now dev=true ... candidates=0 bytes=0`, `keep` para `l2`, `venv`
+e os três worktrees sujos.
 
 ## instalação
 
@@ -168,23 +234,31 @@ tools/cleanup/install.sh
 ```
 
 O instalador compila `--release`, copia o binário para
-`~/Library/Application Support/anima/bin/anima-clean`, roda um `--dry-run` de
-conferência e escreve:
+`~/Library/Application Support/anima/bin/anima-clean`, roda os `--dry-run` de
+conferência (disco e dev) e escreve os dois plists:
 
-`~/Library/LaunchAgents/ai.anima.clean.plist`
+`~/Library/LaunchAgents/ai.anima.clean.plist` (disco):
 
 - `ProgramArguments`: binário + `--now --threshold-mb 2048`
 - `StartInterval`: 3600 (uma vez por hora)
-- `RunAtLoad`: true
-- `LowPriorityIO`: true
-- `Nice`: 10
+- `RunAtLoad`: true; `LowPriorityIO`: true; `Nice`: 10
 - `StandardOutPath` / `StandardErrorPath`: `~/Library/Logs/anima-clean.log`
 
-O agente é carregado com `launchctl bootstrap gui/$UID`. Para conferir:
+`~/Library/LaunchAgents/ai.anima.clean.dev.plist` (workspace dev):
+
+- `ProgramArguments`: binário + `--dev --now --log
+  ~/Library/Logs/anima-clean-dev.log`
+- `StartInterval`: 900 (a cada 15 minutos)
+- `RunAtLoad`: true; `LowPriorityIO`: true; `Nice`: 10
+- `StandardOutPath` / `StandardErrorPath`: `~/Library/Logs/anima-clean-dev.log`
+
+Os dois agentes são carregados com `launchctl bootstrap gui/$UID`. Para
+conferir:
 
 ```sh
 launchctl print gui/$UID/ai.anima.clean | head -30
-tail -n 20 ~/Library/Logs/anima-clean.log
+launchctl print gui/$UID/ai.anima.clean.dev | head -30
+tail -n 20 ~/Library/Logs/anima-clean-dev.log
 ```
 
 ## como testar sem tocar no HOME
@@ -219,26 +293,29 @@ A suíte de testes faz o mesmo com `tempfile`:
 cargo test -p anima-clean
 ```
 
-Ela cobre cache velho/novo, lista branca, symlink para fora do HOME, log
-antigo, incremental antigo (debug e outros profiles), downloads opt-in, limiar
-acima do livre, lock, subcache antigo de `Caches/anima` (poupando o pai),
-`dist/` antigo vs. recente, temporários, `.DS_Store`, `.work` antigo vs.
-recente, worktree git limpo apagado e worktree git sujo recusado, `--dev`
-ignorando o limiar, `--work-age-days` e a prova de que `--dry-run` não apaga
-nada enquanto `--now` apaga só o esperado (unidade e binário).
+Ela cobre cache velho/novo, cache vazio ignorado, lista branca, symlink para
+fora do HOME, log antigo, incremental antigo (debug e outros profiles),
+downloads opt-in, limiar acima do livre, lock, subcache antigo de
+`Caches/anima` (poupando o pai), `dist/` antigo vs. recente, temporários,
+`.DS_Store`, `.work` antigo vs. recente, whitelist `.work/l2` e `.work/venv`,
+worktree git limpo apagado e worktree git sujo recusado, `--dev` ignorando o
+limiar, `--work-age-days` e a prova de que `--dry-run` não apaga nada enquanto
+`--now` apaga só o esperado (unidade e binário).
 
 ## como desligar
 
 ```sh
-tools/cleanup/uninstall.sh           # remove o agente, mantém o binário
-tools/cleanup/uninstall.sh --purge   # remove o agente e o binário
+tools/cleanup/uninstall.sh           # remove os dois agentes, mantém o binário
+tools/cleanup/uninstall.sh --purge   # remove os dois agentes e o binário
 ```
 
-O log em `~/Library/Logs/anima-clean.log` é preservado nos dois casos. Para
-desligar sem desinstalar:
+Os logs em `~/Library/Logs/anima-clean.log` e
+`~/Library/Logs/anima-clean-dev.log` são preservados nos dois casos. Para
+desligar sem desinstalar (os dois agentes, ou só o dev):
 
 ```sh
 launchctl bootout gui/$UID/ai.anima.clean
+launchctl bootout gui/$UID/ai.anima.clean.dev
 ```
 
 ## limites conhecidos
@@ -255,3 +332,7 @@ launchctl bootout gui/$UID/ai.anima.clean
   `target/` inteiro; o worktree sujo é poupado e precisa de decisão manual.
 - `git worktree remove` exige git no PATH; sem git o worktree antigo é listado
   como ignorado (`worktree não verificado`), nunca apagado no escuro.
+- O agente dev não remove `~/Library/Caches/anima/target-*` em uso nem
+  `.work/l2`/`.work/venv` (whitelist); worktrees sujos ficam até revisão.
+- Caches vazios ou ilegíveis (0 bytes, alguns protegidos pelo macOS) são
+  pulados; os 6 primeiros apareceram como falha antes do ajuste.

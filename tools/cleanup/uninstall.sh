@@ -1,12 +1,10 @@
 #!/bin/bash
-# Desinstala o LaunchAgent do anima-clean.
+# Desinstala os LaunchAgents do anima-clean (disco e dev).
 # Uso: tools/cleanup/uninstall.sh [--purge]
-#   --purge  remove também o binário instalado (o log é preservado).
+#   --purge  remove também o binário instalado (os logs são preservados).
 set -euo pipefail
 
-LABEL="ai.anima.clean"
 DOMAIN="gui/$(id -u)"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 BIN_DIR="$HOME/Library/Application Support/anima/bin"
 BIN="$BIN_DIR/anima-clean"
 LOCK="$HOME/Library/Application Support/anima/clean.lock"
@@ -19,11 +17,17 @@ elif [[ $# -gt 0 ]]; then
   exit 2
 fi
 
-launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-rm -f "$PLIST"
+for pair in \
+  "ai.anima.clean:$HOME/Library/LaunchAgents/ai.anima.clean.plist" \
+  "ai.anima.clean.dev:$HOME/Library/LaunchAgents/ai.anima.clean.dev.plist"; do
+  label="${pair%%:*}"
+  plist="${pair#*:}"
+  launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
+  rm -f "$plist"
+done
 rm -f "$LOCK"
 
-echo "anima-clean: agente removido ($PLIST)."
+echo "anima-clean: agentes removidos (ai.anima.clean e ai.anima.clean.dev)."
 if [[ "$PURGE" == "1" ]]; then
   rm -f "$BIN"
   rmdir "$BIN_DIR" 2>/dev/null || true
