@@ -17,11 +17,20 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use techne_core::character::{self as lowpoly, HairSpec, HeadSpec};
 use techne_core::lace::{self, Fabric, LaceDoc, Material as LaceMaterial, Style};
+use techne_core::model::anim::Interp;
 use techne_core::model::bmesh::{BMesh, Element};
+use techne_core::model::gltf;
 use techne_core::model::io;
+use techne_core::model::materials::{LibMaterial, MaterialLibrary};
 use techne_core::model::modifiers::Modifier;
 use techne_core::model::render::{self, Camera, MeshView, Options};
 use techne_core::model::scene::{ObjectKind, ObjectMode, Primitive, Scene};
+use techne_core::model::sculpt::{self, SculptBrush, SculptSettings};
+use techne_core::model::uv::UvProjection;
+
+/// Timeline frame rate and the last frame of the ruler.
+pub const FPS: f32 = 24.0;
+pub const LAST_FRAME: i32 = 250;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -78,8 +87,9 @@ impl Tool {
     }
 }
 
-/// The workspaces of the top bar. Only the ones the engine can honour are
-/// enabled; the rest say "em breve" instead of pretending.
+/// The workspaces of the top bar. Every tab the engine can honour is enabled:
+/// layout, modelagem, escultura, uv, sombreamento and animação. Render still
+/// says "em breve" instead of pretending.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Workspace {
     Layout,
@@ -107,9 +117,10 @@ impl Workspace {
         }
     }
 
-    /// Sculpt, UV, animation and a render engine are not in this build.
+    /// Render (a production render engine) is not in this build; sculpting,
+    /// UV and object animation are.
     pub fn available(self) -> bool {
-        matches!(self, Workspace::Layout | Workspace::Model | Workspace::Shading)
+        !matches!(self, Workspace::Render)
     }
 }
 
@@ -223,10 +234,18 @@ pub struct Model {
     pub show_side: bool,
     pub show_timeline: bool,
     pub snap: bool,
-    /// The timeline's playhead. There is no animation evaluation yet; the
-    /// ruler is real, the keys are the gap.
+    /// The timeline's playhead (1-based frame at 24 fps). Scrubing or playing
+    /// evaluates the objects' keyframe tracks into their transforms.
     pub frame: i32,
     pub playing: bool,
+    /// Interpolation written by the next inserted key.
+    pub anim_interp: Interp,
+    /// The active sculpt brush and its radius/strength.
+    pub sculpt: SculptSettings,
+    /// The vault's material library (`Modelos/materiais.json`).
+    pub library: MaterialLibrary,
+    /// Name typed in the "new library material" field.
+    pub new_lib_name: String,
     /// Mirrors the palette's dark flag for the rasterizer's grid colours.
     pub dark: bool,
     pub reference: Option<Reference>,
@@ -260,6 +279,13 @@ pub struct Model {
     renaming: Option<u32>,
     rename_buf: String,
     rename_fresh: bool,
+    /// The vault root the library was loaded from, so switching vaults reloads it.
+    library_root: Option<PathBuf>,
+    /// Vertex index being dragged in the UV editor.
+    uv_drag: Option<u32>,
+    /// Pointer position of the previous sculpt dab in the current stroke.
+    sculpt_last: Option<egui::Pos2>,
+    sculpt_active: bool,
 }
 
 impl Default for Model {
@@ -330,6 +356,14 @@ impl Default for Model {
             renaming: None,
             rename_buf: String::new(),
             rename_fresh: false,
+            anim_interp: Interp::Linear,
+            sculpt: SculptSettings::default(),
+            library: MaterialLibrary::default(),
+            new_lib_name: String::new(),
+            library_root: None,
+            uv_drag: None,
+            sculpt_last: None,
+            sculpt_active: false,
         };
         // A screenshot/dev hook: show the exit dialog on the first frame.
         if std::env::var("TECHNE_MODEL_LEAVE").is_ok() {
@@ -500,9 +534,297 @@ impl Model {
                 self.shade = Shade::Material;
                 self.panel = Panel::Material;
             }
-            _ => {}
+            Workspace::Sculpt => {
+                self.show_rail = true;
+                self.show_side = true;
+                self.panel = Panel::Object;
+                self.scene.leave_edit();
+                self.status = format!("escultura · {} · arraste sobre a malha", self.sculpt.brush.label());
+            }
+            Workspace::Uv => {
+                self.show_rail = true;
+                self.show_side = true;
+                self.panel = Panel::Object;
+                self.scene.leave_edit();
+                self.status = "uv · projete e arraste os vértices no quadrado".into();
+            }
+            Workspace::Animation => {
+                self.show_rail = true;
+                self.show_side = true;
+                self.show_timeline = true;
+                self.panel = Panel::Object;
+                self.scene.leave_edit();
+                self.status = "animação · posicione o playhead, transforme e insira chaves".into();
+            }
+            Workspace::Render => {}
+        }
+        self.sculpt_active = false;
+        self.sculpt_last = None;
+        self.uv_drag = None;
+        self.touch(false);
+    }
+
+    /// Seconds of the current playhead frame (frame 1 = 0 s, 24 fps).
+    pub fn frame_time(&self) -> f32 {
+        (self.frame - 1).max(0) as f32 / FPS
+    }
+
+    /// Evaluates the scene's keyframe tracks at the playhead and writes the
+    /// result into the animated objects' transforms.
+    pub fn apply_frame(&mut self) {
+        let t = self.frame_time();
+        if self.scene.main.apply_animation(t) > 0 {
+            self.touch(false);
+        }
+    }
+
+    /// Inserts a key at the playhead with the active object's current
+    /// transform (or replaces the key already at that time).
+    pub fn key_active(&mut self) -> bool {
+        let Some(id) = self.active() else {
+            self.status = "selecione um objeto para inserir uma chave".into();
+            return false;
+        };
+        if self.scene.main.object(id).is_none() {
+            return false;
+        }
+        let t = self.frame_time();
+        let interp = self.anim_interp;
+        self.edit("inserir chave");
+        let ok = self.scene.main.key_object(id, t, interp);
+        if ok {
+            self.dirty = true;
+            self.status = format!("chave em {:.2} s · quadro {} · {}", t, self.frame, interp.label());
         }
         self.touch(false);
+        ok
+    }
+
+    /// Removes the key at the playhead from the active object's track.
+    pub fn remove_key_active(&mut self) -> bool {
+        let Some(id) = self.active() else { return false };
+        let t = self.frame_time();
+        if !self.scene.main.object(id).is_some_and(|o| o.anim.key_at(t).is_some()) {
+            self.status = format!("nenhuma chave em {:.2} s", t);
+            return false;
+        }
+        self.edit("remover chave");
+        let ok = self.scene.main.remove_key(id, t);
+        if ok {
+            self.dirty = true;
+            self.status = format!("chave removida de {:.2} s", t);
+        }
+        self.touch(false);
+        ok
+    }
+
+    /// Clears every key of the active object.
+    pub fn clear_animation_active(&mut self) -> bool {
+        let Some(id) = self.active() else { return false };
+        if !self.scene.main.object(id).is_some_and(|o| !o.anim.is_empty()) {
+            return false;
+        }
+        self.edit("limpar animação");
+        let ok = self.scene.main.clear_animation(id);
+        if ok {
+            self.dirty = true;
+            self.status = "animação limpa".into();
+        }
+        self.touch(false);
+        ok
+    }
+
+    /// Projects UVs onto the active object's mesh with the chosen projection.
+    /// Returns how many vertices got a UV.
+    pub fn uv_project_active(&mut self, proj: UvProjection) -> usize {
+        let Some(id) = self.active() else {
+            self.status = "selecione um objeto para projetar uv".into();
+            return 0;
+        };
+        let has_mesh = self.scene.main.object_mesh(id).is_some();
+        if !has_mesh {
+            return 0;
+        }
+        self.edit("projeção uv");
+        let n = if self.scene.mode == ObjectMode::Edit {
+            self.scene.edit_mesh_mut().map(|bm| bm.uv_project(proj)).unwrap_or(0)
+        } else {
+            self.scene.main.object_mesh_mut(id).map(|bm| bm.uv_project(proj)).unwrap_or(0)
+        };
+        self.scene.main.touch_geometry();
+        self.dirty = true;
+        self.touch_select();
+        self.status = format!("uv · {} · {n} vértices", proj.label());
+        n
+    }
+
+    /// The base mesh the UV editor is looking at (edit mesh in edit mode,
+    /// otherwise the active object's mesh).
+    fn uv_mesh(&self) -> Option<&BMesh> {
+        let id = self.active()?;
+        self.scene.main.object_mesh(id)
+    }
+
+    fn uv_mesh_mut(&mut self) -> Option<&mut BMesh> {
+        let id = self.active()?;
+        self.scene.main.object_mesh_mut(id)
+    }
+
+    /// Screen drag (pixels) → world displacement on the camera plane.
+    fn screen_delta(&self, d: egui::Vec2, rect: egui::Rect) -> V3 {
+        let inv = self.camera.view().inv_rigid();
+        let right = inv.dir(v3(1.0, 0.0, 0.0)).norm();
+        let up = inv.dir(v3(0.0, 1.0, 0.0)).norm();
+        let scale = 2.0 * self.camera.distance * (self.camera.fov.to_radians() * 0.5).tan() / rect.height().max(1.0);
+        right * (d.x * scale) + up * (-d.y * scale)
+    }
+
+    /// One sculpt dab under the pointer on the active mesh. `drag_world` is
+    /// the pointer drag in world units (used by the grab brush); `first`
+    /// opens the undo gesture for a new stroke.
+    pub fn sculpt_dab(&mut self, pos: egui::Pos2, rect: egui::Rect, drag_world: V3, first: bool) -> usize {
+        if self.scene.mode != ObjectMode::Object {
+            return 0;
+        }
+        let Some(id) = self.scene.main.active_object_id() else { return 0 };
+        let Some(obj) = self.scene.main.object(id) else { return 0 };
+        if obj.kind != ObjectKind::Mesh {
+            self.status = "escultura: selecione um objeto de malha".into();
+            return 0;
+        }
+        let (inv, center) = {
+            let inv = obj.transform.matrix().inverse();
+            let Some(world) = self.pick_world_point(pos, rect) else {
+                if first {
+                    self.status = "escultura: arraste sobre a superfície da malha".into();
+                }
+                return 0;
+            };
+            (inv, inv.point(world))
+        };
+        let local_drag = inv.dir(drag_world);
+        if first {
+            self.begin_gesture("sculpt/stroke", "escultura");
+        }
+        let settings = self.sculpt.clone();
+        let Some(bm) = self.scene.main.object_mesh_mut(id) else { return 0 };
+        let n = sculpt::apply_brush(bm, settings.brush, center, settings.radius, settings.strength, local_drag);
+        if n > 0 {
+            self.dirty = true;
+            self.scene.main.touch_geometry();
+            self.touch_select();
+            self.status = format!("{} · {n} vértices · raio {:.2} · força {:.2}", settings.brush.label(), settings.radius, settings.strength);
+        }
+        n
+    }
+
+    // ── material library ─────────────────────────────────────────────────
+
+    /// Loads the vault's material library once per vault root.
+    pub fn sync_library(&mut self, root: &Path) {
+        if self.library_root.as_deref() != Some(root) {
+            self.library = MaterialLibrary::load_or_default(root);
+            self.library_root = Some(root.to_path_buf());
+        }
+    }
+
+    fn save_library(&mut self) {
+        if let Some(root) = self.library_root.clone() {
+            if let Err(e) = self.library.save(&root) {
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// Applies a library material to the active object (one undo step).
+    pub fn library_apply(&mut self, name: &str) -> bool {
+        let Some(id) = self.active() else {
+            self.status = "selecione um objeto para aplicar o material".into();
+            return false;
+        };
+        if !self.library.get(name).is_some() || self.scene.main.object(id).is_none() {
+            return false;
+        }
+        self.edit("aplicar material da biblioteca");
+        let ok = self.library.apply(&mut self.scene.main, id, name);
+        if ok {
+            self.dirty = true;
+            self.status = format!("material da biblioteca: {name}");
+        }
+        self.end_gesture();
+        self.touch(false);
+        ok
+    }
+
+    /// Saves the active object's first material into the library (under
+    /// `name` when given, otherwise under the material's own name).
+    pub fn library_save_current(&mut self, name: &str) -> bool {
+        let Some(id) = self.active() else { return false };
+        let Some(mid) = self.scene.main.object(id).and_then(|o| o.materials.first().copied()) else {
+            self.status = "o objeto não tem material para salvar".into();
+            return false;
+        };
+        let Some(mat) = self.scene.main.materials.iter().find(|m| m.id == mid) else { return false };
+        let mut entry = LibMaterial::from_material(mat);
+        let typed = name.trim();
+        if !typed.is_empty() {
+            entry.name = typed.to_string();
+        }
+        if entry.name.is_empty() {
+            return false;
+        }
+        let entry_name = entry.name.clone();
+        self.library.insert(entry);
+        self.save_library();
+        self.status = format!("biblioteca: «{entry_name}» salvo");
+        true
+    }
+
+    /// Creates (or replaces) a named library entry and writes the library.
+    pub fn library_create(&mut self, name: &str, color: [f32; 3], metallic: f32, roughness: f32) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        self.library.insert(LibMaterial::new(name, color).with_pbr(metallic, roughness));
+        self.save_library();
+        self.status = format!("biblioteca: «{name}» criado");
+        true
+    }
+
+    /// Deletes a library entry and writes the library.
+    pub fn library_remove(&mut self, name: &str) -> bool {
+        let ok = self.library.remove(name);
+        if ok {
+            self.save_library();
+            self.status = format!("biblioteca: «{name}» excluído");
+        }
+        ok
+    }
+
+    /// Imports a `.gltf`/`.glb` file: meshes and their materials land in the
+    /// scene as new objects, selected and framed. A malformed file pushes no
+    /// undo step and leaves the scene untouched.
+    pub fn add_from_gltf(&mut self, path: &Path) -> Result<usize, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let scene = gltf::parse_bytes(&bytes, path.parent())?;
+        self.edit("importar glTF");
+        let ids = gltf::import_scene(&mut self.scene.main, &scene);
+        if ids.is_empty() {
+            self.scene.main.undo();
+            return Err("o arquivo glTF não tem malhas triangulares para importar".into());
+        }
+        self.scene.leave_edit();
+        self.scene.mode = ObjectMode::Object;
+        if let Some(last) = ids.last() {
+            self.scene.main.select_only(*last);
+        }
+        self.dirty = true;
+        let mats = scene.materials.len();
+        self.status = format!("glTF: {} objeto(s) · {mats} material(is) importado(s)", ids.len());
+        self.touch(false);
+        self.frame();
+        Ok(ids.len())
     }
 
     fn reset_layout(&mut self) {
@@ -1649,6 +1971,7 @@ impl App {
             return;
         };
         st.model.dark = p.dark;
+        st.model.sync_library(&root);
         st.model.shortcut(ui);
 
         // ── a barra de menus do Blender ─────────────────────────────────
@@ -1711,7 +2034,9 @@ impl App {
         self.model_viewport_header(st, ui, center, p);
         let header_h = 32.0;
         let view = egui::Rect::from_min_max(egui::pos2(center.min.x, (center.min.y + header_h).min(center.max.y - 10.0)), center.max);
-        if st.model.scene.main.objects.is_empty() {
+        if st.model.workspace == Workspace::Uv {
+            self.model_uv_editor(st, ui, view, p);
+        } else if st.model.scene.main.objects.is_empty() {
             let shell = ui.interact(view, egui::Id::unique("model-viewport"), Sense::click_and_drag());
             ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
                 self.model_viewport(st, ui, view, &shell, p);
@@ -1774,13 +2099,15 @@ impl App {
                      E extrudar · I inset · Ctrl+R corte em anel · Shift+A adicionar\n\
                      A selecionar tudo · X excluir · M juntar · F preencher · Home enquadrar\n\
                      T barra de ferramentas · N painel lateral · Z sombreamento\n\
-                     botão do meio orbita · Shift+botão do meio move a vista · roda aproxima",
+                     botão do meio orbita · Shift+botão do meio move a vista · roda aproxima\n\
+                     escultura: arraste o pincel sobre a malha · uv: projete e arraste os vértices\n\
+                     animação: playhead + inserir chave grava posição/rotação/escala no quadro",
                     )
                     .size(12.0)
                     .color(p.text),
                 );
                 ui.add_space(6.0);
-                ui.label(RichText::new("A linha do tempo navega quadros; animação por chaves ainda não existe.").size(10.5).color(p.faint));
+                ui.label(RichText::new("A linha do tempo avalia as chaves de transform de cada objeto (24 fps).").size(10.5).color(p.faint));
                 if ui.button("fechar").clicked() {
                     st.model.help = false;
                 }
@@ -1933,6 +2260,16 @@ impl App {
                         }
                     }
                 }
+                if st.model.workspace == Workspace::Sculpt {
+                    for b in SculptBrush::ALL {
+                        if kit::chip(ui, None, b.label(), st.model.sculpt.brush == b, p).clicked() {
+                            st.model.sculpt.brush = b;
+                            st.model.status = format!("escultura · {} · raio {:.2} · força {:.2}", b.label(), st.model.sculpt.radius, st.model.sculpt.strength);
+                        }
+                    }
+                    ui.add(egui::Slider::new(&mut st.model.sculpt.radius, 0.05..=3.0).show_value(false).text("raio"));
+                    ui.add(egui::Slider::new(&mut st.model.sculpt.strength, 0.05..=1.0).show_value(false).text("força"));
+                }
                 crate::studios::chrome::menu(ui, "malha", p, |ui| self.model_mesh_menu(st, ui, p));
                 if kit::chip(ui, None, "snap", st.model.snap, p).clicked() {
                     st.model.snap = !st.model.snap;
@@ -2015,19 +2352,22 @@ impl App {
     /// The timeline: a real playhead over a 250-frame ruler. There is no
     /// keyframe evaluation yet, so moving it changes the frame number only —
     /// the gap is written down instead of faked.
+    /// The timeline: a 250-frame ruler at 24 fps whose playhead evaluates the
+    /// objects' keyframe tracks into their transforms. The diamond button
+    /// inserts a key for the active object at the playhead; the diamonds on
+    /// the ruler are its keys (click one to jump there).
     fn model_timeline(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, p.bg_secondary);
         painter.hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0_f32, p.border));
-        const FPS: f32 = 24.0;
-        const LAST: i32 = 250;
         if st.model.playing {
             let dt = ui.ctx().input(|i| i.stable_dt).min(0.1);
             st.model.play_accum += dt * FPS;
             let step = st.model.play_accum.floor() as i32;
             if step > 0 {
                 st.model.play_accum -= step as f32;
-                st.model.frame = (st.model.frame - 1 + step) % LAST + 1;
+                st.model.frame = (st.model.frame - 1 + step) % LAST_FRAME + 1;
+                st.model.apply_frame();
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         }
@@ -2035,12 +2375,21 @@ impl App {
         let pr = ui.interact(play, egui::Id::unique("model-play"), Sense::click());
         painter.rect_filled(play, 5.0, if pr.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
         painter.text(play.center(), egui::Align2::CENTER_CENTER, if st.model.playing { icons::PAUSE } else { icons::PLAY }, kit::icon_font(13.0), p.text);
-        if pr.on_hover_text(if st.model.playing { "Pausar" } else { "Tocar a linha do tempo" }).clicked() {
+        if pr.on_hover_text(if st.model.playing { "Pausar" } else { "Tocar a animação (24 fps)" }).clicked() {
             st.model.playing = !st.model.playing;
             st.model.play_accum = 0.0;
         }
-        painter.text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("quadro {}", st.model.frame), egui::FontId::monospace(10.0), p.muted);
-        let ruler = egui::Rect::from_min_max(egui::pos2(rect.left() + 112.0, rect.top() + 7.0), egui::pos2(rect.right() - 104.0, rect.bottom() - 7.0));
+        painter.text(egui::pos2(rect.left() + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("quadro {}", st.model.frame), egui::FontId::monospace(10.0), p.muted);
+        // key button: insert (or replace) the active object's key at the playhead
+        let keyb = egui::Rect::from_min_size(egui::pos2(rect.left() + 102.0, rect.center().y - 9.0), egui::vec2(18.0, 18.0));
+        let kr = ui.interact(keyb, egui::Id::unique("model-key"), Sense::click());
+        let has_key = st.model.active().and_then(|id| st.model.scene.main.object(id)).is_some_and(|o| o.anim.key_at(st.model.frame_time()).is_some());
+        painter.rect_filled(keyb, 5.0, if kr.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
+        painter.text(keyb.center(), egui::Align2::CENTER_CENTER, icons::DIAMOND, kit::icon_font(11.0), if has_key { p.accent_strong } else { p.muted });
+        if kr.on_hover_text(if has_key { "chave neste quadro · clique para substituir" } else { "inserir chave do objeto ativo neste quadro" }).clicked() {
+            st.model.key_active();
+        }
+        let ruler = egui::Rect::from_min_max(egui::pos2(rect.left() + 130.0, rect.top() + 7.0), egui::pos2(rect.right() - 168.0, rect.bottom() - 7.0));
         painter.rect_filled(ruler, 3.0, p.code_bg);
         for k in 0..=10 {
             let t = k as f32 / 10.0;
@@ -2048,24 +2397,53 @@ impl App {
             let major = k % 5 == 0;
             painter.vline(x, egui::Rangef::new(ruler.top() + 2.0, ruler.top() + if major { 8.0 } else { 5.0 }), egui::Stroke::new(1.0_f32, p.faint));
             if major {
-                let f = 1 + (k as f32 / 10.0 * (LAST - 1) as f32) as i32;
+                let f = 1 + (t * (LAST_FRAME - 1) as f32) as i32;
                 painter.text(egui::pos2(x + 3.0, ruler.top() + 2.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(8.0), p.faint);
             }
         }
-        let t = (st.model.frame - 1) as f32 / (LAST - 1) as f32;
-        let x = egui::lerp(ruler.x_range(), t);
-        painter.vline(x, ruler.y_range(), egui::Stroke::new(1.5_f32, p.accent_strong));
-        painter.circle_filled(egui::pos2(x, ruler.top()), 3.0, p.accent_strong);
+        let tick = |t: f32| egui::lerp(ruler.x_range(), t.clamp(0.0, 1.0));
+        let to_t = |time: f32| (time * FPS / (LAST_FRAME - 1) as f32).clamp(0.0, 1.0);
+        let keys: Vec<(f32, Interp)> = st
+            .model
+            .active()
+            .and_then(|id| st.model.scene.main.object(id))
+            .map(|o| o.anim.keys.iter().map(|k| (k.time, k.interp)).collect())
+            .unwrap_or_default();
         let rr = ui.interact(ruler, egui::Id::unique("model-ruler"), Sense::click_and_drag());
         if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos()) {
             if rr.dragged() || rr.clicked() {
-                let t = ((pos.x - ruler.left()) / ruler.width().max(1.0)).clamp(0.0, 1.0);
-                st.model.frame = 1 + (t * (LAST - 1) as f32).round() as i32;
-                st.model.playing = false;
+                // a click near a diamond jumps to that key; a drag scrubs
+                let near = keys.iter().find(|(time, _)| (tick(to_t(*time)) - pos.x).abs() < 7.0).map(|(time, _)| *time);
+                let new_frame = match near {
+                    Some(time) if !rr.dragged() => 1 + (time * FPS).round() as i32,
+                    _ => 1 + (((pos.x - ruler.left()) / ruler.width().max(1.0)).clamp(0.0, 1.0) * (LAST_FRAME - 1) as f32).round() as i32,
+                };
+                let new_frame = new_frame.clamp(1, LAST_FRAME);
+                if new_frame != st.model.frame {
+                    st.model.frame = new_frame;
+                    st.model.playing = false;
+                    st.model.apply_frame();
+                }
             }
         }
-        rr.on_hover_text("a régua navega quadros; a animação por chaves ainda não existe");
-        painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, "24 fps · sem chaves", egui::FontId::proportional(9.5), p.faint);
+        rr.on_hover_text("a régua navega quadros e avalia as chaves; clique num losango para ir à chave");
+        for (time, interp) in &keys {
+            let c = egui::pos2(tick(to_t(*time)), ruler.center().y);
+            let r = 4.0;
+            let col = match interp {
+                Interp::Linear => p.accent_strong,
+                Interp::Ease => Color32::from_rgb(230, 170, 80),
+                Interp::Constant => p.muted,
+            };
+            let fill = if (st.model.frame_time() - *time).abs() < 0.5 / FPS { p.text } else { col };
+            painter.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.0, -r), c + egui::vec2(r, 0.0), c + egui::vec2(0.0, r), c + egui::vec2(-r, 0.0)], fill, egui::Stroke::NONE));
+        }
+        let x = tick((st.model.frame - 1) as f32 / (LAST_FRAME - 1) as f32);
+        painter.vline(x, ruler.y_range(), egui::Stroke::new(1.5_f32, p.accent_strong));
+        painter.circle_filled(egui::pos2(x, ruler.top()), 3.0, p.accent_strong);
+        let total = st.model.scene.main.key_count();
+        let label = if keys.is_empty() { format!("24 fps · sem chaves · {total} na cena") } else { format!("24 fps · {} chave(s) · {total} na cena", keys.len()) };
+        painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, label, egui::FontId::proportional(9.5), p.faint);
     }
 
     // ── menus ────────────────────────────────────────────────────────────
@@ -2081,6 +2459,14 @@ impl App {
                         st.model.rel = f.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
                         st.toast = Some(format!("modelo aberto: {}", f.display()));
                     }
+                    Err(e) => st.model.error = Some(e),
+                }
+            }
+        }
+        if kit::menu_item(ui, icons::UPLOAD, "importar glTF/GLB…", p) {
+            if let Some(f) = rfd::FileDialog::new().add_filter("glTF", &["gltf", "glb"]).set_directory(root).pick_file() {
+                match st.model.add_from_gltf(&f) {
+                    Ok(n) => st.toast = Some(format!("glTF importado: {n} objeto(s) · {}", f.display())),
                     Err(e) => st.model.error = Some(e),
                 }
             }
@@ -2209,6 +2595,15 @@ impl App {
             if let Some(f) = rfd::FileDialog::new().add_filter("Wavefront OBJ", &["obj"]).set_directory(root).pick_file() {
                 match st.model.add_from_obj(&f) {
                     Ok(()) => st.toast = Some(format!("OBJ importado: {}", f.display())),
+                    Err(e) => st.model.error = Some(e),
+                }
+            }
+            added = true;
+        }
+        if kit::menu_item(ui, icons::UPLOAD, "importar glTF/GLB…", p) {
+            if let Some(f) = rfd::FileDialog::new().add_filter("glTF", &["gltf", "glb"]).set_directory(root).pick_file() {
+                match st.model.add_from_gltf(&f) {
+                    Ok(n) => st.toast = Some(format!("glTF importado: {n} objeto(s) · {}", f.display())),
                     Err(e) => st.model.error = Some(e),
                 }
             }
@@ -2416,6 +2811,7 @@ impl App {
             st.model.camera.distance = (st.model.camera.distance * k).clamp(0.1, 500.0);
             st.model.touch(false);
         }
+        let sculpting = st.model.workspace == Workspace::Sculpt && st.model.scene.mode == ObjectMode::Object;
         if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && alt) {
             let d = resp.drag_delta();
             if shift {
@@ -2429,47 +2825,76 @@ impl App {
                 st.model.camera.pitch = (st.model.camera.pitch + d.y * 0.006).clamp(-1.45, 1.45);
             }
             st.model.touch(false);
-        } else if resp.dragged_by(egui::PointerButton::Primary) && !modal {
-            if st.model.drag.is_some() {
+        } else if sculpting {
+            // sculpt workspace: a primary drag dabs the active mesh; one stroke
+            // is one undo step (opened by the first dab, closed on release).
+            if resp.drag_started_by(egui::PointerButton::Primary) && !alt && !modal {
                 if let Some(pos) = pointer {
-                    st.model.update_drag(pos, rect);
+                    st.model.sculpt_last = Some(pos);
+                    st.model.sculpt_active = false;
+                    if st.model.sculpt_dab(pos, rect, V3::default(), true) > 0 {
+                        st.model.sculpt_active = true;
+                    }
                 }
-            }
-        }
-        if resp.drag_started_by(egui::PointerButton::Primary) && !alt && !modal {
-            if let Some(pos) = pointer {
-                let axis = st.model.gizmo_axis(pos, rect);
-                // clicking an object with the select tool always selects it
-                let hit_selection = st.model.select_hit(pos, rect);
-                match st.model.tool {
-                    Tool::Select => {
-                        if !hit_selection {
-                            st.model.select_at(pos, rect, shift);
-                        }
-                    }
-                    Tool::Move | Tool::Rotate | Tool::Scale => {
-                        if hit_selection || axis.is_some() {
-                            st.model.start_transform(st.model.tool, pos, axis, rect);
-                        } else {
-                            st.model.select_at(pos, rect, shift);
-                        }
-                    }
-                    Tool::Extrude if st.model.scene.mode == ObjectMode::Edit => {
-                        let _ = st.model.select_at(pos, rect, shift);
-                        st.model.start_extrude(pos, rect);
-                    }
-                    Tool::Inset if st.model.scene.mode == ObjectMode::Edit => {
-                        let _ = st.model.select_at(pos, rect, shift);
-                        st.model.start_inset(pos, rect);
-                    }
-                    _ => {
-                        st.model.select_at(pos, rect, shift);
+            } else if resp.dragged_by(egui::PointerButton::Primary) && !alt && !modal && st.model.sculpt_active {
+                if let Some(pos) = pointer {
+                    if st.model.sculpt_last.is_none_or(|last| pos.distance(last) > 0.5) {
+                        let drag_world = if st.model.sculpt.brush == SculptBrush::Grab { st.model.screen_delta(resp.drag_delta(), rect) } else { V3::default() };
+                        st.model.sculpt_dab(pos, rect, drag_world, false);
+                        st.model.sculpt_last = Some(pos);
                     }
                 }
             }
-        }
-        if resp.drag_stopped() && !modal {
-            st.model.finish_drag();
+            if resp.drag_stopped() {
+                if st.model.sculpt_active {
+                    st.model.end_gesture();
+                }
+                st.model.sculpt_active = false;
+                st.model.sculpt_last = None;
+            }
+        } else {
+            if resp.dragged_by(egui::PointerButton::Primary) && !modal {
+                if st.model.drag.is_some() {
+                    if let Some(pos) = pointer {
+                        st.model.update_drag(pos, rect);
+                    }
+                }
+            }
+            if resp.drag_started_by(egui::PointerButton::Primary) && !alt && !modal {
+                if let Some(pos) = pointer {
+                    let axis = st.model.gizmo_axis(pos, rect);
+                    // clicking an object with the select tool always selects it
+                    let hit_selection = st.model.select_hit(pos, rect);
+                    match st.model.tool {
+                        Tool::Select => {
+                            if !hit_selection {
+                                st.model.select_at(pos, rect, shift);
+                            }
+                        }
+                        Tool::Move | Tool::Rotate | Tool::Scale => {
+                            if hit_selection || axis.is_some() {
+                                st.model.start_transform(st.model.tool, pos, axis, rect);
+                            } else {
+                                st.model.select_at(pos, rect, shift);
+                            }
+                        }
+                        Tool::Extrude if st.model.scene.mode == ObjectMode::Edit => {
+                            let _ = st.model.select_at(pos, rect, shift);
+                            st.model.start_extrude(pos, rect);
+                        }
+                        Tool::Inset if st.model.scene.mode == ObjectMode::Edit => {
+                            let _ = st.model.select_at(pos, rect, shift);
+                            st.model.start_inset(pos, rect);
+                        }
+                        _ => {
+                            st.model.select_at(pos, rect, shift);
+                        }
+                    }
+                }
+            }
+            if resp.drag_stopped() && !modal {
+                st.model.finish_drag();
+            }
         }
         if modal {
             if resp.clicked_by(egui::PointerButton::Primary) {
@@ -2565,14 +2990,147 @@ impl App {
         }
         painter.text(rect.right_bottom() + egui::vec2(-10.0, -8.0), egui::Align2::RIGHT_BOTTOM, format!("quadro {}", st.model.frame), egui::FontId::monospace(9.5), p.faint);
         if resp.hovered() {
-            let tip = match st.model.tool {
-                Tool::Select => "clique seleciona · Shift soma · botão do meio orbita · Shift+botão do meio move",
-                Tool::LoopCut => "clique na aresta do anel · Alt+arrastar orbita",
-                Tool::Measure => "clique em dois pontos da superfície para medir",
-                _ => "arraste para transformar · X/Y/Z prende o eixo · Alt+arrastar orbita",
+            let tip = if st.model.workspace == Workspace::Sculpt {
+                "arraste sobre a malha para esculpir · Shift+meio move · Alt+arrastar orbita"
+            } else {
+                match st.model.tool {
+                    Tool::Select => "clique seleciona · Shift soma · botão do meio orbita · Shift+botão do meio move",
+                    Tool::LoopCut => "clique na aresta do anel · Alt+arrastar orbita",
+                    Tool::Measure => "clique em dois pontos da superfície para medir",
+                    _ => "arraste para transformar · X/Y/Z prende o eixo · Alt+arrastar orbita",
+                }
             };
             painter.text(rect.left_bottom() + egui::vec2(10.0, -8.0), egui::Align2::LEFT_BOTTOM, tip, egui::FontId::proportional(10.0), p.faint);
         }
+    }
+
+    /// The `uv` workspace: a 2D editor of the active mesh's UV layer. The
+    /// square is the 0..1 UV space; faces draw as wires and each vertex as a
+    /// dot. Drag a vertex to move its UV; the projection chips refill the
+    /// layer (planar x/y/z, box, sphere). One drag is one undo step.
+    fn model_uv_editor(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 3.0, p.code_bg);
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 8.0, rect.top() + 5.0), egui::pos2(rect.right() - 8.0, rect.top() + 31.0));
+        let mut project: Option<UvProjection> = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new("projetar").size(10.5).color(p.faint));
+                for proj in UvProjection::ALL {
+                    if kit::chip(ui, None, proj.label(), false, p).clicked() {
+                        project = Some(proj);
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("uv 0..1 · arraste os vértices").size(9.5).color(p.faint));
+                });
+            });
+        });
+        if let Some(proj) = project {
+            st.model.uv_project_active(proj);
+        }
+        let avail_h = (rect.height() - 74.0).max(80.0);
+        let side = (rect.width().min(avail_h) - 48.0).max(80.0);
+        let sq = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 42.0 + avail_h * 0.5), egui::vec2(side, side));
+        let to_screen = |uv: [f32; 2]| egui::pos2(sq.left() + uv[0] * sq.width(), sq.bottom() - uv[1] * sq.height());
+        let to_uv = |q: egui::Pos2| [((q.x - sq.left()) / sq.width().max(1.0)), ((sq.bottom() - q.y) / sq.height().max(1.0))];
+        let cells = 8i32;
+        for cy in 0..cells {
+            for cx in 0..cells {
+                let a = egui::Rect::from_min_max(
+                    egui::pos2(sq.left() + sq.width() * cx as f32 / cells as f32, sq.top() + sq.height() * cy as f32 / cells as f32),
+                    egui::pos2(sq.left() + sq.width() * (cx + 1) as f32 / cells as f32, sq.top() + sq.height() * (cy + 1) as f32 / cells as f32),
+                );
+                painter.rect_filled(a, 0.0, if (cx + cy) % 2 == 0 { p.bg_secondary } else { p.bg });
+            }
+        }
+        painter.rect_stroke(sq, 2.0, egui::Stroke::new(1.0_f32, p.border_strong), egui::StrokeKind::Inside);
+        painter.text(sq.left_bottom() + egui::vec2(4.0, -3.0), egui::Align2::LEFT_BOTTOM, "0,0", egui::FontId::monospace(8.0), p.faint);
+        painter.text(sq.right_top() + egui::vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, "1,1", egui::FontId::monospace(8.0), p.faint);
+
+        let Some(_id) = st.model.active() else {
+            painter.text(sq.center(), egui::Align2::CENTER_CENTER, "selecione um objeto para ver o uv", egui::FontId::proportional(12.0), p.faint);
+            return;
+        };
+        let Some((has_uv, nverts)) = st.model.uv_mesh().map(|bm| (bm.has_uvs(), bm.verts.len())) else {
+            painter.text(sq.center(), egui::Align2::CENTER_CENTER, "o objeto ativo não tem malha", egui::FontId::proportional(12.0), p.faint);
+            return;
+        };
+        if !has_uv {
+            painter.text(sq.center(), egui::Align2::CENTER_CENTER, "sem camada uv · escolha uma projeção acima", egui::FontId::proportional(12.0), p.faint);
+            return;
+        }
+        let wires: Vec<([f32; 2], [f32; 2], bool)> = st
+            .model
+            .uv_mesh()
+            .map(|bm| {
+                let mut out = Vec::new();
+                for f in &bm.faces {
+                    let n = f.verts.len();
+                    for i in 0..n {
+                        let a = bm.uv(f.verts[i] as usize);
+                        let b = bm.uv(f.verts[(i + 1) % n] as usize);
+                        out.push((a, b, f.sel));
+                    }
+                }
+                out
+            })
+            .unwrap_or_default();
+        for (a, b, selected) in &wires {
+            let col = if *selected { Color32::from_rgb(250, 165, 50) } else { p.muted };
+            painter.line_segment([to_screen(*a), to_screen(*b)], egui::Stroke::new(if *selected { 1.6_f32 } else { 1.0 }, col));
+        }
+        let verts: Vec<([f32; 2], bool)> = st.model.uv_mesh().map(|bm| bm.verts.iter().enumerate().map(|(i, v)| (bm.uv(i), v.sel)).collect()).unwrap_or_default();
+        for (uv, sel) in &verts {
+            let q = to_screen(*uv);
+            let r = if *sel { 3.2 } else { 2.0 };
+            painter.circle_filled(q, r, if *sel { Color32::from_rgb(250, 165, 50) } else { p.text });
+        }
+        // interaction: drag the nearest vertex inside the square
+        let resp = ui.interact(sq, egui::Id::unique("model-uv-canvas"), Sense::click_and_drag());
+        let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
+        let down = ui.ctx().input(|i| i.pointer.primary_down());
+        if resp.drag_started() || resp.clicked() {
+            if let Some(pos) = pointer {
+                let mut best: Option<(f32, u32)> = None;
+                for (i, (uv, _)) in verts.iter().enumerate() {
+                    let d = to_screen(*uv).distance(pos);
+                    if d < 14.0 && best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, i as u32));
+                    }
+                }
+                st.model.uv_drag = best.map(|(_, i)| i);
+            }
+        }
+        if let Some(vi) = st.model.uv_drag {
+            if down {
+                if let Some(pos) = pointer {
+                    let uv = to_uv(pos);
+                    let clamped = [uv[0].clamp(-0.5, 1.5), uv[1].clamp(-0.5, 1.5)];
+                    let changed = st.model.uv_mesh().map(|bm| (bm.uv(vi as usize)[0] - clamped[0]).abs() > 1e-5 || (bm.uv(vi as usize)[1] - clamped[1]).abs() > 1e-5).unwrap_or(false);
+                    if changed {
+                        st.model.begin_gesture("uv/edit", "editar uv");
+                        if let Some(bm) = st.model.uv_mesh_mut() {
+                            bm.set_uv(vi as usize, clamped);
+                        }
+                        st.model.dirty = true;
+                        st.model.scene.main.touch_geometry();
+                        st.model.touch_select();
+                    }
+                    painter.circle_stroke(to_screen(clamped), 6.0, egui::Stroke::new(1.5_f32, p.accent_strong));
+                }
+            } else {
+                st.model.uv_drag = None;
+            }
+        }
+        painter.text(
+            egui::pos2(rect.center().x, rect.bottom() - 6.0),
+            egui::Align2::CENTER_BOTTOM,
+            format!("{nverts} vértices · {} segmentos uv · uv por vértice (sem costuras)", wires.len()),
+            egui::FontId::proportional(9.5),
+            p.faint,
+        );
     }
 
     fn model_panels(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
@@ -2786,6 +3344,9 @@ impl App {
             .size(10.0)
             .color(p.muted),
         );
+        if st.model.workspace == Workspace::Sculpt {
+            self.model_sculpt_section(st, ui, p);
+        }
         ui.add_space(6.0);
         crate::kit::section(ui, "transformar", p);
         let mut t = obj.transform.clone();
@@ -2854,11 +3415,63 @@ impl App {
         ui.label(RichText::new(format!("{v} vértices · {e} arestas")).size(10.5).color(p.muted));
         ui.label(RichText::new(format!("{f} faces · {tris} triângulos")).size(10.5).color(p.muted));
         ui.add_space(6.0);
+        self.model_animation_section(st, ui, p);
         self.model_character_section(st, ui, p);
         ui.add_space(6.0);
         if ui.button("ir para o centro").clicked() {
             st.model.frame();
         }
+    }
+
+    fn model_sculpt_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+        crate::kit::section(ui, "escultura", p);
+        ui.horizontal_wrapped(|ui| {
+            for b in SculptBrush::ALL {
+                if kit::chip(ui, None, b.label(), st.model.sculpt.brush == b, p).clicked() {
+                    st.model.sculpt.brush = b;
+                    st.model.status = format!("escultura · {} · raio {:.2} · força {:.2}", b.label(), st.model.sculpt.radius, st.model.sculpt.strength);
+                }
+            }
+        });
+        ui.add(egui::Slider::new(&mut st.model.sculpt.radius, 0.05..=3.0).text("raio"));
+        ui.add(egui::Slider::new(&mut st.model.sculpt.strength, 0.05..=1.0).text("força"));
+        ui.label(RichText::new("arraste sobre a malha no viewport: o pincel desloca os vértices dentro do raio com decaimento; um traço é um passo no desfazer").size(9.5).color(p.faint));
+        ui.add_space(6.0);
+    }
+
+    fn model_animation_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+        let Some(id) = st.model.active() else { return };
+        crate::kit::section(ui, "animação", p);
+        let keys: Vec<(f32, Interp)> = st.model.scene.main.object(id).map(|o| o.anim.keys.iter().map(|k| (k.time, k.interp)).collect()).unwrap_or_default();
+        let t = st.model.frame_time();
+        let at_key = keys.iter().any(|(kt, _)| (kt - t).abs() < 0.5 / FPS);
+        ui.horizontal(|ui| {
+            if kit::primary(ui, if at_key { "substituir chave" } else { "inserir chave" }, p).clicked() {
+                st.model.key_active();
+            }
+            if kit::quiet(ui, Some(icons::TRASH_2), "remover", p).clicked() {
+                st.model.remove_key_active();
+            }
+            if kit::quiet(ui, Some(icons::ERASER), "limpar", p).clicked() {
+                st.model.clear_animation_active();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("interpolação").size(10.0).color(p.faint));
+            for interp in Interp::ALL {
+                if kit::chip(ui, None, interp.label(), st.model.anim_interp == interp, p).clicked() {
+                    st.model.anim_interp = interp;
+                }
+            }
+        });
+        if keys.is_empty() {
+            ui.label(RichText::new(format!("sem chaves · playhead em {:.2} s (quadro {})", t, st.model.frame)).size(10.0).color(p.faint));
+        } else {
+            let list = keys.iter().map(|(kt, kip)| format!("{:.2} s ({})", kt, kip.label())).collect::<Vec<_>>().join(" · ");
+            ui.label(RichText::new(format!("{} chave(s): {list}", keys.len())).size(9.5).color(p.muted));
+        }
+        ui.label(RichText::new("a chave grava posição, rotação e escala do objeto ativo neste quadro; a régua e o play avaliam as chaves").size(9.5).color(p.faint));
+        ui.add_space(6.0);
     }
 
     fn model_character_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
@@ -3062,6 +3675,58 @@ impl App {
             st.model.touch(false);
         }
         ui.label(RichText::new("Com o modo face ativo, mostra/oculta o slot da face selecionada.").size(9.5).color(p.faint));
+        ui.add_space(8.0);
+        self.model_library_section(st, ui, p);
+    }
+
+    /// The vault's named material library (`Modelos/materiais.json`): apply an
+    /// entry to the active object's first slot, delete it, save the active
+    /// material into the library or create a new named entry.
+    fn model_library_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+        crate::kit::section(ui, "biblioteca de materiais", p);
+        ui.label(RichText::new("Modelos/materiais.json no cofre · nome, cor, metálico, rugosidade").size(9.0).color(p.faint));
+        let entries = st.model.library.materials.clone();
+        let mut apply: Option<String> = None;
+        let mut remove: Option<String> = None;
+        for m in &entries {
+            ui.horizontal(|ui| {
+                let (sw, _) = ui.allocate_exact_size(egui::vec2(13.0, 13.0), Sense::hover());
+                let col = Color32::from_rgb((m.base_color[0].clamp(0.0, 1.0) * 255.0) as u8, (m.base_color[1].clamp(0.0, 1.0) * 255.0) as u8, (m.base_color[2].clamp(0.0, 1.0) * 255.0) as u8);
+                ui.painter().rect_filled(sw, 3.0, col);
+                ui.label(RichText::new(&m.name).size(11.0).color(p.text));
+                ui.label(RichText::new(format!("m {:.2} · r {:.2}", m.metallic, m.roughness)).size(8.5).color(p.faint));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::icon_button_sized(ui, icons::TRASH_2, "Excluir da biblioteca", false, p, 20.0, 11.0).clicked() {
+                        remove = Some(m.name.clone());
+                    }
+                    if kit::quiet(ui, Some(icons::CHECK), "aplicar", p).on_hover_text("Aplicar ao objeto ativo (primeiro slot)").clicked() {
+                        apply = Some(m.name.clone());
+                    }
+                });
+            });
+        }
+        if entries.is_empty() {
+            ui.label(RichText::new("biblioteca vazia").size(10.0).color(p.faint));
+        }
+        if let Some(name) = apply {
+            st.model.library_apply(&name);
+        }
+        if let Some(name) = remove {
+            st.model.library_remove(&name);
+        }
+        ui.add_space(3.0);
+        if ui.button("salvar o material do objeto na biblioteca").on_hover_text("Grava o primeiro material do objeto ativo com o nome dele em Modelos/materiais.json").clicked() {
+            st.model.library_save_current("");
+        }
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut st.model.new_lib_name).desired_width(120.0).hint_text("nome do novo material"));
+            if ui.button("criar").clicked() {
+                let name = st.model.new_lib_name.trim().to_string();
+                if !name.is_empty() && st.model.library_create(&name, [0.7, 0.62, 0.50], 0.0, 0.55) {
+                    st.model.new_lib_name.clear();
+                }
+            }
+        });
     }
 
     fn model_scene_panel(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
@@ -3239,16 +3904,18 @@ impl Model {
                 }
             }
         }
-        // the transform gizmo of the selection
-        if let Some((_, c, ends)) = self.gizmo(rect) {
-            for (i, e) in ends.iter().enumerate() {
-                if let Some(e) = e {
-                    let col = axis_color(i);
-                    painter.line_segment([c, *e], egui::Stroke::new(2.0_f32, col));
-                    painter.circle_filled(*e, 3.0, col);
+        // the transform gizmo of the selection (the sculpt brush has its own cursor)
+        if self.workspace != Workspace::Sculpt {
+            if let Some((_, c, ends)) = self.gizmo(rect) {
+                for (i, e) in ends.iter().enumerate() {
+                    if let Some(e) = e {
+                        let col = axis_color(i);
+                        painter.line_segment([c, *e], egui::Stroke::new(2.0_f32, col));
+                        painter.circle_filled(*e, 3.0, col);
+                    }
                 }
+                painter.circle_stroke(c, 4.0, egui::Stroke::new(1.5_f32, p.text));
             }
-            painter.circle_stroke(c, 4.0, egui::Stroke::new(1.5_f32, p.text));
         }
         // the navigation gizmo, top-right: click an axis to look down it
         let origin = Model::nav_origin(rect);
@@ -3261,6 +3928,17 @@ impl Model {
             painter.text(end, egui::Align2::CENTER_CENTER, ["x", "y", "z"][axis].to_uppercase(), egui::FontId::monospace(7.5), col);
         }
         painter.circle_filled(origin, 2.6, p.faint);
+        // the sculpt brush footprint follows the pointer
+        if self.workspace == Workspace::Sculpt && self.scene.mode == ObjectMode::Object {
+            if let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) {
+                if rect.contains(pos) {
+                    let scale = rect.height() / (2.0 * self.camera.distance.max(0.05) * (self.camera.fov.to_radians() * 0.5).tan().max(0.001));
+                    let r = (self.sculpt.radius * scale).clamp(4.0, 400.0);
+                    painter.circle_stroke(pos, r, egui::Stroke::new(1.4_f32, p.accent_strong));
+                    painter.circle_filled(pos, 1.8, p.accent_strong);
+                }
+            }
+        }
     }
 
     fn subdivide(&mut self) {
@@ -3383,9 +4061,9 @@ mod tests {
         assert_eq!(m.workspace, Workspace::Shading);
         assert_eq!(m.shade, Shade::Material);
         assert!(matches!(m.panel, Panel::Material));
-        // A workspace the engine cannot honour keeps the current one and is
-        // honest about it.
-        m.set_workspace(Workspace::Sculpt);
+        // A workspace the engine cannot honour (production render) keeps the
+        // current one and is honest about it.
+        m.set_workspace(Workspace::Render);
         assert_eq!(m.workspace, Workspace::Shading);
         assert!(m.status.contains("em breve"), "{}", m.status);
     }
@@ -3427,14 +4105,17 @@ mod tests {
     }
 
     #[test]
-    fn a_linha_do_tempo_nao_promete_chaves_que_o_motor_nao_tem() {
+    fn os_workspaces_de_uv_escultura_e_animacao_funcionam_e_o_render_espera() {
         let m = Model::default();
         assert_eq!(m.frame, 1);
         assert!(!m.playing);
         assert_eq!(Shade::Solid.next(), Shade::Wire);
         assert_eq!(Shade::Material.next(), Shade::Solid);
-        assert!(Workspace::Sculpt.available() == false);
         assert!(Workspace::Model.available());
+        assert!(Workspace::Sculpt.available());
+        assert!(Workspace::Uv.available());
+        assert!(Workspace::Animation.available());
+        assert!(!Workspace::Render.available(), "o render de produção continua em breve");
     }
 
     #[test]
@@ -3529,5 +4210,211 @@ mod tests {
         assert!(p.is_file());
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.contains(io::FORMAT));
+    }
+
+    #[test]
+    fn escultura_desloca_a_malha_ativa_e_um_traco_volta_no_desfazer() {
+        let mut m = Model::default();
+        let id = m.scene.main.active_object_id().expect("cubo");
+        m.set_workspace(Workspace::Sculpt);
+        assert_eq!(m.workspace, Workspace::Sculpt);
+        assert_eq!(m.scene.mode, ObjectMode::Object);
+        m.scene.main.clear_history();
+        let before: Vec<V3> = m.scene.main.object_mesh(id).unwrap().verts.iter().map(|v| v.co).collect();
+        m.sculpt.brush = SculptBrush::Inflate;
+        m.sculpt.radius = 2.5;
+        m.sculpt.strength = 1.0;
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let n = m.sculpt_dab(egui::pos2(400.0, 300.0), rect, V3::default(), true);
+        assert!(n > 0, "o dab no centro do viewport deveria tocar o cubo");
+        m.end_gesture();
+        let after: Vec<V3> = m.scene.main.object_mesh(id).unwrap().verts.iter().map(|v| v.co).collect();
+        let moved = before.iter().zip(after.iter()).filter(|(a, b)| (**a - **b).len() > 1e-5).count();
+        assert!(moved > 0, "inflar move vértices do cubo");
+        assert!(m.dirty);
+        assert!(m.scene.main.undo());
+        let back: Vec<V3> = m.scene.main.object_mesh(id).unwrap().verts.iter().map(|v| v.co).collect();
+        for (a, b) in before.iter().zip(back.iter()) {
+            assert!((*a - *b).len() < 1e-6, "o traço inteiro volta de uma vez: {a:?} vs {b:?}");
+        }
+        assert!(!m.scene.main.can_undo(), "o traço é um passo só");
+        // a second brush: smooth through the same entry point
+        m.sculpt.brush = SculptBrush::Smooth;
+        let n = m.sculpt_dab(egui::pos2(400.0, 300.0), rect, V3::default(), true);
+        m.end_gesture();
+        assert!(n > 0);
+    }
+
+    #[test]
+    fn uv_projeta_a_malha_ativa_e_desfaz_sem_deixar_camada() {
+        let mut m = Model::default();
+        let id = m.scene.main.active_object_id().expect("cubo");
+        m.set_workspace(Workspace::Uv);
+        assert_eq!(m.workspace, Workspace::Uv);
+        m.scene.main.clear_history();
+        assert!(!m.scene.main.object_mesh(id).unwrap().has_uvs());
+        let n = m.uv_project_active(UvProjection::PlanarZ);
+        assert_eq!(n, 8);
+        let bm = m.scene.main.object_mesh(id).unwrap();
+        assert_eq!(bm.uvs.len(), bm.verts.len());
+        let (lo, hi) = bm.uv_bounds().unwrap();
+        assert!(lo[0] >= 0.0 && hi[0] <= 1.0 && (hi[0] - lo[0] - 1.0).abs() < 1e-4);
+        assert!(m.dirty);
+        assert!(m.scene.main.undo());
+        assert!(!m.scene.main.object_mesh(id).unwrap().has_uvs(), "desfazer tira a camada uv");
+        // every projection runs on the cube
+        for proj in UvProjection::ALL {
+            assert_eq!(m.uv_project_active(proj), 8, "{}", proj.label());
+            assert_eq!(m.scene.main.object_mesh(id).unwrap().uvs.len(), 8);
+        }
+    }
+
+    #[test]
+    fn animacao_grava_chaves_no_playhead_e_a_regua_avalia_os_transforms() {
+        let mut m = Model::default();
+        let id = m.scene.main.active_object_id().expect("cubo");
+        m.set_workspace(Workspace::Animation);
+        assert_eq!(m.workspace, Workspace::Animation);
+        m.scene.main.clear_history();
+        assert_eq!(m.frame_time(), 0.0);
+        // key 1 at frame 1 (t = 0) with the cube at the origin
+        assert!(m.key_active());
+        assert!(m.dirty);
+        // move to frame 49 (t = 2 s), transform the object and key it
+        m.frame = 49;
+        assert!((m.frame_time() - 2.0).abs() < 1e-5);
+        m.scene.main.object_mut(id).unwrap().transform.location = v3(4.0, 0.0, 0.0);
+        m.scene.main.object_mut(id).unwrap().transform.scale = v3(2.0, 2.0, 2.0);
+        assert!(m.key_active());
+        assert_eq!(m.scene.main.key_count(), 2);
+        // frame 25 is t = 1 s: halfway -> x = 2, scale = 1.5
+        m.frame = 25;
+        m.apply_frame();
+        let tf = m.scene.main.object(id).unwrap().transform.clone();
+        assert!((tf.location.x - 2.0).abs() < 1e-4, "{:?}", tf.location);
+        assert!((tf.scale.x - 1.5).abs() < 1e-4, "{:?}", tf.scale);
+        // frame 13 is t = 0.5 s -> x = 1 (linear)
+        m.frame = 13;
+        m.apply_frame();
+        assert!((m.scene.main.object(id).unwrap().transform.location.x - 1.0).abs() < 1e-4);
+        // the key button at an existing key replaces it (ease interpolation)
+        m.frame = 1;
+        m.apply_frame();
+        assert!(m.scene.main.object(id).unwrap().anim.key_at(0.0).is_some());
+        m.anim_interp = Interp::Ease;
+        let x_before = m.scene.main.object(id).unwrap().transform.location.x;
+        m.scene.main.object_mut(id).unwrap().transform.location = v3(x_before, 5.0, 0.0);
+        assert!(m.key_active());
+        assert!((m.scene.main.object(id).unwrap().anim.key_at(0.0).unwrap().location[1] - 5.0).abs() < 1e-4);
+        // scrubbing back to frame 25 evaluates with ease now: x stays 2 (midpoint), y = 2.5
+        m.frame = 25;
+        m.apply_frame();
+        let tf = m.scene.main.object(id).unwrap().transform.clone();
+        assert!((tf.location.x - 2.0).abs() < 1e-4);
+        assert!((tf.location.y - 2.5).abs() < 1e-4, "{:?}", tf.location);
+        // remove the key at the playhead, then clear
+        m.frame = 49;
+        assert!(m.remove_key_active());
+        assert_eq!(m.scene.main.object(id).unwrap().anim.len(), 1);
+        assert!(m.clear_animation_active());
+        assert_eq!(m.scene.main.key_count(), 0);
+    }
+
+    #[test]
+    fn biblioteca_de_materiais_cria_aplica_exclui_e_persiste_no_cofre() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut m = Model::default();
+        m.sync_library(root);
+        assert_eq!(m.library, MaterialLibrary::builtin(), "cofre novo recebe a paleta embutida");
+        let id = m.scene.main.active_object_id().expect("cubo");
+        assert!(m.library_create("cobre", [0.80, 0.50, 0.30], 1.0, 0.30));
+        assert!(MaterialLibrary::path(root).is_file(), "a biblioteca é gravada em Modelos/materiais.json");
+        assert!(m.library_apply("cobre"));
+        let mats = m.scene.main.object(id).unwrap().materials.clone();
+        let mat = m.scene.main.materials.iter().find(|x| x.id == mats[0]).unwrap();
+        assert_eq!(mat.name, "cobre");
+        assert_eq!(mat.base_color, [0.80, 0.50, 0.30]);
+        assert_eq!(mat.metallic, 1.0);
+        assert_eq!(mat.roughness, 0.30);
+        // save the object's current material under a second name
+        assert!(m.library_save_current("cobre queimado"));
+        assert!(m.library.get("cobre queimado").is_some());
+        // a fresh model on the same vault reads the library back
+        let mut n = Model::default();
+        n.sync_library(root);
+        assert!(n.library.get("cobre").is_some());
+        assert!(n.library.get("cobre queimado").is_some());
+        assert_eq!(n.library.get("cobre").unwrap().base_color, [0.80, 0.50, 0.30]);
+        assert!(n.library_remove("cobre"));
+        let mut o = Model::default();
+        o.sync_library(root);
+        assert!(o.library.get("cobre").is_none(), "excluir persiste no arquivo");
+        assert!(o.library.get("cobre queimado").is_some());
+        assert!(!m.library_create("   ", [0.0; 3], 0.0, 0.5));
+        assert!(!m.library_apply("não existe"));
+    }
+
+    #[test]
+    fn importar_gltf_pelo_modelo_cria_objeto_com_material_e_desfaz() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut positions = Vec::new();
+        for f in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            positions.extend_from_slice(&f.to_le_bytes());
+        }
+        let mut indices = Vec::new();
+        for i in [0u16, 1, 2] {
+            indices.extend_from_slice(&i.to_le_bytes());
+        }
+        let mut bin = positions.clone();
+        bin.extend_from_slice(&indices);
+        std::fs::write(root.join("tri.bin"), &bin).unwrap();
+        let doc = format!(
+            r#"{{
+              "asset": {{"version": "2.0"}},
+              "buffers": [{{"byteLength": {}, "uri": "tri.bin"}}],
+              "bufferViews": [{{"buffer": 0, "byteOffset": 0, "byteLength": 36}}, {{"buffer": 0, "byteOffset": 36, "byteLength": 6}}],
+              "accessors": [
+                {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+                {{"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}}
+              ],
+              "materials": [{{"name": "esmeralda", "pbrMetallicRoughness": {{"baseColorFactor": [0.2, 0.8, 0.5, 1.0], "metallicFactor": 0.1, "roughnessFactor": 0.2}}}}],
+              "meshes": [{{"name": "triângulo", "primitives": [{{"attributes": {{"POSITION": 0}}, "indices": 1, "material": 0}}]}}],
+              "nodes": [{{"name": "importado", "mesh": 0, "translation": [1.0, 2.0, 3.0]}}],
+              "scenes": [{{"nodes": [0]}}]
+            }}"#,
+            bin.len()
+        );
+        let path = root.join("tri.gltf");
+        std::fs::write(&path, doc).unwrap();
+        let mut m = Model::default();
+        let before = m.scene.main.objects.len();
+        m.scene.main.clear_history();
+        let n = m.add_from_gltf(&path).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(m.scene.main.objects.len(), before + 1);
+        let id = m.scene.main.active_object_id().unwrap();
+        let obj = m.scene.main.object(id).unwrap();
+        assert_eq!(obj.name, "importado");
+        assert_eq!(obj.transform.location, v3(1.0, 2.0, 3.0));
+        let bm = m.scene.main.object_mesh(id).unwrap();
+        assert_eq!(bm.verts.len(), 3);
+        assert_eq!(bm.faces.len(), 1);
+        let mat = m.scene.main.materials.iter().find(|x| x.id == obj.materials[0]).unwrap();
+        assert_eq!(mat.name, "esmeralda");
+        assert_eq!(mat.base_color, [0.2, 0.8, 0.5]);
+        assert!(m.dirty);
+        assert!(m.scene.main.undo());
+        assert_eq!(m.scene.main.objects.len(), before, "desfazer tira o objeto importado");
+
+        // a malformed file is an error and leaves no undo step behind
+        let bad = root.join("ruim.gltf");
+        std::fs::write(&bad, "{ não é gltf").unwrap();
+        let objects = m.scene.main.objects.len();
+        let stacks = (m.scene.main.can_undo(), m.scene.main.can_redo());
+        assert!(m.add_from_gltf(&bad).is_err());
+        assert_eq!(m.scene.main.objects.len(), objects);
+        assert_eq!((m.scene.main.can_undo(), m.scene.main.can_redo()), stacks);
     }
 }

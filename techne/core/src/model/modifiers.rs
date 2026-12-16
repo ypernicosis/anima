@@ -168,7 +168,7 @@ pub fn catmull_clark(m: &BMesh) -> BMesh {
         }
     }
 
-    let mut out = BMesh { verts, edges: Vec::new(), faces };
+    let mut out = BMesh { verts, edges: Vec::new(), faces, uvs: Vec::new() };
     out.rebuild_edges();
     out
 }
@@ -262,7 +262,7 @@ pub fn solidify(m: &BMesh, thickness: f32) -> BMesh {
 pub fn bevel(m: &BMesh, width: f32) -> BMesh {
     let width = width.max(1e-5);
     let mut inner: Vec<Vec<u32>> = Vec::with_capacity(m.faces.len());
-    let mut out = BMesh { verts: m.verts.clone(), edges: Vec::new(), faces: Vec::new() };
+    let mut out = BMesh { verts: m.verts.clone(), edges: Vec::new(), faces: Vec::new(), uvs: Vec::new() };
     for (fi, f) in m.faces.iter().enumerate() {
         let c = m.face_center(fi);
         let mut iv = Vec::with_capacity(f.verts.len());
