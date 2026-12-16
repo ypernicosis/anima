@@ -26,7 +26,7 @@ use crate::app::App;
 use crate::studios::{header, Studio};
 use crate::theme::Palette;
 use eframe::egui::{self, Color32};
-use game::{GameScene, NodeKind, PlayInput, Runner};
+use game::{GameScene, NodeKind, NodeMotion, PlayInput, Runner};
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -387,6 +387,8 @@ pub struct Dev {
     scene_pushed: bool,
     /// The embedded runner that the play button drives.
     pub play: Runner,
+    /// The line debugger of the game scripts (depuração tab).
+    pub game_debug: game::debug::Debugger,
     library_query: String,
     /// A door of the dev studio waiting for the unsaved-changes answer.
     exit_ask: Option<ExitAsk>,
@@ -505,6 +507,7 @@ impl Default for Dev {
             pcb_history: crate::studios::history::Feed::fresh(),
             scene_pushed: false,
             play: Runner::default(),
+            game_debug: game::debug::Debugger::default(),
             library_query: String::new(),
             exit_ask: None,
         }
@@ -1490,6 +1493,12 @@ impl Dev {
         if ev.landed {
             self.log_play(&format!("pousou · t {:.2}s", self.play.time));
         }
+        for name in &ev.entered {
+            self.log_play(&format!("área · {name} · t {:.2}s", self.play.time));
+        }
+        for name in &ev.exited {
+            self.log_play(&format!("saiu de {name} · t {:.2}s", self.play.time));
+        }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
 
@@ -1590,6 +1599,7 @@ impl Dev {
         let mut run = false;
         let mut stop = false;
         let mut pause = false;
+        let mut export = false;
         let mut key_run = false;
         let mut key_stop = false;
         let mut key_pause = false;
@@ -1627,6 +1637,9 @@ impl Dev {
                 if crate::kit::icon_button(ui, crate::icons::PLAY, "play (f5)", false, p).clicked()
                 {
                     run = true;
+                }
+                if crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), "exportar", p).clicked() {
+                    export = true;
                 }
                 let name = self.scene.name.clone();
                 ui.label(
@@ -1699,6 +1712,32 @@ impl Dev {
         );
 
         self.scene_changed(&before_scene);
+        if export {
+            let dir = game::export_dir_for(self.base(root), &self.scene.name);
+            let live = if self.play.active { Some(&self.play) } else { None };
+            match game::export_game(&self.scene, live, self.base(root), &dir) {
+                Ok(manifest) => {
+                    let rel = dir
+                        .strip_prefix(self.base(root))
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| dir.to_string_lossy().into_owned());
+                    let line = format!(
+                        "exportado: {rel} · {} nós · {} sólidos · {} áreas · {} scripts",
+                        manifest.nodes,
+                        manifest.solids,
+                        manifest.triggers,
+                        manifest
+                            .scripts
+                            .iter()
+                            .filter(|s| s.file.is_some())
+                            .count()
+                    );
+                    self.status = Some(line.clone());
+                    self.log_play(&format!("$ exportar\n{line}"));
+                }
+                Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
+            }
+        }
         if run || key_run {
             self.play_start(root);
         }
@@ -1930,7 +1969,7 @@ impl Dev {
                     }
                 }
             }
-            for s in game::solids(&self.scene) {
+            for s in game::solids_at(&self.scene, self.play.time) {
                 let r = egui::Rect::from_center_size(
                     to_screen(s.x, s.y),
                     egui::vec2(s.hw * 2.0, s.hh * 2.0),
@@ -1945,15 +1984,40 @@ impl Dev {
                 ui.painter().rect_stroke(
                     r,
                     3.0,
-                    egui::Stroke::new(1.0_f32, p.accent),
+                    egui::Stroke::new(
+                        1.0_f32,
+                        if s.one_way { p.accent_strong } else { p.accent },
+                    ),
                     egui::StrokeKind::Inside,
                 );
                 ui.painter().text(
                     r.left_top() + egui::vec2(4.0, 2.0),
                     egui::Align2::LEFT_TOP,
-                    &s.name,
+                    if s.one_way {
+                        format!("{} · atravessável", s.name)
+                    } else {
+                        s.name.clone()
+                    },
                     egui::FontId::monospace(8.5),
                     p.accent,
+                );
+            }
+            // trigger areas: dashed circle, lit while the player is inside
+            for t in game::triggers(&self.scene) {
+                let on = self.play.areas.contains(&t.name);
+                let color = if on { p.accent_strong } else { p.faint };
+                dashed_circle(
+                    ui.painter(),
+                    to_screen(t.x, t.y),
+                    t.radius,
+                    egui::Stroke::new(if on { 1.8_f32 } else { 1.0_f32 }, color),
+                );
+                ui.painter().text(
+                    to_screen(t.x, t.y) + egui::vec2(0.0, t.radius + 4.0),
+                    egui::Align2::CENTER_TOP,
+                    &t.name,
+                    egui::FontId::monospace(8.5),
+                    color,
                 );
             }
         }
@@ -2354,6 +2418,64 @@ impl Dev {
                 crate::kit::toggle(ui, &mut n.visible, p);
             });
             ui.add_space(4.0);
+            crate::kit::section(ui, "física", p);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("atravessável")
+                        .size(10.0)
+                        .color(p.faint),
+                );
+                crate::kit::toggle(ui, &mut n.one_way, p);
+                ui.label(
+                    egui::RichText::new("(plataforma de cima)")
+                        .size(9.0)
+                        .color(p.faint),
+                );
+            });
+            if let Some(m) = n.motion.as_mut() {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("dx").size(10.0).color(p.faint));
+                    ui.add(egui::DragValue::new(&mut m.dx).speed(1.0));
+                    ui.label(egui::RichText::new("dy").size(10.0).color(p.faint));
+                    ui.add(egui::DragValue::new(&mut m.dy).speed(1.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("período")
+                            .size(10.0)
+                            .color(p.faint),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut m.period)
+                            .speed(0.1)
+                            .range(0.1..=60.0),
+                    );
+                    ui.label(egui::RichText::new("fase").size(10.0).color(p.faint));
+                    ui.add(
+                        egui::DragValue::new(&mut m.phase)
+                            .speed(0.01)
+                            .range(0.0..=1.0),
+                    );
+                });
+                if crate::kit::quiet(ui, Some(crate::icons::X), "remover movimento", p).clicked() {
+                    n.motion = None;
+                }
+            } else if crate::kit::quiet(
+                ui,
+                Some(crate::icons::MOVE),
+                "movimento (plataforma móvel)",
+                p,
+            )
+            .clicked()
+            {
+                n.motion = Some(NodeMotion {
+                    dx: 40.0,
+                    dy: 0.0,
+                    period: 2.5,
+                    phase: 0.0,
+                });
+            }
+            ui.add_space(4.0);
             crate::kit::section(ui, "script", p);
             let script = n.script.clone();
             if let Some(rel) = script {
@@ -2527,6 +2649,23 @@ impl Dev {
                         lines.push(format!("{name}: script ainda não existe ({rel})"));
                     }
                 }
+                // script alvo do depurador: o do nó selecionado, senão o primeiro
+                let debug_rel = self
+                    .scene
+                    .selected_or_first(self.sel_node)
+                    .and_then(|id| self.scene.node(id))
+                    .and_then(|n| n.script.clone())
+                    .or_else(|| self.scene.script_nodes().into_iter().next().map(|(_, r)| r))
+                    .unwrap_or_default();
+                let debug_src = if debug_rel.is_empty() {
+                    None
+                } else {
+                    self.buffers
+                        .iter()
+                        .find(|b| b.rel == debug_rel)
+                        .map(|b| b.text.clone())
+                        .or_else(|| std::fs::read_to_string(self.base(root).join(&debug_rel)).ok())
+                };
                 egui::ScrollArea::vertical()
                     .id_salt("dev-game-debug")
                     .auto_shrink([false, false])
@@ -2561,6 +2700,14 @@ impl Dev {
                                 .color(p.faint),
                             );
                         }
+                        crate::kit::hairline(ui, p);
+                        game::debug::debug_panel(
+                            ui,
+                            &mut self.game_debug,
+                            &debug_rel,
+                            debug_src.as_deref(),
+                            p,
+                        );
                     });
             }
             BottomTab::Animacao => {
