@@ -11,6 +11,7 @@ pub mod peaks;
 pub mod plugin;
 pub mod render;
 pub mod session;
+pub mod transcribe;
 pub mod wav;
 
 pub use import::{base_dir, import_folder, Imported};
