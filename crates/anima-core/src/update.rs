@@ -4,6 +4,7 @@
 //! `suite_root` só olha o disco, `plan` só monta comandos e `run_with` aceita
 //! um `Runner` falso. `run` é a única função que toca processos de verdade.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -256,7 +257,8 @@ pub fn run<F>(plan: &[Step], line: F) -> Report
 where
     F: FnMut(&str),
 {
-    run_with(plan, &mut ProcessRunner, line)
+    let mut runner = ProcessRunner::default();
+    run_with(plan, &mut runner, line)
 }
 
 /// Executa um plano com um runner injetado, parando no primeiro erro.
@@ -292,13 +294,113 @@ where
 }
 
 /// Roda um processo, lê stdout e stderr ao mesmo tempo e espera terminar.
-pub struct ProcessRunner;
+pub struct ProcessRunner {
+    /// O PATH aumentado que os filhos recebem (inclui `~/.cargo/bin`).
+    path: OsString,
+}
+
+impl Default for ProcessRunner {
+    fn default() -> Self {
+        let path = tool_path(
+            std::env::var_os("PATH").as_deref(),
+            dirs::home_dir().as_deref(),
+        );
+        ProcessRunner { path }
+    }
+}
+
+impl ProcessRunner {
+    /// Runner com um PATH explícito, para os testes não dependerem do ambiente.
+    pub fn with_tool_path(path: OsString) -> Self {
+        ProcessRunner { path }
+    }
+}
+
+/// O PATH que os filhos da atualização devem enxergar.
+///
+/// Um app aberto pelo Finder/LaunchServices herda só
+/// `/usr/bin:/bin:/usr/sbin:/sbin`; o `cargo` e o `rustc` do rustup moram em
+/// `~/.cargo/bin`, então `Command::new("cargo")` falhava com
+/// `No such file or directory (os error 2)`. Aqui `~/.cargo/bin` e os
+/// diretórios de ferramentas do sistema entram antes do PATH herdado.
+pub fn tool_path(base: Option<&OsStr>, home: Option<&Path>) -> OsString {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = home {
+        dirs.push(home.join(".cargo").join("bin"));
+    }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        dirs.push(PathBuf::from(dir));
+    }
+    if let Some(base) = base {
+        for dir in std::env::split_paths(base) {
+            if !dir.as_os_str().is_empty() {
+                dirs.push(dir);
+            }
+        }
+    }
+    for dir in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+        dirs.push(PathBuf::from(dir));
+    }
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        if !unique.iter().any(|d| d == &dir) {
+            unique.push(dir);
+        }
+    }
+    std::env::join_paths(unique).unwrap_or_else(|_| OsString::from("/usr/bin:/bin:/usr/sbin:/sbin"))
+}
+
+/// Procura `program` nos diretórios de `path` (ou usa o caminho dado, se tiver
+/// barra). Devolve o caminho executável, ou `None` se não existir.
+pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
+    if program.contains('/') || program.contains('\\') {
+        let candidate = PathBuf::from(program);
+        return is_executable(&candidate).then_some(candidate);
+    }
+    for dir in std::env::split_paths(path) {
+        let candidate = dir.join(program);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                let candidate = dir.join(format!("{program}.{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
 
 impl Runner for ProcessRunner {
     fn run(&mut self, step: &Step, line: &mut dyn FnMut(&str)) -> Result<(), String> {
-        let mut child = Command::new(&step.program)
+        let Some(program) = find_program(&step.program, &self.path) else {
+            return Err(format!(
+                "{} não encontrado — instale Rust (rustup) ou abra o anima pelo terminal",
+                step.program
+            ));
+        };
+        let mut child = Command::new(&program)
             .args(&step.args)
             .current_dir(&step.dir)
+            // O cargo/rustc do rustup e o sh do bundle precisam do PATH completo.
+            .env("PATH", &self.path)
             // Sem tty, um prompt de credencial do git travaria a atualização.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("CARGO_TERM_COLOR", "never")
@@ -587,6 +689,84 @@ mod tests {
         assert!(report.ok);
         assert!(report.steps.is_empty());
         assert!(report.output.is_empty());
+    }
+
+    #[test]
+    fn tool_path_inclui_cargo_do_rustup_mesmo_com_path_do_finder() {
+        let home = Path::new("/Users/ana");
+        let path = tool_path(
+            Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(home),
+        );
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs[0], home.join(".cargo").join("bin"));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+        let mut unicos = dirs.clone();
+        unicos.sort();
+        unicos.dedup();
+        assert_eq!(unicos.len(), dirs.len(), "PATH sem duplicatas: {dirs:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_runner_encontra_cargo_fora_do_path_do_finder() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join(".cargo").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let cargo = bin.join("cargo");
+        std::fs::write(&cargo, "#!/bin/sh\necho \"cargo falso $1\"\n").unwrap();
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // O PATH que o Finder dá ao app não tem ~/.cargo/bin; o runner tem de achar.
+        let path = tool_path(
+            Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(tmp.path()),
+        );
+        let mut runner = ProcessRunner::with_tool_path(path);
+        let step = Step::novo("build anima", "cargo", &["--version"], tmp.path());
+        let mut vistos = Vec::new();
+        let report = run_with(&[step], &mut runner, |linha| vistos.push(linha.to_string()));
+        assert!(report.ok, "{:?}", report.error);
+        assert!(
+            vistos.iter().any(|l| l == "cargo falso --version"),
+            "{vistos:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cargo_real_e_encontrado_com_o_path_minimo_do_finder() {
+        let home = dirs::home_dir().unwrap();
+        if !home.join(".cargo").join("bin").join("cargo").is_file() {
+            return;
+        }
+        // O PATH exato que um app aberto pelo Finder recebe no macOS.
+        let path = tool_path(
+            Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(&home),
+        );
+        let mut runner = ProcessRunner::with_tool_path(path);
+        let step = Step::novo("cargo --version", "cargo", &["--version"], Path::new("."));
+        let mut vistos = Vec::new();
+        let report = run_with(&[step], &mut runner, |linha| vistos.push(linha.to_string()));
+        assert!(report.ok, "{:?} {vistos:?}", report.error);
+        assert!(vistos.iter().any(|l| l.starts_with("cargo ")), "{vistos:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ferramenta_ausente_gera_erro_claro_em_vez_de_enoent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tool_path(None, Some(tmp.path()));
+        let mut runner = ProcessRunner::with_tool_path(path);
+        let step = Step::novo("build", "nao-existe-tool-xyz", &[], tmp.path());
+        let report = run_with(&[step], &mut runner, |_| {});
+        assert!(!report.ok);
+        let err = report.error.unwrap();
+        assert!(err.contains("nao-existe-tool-xyz"), "{err}");
+        assert!(err.contains("não encontrado"), "{err}");
     }
 
     fn raiz_de_monorepo(tmp: &Path) -> PathBuf {

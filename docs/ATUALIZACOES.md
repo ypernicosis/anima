@@ -117,3 +117,18 @@ O script copia o artefato para a pasta de saída, calcula o sha256
 - **LaunchSpec**: `Install::launch_spec_with_file(vault, file, extra)` usa
   `file.or(vault)` como argumento posicional (bundle macOS via `open ...
   --args` ou binário direto); sem arquivo o comportamento antigo não muda.
+
+## 5. erro `cargo: No such file or directory (os error 2)` no botão atualizar
+
+Um app aberto pelo Finder/LaunchServices herda só
+`/usr/bin:/bin:/usr/sbin:/sbin`; o `cargo` e o `rustc` do rustup ficam em
+`~/.cargo/bin`, fora desse PATH. `ProcessRunner` (em
+`crates/anima-core/src/update.rs`) agora monta o PATH com `~/.cargo/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`, o PATH herdado e os diretórios do
+sistema, resolve o executável (`find_program`) antes do `spawn` e repassa esse
+PATH aos filhos (inclusive ao `sh` do `bundle-macos.sh`). Se a ferramenta não
+existir mesmo, o erro diz qual comando faltou em vez de `os error 2`. Coberto
+pelos testes `tool_path_inclui_cargo_do_rustup_mesmo_com_path_do_finder`,
+`process_runner_encontra_cargo_fora_do_path_do_finder`,
+`cargo_real_e_encontrado_com_o_path_minimo_do_finder` e
+`ferramenta_ausente_gera_erro_claro_em_vez_de_enoent`.
