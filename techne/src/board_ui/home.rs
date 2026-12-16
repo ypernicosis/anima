@@ -237,7 +237,7 @@ impl Home {
         };
         match self.cards.get(path).map(|c| &c.1) {
             Some(Slot::Ready(Info { tex: Some(t), .. })) => {
-                let sz = t.size_vec2();
+                let sz = t.resolution_vec2();
                 let area = thumb.shrink(8.0);
                 let k = (area.width() / sz.x).min(area.height() / sz.y);
                 let img = egui::Rect::from_center_size(area.center(), sz * k);
@@ -288,7 +288,6 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use eframe::egui;
-    use eframe::App as _;
 
     fn workspace(name: &str) -> (crate::app::App, egui::Context, std::path::PathBuf) {
         let ctx = egui::Context::default();

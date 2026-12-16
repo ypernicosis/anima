@@ -1,7 +1,6 @@
 //! The pictures in the side panel, driven through the whole window.
 
 use eframe::egui;
-use eframe::App as _;
 
 const NOTE: &str = "# Nota\n\nPrimeiro parágrafo.\n\nSegundo parágrafo.\n\nTerceiro parágrafo.\n";
 

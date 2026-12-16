@@ -349,13 +349,13 @@ impl EnredoView {
             }
         }
         // right-click menus
-        let menu_target = ui.ctx().memory(|m| m.data.get_temp::<(String, bool)>(egui::Id::new(("board-menu", which))));
+        let menu_target = ui.ctx().memory(|m| m.data.get_temp::<(String, bool)>(egui::Id::unique(("board-menu", which))));
         if resp.secondary_clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let t = hit_link(pos, view).map(|l| (l, true)).or_else(|| hit_card(pos, view).map(|c| (c, false)));
                 ui.ctx().memory_mut(|m| match &t {
-                    Some(t) => { m.data.insert_temp(egui::Id::new(("board-menu", which)), t.clone()); }
-                    None => { m.data.remove::<(String, bool)>(egui::Id::new(("board-menu", which))); }
+                    Some(t) => { m.data.insert_temp(egui::Id::unique(("board-menu", which)), t.clone()); }
+                    None => { m.data.remove::<(String, bool)>(egui::Id::unique(("board-menu", which))); }
                 });
                 if let Some((id, is_link)) = t {
                     if is_link {
@@ -368,7 +368,7 @@ impl EnredoView {
                 }
             }
         }
-        let menu_target = menu_target.or_else(|| ui.ctx().memory(|m| m.data.get_temp::<(String, bool)>(egui::Id::new(("board-menu", which)))));
+        let menu_target = menu_target.or_else(|| ui.ctx().memory(|m| m.data.get_temp::<(String, bool)>(egui::Id::unique(("board-menu", which)))));
         resp.context_menu(|ui| {
             let Some((id, is_link)) = menu_target.clone() else {
                 ui.label(RichText::new("Duplo clique cria uma nota").color(p.faint));
@@ -587,7 +587,7 @@ impl EnredoView {
         }
         // toolbar
         let mural = which == "mural";
-        egui::Area::new(egui::Id::new(("board-bar", which))).order(egui::Order::Middle).fixed_pos(canvas.left_top() + vec2(16.0, 14.0)).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique(("board-bar", which))).order(egui::Order::Middle).fixed_pos(canvas.left_top() + vec2(16.0, 14.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(4, 3)).corner_radius(9.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;

@@ -316,7 +316,7 @@ impl Engine {
             Some(c) => Camera { eye: c.eye, target: c.target, fovy: c.fovy },
             None => scene.camera(self.time, self.char_pos.y),
         };
-        let time = self.time;
+        let _time = self.time;
         let far = 48.0f32;
 
         let fw = (w + 2) / 3;
@@ -457,6 +457,7 @@ impl Engine {
 }
 
 #[inline]
+#[allow(dead_code)]
 fn solid_angle_dummy() -> f32 {
     1.0
 }
@@ -476,7 +477,7 @@ fn hg(cos_t: f32, g: f32) -> f32 {
     (1.0 - g2) / denom
 }
 
-fn trace_floor(eye: V3, d: V3, look: &Look, hf: &Heights) -> (f32, V3) {
+fn trace_floor(eye: V3, d: V3, look: &Look, _hf: &Heights) -> (f32, V3) {
     if d.y > -2e-3 {
         return (900.0, eye + d * 900.0);
     }
@@ -503,7 +504,7 @@ fn floor_color(
     look: &Look,
     shadow: Option<&ShadowQuery>,
     time: f32,
-    hf: &Heights,
+    _hf: &Heights,
 ) -> V3 {
     // flat facet normal: the low-poly quad she is standing on
     let n = facet_normal(look, p.x, p.z);

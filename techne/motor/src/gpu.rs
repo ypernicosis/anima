@@ -2,14 +2,13 @@
 //!
 //! The CPU path stays for the film exporter; this is the real-time one.
 
-use std::collections::HashMap;
 
 use wgpu::util::DeviceExt;
 
 use crate::fluid::Fluid;
 use crate::gltf::{Anim, Glb};
 use crate::math::{v3, M4, V3};
-use crate::render::{model_matrix, Look};
+use crate::render::Look;
 use crate::shaders;
 use bytemuck;
 
@@ -98,6 +97,7 @@ struct ShadowUniform {
     joints: [[[f32; 4]; 4]; 32],
 }
 
+#[allow(dead_code)]
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -187,7 +187,7 @@ impl Gpu {
         .ok()?;
 
         let fsz = FLUID_N * FLUID_N;
-        let mut mk = |label: &str, size: usize, read: bool| {
+        let mk = |label: &str, size: usize, read: bool| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size: (size * 4) as u64,
@@ -635,7 +635,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
 
-        let mut g = Gpu {
+        let g = Gpu {
             device, queue, width, height,
             fluid_pipes, fluid_layout, fluid_uniform, fluid_src, bufs, fluid_bg, pres,
             vol_pipe_build, vol_pipe_light, vol_bg_build, vol_bg_light, vol_bg_light2, vol_bg_light3, vol_uniform, vol_light_uniform, vol_light_uniform2, vol_light_uniform3,

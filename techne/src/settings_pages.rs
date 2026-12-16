@@ -82,9 +82,9 @@ fn entry(sc: &KeyboardShortcut) -> Value {
 
 pub fn hotkeys_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Palette) {
     let ctx = ui.ctx().clone();
-    let cap_id = egui::Id::new("hotkey-capture");
+    let cap_id = egui::Id::unique("hotkey-capture");
     let mut capturing: Option<String> = ui.data(|d| d.get_temp(cap_id));
-    let filter_id = egui::Id::new("hotkey-filter");
+    let filter_id = egui::Id::unique("hotkey-filter");
     let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
     ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Filtrar comandos").desired_width(320.0).margin(egui::Margin::symmetric(8, 5)));
     ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
@@ -202,7 +202,7 @@ pub fn copy_library_ui(app: &mut App, ui: &mut egui::Ui, root: &std::path::Path,
         ui.label(RichText::new("A biblioteca em uso já é uma cópia só do Techne.").size(12.0).color(p.faint));
         return false;
     }
-    let plan_id = egui::Id::new("copy-plan");
+    let plan_id = egui::Id::unique("copy-plan");
     let plan: Option<Result<techne_core::pictogrep::CopyPlan, String>> = ui.data(|d| d.get_temp(plan_id));
     if kit::button(ui, Some(crate::icons::COPY), "Copiar biblioteca…", p).on_hover_text("Uma cópia da pasta do Pictogrep só para o Techne: imagens, coleções, análises, quadros do Pinterest e storyboards").clicked() {
         ui.data_mut(|d| d.insert_temp(plan_id, techne_core::pictogrep::copy_plan(&home)));
@@ -594,7 +594,7 @@ impl ThemeBrowser {
                             ui.painter().rect_filled(r, 8.0, p.bg_secondary);
                             match self.shots.get(&t.name) {
                                 Some(Some(tex)) => {
-                                    let s = tex.size_vec2();
+                                    let s = tex.resolution_vec2();
                                     let scale = (r.width() / s.x).max(r.height() / s.y);
                                     let uv_w = (r.width() / (s.x * scale)).min(1.0);
                                     let uv_h = (r.height() / (s.y * scale)).min(1.0);

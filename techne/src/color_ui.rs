@@ -212,7 +212,7 @@ fn triangle_color(a: f32, b: f32, _c: f32, hue: Color32) -> Color32 {
 }
 
 fn hex_field(ui: &mut egui::Ui, hsv: &mut HsvaGamma, color: Color32, p: Palette) -> bool {
-    let id = ui.id().with("hex-field");
+    let id = ui.scope_id().with("hex-field");
     let current = hex(color);
     let focused = ui.memory(|m| m.has_focus(id));
     let mut buf = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| current.clone());

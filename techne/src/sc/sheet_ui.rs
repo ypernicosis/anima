@@ -351,7 +351,7 @@ impl SheetView {
         card(ui, p, |ui| {
             card_head(ui, p, icons::QUOTE, "Frase marcante");
             let mut frase = self.sheet.str("frase");
-            let fid = egui::Id::new(("sheet-frase", &self.path));
+            let fid = egui::Id::unique(("sheet-frase", &self.path));
             let styles = Styles::live(14.0, p);
             if ui.add(editor::editor_widget(&mut frase, fid, &mut self.phrase_highlight, &styles, 2)).changed() {
                 self.sheet.fm.insert("frase".into(), json!(frase));
@@ -806,7 +806,7 @@ impl SheetView {
         {
             if editing {
                 let mut t = text.to_string();
-                let id = egui::Id::new(("sec-edit", &self.path, j));
+                let id = egui::Id::unique(("sec-edit", &self.path, j));
                 self.section_highlights.resize_with(self.sheet.sections.len(), HighlightCache::default);
                 let styles = Styles::live(14.0, p);
                 let r = ui.add(editor::editor_widget(&mut t, id, &mut self.section_highlights[j], &styles, 3));
@@ -835,7 +835,7 @@ impl SheetView {
                         acts.push(Action::OpenLink(t, self.path.clone(), nt));
                     }
                 }
-                let r = ui.interact(resp.response.rect, egui::Id::new(("sec-click", &self.path, j)), Sense::click());
+                let r = ui.interact(resp.response.rect, egui::Id::unique(("sec-click", &self.path, j)), Sense::click());
                 if r.clicked() && !had_actions {
                     self.editing = Some(j);
                 }

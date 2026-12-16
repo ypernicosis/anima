@@ -128,7 +128,7 @@ fn main() {
             // o campo de fluidos precisa andar, senão a névoa não tem corpo
             // quatro emissores em volta do centro da nuvem (que fica atrás dela)
             let away = (motor::v3(0.0, ground, 0.0) - eye).norm() * 2.5;
-            let cloud = motor::v3(0.0, ground, 0.0) + away;
+            let _cloud = motor::v3(0.0, ground, 0.0) + away;
             // o campo já foi aquecido; só o transporte, para a densidade
             // não crescer de um quadro para o outro
             // campo congelado no regime: o solver concentra densidade com o

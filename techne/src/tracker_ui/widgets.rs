@@ -235,7 +235,7 @@ pub fn heatmap(ui: &mut Ui, end: NaiveDate, weeks: usize, cell: f32, gap: f32, c
             if st.skip {
                 painter.circle_filled(r.center(), 1.5, mix(c, p.muted, 0.5));
             }
-            let resp = ui.interact(r.expand(1.0), ui.id().with(("heat", d.num_days_from_ce(), c.to_array())), Sense::click());
+            let resp = ui.interact(r.expand(1.0), ui.scope_id().with(("heat", d.num_days_from_ce(), c.to_array())), Sense::click());
             if resp.hovered() {
                 painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0_f32, p.text), egui::StrokeKind::Inside);
                 resp.clone().on_hover_text(tip(d, st));

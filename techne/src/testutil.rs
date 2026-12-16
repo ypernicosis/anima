@@ -18,9 +18,3 @@ pub fn run_pass(ctx: &egui::Context, input: egui::RawInput, f: impl FnMut(&egui:
     out
 }
 
-/// The old root level entry point, as `App::update` expects it.
-pub fn run_root(ctx: &egui::Context, input: egui::RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
-    let mut out = ctx.run_ui(input, f);
-    out.textures_delta.clear();
-    out
-}

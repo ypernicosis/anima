@@ -113,7 +113,7 @@ impl Binder {
                     n += 1;
                 }
                 let is_active = active == Some(info.path.as_str());
-                let id = egui::Id::new(("binder-row", &info.path));
+                let id = egui::Id::unique(("binder-row", &info.path));
                 let words = if info.goal > 0 { format!("{}/{}", fmt_n(c.words as i64), fmt_n(info.goal)) } else { fmt_n(c.words as i64) };
                 let num = if info.numbered { n.to_string() } else { match info.tipo.as_str() { "prologo" => "P", "epilogo" => "E", "interludio" => "I", _ => "·" }.to_string() };
                 let label = format!("{num}   {}", info.title);

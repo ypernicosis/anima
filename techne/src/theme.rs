@@ -243,14 +243,14 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     v.selection.bg_fill = p.accent_soft;
     v.selection.stroke = Stroke::new(1.0_f32, p.accent_strong);
     v.override_text_color = Some(p.text);
-    v.striped = false;
+    v.grid.striped = false;
+    v.table.striped = false;
     v.indent_has_left_vline = false;
     v.button_frame = true;
     v.collapsing_header_frame = false;
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
     v.resize_corner_size = 10.0;
-    v.clip_rect_margin = 3.0;
 
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.bg_secondary;

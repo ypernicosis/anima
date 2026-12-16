@@ -188,14 +188,14 @@ impl DiagramacaoView {
                 }
             }
         }
-        let side = egui::Panel::left(ui.id().with("dg-side")).resizable(false).exact_size(330.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 18, right: 12, top: 14, bottom: 12 })).show_inside(ui, |ui| {
+        let side = egui::Panel::left(ui.scope_id().with("dg-side")).resizable(false).exact_size(330.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 18, right: 12, top: 14, bottom: 12 })).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("dg-side-s").auto_shrink([false, false]).show(ui, |ui| self.side(ui, p, &b));
         });
         ui.painter().vline(side.response.rect.right(), side.response.rect.y_range(), Stroke::new(1.0_f32, p.border));
-        egui::Panel::top(ui.id().with("dg-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 14, top: 10, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::top(ui.scope_id().with("dg-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 14, top: 10, bottom: 8 })).show(ui, |ui| {
             self.bar(ui, p, cx, &b, &mut acts);
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show_inside(ui, |ui| self.pages(ui, p));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show(ui, |ui| self.pages(ui, p));
         if let Some(t) = self.toast.take() {
             acts.push(Action::Toast(t));
         }

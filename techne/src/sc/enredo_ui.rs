@@ -341,17 +341,17 @@ impl EnredoView {
         let srcs = self.sources(&root, &ix, &b, &cols, &saga);
         let saga_on = srcs.len() > 1;
 
-        egui::Panel::top(ui.id().with("en-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show_inside(ui, |ui| {
+        egui::Panel::top(ui.scope_id().with("en-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show(ui, |ui| {
             self.bar(ui, p, &b, &cols, &saga);
         });
         if self.sel.is_some() {
-            let r = egui::Panel::right(ui.id().with("en-drawer")).resizable(false).exact_size(372.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 10, top: 16, bottom: 12 })).show_inside(ui, |ui| {
+            let r = egui::Panel::right(ui.scope_id().with("en-drawer")).resizable(false).exact_size(372.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 10, top: 16, bottom: 12 })).show(ui, |ui| {
                 self.drawer(ui, p, &b, &cols, &chars, &root, &ix, &mut acts);
             });
             let rr = r.response.rect;
             ui.painter().vline(rr.left(), rr.y_range(), Stroke::new(1.0_f32, p.border));
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show_inside(ui, |ui| match self.mode {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| match self.mode {
             Mode::Mural => self.board(ui, p, cx, &b, "mural", &chars, &mut acts),
             Mode::Relacoes => self.board(ui, p, cx, &b, "relacoes", &chars, &mut acts),
             Mode::Grade if saga_on => self.grade_saga(ui, p, &srcs),
@@ -688,7 +688,7 @@ impl EnredoView {
         let Some(d) = egui::DragAndDrop::payload::<Drag>(ui.ctx()) else { return };
         let Some(pos) = ui.ctx().pointer_latest_pos() else { return };
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("en-drop")));
+        let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("en-drop")));
         let target = zones.iter().find(|z| z.rect.contains(pos));
         let mut before = None;
         if let Some(z) = target {
@@ -846,7 +846,7 @@ impl EnredoView {
                     painter.line_segment([cell.right_top(), cell.right_bottom()], hair);
                     let vis = cell.intersect(content);
                     if vis.is_positive() {
-                        let r = ui.interact(vis, ui.id().with(("cell", ri, ci)), Sense::click());
+                        let r = ui.interact(vis, ui.scope_id().with(("cell", ri, ci)), Sense::click());
                         if r.double_clicked() {
                             new_scene = Some((caps[ci].clone(), tid.clone()));
                         }
@@ -863,7 +863,7 @@ impl EnredoView {
                         let vis = cr.intersect(content);
                         let mut hovered = false;
                         if vis.is_positive() {
-                            let r = ui.interact(vis, ui.id().with(("card", &sid, ri)), Sense::click_and_drag());
+                            let r = ui.interact(vis, ui.scope_id().with(("card", &sid, ri)), Sense::click_and_drag());
                             hovered = r.hovered();
                             if r.clicked() {
                                 select = Some(Sel::Cena(sid.clone()));
@@ -912,7 +912,7 @@ impl EnredoView {
                         let on = self.arco.as_ref() == Some(part);
                         let vr = visible_x(r);
                         let hov = vr.is_positive() && {
-                            let resp = ui.interact(vr, ui.id().with(("part", i)), Sense::click()).on_hover_text("Clique: mostrar só este arco");
+                            let resp = ui.interact(vr, ui.scope_id().with(("part", i)), Sense::click()).on_hover_text("Clique: mostrar só este arco");
                             if resp.clicked() {
                                 toggle_arc = Some(part.clone());
                             }
@@ -929,14 +929,14 @@ impl EnredoView {
             painter.text(pos2(ideas.left() + 14.0, ideas.center().y), egui::Align2::LEFT_CENTER, "Ideias", kit::medium(12.5), p.muted);
             let vr = visible_x(ideas);
             if vr.is_positive() {
-                ui.interact(vr, ui.id().with("ideas-h"), Sense::hover()).on_hover_text("Cenas que ainda não estão em nenhum capítulo");
+                ui.interact(vr, ui.scope_id().with("ideas-h"), Sense::hover()).on_hover_text("Cenas que ainda não estão em nenhum capítulo");
             }
             for (i, c) in cols.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(sx(i + 1), hy), vec2(COLW, HEADH));
                 let vr = visible_x(r);
                 let mut hov = false;
                 if vr.is_positive() {
-                    let resp = ui.interact(vr, ui.id().with(("ch", i)), Sense::click()).on_hover_text(if c.planned.is_some() { format!("{} — planejado no roteiro", c.title) } else { format!("{} — clique para editar, duplo clique para abrir", c.title) });
+                    let resp = ui.interact(vr, ui.scope_id().with(("ch", i)), Sense::click()).on_hover_text(if c.planned.is_some() { format!("{} — planejado no roteiro", c.title) } else { format!("{} — clique para editar, duplo clique para abrir", c.title) });
                     hov = resp.hovered();
                     if resp.double_clicked() && c.planned.is_none() {
                         open_ch = Some(c.path.clone());
@@ -961,7 +961,7 @@ impl EnredoView {
             let add = Rect::from_min_size(pos2(sx(n + 1), hy), vec2(ADD, HEADH));
             let vr = visible_x(add);
             if vr.is_positive() {
-                let resp = ui.interact(vr, ui.id().with("add-ch"), Sense::click()).on_hover_text("Novo capítulo");
+                let resp = ui.interact(vr, ui.scope_id().with("add-ch"), Sense::click()).on_hover_text("Novo capítulo");
                 if resp.hovered() {
                     painter.rect_filled(Rect::from_center_size(add.center(), vec2(28.0, 28.0)), 6.0, p.bg_hover);
                 }
@@ -984,7 +984,7 @@ impl EnredoView {
                 lp.rect_filled(r, 0.0, p.bg);
                 lp.line_segment([r.right_top(), r.right_bottom()], Stroke::new(1.0_f32, p.border_strong));
                 lp.line_segment([r.left_bottom(), r.right_bottom()], hair);
-                let resp = ui.interact(vr, ui.id().with(("row", ri)), Sense::click());
+                let resp = ui.interact(vr, ui.scope_id().with(("row", ri)), Sense::click());
                 let sel = matches!(&self.sel, Some(Sel::Trama(t)) if t == tid);
                 if (resp.hovered() && tid != "__none") || sel {
                     lp.rect_filled(Rect::from_min_size(r.min + vec2(6.0, 8.0), vec2(LAB - 12.0, 30.0)), 6.0, if sel { p.bg_active } else { p.bg_hover });
@@ -1017,7 +1017,7 @@ impl EnredoView {
             let cy = hy + HEADH / 2.0;
             painter.text(pos2(corner.left() + 16.0, cy), egui::Align2::LEFT_CENTER, "Tramas", kit::medium(12.5), p.muted);
             let pb = Rect::from_center_size(pos2(corner.right() - 22.0, cy), vec2(26.0, 26.0));
-            let resp = ui.interact(pb, ui.id().with("add-trama"), Sense::click()).on_hover_text("Nova trama");
+            let resp = ui.interact(pb, ui.scope_id().with("add-trama"), Sense::click()).on_hover_text("Nova trama");
             if resp.hovered() {
                 painter.rect_filled(pb, 6.0, p.bg_hover);
             }

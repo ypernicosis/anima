@@ -36,6 +36,7 @@ pub enum Export {
 
 /// O desenho do personagem em que a renda será assentada.
 pub struct Art {
+    #[allow(dead_code)]
     pub path: PathBuf,
     pub name: String,
     pub w: u32,
@@ -604,7 +605,7 @@ impl App {
         bg.add_triangle(0, 2, 3);
         painter.add(egui::Shape::mesh(bg));
 
-        let resp = ui.interact(rect, egui::Id::new("lace-viewport"), egui::Sense::click_and_drag());
+        let resp = ui.interact(rect, egui::Id::unique("lace-viewport"), egui::Sense::click_and_drag());
         if st.lace.view != View::Art {
             if resp.hovered() {
                 let scroll = ui.input(|i| i.smooth_scroll_delta.y);

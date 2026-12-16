@@ -437,14 +437,6 @@ impl Wallpaper {
         self.picker.is_some()
     }
 
-    /// Let go of the picture's kept copy (when it is removed in Settings).
-    pub fn forget(&mut self) {
-        if let Some(root) = &self.root {
-            forget_picture(root, &self.settings.path);
-        }
-        self.settings.path.clear();
-    }
-
     /// Whether a wallpaper is set (its first frame may still be on the way).
     pub fn on(&self) -> bool {
         self.settings.enabled()
@@ -711,7 +703,7 @@ impl Wallpaper {
         let (Some(tex), Some(img)) = (&self.sharp, &self.frame) else { return };
         let overscan = if self.settings.parallax && self.settings.kind != Kind::Scene { 1.05 } else { 1.0 };
         let (pan, zoom) = self.pan_zoom();
-        let mut mapping = Mapping::cover(img.size(), screen, overscan, zoom, pan);
+        let mut mapping = Mapping::cover(img.resolution(), screen, overscan, zoom, pan);
         if self.settings.parallax && self.settings.kind != Kind::Scene {
             mapping.rect = mapping.rect.translate(self.parallax * 10.0);
         }
@@ -750,7 +742,7 @@ impl Wallpaper {
         if !self.adjusting {
             return;
         }
-        let (Some(id), Some(img)) = (self.preview().map(|t| t.id()), self.frame.as_ref().map(|f| f.size())) else {
+        let (Some(id), Some(img)) = (self.preview().map(|t| t.id()), self.frame.as_ref().map(|f| f.resolution())) else {
             self.adjusting = false;
             return;
         };

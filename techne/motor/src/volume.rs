@@ -60,6 +60,7 @@ impl Volume {
     }
 
     #[inline]
+    #[allow(dead_code)]
     fn at(&self, x: usize, y: usize, z: usize) -> usize {
         (z * self.ny + y) * self.nx + x
     }

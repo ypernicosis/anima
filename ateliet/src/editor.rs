@@ -955,12 +955,6 @@ impl HighlightCache {
         self.cur.as_ref().and_then(|c| c.galley.as_ref()).map(|g| g.rows.as_ptr() as usize)
     }
 
-    /// How many lines still wait for their exact layout (test).
-    #[cfg(test)]
-    pub(crate) fn unlaid(&self) -> usize {
-        self.cur.as_ref().map_or(0, |c| c.lines.iter().filter(|l| l.laid != c.geo).count())
-    }
-
     /// Whether lines are still to be laid out by [`Self::advance`].
     pub(crate) fn incomplete(&self) -> bool {
         self.cur.as_ref().is_some_and(|c| c.incomplete)

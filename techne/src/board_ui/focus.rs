@@ -74,7 +74,7 @@ impl BoardEditor {
             self.rf.pan = egui::Vec2::ZERO;
         }
         let Some((tex, size)) = self.ref_texture(ui.ctx(), &r) else { return };
-        let resp = ui.interact(rect, ui.id().with("ref-view"), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with("ref-view"), Sense::click_and_drag());
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
@@ -164,7 +164,7 @@ impl BoardEditor {
         }
         // the divider: drag to size, it snaps to the fit and to thirds and half; double click fits again
         if let Some((dv, total, fit)) = divider {
-            let resp = ui.interact(dv, ui.id().with("focus-divider"), Sense::click_and_drag());
+            let resp = ui.interact(dv, ui.scope_id().with("focus-divider"), Sense::click_and_drag());
             let hot = resp.hovered() || resp.dragged();
             ui.painter().rect_filled(dv, 0.0, if hot { p.border_strong } else { p.border });
             if hot {
@@ -230,8 +230,8 @@ impl BoardEditor {
         }
         let title = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), title_h));
         let corner = egui::Rect::from_min_size(r.max - egui::vec2(14.0, 14.0), egui::vec2(14.0, 14.0));
-        let tr = ui.interact(title, ui.id().with("float-title"), Sense::click_and_drag());
-        let cr = ui.interact(corner, ui.id().with("float-corner"), Sense::drag());
+        let tr = ui.interact(title, ui.scope_id().with("float-title"), Sense::click_and_drag());
+        let cr = ui.interact(corner, ui.scope_id().with("float-corner"), Sense::drag());
         if tr.drag_started() {
             self.fx.float_drag = Some((0, tr.interact_pointer_pos().unwrap_or(r.min), r));
         }

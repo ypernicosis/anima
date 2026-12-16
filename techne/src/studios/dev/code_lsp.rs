@@ -54,6 +54,7 @@ impl FrameDecoder {
         self.buf.extend_from_slice(bytes);
     }
 
+    #[allow(dead_code)]
     pub fn buffered(&self) -> usize {
         self.buf.len()
     }
@@ -310,6 +311,7 @@ impl LspClient {
         Self::default()
     }
 
+    #[allow(dead_code)]
     pub fn running(&self) -> bool {
         self.state == LspState::Running
     }
@@ -696,10 +698,12 @@ impl Default for LspPanel {
 }
 
 impl LspPanel {
+    #[allow(dead_code)]
     pub fn running(&self) -> bool {
         self.client.running()
     }
 
+    #[allow(dead_code)]
     pub fn state_label(&self) -> String {
         self.client.state.label()
     }

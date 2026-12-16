@@ -128,18 +128,18 @@ impl TrilhaView {
         if self.dirty {
             ui.ctx().request_repaint_after(Duration::from_millis(300));
         }
-        egui::Panel::top(ui.id().with("tr-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show_inside(ui, |ui| {
+        egui::Panel::top(ui.scope_id().with("tr-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_separator_line(true).show(ui, |ui| {
             self.bar(ui, p, &b, cx, &mut acts);
         });
         let sel = self.sel.clone().and_then(|k| tr::find(&self.data, &k).map(|i| self.data["faixas"][i].clone()));
         if let Some(t) = sel {
-            let r = egui::Panel::right(ui.id().with("tr-drawer")).resizable(false).exact_size(340.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 12 })).show_inside(ui, |ui| {
+            let r = egui::Panel::right(ui.scope_id().with("tr-drawer")).resizable(false).exact_size(340.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 12 })).show(ui, |ui| {
                 self.drawer(ui, p, cx, &b, &ix, &t, &mut acts);
             });
             let rr = r.response.rect;
             ui.painter().vline(rr.left(), rr.y_range(), Stroke::new(1.0_f32, p.border));
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
             if self.data["faixas"].as_array().is_none_or(|a| a.is_empty()) && self.tab == Tab::Faixas {
                 self.empty(ui, p, &b, cx);
                 return;
@@ -324,7 +324,7 @@ impl TrilhaView {
         let art = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(56.0, 56.0));
         cover(ui, cx, str_of(t, "capa"), art, p);
         // play over the cover
-        let play = ui.interact(art, ui.id().with(("tr-play", &k)), Sense::click());
+        let play = ui.interact(art, ui.scope_id().with(("tr-play", &k)), Sense::click());
         if play.hovered() || now {
             painter.rect_filled(art, 7.0, Color32::from_black_alpha(90));
             let g = if now && cx.music.now.playing { icons::PAUSE } else { icons::PLAY };

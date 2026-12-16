@@ -1127,11 +1127,11 @@ impl QuadroEditor {
         let (id, buf) = match ed {
             Editing::Card { id, buf, .. } | Editing::Lane { id, buf, .. } | Editing::Text { id, buf, .. } => (id, buf),
         };
-        let field = ui.id().with(("quadro-text", &self.abs, &*id));
+        let field = ui.scope_id().with(("quadro-text", &self.abs, &*id));
         let focus = std::mem::take(&mut self.focus_edit);
         let mut done = false;
         let mut cancel = false;
-        egui::Area::new(egui::Id::new("quadro-edit")).fixed_pos(rect.min).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("quadro-edit")).fixed_pos(rect.min).order(egui::Order::Foreground).show(&ctx, |ui| {
             // Enter ends a card or a title (Shift+Enter: a new line); a text takes Enter
             let enter = !multiline_enter && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
             if enter {
@@ -1141,7 +1141,7 @@ impl QuadroEditor {
                 .id(field)
                 .font(egui::FontId::proportional(size))
                 .text_color(color)
-                .horizontal_align(align)
+                .align(egui::Align2::new(align, egui::Align::TOP))
                 .desired_width(rect.width())
                 .desired_rows(1)
                 .frame(egui::Frame::NONE)

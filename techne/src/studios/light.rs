@@ -169,8 +169,8 @@ impl LightTool {
         }
         if let Some((_, tex)) = &self.tex {
             let room = rect.shrink(12.0);
-            let k = (room.width() / tex.size_vec2().x).min(room.height() / tex.size_vec2().y).min(2.0);
-            let dst = egui::Rect::from_center_size(room.center(), tex.size_vec2() * k);
+            let k = (room.width() / tex.resolution_vec2().x).min(room.height() / tex.resolution_vec2().y).min(2.0);
+            let dst = egui::Rect::from_center_size(room.center(), tex.resolution_vec2() * k);
             ui.painter().add(egui::epaint::RectShape::filled(dst, 0.0, Color32::WHITE).with_texture(tex.id(), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))));
             let a = self.settings.angle.to_radians();
             let c = dst.center() + egui::vec2(a.cos(), -a.sin()) * (dst.width() * 0.34);

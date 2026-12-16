@@ -88,7 +88,7 @@ impl Journal {
                             // the poster plays while the pointer is on it
                             let i = if resp.hovered() && !f.is_empty() { ((ui.input(|i| i.time) * 4.0) as usize) % f.len() } else { 0 };
                             if let Some((_, t)) = f.get(i) {
-                                let s = t.size_vec2();
+                                let s = t.resolution_vec2();
                                 let k = (r.width() / s.x).min(r.height() / s.y);
                                 ui.painter().image(t.id(), egui::Rect::from_center_size(r.center(), s * k), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                             }
@@ -215,7 +215,7 @@ impl Journal {
                     d.from
                 };
                 if let Some((_, tex)) = frames.get(i) {
-                    let s = tex.size_vec2();
+                    let s = tex.resolution_vec2();
                     let k = ((r.width() - 12.0) / s.x).min((r.height() - 12.0) / s.y);
                     ui.painter().image(tex.id(), egui::Rect::from_center_size(r.center(), s * k), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 }
@@ -408,10 +408,10 @@ impl Journal {
             acc += d;
             if t < acc {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f32((acc - t).max(0.01)));
-                return Some((tex.id(), tex.size_vec2()));
+                return Some((tex.id(), tex.resolution_vec2()));
             }
         }
-        frames.last().map(|(t, _)| (t.id(), t.size_vec2()))
+        frames.last().map(|(t, _)| (t.id(), t.resolution_vec2()))
     }
 
     /// A frame placed earlier (one frame of a storyboard), drawn again.

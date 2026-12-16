@@ -107,6 +107,7 @@ impl RuntimeState {
 
 /// What `import_game` reads back from a bundle.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
 pub struct ExportedGame {
     pub manifest: GameManifest,
     pub scene: SceneFile,
@@ -181,6 +182,7 @@ fn script_basename(source: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 fn safe_relative(rel: &str) -> bool {
     if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') || rel.contains(':') {
         return false;
@@ -280,6 +282,7 @@ pub fn export_game(
 }
 
 /// Reads a bundle written by [`export_game`] back.
+#[allow(dead_code)]
 pub fn import_game(dir: &Path) -> Result<ExportedGame, String> {
     let manifest_path = dir.join(MANIFEST_FILE);
     let text = std::fs::read_to_string(&manifest_path)

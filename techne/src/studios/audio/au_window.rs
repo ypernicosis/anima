@@ -7,7 +7,7 @@
 #![cfg(target_os = "macos")]
 
 use objc2::rc::Retained;
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly};
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSApplication, NSBackingStoreType, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -31,7 +31,7 @@ impl AuWindow {
         window.center();
         window.makeKeyAndOrderFront(None);
         let app = NSApplication::sharedApplication(mtm);
-        app.activateIgnoringOtherApps(true);
+        app.activate();
         Some((AuWindow { window }, ptr))
     }
 

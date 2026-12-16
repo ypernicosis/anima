@@ -35,6 +35,7 @@ pub enum StudioKind {
 }
 
 impl StudioKind {
+    #[allow(dead_code)]
     pub const ALL: [StudioKind; 4] = [
         StudioKind::Cinema,
         StudioKind::Visual,
@@ -75,6 +76,7 @@ pub enum Origin {
 }
 
 impl Origin {
+    #[allow(dead_code)]
     pub const ALL: [Origin; 7] = [
         Origin::Cinema,
         Origin::Audio,
@@ -130,6 +132,7 @@ pub struct Entry {
 }
 
 impl Entry {
+    #[allow(dead_code)]
     pub fn new(origin: Origin, label: impl Into<String>) -> Entry {
         Entry {
             studio: origin.studio(),
@@ -139,10 +142,12 @@ impl Entry {
         }
     }
 
+    #[allow(dead_code)]
     pub fn keyed(origin: Origin, key: impl Into<String>, label: impl Into<String>) -> Entry {
         Entry::new(origin, label).with_key(key)
     }
 
+    #[allow(dead_code)]
     pub fn with_key(mut self, key: impl Into<String>) -> Entry {
         self.key = key.into();
         self
@@ -304,26 +309,32 @@ impl History {
         }
     }
 
+    #[allow(dead_code)]
     pub fn limit(&self) -> usize {
         self.limit
     }
 
+    #[allow(dead_code)]
     pub fn undo_len(&self) -> usize {
         self.undo.len()
     }
 
+    #[allow(dead_code)]
     pub fn redo_len(&self) -> usize {
         self.redo.len()
     }
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.undo.is_empty() && self.redo.is_empty()
     }
 
+    #[allow(dead_code)]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
+    #[allow(dead_code)]
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
@@ -348,6 +359,7 @@ impl History {
     /// Uma ação contínua (arrastar um controle, digitar): chamadas
     /// consecutivas com a mesma `group`, origem e alvo viram um passo só, que
     /// fica com o rótulo mais recente.
+    #[allow(dead_code)]
     pub fn record_grouped(&mut self, entry: Entry, group: impl Into<String>) {
         let group = group.into();
         if self.group.as_deref() == Some(group.as_str()) {
@@ -365,6 +377,7 @@ impl History {
     }
 
     /// Fecha o agrupamento aberto: a próxima ação será outro passo.
+    #[allow(dead_code)]
     pub fn end_group(&mut self) {
         self.group = None;
     }
@@ -783,7 +796,7 @@ pub fn panel(
         .inner_margin(egui::Margin::same(12))
         .corner_radius(12.0);
     egui::Window::new("histórico")
-        .id(egui::Id::new("techne-history"))
+        .id(egui::Id::unique("techne-history"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)

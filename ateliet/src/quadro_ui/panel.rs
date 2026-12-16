@@ -168,7 +168,7 @@ impl QuadroEditor {
         let mut change: Vec<(&str, Value)> = Vec::new();
         let mut act: Option<&str> = None;
         let pos = canvas.left_top() + vec2(12.0, 12.0);
-        egui::Area::new(egui::Id::new(("quadro-props", &self.path))).fixed_pos(pos).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique(("quadro-props", &self.path))).fixed_pos(pos).order(egui::Order::Middle).show(ui.ctx(), |ui| {
             egui::Frame::new().fill(p.bg).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(10.0).shadow(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(if p.dark { 80 } else { 22 }) }).show(ui, |ui| {
                 ui.set_width(172.0);
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -386,7 +386,7 @@ impl QuadroEditor {
         let p = cx.palette;
         let ctx = ui.ctx().clone();
         let mut close = false;
-        let area = egui::Area::new(egui::Id::new(("quadro-menu", &self.path))).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique(("quadro-menu", &self.path))).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_min_width(220.0);
                 match &target {
@@ -739,7 +739,7 @@ impl QuadroEditor {
         let ctx = ui.ctx().clone();
         let mut chosen = None;
         let mut keep = true;
-        egui::Area::new(egui::Id::new(("quadro-insert", &self.path))).fixed_pos(pos2(canvas.center().x - 190.0, canvas.top() + 16.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("quadro-insert", &self.path))).fixed_pos(pos2(canvas.center().x - 190.0, canvas.top() + 16.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
             egui::Frame::menu(ui.style()).inner_margin(10.0).show(ui, |ui| {
                 ui.set_width(380.0);
                 let r = kit::search_field(ui, &mut q, "Nota ou imagem do cofre…", p);

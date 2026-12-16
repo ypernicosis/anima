@@ -547,7 +547,7 @@ impl App {
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::NONE.fill(p.bg))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 crate::studios::chrome::status_bar_hints(ui, &status, &hints, p);
             });
 
@@ -798,7 +798,7 @@ impl App {
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::NONE.fill(p.bg))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 crate::studios::chrome::status_bar_hints(
                     ui,
                     &format!("obra · {}", work.title),
@@ -908,7 +908,7 @@ impl App {
                             ui.painter().text(egui::pos2(x, top + 76.0), egui::Align2::LEFT_CENTER, "falta", egui::FontId::proportional(11.0), p.muted);
                         }
                         let open = egui::Rect::from_min_size(egui::pos2(x, top + 110.0), egui::vec2(42.0, 20.0));
-                        let rr = ui.interact(open, egui::Id::new(("pipe-open", craft.id())), Sense::click());
+                        let rr = ui.interact(open, egui::Id::unique(("pipe-open", craft.id())), Sense::click());
                         ui.painter().text(open.left_center(), egui::Align2::LEFT_CENTER, "abrir", egui::FontId::proportional(10.5), if rr.hovered() { p.accent_strong } else { p.text });
                         if rr.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -918,7 +918,7 @@ impl App {
                         }
                         if st.asset_for(*craft, &root).is_some() {
                             let add = open.translate(egui::vec2(46.0, 0.0));
-                            let rr2 = ui.interact(add, egui::Id::new(("pipe-add", craft.id())), Sense::click());
+                            let rr2 = ui.interact(add, egui::Id::unique(("pipe-add", craft.id())), Sense::click());
                             let col = if rr2.hovered() { p.accent_strong } else { p.accent_strong.gamma_multiply(0.8) };
                             ui.painter().text(add.left_center(), egui::Align2::LEFT_CENTER, "usar atual", egui::FontId::proportional(10.5), col);
                             if rr2.hovered() {
@@ -946,14 +946,14 @@ impl App {
                     for (i, a) in work.assets.iter().enumerate() {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 40.0), Sense::hover());
                         let cy = rect.center().y;
-                        let row = ui.interact(rect, egui::Id::new(("asset-row", i)), Sense::hover());
+                        let row = ui.interact(rect, egui::Id::unique(("asset-row", i)), Sense::hover());
                         if row.hovered() {
                             ui.painter().rect_filled(rect, 8.0, p.bg_hover);
                         }
                         ui.painter().text(egui::pos2(rect.left() + 12.0, cy), egui::Align2::CENTER_CENTER, craft_icon(a.studio), crate::kit::icon_font(14.0), p.muted);
                         ui.painter().text(egui::pos2(rect.left() + 34.0, cy), egui::Align2::LEFT_CENTER, studio_name(a.studio), egui::FontId::proportional(10.5), p.faint);
                         let title_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 118.0, rect.top()), egui::pos2(rect.left() + 330.0, rect.bottom()));
-                        let tr = ui.interact(title_rect, egui::Id::new(("asset-open", i)), Sense::click());
+                        let tr = ui.interact(title_rect, egui::Id::unique(("asset-open", i)), Sense::click());
                         let mut job = egui::text::LayoutJob::single_section(a.title.clone(), egui::TextFormat { font_id: egui::FontId::proportional(12.5), color: if tr.hovered() { p.accent_strong } else { p.text }, ..Default::default() });
                         job.wrap = egui::text::TextWrapping::truncate_at_width(206.0);
                         let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -970,7 +970,7 @@ impl App {
                         ui.painter().galley(egui::pos2(rect.left() + 344.0, cy - g.size().y / 2.0), g, p.faint);
                         if row.hovered() {
                             let del = egui::Rect::from_min_size(egui::pos2(rect.right() - 66.0, cy - 14.0), egui::vec2(56.0, 28.0));
-                            let dr = ui.interact(del, egui::Id::new(("asset-del", i)), Sense::click());
+                            let dr = ui.interact(del, egui::Id::unique(("asset-del", i)), Sense::click());
                             let col = if dr.hovered() { p.error } else { p.faint };
                             ui.painter().text(egui::pos2(del.left() + 10.0, cy), egui::Align2::CENTER_CENTER, crate::icons::TRASH_2, crate::kit::icon_font(12.0), col);
                             ui.painter().text(egui::pos2(del.right(), cy), egui::Align2::RIGHT_CENTER, "tirar", egui::FontId::proportional(10.5), col);

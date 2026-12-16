@@ -934,7 +934,7 @@ impl BoardEditor {
         // A fixed-width, horizontal group: inside the wrapping toolbar it
         // moves to the next line as a whole instead of squeezing the swatches
         // into a vertical column.
-        let group = ui.allocate_ui_with_layout(egui::vec2(308.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        let _group = ui.allocate_ui_with_layout(egui::vec2(308.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             egui::Frame::new().fill(p.bg_secondary).corner_radius(9.0).inner_margin(3.0).show(ui, |ui| {
                 ui.set_width(302.0);
                 ui.horizontal(|ui| {
@@ -1287,7 +1287,7 @@ impl BoardEditor {
             ui.painter().rect_filled(rect, 7.0, if sel { p.bg_active } else if r.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
             let vis = l["visible"].as_bool().unwrap_or(true);
             let eye = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::vec2(24.0, 24.0));
-            let er = ui.interact(eye, ui.id().with(("eye", id)), Sense::click());
+            let er = ui.interact(eye, ui.scope_id().with(("eye", id)), Sense::click());
             ui.painter().text(eye.center(), egui::Align2::CENTER_CENTER, if vis { icons::EYE } else { icons::EYE_OFF }, kit::icon_font(13.0), if er.hovered() { p.text } else if vis { p.muted } else { p.faint });
             if er.on_hover_text("Mostrar / esconder").clicked() {
                 self.doc.layer_mut(id)["visible"] = json!(!vis);

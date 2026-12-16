@@ -307,7 +307,7 @@ impl Journal {
         let pw = w * k;
         let mut rects: Vec<(usize, Rect)> = Vec::new();
         let mut go: Option<usize> = None;
-        let drag_id = egui::Id::new(("journal-thumb-drag", &b.nb.path));
+        let drag_id = egui::Id::unique(("journal-thumb-drag", &b.nb.path));
         let dragging: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_id));
         ui.scope_builder(egui::UiBuilder::new().max_rect(canvas), |ui| {
             egui::ScrollArea::vertical().id_salt("journal-thumbs").auto_shrink([false, false]).show(ui, |ui| {
@@ -331,7 +331,7 @@ impl Journal {
                                 let pv = PageView { n, rect, k, lay, clip: rect, clip_across: rect.union(if n % 2 == 0 { right } else { left }) };
                                 self.thumb_page(ui, b, cx, &pv);
                                 rects.push((n, rect));
-                                let resp = ui.interact(rect, egui::Id::new(("journal-thumb", n)), Sense::click_and_drag());
+                                let resp = ui.interact(rect, egui::Id::unique(("journal-thumb", n)), Sense::click_and_drag());
                                 if resp.hovered() {
                                     ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.5_f32, p.accent_soft), egui::StrokeKind::Outside);
                                 }
@@ -385,7 +385,7 @@ impl Journal {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             b.look = Look::Spread;
         }
-        let back = egui::Area::new(egui::Id::new("journal-thumbs-back")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(canvas.center_bottom() - vec2(0.0, 16.0)).order(egui::Order::Foreground);
+        let back = egui::Area::new(egui::Id::unique("journal-thumbs-back")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(canvas.center_bottom() - vec2(0.0, 16.0)).order(egui::Order::Foreground);
         back.show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 if kit::button(ui, Some(icons::BOOK_OPEN), "Voltar ao caderno", p).clicked() {

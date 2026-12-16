@@ -725,7 +725,7 @@ impl MapaView {
             self.time_bar(ui.ctx(), p, canvas);
         }
         if !has_image {
-            egui::Area::new(egui::Id::new(("map-empty", &self.path))).order(egui::Order::Middle).fixed_pos(canvas.center() - vec2(150.0, 40.0)).show(ui.ctx(), |ui| {
+            egui::Area::new(egui::Id::unique(("map-empty", &self.path))).order(egui::Order::Middle).fixed_pos(canvas.center() - vec2(150.0, 40.0)).show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(16.0).corner_radius(12.0).show(ui, |ui| {
                     ui.set_width(268.0);
                     ui.vertical_centered(|ui| {
@@ -850,7 +850,7 @@ impl MapaView {
     // ── overlays ────────────────────────────────────────────────────────
 
     fn crumbs(&mut self, ctx: &egui::Context, p: Palette, canvas: Rect, root: &Path, acts: &mut Vec<Action>) {
-        egui::Area::new(egui::Id::new(("map-crumbs", &self.path))).order(egui::Order::Middle).fixed_pos(canvas.left_top() + vec2(16.0, 14.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("map-crumbs", &self.path))).order(egui::Order::Middle).fixed_pos(canvas.left_top() + vec2(16.0, 14.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(6, 4)).corner_radius(9.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -889,7 +889,7 @@ impl MapaView {
     }
 
     fn toolbar(&mut self, ctx: &egui::Context, p: Palette, canvas: Rect, root: &Path, cx: &Cx, acts: &mut Vec<Action>) {
-        let id = egui::Id::new(("map-bar", &self.path));
+        let id = egui::Id::unique(("map-bar", &self.path));
         let w = ctx.memory(|m| m.area_rect(id)).map(|r| r.width()).unwrap_or(470.0);
         let x = (canvas.center().x - w / 2.0).max(canvas.left() + 16.0);
         let y = if canvas.width() < 980.0 { canvas.top() + 56.0 } else { canvas.top() + 14.0 };
@@ -965,7 +965,7 @@ impl MapaView {
 
     fn palette_ui(&mut self, ctx: &egui::Context, p: Palette, canvas: Rect, cx: &mut Cx) {
         let top = if canvas.width() < 980.0 { 104.0 } else { 62.0 };
-        egui::Area::new(egui::Id::new(("map-stamps", &self.path))).order(egui::Order::Middle).fixed_pos(canvas.left_top() + vec2(16.0, top)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("map-stamps", &self.path))).order(egui::Order::Middle).fixed_pos(canvas.left_top() + vec2(16.0, top)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(10.0).corner_radius(10.0).show(ui, |ui| {
                 ui.set_width(196.0);
                 ui.label(RichText::new("CARIMBOS").size(10.5).color(p.faint));
@@ -1047,7 +1047,7 @@ impl MapaView {
     fn readout(&mut self, ctx: &egui::Context, p: Palette, canvas: Rect) {
         let Some((label, pts, is_ruler)) = self.measured() else { return };
         let bottom = if self.time_open { 96.0 } else { 16.0 };
-        egui::Area::new(egui::Id::new(("map-readout", &self.path))).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(16.0, -bottom)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("map-readout", &self.path))).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(16.0, -bottom)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(12.0).corner_radius(10.0).show(ui, |ui| {
                 ui.set_max_width(300.0);
                 ui.label(RichText::new(label.to_uppercase()).size(10.5).color(p.faint));
@@ -1092,7 +1092,7 @@ impl MapaView {
         let layers = self.layers();
         let cal = self.cal();
         let w = (canvas.width() - 64.0).min(720.0);
-        egui::Area::new(egui::Id::new(("map-time", &self.path))).order(egui::Order::Middle).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(canvas.center_bottom() - vec2(0.0, 16.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("map-time", &self.path))).order(egui::Order::Middle).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(canvas.center_bottom() - vec2(0.0, 16.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(12.0).corner_radius(10.0).show(ui, |ui| {
                 ui.set_width(w);
                 let Some(ts) = TimeScale::new(&layers, &eras) else {

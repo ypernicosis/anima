@@ -147,7 +147,7 @@ impl Shelf {
         let painter = ui.painter();
         match tex {
             Some(t) => {
-                let s = t.size_vec2();
+                let s = t.resolution_vec2();
                 let k = (w / s.x).min(h / s.y);
                 let r = egui::Rect::from_center_size(cover.center(), s * k);
                 let r = egui::Rect::from_min_size(egui::pos2(r.min.x, cover.bottom() - r.height()), r.size());

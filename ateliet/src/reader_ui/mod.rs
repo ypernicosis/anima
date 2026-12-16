@@ -477,7 +477,7 @@ impl Reader {
         let area = Rect::from_min_max(page_rect.min + vec2(18.0, 30.0), page_rect.max - vec2(18.0, 26.0));
         b.set_view(ui, area, p);
         b.views = b.layout(ui, area);
-        let resp = ui.interact(page_rect, ui.id().with(("leitor", &b.file)), Sense::click_and_drag());
+        let resp = ui.interact(page_rect, ui.scope_id().with(("leitor", &b.file)), Sense::click_and_drag());
         b.draw(ui, cx, area);
         b.input(ui, cx, &resp, area, &mut self.out, &mut self.immersive);
         let close = self.chrome_bar(ui, &mut b, cx, page_rect, false);
@@ -1262,7 +1262,7 @@ impl Book {
                     let v = self.views[vi];
                     let name = self.info(v.chap, v.page).and_then(|i| i.images.iter().find(|(r, _)| f.0 >= r[0] && f.0 <= r[2] && f.1 >= r[1] && f.1 <= r[3]).map(|x| x.1.clone()));
                     if let Some(name) = name {
-                        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("leitor-img-menu"), (q, name)));
+                        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::unique("leitor-img-menu"), (q, name)));
                     }
                 }
             }

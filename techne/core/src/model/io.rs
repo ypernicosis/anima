@@ -111,7 +111,7 @@ pub fn load(main: &mut Main, path: &Path) -> Result<(), String> {
     if let Some(a) = doc["materials"].as_array() {
         for m in a {
             let id = fresh.add_material(m["name"].as_str().unwrap_or("material"), color(m["color"].as_array()));
-            if let Some(mut mm) = fresh.materials.iter_mut().find(|x| x.id == id) {
+            if let Some(mm) = fresh.materials.iter_mut().find(|x| x.id == id) {
                 mm.metallic = m["metallic"].as_f64().unwrap_or(0.0) as f32;
                 mm.roughness = m["roughness"].as_f64().unwrap_or(0.55) as f32;
                 mm.image = m["image"].as_str().map(str::to_string);

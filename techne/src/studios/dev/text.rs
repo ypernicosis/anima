@@ -105,10 +105,12 @@ impl Buffer {
         self.last = self.text.clone();
     }
 
+    #[allow(dead_code)]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
+    #[allow(dead_code)]
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }

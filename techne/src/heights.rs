@@ -117,7 +117,7 @@ pub fn keep_view(ui: &egui::Ui, area: egui::ScrollArea, salt: impl std::hash::Ha
         return area;
     }
     let id = ui.make_persistent_id(egui::IdSalt::new(salt));
-    let y = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.offset().y);
+    let y = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.clamped_offset().y);
     area.vertical_scroll_offset((y + shift).max(0.0))
 }
 

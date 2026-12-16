@@ -192,6 +192,7 @@ impl App {
     }
 
     /// A compact button for the ribbon (the tracker's own icon).
+    #[allow(dead_code)]
     pub fn tracker_ribbon_button(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         if kit::icon_button(ui, icons::TARGET, "Ateliê: projetos, hábitos e tarefas (Ctrl+Shift+T)", self.tracker_mode, p).clicked() {

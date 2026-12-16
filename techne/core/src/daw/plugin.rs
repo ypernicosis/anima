@@ -15,10 +15,10 @@
 //! playback, stems and export.
 
 use serde::{Deserialize, Serialize};
-use truce_rack::core::{Event, EventBody, MidiData, Plugin, PluginCore};
-use truce_rack::core::editor::{PluginEditor, WindowHandle};
+use truce_rack::core::{Event, EventBody, MidiData, Plugin};
+use truce_rack::core::editor::WindowHandle;
 use truce_rack::core::scanner::PluginScanner;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use crate::daw::session::MidiNote;
 
 const BLOCK: usize = 512;

@@ -438,7 +438,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
 
 pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     // a shortcut being recorded in the settings takes the keys
-    if ctx.data(|d| d.get_temp::<String>(egui::Id::new("hotkey-capture")).is_some()) {
+    if ctx.data(|d| d.get_temp::<String>(egui::Id::unique("hotkey-capture")).is_some()) {
         return;
     }
     if app.palette_ui.is_some() || app.ask.is_some() || app.templater.current.is_some() {

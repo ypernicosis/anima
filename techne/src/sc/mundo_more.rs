@@ -243,7 +243,7 @@ impl MundoView {
                 let r = Rect::from_min_size(pos2(x, rect.top()), vec2(wpx - 3.0, rect.height()));
                 x += wpx;
                 let color = super::color(er["cor"].as_str().unwrap_or("#c9a45c"));
-                let resp = ui.interact(r, ui.id().with(("era", i)), Sense::click()).on_hover_text(str_of(er, "desc"));
+                let resp = ui.interact(r, ui.scope_id().with(("era", i)), Sense::click()).on_hover_text(str_of(er, "desc"));
                 ui.painter().rect_filled(r, 8.0, color.gamma_multiply(if resp.hovered() { 0.28 } else { 0.18 }));
                 ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 4.0)), egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, color);
                 let clip = ui.painter().with_clip_rect(r.shrink(6.0));
@@ -306,7 +306,7 @@ impl MundoView {
         // narrow, with a person open: the tree gets the room the list of trees had
         let squeeze = self.person.is_some() && ui.available_width() < 820.0;
         if !squeeze {
-        egui::Panel::left(ui.id().with("mu-trees")).resizable(false).exact_size(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.scope_id().with("mu-trees")).resizable(false).exact_size(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show(ui, |ui| {
             ui.label(RichText::new("ÁRVORES").font(kit::medium(10.5)).color(p.faint).extra_letter_spacing(1.0));
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -341,7 +341,7 @@ impl MundoView {
         }
         let cur = trees.iter().find(|(_, t)| self.tree.as_deref() == Some(str_of(t, "id"))).or(trees.first()).map(|x| x.0);
         let Some(ti) = cur else {
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show_inside(ui, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
                 ui.add_space(80.0);
                 ui.vertical_centered(|ui| {
                     ui.label(kit::icon(icons::GIT_FORK, 32.0).color(p.faint));
@@ -364,11 +364,11 @@ impl MundoView {
             self.data["arvores"][ti]["pessoas"] = json!([]);
         }
         if self.person.is_some() {
-            egui::Panel::right(ui.id().with("mu-person")).resizable(false).exact_size(300.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 18, right: 14, top: 14, bottom: 10 })).show_inside(ui, |ui| {
+            egui::Panel::right(ui.scope_id().with("mu-person")).resizable(false).exact_size(300.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 18, right: 14, top: 14, bottom: 10 })).show(ui, |ui| {
                 self.person_drawer(ui, p, ti, &w, acts);
             });
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show(ui, |ui| {
             let t = self.data["arvores"][ti].clone();
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -465,7 +465,7 @@ impl MundoView {
                 let id = str_of(x, "id").to_string();
                 let Some(o) = at(&id) else { continue };
                 let r = Rect::from_min_size(o, vec2(CW, CH));
-                let resp = ui.interact(r, ui.id().with(("person", &id)), Sense::click());
+                let resp = ui.interact(r, ui.scope_id().with(("person", &id)), Sense::click());
                 let sel = self.person.as_deref() == Some(id.as_str());
                 let color = x["cor"].as_str().filter(|s| !s.is_empty()).map(super::color).unwrap_or(tree_color);
                 painter.rect_filled(r.translate(vec2(0.0, 1.0)), 10.0, Color32::from_black_alpha(if p.dark { 40 } else { 10 }));
@@ -684,7 +684,7 @@ impl MundoView {
         if self.lang != "tudo" && !langs.iter().any(|l| l.0 == self.lang) {
             self.lang = "tudo".into();
         }
-        egui::Panel::left(ui.id().with("mu-langs")).resizable(false).exact_size(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.scope_id().with("mu-langs")).resizable(false).exact_size(210.0).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             if kit::Row::new("Todas").icon(icons::LANGUAGES).selected(self.lang == "tudo").trailing(lex.len().to_string()).show(ui, p).clicked() {
                 self.lang = "tudo".into();
@@ -698,7 +698,7 @@ impl MundoView {
                 }
             }
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 24, right: 18, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 24, right: 18, top: 14, bottom: 8 })).show(ui, |ui| {
             let q = mu::deaccent(self.q.trim());
             let rows: Vec<&mu::LexRow> = lex.iter().filter(|r| self.lang == "tudo" || r.lang == self.lang).filter(|r| q.is_empty() || r.text.contains(&q)).collect();
             ui.label(RichText::new(if q.is_empty() { if self.lang == "tudo" { "Todas as línguas".to_string() } else { self.lang.clone() } } else { format!("{} linha{} com “{}”", rows.len(), if rows.len() == 1 { "" } else { "s" }, self.q.trim()) }).font(kit::medium(15.0)).color(p.text));
@@ -1387,7 +1387,7 @@ fn rich_cell(c: &str, q: &str, p: Palette) -> egui::text::LayoutJob {
 }
 
 /// A chip that opens a list.
-pub(super) fn pick(ui: &mut egui::Ui, p: Palette, id: &str, text: &str, items: &[(String, bool)]) -> Option<usize> {
+pub(super) fn pick(ui: &mut egui::Ui, p: Palette, _id: &str, text: &str, items: &[(String, bool)]) -> Option<usize> {
     let r = kit::chip(ui, None, text, false, p);
     let mut out = None;
     egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {

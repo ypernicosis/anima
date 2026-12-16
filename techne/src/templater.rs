@@ -221,7 +221,7 @@ impl Templater {
         let mut answer: Option<Option<Value>> = None;
         let title = p.request["text"].as_str().or(p.request["placeholder"].as_str()).filter(|s| !s.is_empty()).unwrap_or("Templater").to_string();
         crate::kit::scrim(ctx, pal);
-        let sel_id = egui::Id::new("tp-suggest-sel");
+        let sel_id = egui::Id::unique("tp-suggest-sel");
         egui::Window::new("templater-prompt").title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP, [0.0, 110.0]).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.label(egui::RichText::new(&title).font(crate::kit::medium(15.0)).color(pal.text));

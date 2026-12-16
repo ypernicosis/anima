@@ -4529,19 +4529,19 @@ impl Cinema {
             self.empty_state(ui, root, p);
             return;
         }
-        egui::Panel::bottom(ui.id().with("cinema-transport"))
+        egui::Panel::bottom(ui.scope_id().with("cinema-transport"))
             .exact_size(34.0)
             .show_separator_line(false)
             .frame(bar_frame(p))
-            .show_inside(ui, |ui| self.transport(ui, p));
-        egui::Panel::top(ui.id().with("cinema-viewer-bar"))
+            .show(ui, |ui| self.transport(ui, p));
+        egui::Panel::top(ui.scope_id().with("cinema-viewer-bar"))
             .exact_size(28.0)
             .show_separator_line(false)
             .frame(bar_frame(p))
-            .show_inside(ui, |ui| self.viewer_bar(ui, p));
+            .show(ui, |ui| self.viewer_bar(ui, p));
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(mix(p.bg_secondary, p.text, 0.025)))
-            .show_inside(ui, |ui| self.picture(ui, root, p));
+            .show(ui, |ui| self.picture(ui, root, p));
     }
 
     fn transport(&mut self, ui: &mut egui::Ui, p: Palette) {
@@ -4735,7 +4735,6 @@ impl Cinema {
         ui.painter()
             .rect_filled(stage, 0.0, mix(p.bg_secondary, p.text, 0.035));
         let pad = if self.ruler { 18.0 } else { 8.0 };
-        let ratio = self.comp.width as f32 / self.comp.height.max(1) as f32;
         let max_w = (stage.width() - pad * 2.0).max(10.0);
         let max_h = (stage.height() - pad * 2.0).max(10.0);
         let fit = (max_w / self.comp.width.max(1) as f32)
@@ -4772,7 +4771,7 @@ impl Cinema {
             egui::StrokeKind::Inside,
         );
 
-        let resp = ui.interact(stage, ui.id().with("cinema-stage"), Sense::click_and_drag());
+        let resp = ui.interact(stage, ui.scope_id().with("cinema-stage"), Sense::click_and_drag());
         let comp_w = self.comp.width as f32;
         let comp_h = self.comp.height as f32;
         let pointer = resp.interact_pointer_pos();
@@ -5122,11 +5121,11 @@ impl Cinema {
 
     fn right_panel(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
         let mut changed = false;
-        egui::Panel::top(ui.id().with("cinema-right-tabs"))
+        egui::Panel::top(ui.scope_id().with("cinema-right-tabs"))
             .exact_size(26.0)
             .show_separator_line(false)
             .frame(bar_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for tab in RightTab::ALL {
@@ -5136,18 +5135,18 @@ impl Cinema {
                     }
                 });
             });
-        egui::Panel::bottom(ui.id().with("cinema-effects"))
+        egui::Panel::bottom(ui.scope_id().with("cinema-effects"))
             .resizable(true)
             .default_size(250.0)
             .min_size(120.0)
             .show_separator_line(true)
             .frame(panel_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 changed |= self.effects_panel(ui, p);
             });
         egui::CentralPanel::default()
             .frame(panel_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 if self.right_tab == RightTab::Preview {
                     self.preview_tab(ui, p);
                 } else {
@@ -5951,11 +5950,11 @@ impl Cinema {
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui, p: Palette) -> bool {
         let mut export = false;
-        egui::Panel::top(ui.id().with("cinema-bottom-tabs"))
+        egui::Panel::top(ui.scope_id().with("cinema-bottom-tabs"))
             .exact_size(26.0)
             .show_separator_line(false)
             .frame(bar_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for tab in BottomTab::ALL {
@@ -5967,7 +5966,7 @@ impl Cinema {
             });
         egui::CentralPanel::default()
             .frame(panel_frame(p))
-            .show_inside(ui, |ui| match self.bottom_tab {
+            .show(ui, |ui| match self.bottom_tab {
                 BottomTab::Timeline => {
                     self.timeline(ui, p);
                 }
@@ -6271,7 +6270,7 @@ impl Cinema {
         }
 
         // drag the playhead from the ruler
-        let rresp = ui.interact(ruler, ui.id().with("cinema-ruler"), Sense::click_and_drag());
+        let rresp = ui.interact(ruler, ui.scope_id().with("cinema-ruler"), Sense::click_and_drag());
         if (rresp.clicked() || rresp.dragged())
             && rresp
                 .interact_pointer_pos()
@@ -6355,7 +6354,7 @@ impl Cinema {
                     p.bg_hover,
                 );
             }
-            let row_resp = ui.interact(rr, egui::Id::new(("cinema-trow", l.id)), Sense::click());
+            let row_resp = ui.interact(rr, egui::Id::unique(("cinema-trow", l.id)), Sense::click());
             if row_resp.clicked() {
                 let add_sel = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 pick_row = Some((i, add_sel));
@@ -6364,7 +6363,7 @@ impl Cinema {
                 egui::pos2(rr.left() + 10.0, rr.center().y),
                 egui::vec2(18.0, 18.0),
             );
-            let er = ui.interact(eye, egui::Id::new(("cinema-eye", l.id)), Sense::click());
+            let er = ui.interact(eye, egui::Id::unique(("cinema-eye", l.id)), Sense::click());
             ui.painter().text(
                 eye.center(),
                 egui::Align2::CENTER_CENTER,
@@ -6464,7 +6463,7 @@ impl Cinema {
                 if ui
                     .interact(
                         hit,
-                        egui::Id::new(("cinema-key", l.id, (k * 1000.0).round() as i64)),
+                        egui::Id::unique(("cinema-key", l.id, (k * 1000.0).round() as i64)),
                         Sense::click(),
                     )
                     .clicked()
@@ -6683,7 +6682,7 @@ impl Cinema {
                     }
                     let by = row.center().y;
                     let bx0 = row.right() - buttons_w + 4.0;
-                    let mut btn =
+                    let btn =
                         |ui: &mut egui::Ui, idx: f32, icon: &str, enabled: bool| -> bool {
                             let rect = Rect::from_center_size(
                                 egui::pos2(bx0 + 10.0 + idx * 22.0, by),
@@ -6843,53 +6842,53 @@ impl App {
         let right = "espaço · play   ←/→ · frame   i/o · in/out   ⌘D · duplicar   s · salvar";
 
         let mut top = TopAction::default();
-        egui::Panel::top(ui.id().with("cinema-top"))
+        egui::Panel::top(ui.scope_id().with("cinema-top"))
             .exact_size(36.0)
             .show_separator_line(true)
             .frame(bar_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 top = st.cinema.top_bar(ui, p);
             });
-        egui::Panel::bottom(ui.id().with("cinema-status"))
+        egui::Panel::bottom(ui.scope_id().with("cinema-status"))
             .exact_size(22.0)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(p.bg_secondary))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 crate::studios::chrome::status_bar(ui, &left, right, p);
             });
         let mut export = false;
-        egui::Panel::bottom(ui.id().with("cinema-bottom"))
+        egui::Panel::bottom(ui.scope_id().with("cinema-bottom"))
             .resizable(true)
             .default_size(238.0)
             .min_size(150.0)
             .show_separator_line(true)
             .frame(panel_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 export = st.cinema.bottom_panel(ui, p);
             });
         let mut open_project = None;
-        egui::Panel::left(ui.id().with("cinema-project"))
+        egui::Panel::left(ui.scope_id().with("cinema-project"))
             .resizable(true)
             .default_size(268.0)
             .min_size(190.0)
             .show_separator_line(true)
             .frame(panel_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 open_project = st.cinema.project_panel(ui, p);
             });
         let mut changed = false;
-        egui::Panel::right(ui.id().with("cinema-right"))
+        egui::Panel::right(ui.scope_id().with("cinema-right"))
             .resizable(true)
             .default_size(324.0)
             .min_size(250.0)
             .show_separator_line(true)
             .frame(panel_frame(p))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 changed |= st.cinema.right_panel(ui, &root, p);
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.bg))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 st.cinema.viewer_panel(ui, &root, p);
             });
 

@@ -358,7 +358,7 @@ fn card(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, today: Na
         ui.painter().text(egui::pos2(right, rect.bottom() - 11.0), Align2::RIGHT_CENTER, format!("{}/{}", pr.done_milestones(), pr.milestones.len()), FontId::proportional(9.0), p.faint);
     }
 
-    let resp = ui.interact(rect, ui.id().with(("project-card", id)), Sense::click_and_drag());
+    let resp = ui.interact(rect, ui.scope_id().with(("project-card", id)), Sense::click_and_drag());
     if resp.clicked() && !resp.dragged() {
         t.open_obra(vault, id);
     }
@@ -432,7 +432,7 @@ fn ghost(ui: &egui::Ui, t: &Tracker, p: Palette, drag: &super::ProjectDrag, pos:
     let Some(pr) = t.project(&drag.id) else { return };
     let color = widgets::color(&pr.color, p.accent);
     let rect = egui::Rect::from_min_size(pos - drag.offset, egui::vec2(220.0, 96.0));
-    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("tracker-project-ghost")));
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("tracker-project-ghost")));
     painter.rect_filled(rect, 10.0, p.bg);
     painter.rect_stroke(rect, 10.0, Stroke::new(1.5_f32, color), egui::StrokeKind::Inside);
     painter.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 10.0), egui::vec2(3.0, rect.height() - 20.0)), 2.0, color);
@@ -551,7 +551,7 @@ fn list_row(
         ui.add(egui::Label::new(RichText::new(last).font(FontId::proportional(10.0)).color(p.faint)).truncate());
         ui.label(RichText::new(minutes_label(pr.minutes_total())).font(FontId::proportional(9.5)).color(p.faint));
     });
-    let resp = ui.interact(rect, ui.id().with(("project-row", &pr.id)), Sense::click());
+    let resp = ui.interact(rect, ui.scope_id().with(("project-row", &pr.id)), Sense::click());
     if resp.clicked() {
         t.open_obra(vault, &pr.id);
     }
@@ -1000,7 +1000,7 @@ fn welcome(t: &mut Tracker, ui: &mut egui::Ui, p: Palette, today: NaiveDate) {
                         ui.painter().rect_stroke(card.response.rect, 10.0, Stroke::new(1.0_f32, p.accent_strong), egui::StrokeKind::Inside);
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    if ui.interact(card.response.rect, ui.id().with(("project-template", tpl.key)), Sense::click()).clicked() {
+                    if ui.interact(card.response.rect, ui.scope_id().with(("project-template", tpl.key)), Sense::click()).clicked() {
                         chosen = Some(tpl.key);
                     }
                     ui.add_space(8.0);

@@ -23,6 +23,7 @@ pub enum Studio {
 }
 
 impl Studio {
+    #[cfg(test)]
     pub const ALL: [Studio; 5] = [
         Studio::Letter,
         Studio::Visual,

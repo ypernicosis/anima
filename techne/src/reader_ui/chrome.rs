@@ -21,7 +21,7 @@ impl Reader {
         let hover = ctx.input(|i| i.pointer.hover_pos());
         let near_top = hover.is_some_and(|q| full.contains(q) && q.y < full.top() + BAR + 24.0);
         let show = always || near_top || b.panel.is_some() || b.tool == Tool::Crop || (!self.immersive && b.seen.elapsed() < Duration::from_millis(1600) && hover.is_some_and(|q| q.y < full.top() + 160.0));
-        let t = ctx.animate_bool_with_time(egui::Id::new(("leitor-bar", &b.file, self.side)), show, 0.18);
+        let t = ctx.animate_bool_with_time(egui::Id::unique(("leitor-bar", &b.file, self.side)), show, 0.18);
         let mut close = false;
         if t > 0.01 {
             let bar = Rect::from_min_size(full.min - vec2(0.0, (1.0 - t) * BAR), vec2(full.width(), BAR));
@@ -115,7 +115,7 @@ impl Book {
         if let Some(panel) = self.panel {
             let pos = pos2(full.right() - 12.0, full.top() + BAR + 6.0);
             let mut keep = true;
-            egui::Area::new(egui::Id::new(("leitor-panel", &self.file))).pivot(egui::Align2::RIGHT_TOP).fixed_pos(pos).order(egui::Order::Foreground).show(&ctx, |ui| {
+            egui::Area::new(egui::Id::unique(("leitor-panel", &self.file))).pivot(egui::Align2::RIGHT_TOP).fixed_pos(pos).order(egui::Order::Foreground).show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                     ui.set_width(330.0);
                     ui.set_max_height((full.height() - BAR - 40.0).max(200.0));
@@ -136,7 +136,7 @@ impl Book {
         self.note_editor(ui, cx, out);
         // a footnote, in a balloon
         if let Some((at, text)) = self.popup.clone() {
-            egui::Area::new(egui::Id::new(("leitor-note", &self.file))).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at - vec2(0.0, 10.0)).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
+            egui::Area::new(egui::Id::unique(("leitor-note", &self.file))).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at - vec2(0.0, 10.0)).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                     ui.set_max_width(380.0);
                     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -146,10 +146,10 @@ impl Book {
             });
         }
         // a picture of the book: send it to the Journal
-        let menu_id = egui::Id::new("leitor-img-menu");
+        let menu_id = egui::Id::unique("leitor-img-menu");
         if let Some((at, name)) = ctx.memory(|m| m.data.get_temp::<(egui::Pos2, String)>(menu_id)) {
             let mut done = false;
-            let r = egui::Area::new(egui::Id::new(("leitor-img", &self.file))).fixed_pos(at).order(egui::Order::Foreground).show(&ctx, |ui| {
+            let r = egui::Area::new(egui::Id::unique(("leitor-img", &self.file))).fixed_pos(at).order(egui::Order::Foreground).show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(200.0);
                     if kit::menu_item(ui, icons::NOTEBOOK_PEN, "Mandar a imagem ao Journal", cx.palette) {
@@ -177,7 +177,7 @@ impl Book {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Ir à página").size(12.0).color(p.muted));
-                        let id = egui::Id::new(("leitor-goto", &self.file));
+                        let id = egui::Id::unique(("leitor-goto", &self.file));
                         let mut s: String = ui.memory(|m| m.data.get_temp(id)).unwrap_or_default();
                         let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(60.0));
                         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -415,7 +415,7 @@ impl Book {
         let Some(at) = self.sel_anchor() else { return };
         let ctx = ui.ctx().clone();
         let mark = self.sel.as_ref().and_then(|s| s.mark.clone());
-        egui::Area::new(egui::Id::new(("leitor-sel", &self.file))).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("leitor-sel", &self.file))).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for c in COLORS {
@@ -489,7 +489,7 @@ impl Book {
         let ctx = ui.ctx().clone();
         let ready = c.png.is_some();
         let inside = self.info(c.chap, c.page).and_then(|i| i.text.clone()).and_then(|t| t.inside(c.rect()).map(|(a, b)| t.text(a, b))).filter(|t| !t.trim().is_empty());
-        egui::Area::new(egui::Id::new(("leitor-cut", &self.file))).pivot(egui::Align2::CENTER_TOP).fixed_pos(pos2(r.center().x, r.bottom() + 8.0)).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("leitor-cut", &self.file))).pivot(egui::Align2::CENTER_TOP).fixed_pos(pos2(r.center().x, r.bottom() + 8.0)).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (glyph, label) = if cx.notes_beside { (icons::FILE_TEXT, "Pôr na nota") } else { (icons::NOTEBOOK_PEN, "Mandar ao Journal") };
@@ -530,7 +530,7 @@ impl Book {
         let at = self.sel_anchor().unwrap_or_else(|| ui.max_rect().center());
         let ctx = ui.ctx().clone();
         let mut done: Option<bool> = None;
-        egui::Area::new(egui::Id::new(("leitor-note-edit", &self.file))).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique(("leitor-note-edit", &self.file))).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                 ui.set_width(300.0);
                 ui.label(RichText::new("Nota do grifo").size(12.0).color(p.muted));

@@ -49,6 +49,7 @@ impl Default for Video {
 }
 
 impl Video {
+    #[allow(dead_code)]
     pub fn active(&self) -> bool { self.presentation != Presentation::Closed }
     pub fn docked(&self) -> bool { self.presentation == Presentation::Docked }
 
@@ -72,6 +73,7 @@ impl Video {
         self.switcher = true; self.focus_url = true;
     }
 
+    #[allow(dead_code)]
     pub fn toggle_dock(&mut self) {
         if self.docked() { self.collapse(); } else { self.reveal(); }
     }

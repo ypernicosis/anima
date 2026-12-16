@@ -688,7 +688,7 @@ impl Runs {
         // a note link under the pointer: the app may show its preview
         if let (Some(Action::Open(t, _)), Some(pos)) = (&hover_link, resp.hover_pos()) {
             let frame = ui.ctx().cumulative_pass_nr();
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("md-hover-link"), (t.clone(), pos, frame)));
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("md-hover-link"), (t.clone(), pos, frame)));
         }
         crate::find::paint(ui, &galley, rect.min);
         ui.painter().galley(rect.min, galley, ui.visuals().text_color());

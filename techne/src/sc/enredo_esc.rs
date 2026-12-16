@@ -539,7 +539,7 @@ impl EnredoView {
                 ui.add_space(9.0);
                 // the title
                 if editing == Some(Field::Title) {
-                    let id = egui::Id::new(("esc-t", &sid));
+                    let id = egui::Id::unique(("esc-t", &sid));
                     if ui.memory(|m| m.has_focus(id)) {
                         self.title_keys(ui, &sid, place, title.is_empty() && resumo.is_empty(), evs);
                     }
@@ -577,7 +577,7 @@ impl EnredoView {
                 }
                 // the text
                 if editing == Some(Field::Body) {
-                    let id = egui::Id::new(("esc-b", &sid));
+                    let id = egui::Id::unique(("esc-b", &sid));
                     if ui.memory(|m| m.has_focus(id)) {
                         self.body_keys(ui, &sid, resumo.is_empty(), evs);
                     }
@@ -658,7 +658,7 @@ impl EnredoView {
         let ghost = dragging == Some(sid.as_str());
         let mut hovered = false;
         if editing.is_none() {
-            let resp = ui.interact(rr, ui.id().with(("esc", &sid)), Sense::click_and_drag());
+            let resp = ui.interact(rr, ui.scope_id().with(("esc", &sid)), Sense::click_and_drag());
             hovered = resp.hovered() && dragging.is_none();
             if resp.clicked() {
                 let at = resp.interact_pointer_pos().unwrap_or(rr.min);
@@ -673,7 +673,7 @@ impl EnredoView {
         }
         // small targets over the row (registered last, so they get the click)
         for (r, what) in extra_hits {
-            let h = ui.interact(r, ui.id().with(("esc-hit", &sid, what)), Sense::click());
+            let h = ui.interact(r, ui.scope_id().with(("esc-hit", &sid, what)), Sense::click());
             if what == "details" {
                 if hovered || h.hovered() || editing.is_some() || sel {
                     let c = if h.hovered() || sel { p.text } else { p.faint };
@@ -788,7 +788,7 @@ impl EnredoView {
     #[allow(clippy::too_many_arguments)]
     fn esc_add(&mut self, ui: &mut egui::Ui, p: Palette, place: &Place, w: f32, has_rows: bool, flat: &[(String, Place)], evs: &mut Vec<Ev>) {
         let key = place.key();
-        let id = egui::Id::new(("esc-add", &key));
+        let id = egui::Id::unique(("esc-add", &key));
         let focused = ui.memory(|m| m.has_focus(id));
         let mut text = self.esc.drafts.get(&key).cloned().unwrap_or_default();
         if focused {

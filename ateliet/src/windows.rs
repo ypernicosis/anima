@@ -1,3 +1,4 @@
+#![allow(dead_code)] // janela destacada (multi-janela) ainda não ligada na UI
 //! Windows of their own: a tab (a note, a storyboard, a book, a view) can
 //! leave the main window and live in a native OS window, like Obsidian's
 //! "Open in new window". The tab keeps being saved, follows the vault, comes
@@ -212,7 +213,7 @@ fn window_ui(app: &mut App, ctx: &egui::Context, idx: usize, uid: u64) -> Option
 
     let mut actions = Vec::new();
     ctx.root_ui(|ui| {
-    egui::Panel::top(egui::Id::new(("window-head", uid)))
+    egui::Panel::top(egui::Id::unique(("window-head", uid)))
         .exact_size(38.0)
         .frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 12, right: 8, top: 5, bottom: 3 }))
         .show(ui, |ui| {

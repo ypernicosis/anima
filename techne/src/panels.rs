@@ -10,7 +10,7 @@ use techne_core::search;
 use chrono::{Datelike, NaiveDate};
 use crate::icons;
 use crate::kit;
-use crate::theme::{self, Palette};
+use crate::theme::Palette;
 use eframe::egui::{self, Color32, RichText, Sense};
 
 enum FileCmd {
@@ -45,7 +45,7 @@ struct Selection {
 
 impl Selection {
     fn id() -> egui::Id {
-        egui::Id::new("explorer-selection")
+        egui::Id::unique("explorer-selection")
     }
 
     fn has(&self, path: &str) -> bool {
@@ -178,6 +178,7 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
     kit::icon_button(ui, glyph, tip, active, p)
 }
 
+#[allow(dead_code)]
 pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let rail = if app.left_open { 48.0 } else { 64.0 };
@@ -291,6 +292,7 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Storyboards: the screen to make one or open one of the vault's.
+#[allow(dead_code)]
 fn storyboards_button(app: &mut App, ui: &mut egui::Ui, p: Palette) {
     let on_board = !app.images_mode && !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.board.is_some() || t.path == crate::board_ui::home::PATH);
     if icon_button(ui, icons::CLAPPERBOARD, "Storyboards (no Visual studio)", on_board, p).clicked() {
@@ -298,6 +300,7 @@ fn storyboards_button(app: &mut App, ui: &mut egui::Ui, p: Palette) {
     }
 }
 
+#[allow(dead_code)]
 fn toggle_left(app: &mut App, tab: LeftTab) {
     if app.tracker_mode {
         app.tracker.show_side = !app.tracker.show_side;
@@ -339,7 +342,7 @@ pub fn left(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn files(app: &mut App, ui: &mut egui::Ui) {
-    let Some(v) = &app.vault else { return };
+    let Some(_v) = &app.vault else { return };
     let p = app.palette;
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1185,7 +1188,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         let mut first_x = 0.0;
         let mut tab_step = 0.0;
         let compact_tools = app.video.docked() && ui.available_width() < 430.0;
-        let active_memory = egui::Id::new("ateliet-tab-active-seen");
+        let active_memory = egui::Id::unique("ateliet-tab-active-seen");
         let active_changed = ui.data(|d| d.get_temp::<usize>(active_memory)) != Some(app.active);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -1199,7 +1202,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             let tools_w = if compact_tools { 34.0 } else { 214.0 };
             let n = app.tabs.len().max(1) as f32;
             let base_avail = (ui.available_width() - tools_w - 8.0).max(100.0);
-            let tentative = (((base_avail - 32.0) / n - 2.0).clamp(72.0, 190.0));
+            let tentative = ((base_avail - 32.0) / n - 2.0).clamp(72.0, 190.0);
             let overflow = tentative * n + 32.0 > base_avail;
             let right_w = tools_w + if overflow { 30.0 } else { 0.0 };
             let avail = (ui.available_width() - right_w - 8.0).max(100.0);
@@ -1273,7 +1276,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                         ui.painter().galley(egui::pos2(rect.left() + 29.0, cy - galley.size().y / 2.0), galley, color);
                         if (active || hovered) && w >= 96.0 {
                             let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, cy), egui::vec2(20.0, 20.0));
-                            let xresp = ui.interact(xr, ui.id().with(("close-tab", i)), Sense::click());
+                            let xresp = ui.interact(xr, ui.scope_id().with(("close-tab", i)), Sense::click());
                             if xresp.hovered() {
                                 ui.painter().rect_filled(xr, 5.0, p.bg_active);
                             }
@@ -1744,7 +1747,7 @@ pub fn toasts(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let p = app.palette;
-    egui::Area::new(egui::Id::new("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -44.0]).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("toasts")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -44.0]).show(ctx, |ui| {
         for t in &app.toasts {
             let fill = if p.dark { egui::Color32::from_rgb(0xee, 0xee, 0xea) } else { egui::Color32::from_rgb(0x22, 0x22, 0x21) };
             let text = if p.dark { egui::Color32::from_rgb(0x1a, 0x1a, 0x1a) } else { egui::Color32::from_rgb(0xf4, 0xf4, 0xf1) };
@@ -1758,7 +1761,7 @@ pub fn toasts(app: &mut App, ctx: &egui::Context) {
 }
 
 pub fn settings_window(app: &mut App, ctx: &egui::Context) {
-    let opened_id = egui::Id::new("settings-opened");
+    let opened_id = egui::Id::unique("settings-opened");
     if !app.settings_open {
         ctx.data_mut(|d| d.insert_temp(opened_id, false));
         return;
@@ -1769,7 +1772,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut retheme = false;
-    let page_id = egui::Id::new("settings-page");
+    let page_id = egui::Id::unique("settings-page");
     let mut page: usize = ctx.data(|d| d.get_temp(page_id)).unwrap_or(0);
     kit::scrim(ctx, p);
     let pages = [(icons::PALETTE, "Aparência"), (icons::PEN_LINE, "Editor"), (icons::CALENDAR_DAYS, "Notas diárias"), (icons::LAYOUT_TEMPLATE, "Templater"), (icons::TABLE, "Dataview"), (icons::CALENDAR, "Calendário"), (icons::IMAGES, "Imagens"), (icons::FOLDER, "Arquivos e links"), (icons::COMMAND, "Atalhos"), (icons::INFO, "Sobre")];
@@ -2292,7 +2295,6 @@ mod tests {
 #[cfg(test)]
 mod video_panel_tests {
     use super::*;
-    use eframe::App as _;
 
     /// A note open beside the support panel, and a video in the vault.
     fn window(tag: &str) -> (crate::app::App, egui::Context, std::path::PathBuf) {

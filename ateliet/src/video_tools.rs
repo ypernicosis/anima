@@ -134,7 +134,7 @@ impl Tools {
         let mut submit = false;
         let mut cancel = false;
         egui::Window::new("Renomear vídeo")
-            .id(egui::Id::new("video-rename"))
+            .id(egui::Id::unique("video-rename"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -168,7 +168,7 @@ impl Tools {
         let mut cancel = false;
         let running = t.job.is_some();
         egui::Window::new("Cortar vídeo")
-            .id(egui::Id::new("video-trim"))
+            .id(egui::Id::unique("video-trim"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)

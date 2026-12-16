@@ -38,7 +38,7 @@ use board_lib::library_match;
 use board_lib::{LIB_FOOTPRINTS, LIB_SYMBOLS};
 use techne_core::dev::{solve, Circuit, Part, Solution};
 use techne_core::eda::{
-    from_kicad_pcb, Comp, DrcError, DrcReport, DrcRules, Label, Layer, Pad, Pcb, Schematic, Symbol,
+    from_kicad_pcb, Comp, DrcError, DrcReport, DrcRules, Label, Layer, Pcb, Schematic, Symbol,
     Track, Via, Wire,
 };
 use techne_core::spice::AnalysisResult;
@@ -62,6 +62,7 @@ impl Mode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Mode::Jogo => "jogo",
@@ -70,6 +71,7 @@ impl Mode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn icon(self) -> &'static str {
         match self {
             Mode::Jogo => crate::icons::PUZZLE,
@@ -94,6 +96,7 @@ impl Mode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn from_key(s: &str) -> Option<Mode> {
         match s.trim().to_ascii_lowercase().replace('ó', "o").as_str() {
             "jogo" | "game" | "godot" => Some(Mode::Jogo),
@@ -159,6 +162,7 @@ impl PlacaView {
         }
     }
 
+    #[allow(dead_code)]
     pub fn from_key(s: &str) -> Option<PlacaView> {
         match s.trim().to_ascii_lowercase().replace('ó', "o").as_str() {
             "esquema" | "schematic" | "sch" => Some(PlacaView::Esquema),
@@ -273,6 +277,7 @@ pub struct Motor {
 pub enum MotorCmd {
     Scene(usize),
     Play(bool),
+    #[allow(dead_code)]
     Shot,
     Export(PathBuf),
 }
@@ -913,7 +918,7 @@ impl Dev {
             .take(5)
             .collect();
         egui::Window::new("alterações não salvas")
-            .id(egui::Id::new("dev-exit-ask"))
+            .id(egui::Id::unique("dev-exit-ask"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .fixed_size([440.0, 190.0])
             .title_bar(false)
@@ -1002,6 +1007,7 @@ impl Dev {
         (60.0, 40.0)
     }
 
+    #[allow(dead_code)]
     fn insert_library_symbol(&mut self, root: &Path, symbol: Symbol) -> usize {
         let value = board_lib::symbol_views(&self.user_library)
             .into_iter()
@@ -1116,6 +1122,7 @@ impl Dev {
         }
     }
 
+    #[allow(dead_code)]
     fn active_buffer(&self) -> Option<&Buffer> {
         self.buffers.get(self.active)
     }
@@ -2212,7 +2219,7 @@ impl Dev {
 
         let resp = ui.interact(
             rect,
-            egui::Id::new("dev-game-2d"),
+            egui::Id::unique("dev-game-2d"),
             egui::Sense::click_and_drag(),
         );
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -3401,7 +3408,7 @@ impl Dev {
         let mut chosen: Option<Act> = None;
         let mut close = false;
         egui::Window::new("comandos")
-            .id(egui::Id::new("dev-palette"))
+            .id(egui::Id::unique("dev-palette"))
             .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
             .fixed_size([540.0, 380.0])
             .title_bar(false)
@@ -4278,7 +4285,7 @@ impl Dev {
         ui.painter()
             .rect_filled(rect, 0.0, egui::Color32::from_rgb(0x10, 0x11, 0x14));
         if let Some(tex) = &self.motor.tex {
-            let s = tex.size_vec2();
+            let s = tex.resolution_vec2();
             let scale = (rect.width() / s.x).min(rect.height() / s.y);
             let size = egui::vec2(s.x * scale, s.y * scale);
             let dst = egui::Rect::from_center_size(rect.center(), size);
@@ -4668,7 +4675,7 @@ impl Dev {
 
         let resp = ui.interact(
             canvas,
-            egui::Id::new("dev-schematic"),
+            egui::Id::unique("dev-schematic"),
             egui::Sense::click_and_drag(),
         );
         let mut cursor_mm = None;
@@ -5257,7 +5264,7 @@ impl Dev {
         }
         let resp = ui.interact(
             canvas,
-            egui::Id::new("dev-board"),
+            egui::Id::unique("dev-board"),
             egui::Sense::click_and_drag(),
         );
         let mut cursor_mm = None;
@@ -6056,6 +6063,7 @@ fn draw_symbol(
     }
 }
 
+#[allow(dead_code)]
 fn default_value(sym: Symbol) -> String {
     match sym {
         Symbol::Resistor => "1k".into(),

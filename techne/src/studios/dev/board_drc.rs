@@ -48,6 +48,7 @@ pub fn report_lines(report: &DrcReport) -> Vec<String> {
 }
 
 /// Short summary of the active rules for the panel header.
+#[allow(dead_code)]
 pub fn rules_summary(rules: &DrcRules) -> String {
     format!(
         "clearance {:.2} · trilha {:.2} · via {:.2}/{:.2} · pad {:.2} · borda {:.2} mm",

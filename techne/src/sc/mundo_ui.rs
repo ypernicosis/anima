@@ -342,10 +342,10 @@ impl MundoView {
         ui.ctx().request_repaint_after(Duration::from_secs(4));
         self.keys(ui);
 
-        egui::Panel::top(ui.id().with("mu-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show_inside(ui, |ui| {
+        egui::Panel::top(ui.scope_id().with("mu-bar")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 20, right: 16, top: 12, bottom: 10 })).show(ui, |ui| {
             self.bar(ui, p, &b);
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
             if self.world().is_none() {
                 self.empty(ui, p);
                 return;
@@ -529,7 +529,7 @@ impl MundoView {
         let list_w = if narrow { (avail - cats_w).max(240.0) } else { 330.0 };
         // categories
         if !reading {
-        egui::Panel::left(ui.id().with("mu-cats")).resizable(false).exact_size(cats_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.scope_id().with("mu-cats")).resizable(false).exact_size(cats_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 14, right: 8, top: 14, bottom: 8 })).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("mu-cats-s").show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 let mut row = |ui: &mut egui::Ui, k: &str, label: &str, n: usize| {
@@ -590,7 +590,7 @@ impl MundoView {
             }).collect()
         };
         if !reading {
-        egui::Panel::left(ui.id().with("mu-list")).resizable(false).exact_size(list_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 6, top: 12, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.scope_id().with("mu-list")).resizable(false).exact_size(list_w).show_separator_line(false).frame(egui::Frame::new().fill(p.bg_secondary).inner_margin(egui::Margin { left: 10, right: 6, top: 12, bottom: 8 })).show(ui, |ui| {
             if self.cat == "imagens" && q.is_empty() {
                 self.images(ui, p, cx, &codex, acts);
                 return;
@@ -658,7 +658,7 @@ impl MundoView {
                             ui.label(job);
                         }
                     });
-                    let r = ui.interact(inner.response.rect, ui.id().with(("mu-row", &e.key)), Sense::click());
+                    let r = ui.interact(inner.response.rect, ui.scope_id().with(("mu-row", &e.key)), Sense::click());
                     let fill = if sel { p.bg } else if r.hovered() { p.bg_hover } else { Color32::TRANSPARENT };
                     ui.painter().set(bg, egui::Shape::rect_filled(inner.response.rect, 8.0, fill));
                     if sel {
@@ -675,7 +675,7 @@ impl MundoView {
             return;
         }
         // reader
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 34, right: 24, top: 20, bottom: 12 })).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 34, right: 24, top: 20, bottom: 12 })).show(ui, |ui| {
             if reading && kit::quiet(ui, Some(icons::ARROW_LEFT), "Voltar à lista", p).clicked() {
                 self.sel = None;
                 return;
@@ -850,7 +850,7 @@ impl MundoView {
                         }
                         ui.label(RichText::new(format!("{} palavras", fmt_n(k.words as i64))).size(11.0).color(p.faint));
                     });
-                    let resp = ui.interact(r.response.rect, ui.id().with(("kid", &k.key)), Sense::click());
+                    let resp = ui.interact(r.response.rect, ui.scope_id().with(("kid", &k.key)), Sense::click());
                     if resp.hovered() {
                         ui.painter().rect_stroke(r.response.rect, 10.0, Stroke::new(1.0_f32, p.border_strong), egui::StrokeKind::Inside);
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

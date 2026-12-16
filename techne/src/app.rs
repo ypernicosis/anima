@@ -128,7 +128,7 @@ impl Tab {
     }
 
     pub fn editor_id(&self) -> egui::Id {
-        egui::Id::new(("editor", self.uid, &self.path))
+        egui::Id::unique(("editor", self.uid, &self.path))
     }
 
     /// A plain note (not a board, a drawing, a book or a Scriptorium screen).
@@ -157,6 +157,7 @@ pub fn next_uid() -> u64 {
 pub enum LeftTab {
     Files,
     Search,
+    #[allow(dead_code)]
     Bookmarks,
 }
 
@@ -219,11 +220,12 @@ pub struct App {
     pub panes: Option<crate::panes::Node>,
     /// Tabs living in windows of their own (each one left the main window).
     pub windows: Vec<crate::windows::NoteWindow>,
+    /// The OS window icon, for the windows opened later.
+    #[allow(dead_code)]
+    pub icon: Option<egui::IconData>,
     /// The tab being drawn in its window right now: session saves keep it
     /// with the windows although it is briefly among `tabs` for the drawing.
     pub window_in_flight: Option<u64>,
-    /// The OS window icon, for the windows opened later.
-    pub icon: Option<egui::IconData>,
     /// The tab of the pane in use last frame.
     pane_focus: u64,
     /// A pane (or a tab from the bar) being dragged to another place.
@@ -807,14 +809,6 @@ impl App {
     }
 
     /// The active tab in a window of its own.
-    pub fn detach_active(&mut self) {
-        if self.tabs.is_empty() {
-            self.toast("Abra uma nota para pô-la numa janela.");
-            return;
-        }
-        self.detach_tab(self.active);
-    }
-
     /// Open `path` (or another tab of the same note) in a window of its own.
     pub fn open_in_window(&mut self, path: &str) {
         // a note already open in the main window opens as its twin
@@ -2416,7 +2410,7 @@ impl App {
         // a moodboard runs to the edges; the mosaic has a margin
         let margin = if self.images.mb.open && self.images.mb.board_open() { egui::Margin::ZERO } else { egui::Margin { left: 18, right: 18, top: 20, bottom: 10 } };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg }).inner_margin(margin)).show(ui, |ui| {
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("ateliet-work-rect"), ui.max_rect()));
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("ateliet-work-rect"), ui.max_rect()));
             if p.wallpaper {
                 let card = ui.max_rect();
                 if p.column {
@@ -2804,7 +2798,7 @@ impl App {
         let mut open_board: Option<String> = None;
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("ateliet-work-rect"), ui.max_rect()));
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("ateliet-work-rect"), ui.max_rect()));
             let mut column = None;
             if p.wallpaper && p.column && column_ok {
                 // A floating reading pane, narrower than the window, so the
@@ -2879,7 +2873,7 @@ impl App {
             }
             // the lines between the panes move; a double click evens the two around it
             for (h, g) in handles.iter().zip(&grips) {
-                let hr = ui.interact(*g, ui.id().with(("pane-line", &h.path, h.k)), egui::Sense::click_and_drag());
+                let hr = ui.interact(*g, ui.scope_id().with(("pane-line", &h.path, h.k)), egui::Sense::click_and_drag());
                 if hr.hovered() || hr.dragged() {
                     ui.ctx().set_cursor_icon(if h.down { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::ResizeHorizontal });
                 }
@@ -2956,7 +2950,7 @@ impl App {
         }
         let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), egui::vec2(24.0, 24.0));
         let drag_rect = egui::Rect::from_min_max(rect.min, egui::pos2(xr.left() - 2.0, rect.max.y));
-        let r = ui.interact(drag_rect, ui.id().with(("pane-head", uid)), egui::Sense::click_and_drag());
+        let r = ui.interact(drag_rect, ui.scope_id().with(("pane-head", uid)), egui::Sense::click_and_drag());
         if r.drag_started() {
             self.pane_drag = Some(uid);
         }
@@ -2978,7 +2972,7 @@ impl App {
         } else {
             r.clone().on_hover_text("Arraste para mudar o painel de lugar: solte na borda de outro painel para pô-lo ao lado, acima ou abaixo, ou no meio para trocar os dois.");
         }
-        let xresp = ui.interact(xr, ui.id().with(("pane-close", uid)), egui::Sense::click()).on_hover_text("Fechar o painel");
+        let xresp = ui.interact(xr, ui.scope_id().with(("pane-close", uid)), egui::Sense::click()).on_hover_text("Fechar o painel");
         if xresp.hovered() {
             painter.rect_filled(xr, 5.0, p.bg_active);
         }
@@ -3014,7 +3008,7 @@ impl App {
             return;
         }
         let p = self.palette;
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("pane-dock")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("pane-dock")));
         let zone = side.preview(rect).shrink(4.0);
         painter.rect(zone, 8.0, p.accent_strong.gamma_multiply(0.18), egui::Stroke::new(2.0_f32, p.accent_strong), egui::StrokeKind::Inside);
         let hint = match side {
@@ -3032,7 +3026,7 @@ impl App {
     /// which stays while the pointer is over it.
     fn hover_preview(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let now_frame = ctx.cumulative_pass_nr();
-        let hovered: Option<(String, egui::Pos2, u64)> = ctx.data(|d| d.get_temp(egui::Id::new("md-hover-link")));
+        let hovered: Option<(String, egui::Pos2, u64)> = ctx.data(|d| d.get_temp(egui::Id::unique("md-hover-link")));
         let fresh = hovered.filter(|h| h.2 + 1 >= now_frame);
         let ptr = ctx.input(|i| i.pointer.hover_pos());
         let over_popup = matches!((self.hover_rect, ptr), (Some(r), Some(q)) if r.expand(8.0).contains(q));
@@ -3058,7 +3052,7 @@ impl App {
         let size = self.appearance.font_size * 0.9;
         let mut host = RenderHost { vault, palette: p, size, source: &source, caches: &mut self.caches, settings: &self.dv_settings };
         let Some((path, doc)) = host.embed(&target) else { return };
-        let area = egui::Area::new(egui::Id::new("link-preview")).order(egui::Order::Foreground).fixed_pos(pos + egui::vec2(12.0, 16.0)).constrain(true);
+        let area = egui::Area::new(egui::Id::unique("link-preview")).order(egui::Order::Foreground).fixed_pos(pos + egui::vec2(12.0, 16.0)).constrain(true);
         let resp = area.show(ctx, |ui| {
             egui::Frame::new().fill(p.bg).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(10.0).shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(50) }).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                 ui.set_width(420.0);

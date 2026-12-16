@@ -941,7 +941,7 @@ impl ImagesState {
                     let i = shown[row.start + k];
                     let rect = egui::Rect::from_min_size(origin + egui::vec2(x, row.y), egui::vec2(*w, row.h));
                     x += w + gap;
-                    let resp = ui.interact(rect, ui.id().with(("tile", i)), Sense::click_and_drag());
+                    let resp = ui.interact(rect, ui.scope_id().with(("tile", i)), Sense::click_and_drag());
                 if resp.drag_started() {
                     resp.dnd_set_drag_payload(self.dragged(i));
                 }
@@ -1159,7 +1159,7 @@ impl ImagesState {
         let k = e.width.max(1) as f32 / e.height.max(1) as f32;
         let size = if k > 1.0 { egui::vec2(96.0, 96.0 / k) } else { egui::vec2(96.0 * k, 96.0) };
         let rect = egui::Rect::from_min_size(pos + egui::vec2(10.0, 10.0), size);
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("side-picture-ghost")));
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("side-picture-ghost")));
         painter.rect_filled(rect.expand(2.0), 6.0, p.bg);
         painter.add(egui::epaint::RectShape::filled(rect, 5.0, Color32::from_white_alpha(220)).with_texture(t, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))));
     }
@@ -1201,7 +1201,7 @@ impl ImagesState {
         }
         let (row, _) = ui.allocate_exact_size(egui::vec2(avail.x, size.y), Sense::hover());
         let rect = egui::Rect::from_center_size(row.center(), size);
-        let resp = ui.interact(rect, ui.id().with(("side-picture", i)), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with(("side-picture", i)), Sense::click_and_drag());
         ui.painter().rect_filled(rect, 6.0, p.bg_hover);
         let px = size.x.max(size.y) * ui.ctx().pixels_per_point();
         if let Some(t) = self.thumb_sized(i, px, true, false) {
@@ -1431,7 +1431,7 @@ impl ImagesState {
         let resp = ui.allocate_rect(stage, Sense::click_and_drag());
         ui.painter().rect_filled(stage, 10.0, if p.dark { Color32::from_gray(18) } else { p.bg_secondary });
         if let Some(t) = &v.tex {
-            let size = t.size_vec2();
+            let size = t.resolution_vec2();
             let fit = (stage.width() / size.x).min(stage.height() / size.y).min(1.0);
             if v.fit {
                 v.zoom = fit;
@@ -1467,7 +1467,7 @@ impl ImagesState {
                 let screen = ui.ctx().input(|i| i.viewport_rect());
                 let tid = t.id();
                 let k = if v.fit { (screen.width() / size.x).min(screen.height() / size.y).min(1.0) } else { v.zoom };
-                egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
+                egui::Area::new(egui::Id::unique("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
                     let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, Color32::BLACK);
                     let img = egui::Rect::from_center_size(r.center() + v.offset, size * k);

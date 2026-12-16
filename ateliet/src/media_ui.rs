@@ -758,7 +758,7 @@ fn pdf(ui: &mut egui::Ui, s: &mut State, abs: &Path, name: &str, page: Option<us
                 let tex = doc.tex.get(&key).cloned().flatten().or_else(|| doc.tex.iter().find(|((pg, _), t)| *pg == doc.page && t.is_some()).and_then(|(_, t)| t.clone()));
                 match tex {
                     Some(t) => {
-                        let sz = t.size_vec2();
+                        let sz = t.resolution_vec2();
                         let h = w * sz.y / sz.x;
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), Sense::hover());
                         ui.painter().image(t.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);

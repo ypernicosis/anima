@@ -214,7 +214,7 @@ impl PrintRoom {
         let panel = egui::Rect::from_min_max(egui::pos2(stage.max.x + 10.0, full.min.y), full.max);
         ui.painter().rect_filled(stage, 10.0, p.bg_secondary);
         if let Some(tex) = &self.tex {
-            let size = tex.size_vec2();
+            let size = tex.resolution_vec2();
             let room = stage.shrink(16.0);
             let fit = (room.width() / size.x).min(room.height() / size.y);
             let dst = egui::Rect::from_center_size(room.center(), size * fit);

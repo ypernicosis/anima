@@ -160,7 +160,7 @@ impl Audio {
         }
 
         // empty lane click + drag (draw before clips so clips win the pointer)
-        let lane_resp = ui.interact(lanes, ui.id().with("arrange-lanes"), Sense::click_and_drag());
+        let lane_resp = ui.interact(lanes, ui.scope_id().with("arrange-lanes"), Sense::click_and_drag());
         let mut acts: Vec<Act> = Vec::new();
         let alt = ui.input(|i| i.modifiers.alt);
         if let Some(pos) = lane_resp.interact_pointer_pos() {
@@ -170,7 +170,7 @@ impl Audio {
             }
         }
         // ruler scrub
-        let ruler_resp = ui.interact(ruler, ui.id().with("arrange-ruler"), Sense::click_and_drag());
+        let ruler_resp = ui.interact(ruler, ui.scope_id().with("arrange-ruler"), Sense::click_and_drag());
         if let Some(pos) = ruler_resp.interact_pointer_pos() {
             let t = self.scroll as f64 + ((pos.x - timeline.left()) / self.zoom) as f64;
             if ruler_resp.clicked() {
@@ -200,7 +200,7 @@ impl Audio {
             painter.hline(row.x_range(), row.bottom(), Stroke::new(1.0, crate::theme::veil(p.border, 0.5)));
             // header
             let hr = Rect::from_min_max(pos2(full.left(), y), pos2(full.left() + header_w - 7.0, y + h));
-            let hr_resp = ui.interact(hr, ui.id().with(("track-head", ti)), Sense::click());
+            let hr_resp = ui.interact(hr, ui.scope_id().with(("track-head", ti)), Sense::click());
             let color = waveform::color(&track.color);
             painter.rect_filled(Rect::from_min_size(hr.min, vec2(3.0, h)), 0.0, color);
             painter.text(pos2(hr.left() + 10.0, hr.top() + 8.0), Align2::LEFT_TOP, &track.name, FontId::proportional(12.0), if ti == self.selected_track { p.text } else { p.muted });
@@ -217,7 +217,7 @@ impl Audio {
             let m_rect = Rect::from_min_size(pos2(hr.left() + 79.0, by), vec2(19.0, 15.0));
             let s_rect = Rect::from_min_size(pos2(hr.left() + 100.0, by), vec2(19.0, 15.0));
             for (r, on, label, col) in [(m_rect, track.mute, "M", p.error), (s_rect, track.solo, "S", p.accent_strong)] {
-                let rr = ui.interact(r, ui.id().with((label, ti)), Sense::click());
+                let rr = ui.interact(r, ui.scope_id().with((label, ti)), Sense::click());
                 painter.rect_filled(r, 3.0, if on { col } else { p.bg_active });
                 painter.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(9.0), if on { p.on_accent } else { p.faint });
                 if rr.clicked() {
@@ -292,7 +292,7 @@ impl Audio {
                 for hx in [cr.left(), cr.right() - 5.0] {
                     painter.rect_filled(Rect::from_min_size(pos2(hx, cr.top()), vec2(5.0, 5.0)), 1.0, waveform::alpha(color, 0.9));
                 }
-                let resp = ui.interact(cr, ui.id().with(("clip", ti, ci)), Sense::click_and_drag());
+                let resp = ui.interact(cr, ui.scope_id().with(("clip", ti, ci)), Sense::click_and_drag());
                 if resp.clicked() {
                     acts.push(Act::Clip(ti, ci));
                 }
@@ -372,7 +372,7 @@ impl Audio {
             label_rects.push(label);
             painter.rect_filled(label, 3.0, crate::theme::veil(col, 0.35));
             painter.text(pos2(label.left() + 4.0, label.center().y), Align2::LEFT_CENTER, name, FontId::proportional(8.5), p.text);
-            let lr = ui.interact(label, ui.id().with(("marker", mi)), Sense::click());
+            let lr = ui.interact(label, ui.scope_id().with(("marker", mi)), Sense::click());
             if lr.clicked() {
                 acts.push(Act::Seek(m.time));
             }
@@ -401,7 +401,7 @@ impl Audio {
             let tx = track.left() + (self.scroll / max_scroll) * (track.width() - tw);
             let thumb = Rect::from_min_size(pos2(tx, track.top()), vec2(tw, track.height()));
             painter.rect_filled(thumb, 2.0, p.border_strong);
-            let hr = ui.interact(Rect::from_min_max(track.min, pos2(track.right(), track.bottom() + 4.0)), ui.id().with("hscroll"), Sense::click_and_drag());
+            let hr = ui.interact(Rect::from_min_max(track.min, pos2(track.right(), track.bottom() + 4.0)), ui.scope_id().with("hscroll"), Sense::click_and_drag());
             if hr.dragged() {
                 if let Some(pp) = hr.interact_pointer_pos() {
                     let f = ((pp.x - track.left() - tw / 2.0) / (track.width() - tw).max(1.0)).clamp(0.0, 1.0);
@@ -419,7 +419,7 @@ impl Audio {
             let ty = track.top() + (self.track_scroll / max_scroll) * (track.height() - th);
             let thumb = Rect::from_min_size(pos2(track.left(), ty), vec2(track.width(), th));
             painter.rect_filled(thumb, 2.0, p.border_strong);
-            let vr = ui.interact(Rect::from_min_max(pos2(track.left() - 3.0, track.top()), pos2(track.right() + 3.0, track.bottom())), ui.id().with("vscroll"), Sense::click_and_drag());
+            let vr = ui.interact(Rect::from_min_max(pos2(track.left() - 3.0, track.top()), pos2(track.right() + 3.0, track.bottom())), ui.scope_id().with("vscroll"), Sense::click_and_drag());
             if vr.dragged() {
                 if let Some(pp) = vr.interact_pointer_pos() {
                     let f = ((pp.y - track.top() - th / 2.0) / (track.height() - th).max(1.0)).clamp(0.0, 1.0);

@@ -1436,6 +1436,7 @@ impl Debugger {
     }
 
     /// Reloads the stored source and pauses at the entry again.
+    #[allow(dead_code)]
     pub fn restart(&mut self) -> Result<(), String> {
         let (script, source) = (self.script.clone(), self.source.clone());
         self.load(&script, &source)
@@ -1464,6 +1465,7 @@ impl Debugger {
         }
     }
 
+    #[allow(dead_code)]
     pub fn set_breakpoint(&mut self, line: usize, on: bool) {
         if on {
             self.breakpoints.insert(line);
@@ -1472,6 +1474,7 @@ impl Debugger {
         }
     }
 
+    #[allow(dead_code)]
     pub fn has_breakpoint(&self, line: usize) -> bool {
         self.breakpoints.contains(&line)
     }
@@ -1488,6 +1491,7 @@ impl Debugger {
         self.last_line
     }
 
+    #[allow(dead_code)]
     pub fn current_function(&self) -> String {
         match (&self.program, self.frames.last()) {
             (Some(prog), Some(f)) => prog.chunks[f.chunk].name.clone(),
@@ -1809,6 +1813,7 @@ impl Debugger {
     }
 
     /// Alias for [`Debugger::run_until_breakpoint`], the "continuar" button.
+    #[allow(dead_code)]
     pub fn continue_run(&mut self) -> StopReason {
         self.run_until_breakpoint()
     }

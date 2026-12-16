@@ -1,9 +1,8 @@
 use super::*;
 
 fn work_rect(ctx: &egui::Context) -> egui::Rect {
-    ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("ateliet-work-rect"))).expect("the central panel rect")
+    ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("ateliet-work-rect"))).expect("the central panel rect")
 }
-use eframe::App as _;
 
 fn seeded() -> Video {
     let mut video = Video::default();
@@ -224,7 +223,7 @@ fn a_tooltip_never_suspends_a_ready_video() {
             video.rail(ui, Palette::new(&Default::default()));
             egui::CentralPanel::default().show(ui, |_| {});
             let rect = video.player_rect.unwrap();
-            let tip = egui::Area::new(egui::Id::new("video-test-tip")).order(egui::Order::Tooltip)
+            let tip = egui::Area::new(egui::Id::unique("video-test-tip")).order(egui::Order::Tooltip)
                 .fixed_pos(rect.min + egui::vec2(8.0, 16.0)).show(&ctx, |ui| { ui.label("Reproduzir / pausar"); }).response.rect;
             let outside = tooltip_position(bounds, rect, tip);
             assert!(!outside.intersects(rect), "{tip:?} -> {outside:?}");

@@ -221,6 +221,7 @@ impl Node {
         }
     }
 
+    #[allow(dead_code)]
     fn collect_tabs(&self, out: &mut Vec<String>) {
         match self {
             Node::Panel(g) => out.extend(g.tabs.iter().cloned()),
@@ -485,6 +486,7 @@ impl Layout {
         Layout { root, focus }
     }
 
+    #[allow(dead_code)]
     pub fn has_root(&self) -> bool {
         self.root.is_some()
     }
@@ -494,6 +496,7 @@ impl Layout {
     }
 
     /// Todos os painéis abertos, na ordem de leitura do layout.
+    #[allow(dead_code)]
     pub fn open_panels(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(r) = &self.root {
@@ -502,6 +505,7 @@ impl Layout {
         out
     }
 
+    #[allow(dead_code)]
     pub fn group_of(&self, panel: &str) -> Option<&Group> {
         self.root.as_ref().and_then(|r| r.group(panel))
     }
@@ -797,6 +801,7 @@ impl Layout {
         }
     }
 
+    #[allow(dead_code)]
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
@@ -804,6 +809,7 @@ impl Layout {
     /// Lê um layout de JSON e aplica `sanitize`. Devolve `None` quando o JSON
     /// não presta ou quando havia uma árvore e nada válido sobrou (para o
     /// chamador cair no layout padrão).
+    #[allow(dead_code)]
     pub fn from_json(text: &str, allowed: &[&str]) -> Option<Layout> {
         let mut l: Layout = serde_json::from_str(text).ok()?;
         let had_root = l.root.is_some();
@@ -1260,7 +1266,7 @@ pub fn show(
 
     // ── pega de altura no topo do dock ──────────────────────────────────────
     let grip = Rect::from_min_max(full.min, egui::pos2(full.max.x, full.min.y + 5.0));
-    let hresp = ui.interact(grip, ui.id().with("dock-height"), Sense::click_and_drag());
+    let hresp = ui.interact(grip, ui.scope_id().with("dock-height"), Sense::click_and_drag());
     if hresp.hovered() || hresp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
     }
@@ -1380,7 +1386,7 @@ pub fn show(
             }
             let active = panel == &slot.active;
             let r = ui
-                .interact(hit, ui.id().with(("dock-tab", panel)), Sense::click_and_drag())
+                .interact(hit, ui.scope_id().with(("dock-tab", panel)), Sense::click_and_drag())
                 .on_hover_text(
                     "Arraste a aba: solte sobre outro grupo para mover, ou na borda de um painel para dividir.",
                 );
@@ -1437,7 +1443,7 @@ pub fn show(
             let xr = close.intersect(slot.rect);
             let xresp = if xr.width() > 4.0 {
                 Some(
-                    ui.interact(xr, ui.id().with(("dock-close", panel)), Sense::click())
+                    ui.interact(xr, ui.scope_id().with(("dock-close", panel)), Sense::click())
                         .on_hover_text("Fechar a aba"),
                 )
             } else {
@@ -1479,7 +1485,7 @@ pub fn show(
         // para não roubar os cliques dos widgets do painel)
         let fresp = ui.interact(
             body,
-            ui.id().with(("dock-group", &slot.rep)),
+            ui.scope_id().with(("dock-group", &slot.rep)),
             Sense::click(),
         );
         painter.rect_filled(body, 0.0, p.bg);
@@ -1508,7 +1514,7 @@ pub fn show(
         } else {
             let r = ui.interact(
                 d.grip,
-                ui.id().with(("dock-div", &d.path)),
+                ui.scope_id().with(("dock-div", &d.path)),
                 Sense::click_and_drag(),
             );
             let dragged = r.dragged();
@@ -1607,7 +1613,7 @@ pub fn show(
             } else {
                 let layer = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Foreground,
-                    ui.id().with("dock-drag"),
+                    ui.scope_id().with("dock-drag"),
                 ));
                 if let (Some(_), Some(t)) = (pointer, target.as_ref()) {
                     match t {
@@ -2134,14 +2140,14 @@ impl crate::app::App {
             34.0
         };
 
-        let dock_id = ui.id().with("studio-dock");
+        let dock_id = ui.scope_id().with("studio-dock");
         let mut shown = false;
         egui::Panel::bottom(dock_id)
             .resizable(false)
             .show_separator_line(false)
             .exact_size(wanted)
             .frame(egui::Frame::new().fill(p.bg))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 shown = true;
                 let resp = show(
                     ui,

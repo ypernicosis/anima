@@ -209,6 +209,7 @@ impl GameScene {
         s
     }
 
+    #[allow(dead_code)]
     pub fn new_scene(name: &str) -> GameScene {
         let mut s = GameScene {
             name: name.into(),
@@ -304,6 +305,7 @@ impl GameScene {
         (x, y)
     }
 
+    #[allow(dead_code)]
     pub fn depth(&self, id: u64) -> usize {
         let mut d = 0;
         let mut cur = self.node(id).and_then(|n| n.parent);
@@ -390,6 +392,7 @@ impl GameScene {
         Some(clone_tree(self, id, self.node(id).and_then(|n| n.parent)))
     }
 
+    #[allow(dead_code)]
     pub fn rename(&mut self, id: u64, name: &str) {
         let parent = self.node(id).and_then(|n| n.parent);
         let unique = self.unique_name(parent, name, Some(id));
@@ -437,11 +440,12 @@ pub mod export;
 pub mod physics;
 
 pub use export::{export_dir_for, export_game};
-pub use physics::{player_id, solids, solids_at, triggers, PlayInput, Runner, StepEvents};
+pub use physics::{player_id, solids_at, triggers, PlayInput, Runner};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use physics::{solids, StepEvents};
 
     #[test]
     fn a_arvore_adiciona_e_remove_com_os_filhos() {

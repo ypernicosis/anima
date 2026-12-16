@@ -197,7 +197,7 @@ pub fn source_with_queries(ui: &mut egui::Ui, tab: &mut Tab, host: &mut dyn Host
     if tab.live.query_edit.is_some_and(|q| q >= blocks.len()) {
         tab.live.query_edit = None;
     }
-    let base = egui::Id::new(("source-pieces", tab.uid, &tab.path));
+    let base = egui::Id::unique(("source-pieces", tab.uid, &tab.path));
     let mut changed = false;
     let mut q = 0;
     let n_pieces = pieces.len();
@@ -309,7 +309,7 @@ fn properties(ui: &mut egui::Ui, text: &str, host: &dyn Host) -> Option<PropEdit
             ui.horizontal_top(|ui| {
                 let (lr, _) = ui.allocate_exact_size(egui::vec2(120.0, 20.0), egui::Sense::hover());
                 ui.painter().text(lr.left_center(), egui::Align2::LEFT_CENTER, k, egui::FontId::proportional(fs), p.faint);
-                let id = egui::Id::new(("prop", k.as_str()));
+                let id = egui::Id::unique(("prop", k.as_str()));
                 let value_w = (ui.available_width() - 24.0).max(60.0);
                 ui.allocate_ui_with_layout(egui::vec2(value_w, 20.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
                 ui.set_width(value_w);
@@ -375,7 +375,7 @@ fn properties(ui: &mut egui::Ui, text: &str, host: &dyn Host) -> Option<PropEdit
             });
         }
         // a new property: its name, Enter
-        let nid = egui::Id::new(("prop-new", text.len() / 1_000_000));
+        let nid = egui::Id::unique(("prop-new", text.len() / 1_000_000));
         let mut name: String = ui.data(|d| d.get_temp(nid)).unwrap_or_default();
         let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("+ Adicionar propriedade").desired_width(200.0).frame(egui::Frame::NONE).font(egui::FontId::proportional(12.5)));
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !name.trim().is_empty() && !o.contains_key(name.trim()) {
@@ -591,7 +591,7 @@ mod editing_tests {
         }
     }
 
-    fn frame(ctx: &egui::Context, tab: &mut Tab, events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
+    fn frame(ctx: &egui::Context, tab: &mut Tab, events: Vec<Event>, _modifiers: Modifiers) -> egui::FullOutput {
         let busy = !events.is_empty();
         crate::testutil::run_ui(&ctx, egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(700.0, 1000.0))),
@@ -727,7 +727,7 @@ mod editing_tests {
     /// The layout the editor shows must be the one a fresh layout of its text makes.
     fn assert_fresh(ctx: &egui::Context, tab: &mut Tab, what: &str) {
         // the lines left for later are laid out first
-        for i in 0..2000 {
+        for _ in 0..2000 {
             if !tab.highlight.incomplete() {
                 break;
             }
@@ -755,7 +755,7 @@ mod editing_tests {
             }, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().animated(false).vertical_scroll_offset(offset).show(ui, |ui| {
-                        ui.add(editor::editor_widget(&mut text, egui::Id::new("piece"), &mut cache, &st, 1));
+                        ui.add(editor::editor_widget(&mut text, egui::Id::unique("piece"), &mut cache, &st, 1));
                         let (g, origin) = cache.rendered.as_ref().unwrap();
                         let clip = ui.clip_rect();
                         let visible: Vec<_> = g.rows.iter().filter(|r| r.rect().translate(origin.to_vec2()).intersects(clip)).collect();

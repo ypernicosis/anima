@@ -80,7 +80,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
         let name = widgets::weekday_name(day.weekday(), loc);
         painter.text(egui::pos2(r.center().x, r.top() + 10.0), Align2::CENTER_CENTER, name, kit::medium(10.0), if is_today { p.accent_strong } else { p.muted });
         painter.text(egui::pos2(r.center().x, r.top() + 27.0), Align2::CENTER_CENTER, day.day().to_string(), kit::bold(14.0), if is_today { p.text } else { p.muted });
-        let resp = ui.interact(r, ui.id().with(("week-head", day.num_days_from_ce())), Sense::click());
+        let resp = ui.interact(r, ui.scope_id().with(("week-head", day.num_days_from_ce())), Sense::click());
         if resp.clicked() {
             t.day = day;
             t.tab = super::Tab::Today;
@@ -151,7 +151,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
             } else if due {
                 painter.circle_stroke(cell.center(), 3.0, Stroke::new(1.0_f32, p.faint));
             }
-            let resp = ui.interact(cell.shrink(2.0), ui.id().with(("week-cell", &h.id, day.num_days_from_ce())), Sense::click());
+            let resp = ui.interact(cell.shrink(2.0), ui.scope_id().with(("week-cell", &h.id, day.num_days_from_ce())), Sense::click());
             if resp.clicked() {
                 t.toggle(vault, id, day);
             }

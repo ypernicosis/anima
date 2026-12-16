@@ -118,6 +118,7 @@ pub fn solids_at(scene: &GameScene, time: f32) -> Vec<Solid> {
 }
 
 /// The collision rectangles of the scene at time zero.
+#[allow(dead_code)]
 pub fn solids(scene: &GameScene) -> Vec<Solid> {
     solids_at(scene, 0.0)
 }
@@ -495,6 +496,7 @@ impl Runner {
         self.message = "parado · reset".into();
     }
 
+    #[allow(dead_code)]
     pub fn reset(&mut self) {
         self.stop();
     }

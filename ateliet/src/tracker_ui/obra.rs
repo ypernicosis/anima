@@ -136,10 +136,6 @@ impl Tracker {
         self.obra.as_ref().and_then(|o| self.project(&o.project))
     }
 
-    pub fn obra_open(&self) -> bool {
-        self.obra.is_some()
-    }
-
     /// Write whatever the person is typing, now. Called when changing
     /// sections, leaving the work, or after a short pause.
     pub fn flush_obra(&mut self, vault: &Vault) {
@@ -555,14 +551,6 @@ impl Tracker {
 
     // ── focus ──────────────────────────────────────────────────────────────
 
-    pub fn obra_begin_focus(&mut self, stage: Option<String>, intention: String) {
-        if let Some(o) = &mut self.obra {
-            o.focus_open = true;
-            o.focus_stage = stage;
-            o.focus_intention = intention;
-        }
-    }
-
     pub fn obra_start_focus(&mut self, vault: &Vault) {
         let Some(o) = &self.obra else { return };
         let id = o.project.clone();
@@ -622,7 +610,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, today: 
     breadcrumb(t, ui, &pr, p, &mut nav);
     ui.add_space(6.0);
     let section = t.obra.as_ref().map(|o| o.section.clone()).unwrap_or(Section::Home);
-    let fade = ui.ctx().animate_bool_with_time(egui::Id::new(("obra-fade", format!("{:?}", section))), true, 0.10);
+    let fade = ui.ctx().animate_bool_with_time(egui::Id::unique(("obra-fade", format!("{:?}", section))), true, 0.10);
     ui.set_opacity(fade);
     if !matches!(section, Section::Home) {
         if kit::quiet(ui, Some(icons::ARROW_LEFT), "Voltar à obra", p).clicked() {
@@ -971,7 +959,7 @@ fn stage_card(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, tod
     let done_tasks = tasks.iter().filter(|t| t.done).count();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 80.0), Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
-    let hover = ui.ctx().animate_bool_with_time(egui::Id::new(("stage-hover", pr.id.clone(), index)), hovered, 0.06);
+    let hover = ui.ctx().animate_bool_with_time(egui::Id::unique(("stage-hover", pr.id.clone(), index)), hovered, 0.06);
     let fill = mix(p.bg_secondary, p.bg_hover, hover);
     let border = if current { Stroke::new(1.4_f32, mix(p.border, color, 0.7)) } else { Stroke::new(1.0_f32, mix(p.border, p.border_strong, hover)) };
     ui.painter().rect_filled(rect, 10.0, fill);
@@ -1118,7 +1106,7 @@ fn mesa(ui: &mut egui::Ui, p: Palette, today: NaiveDate, pr: &Project, nav: &mut
 fn mesa_card(ui: &mut egui::Ui, p: Palette, icon: &str, value: &str, label: &str, preview: &str, width: f32, target: Nav, nav: &mut Nav) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 78.0), Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
-    let hover = ui.ctx().animate_bool_with_time(egui::Id::new(("mesa-hover", label, value)), hovered, 0.06);
+    let hover = ui.ctx().animate_bool_with_time(egui::Id::unique(("mesa-hover", label, value)), hovered, 0.06);
     ui.painter().rect_filled(rect, 10.0, mix(p.bg_secondary, p.bg_hover, hover));
     ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0_f32, mix(p.border, p.border_strong, hover)), egui::StrokeKind::Inside);
     let left = rect.left() + 12.0;
@@ -1344,7 +1332,7 @@ fn stage_page(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, tod
                 ui.label(RichText::new("Escreva sobre esta etapa — use ### para subtítulos. Para textos longos, aprofunde em nota própria.").font(FontId::proportional(11.0)).color(p.faint));
                 ui.add_space(3.0);
             }
-            let id = egui::Id::new(("obra-stage-editor", pr.id.clone(), stage.to_string()));
+            let id = egui::Id::unique(("obra-stage-editor", pr.id.clone(), stage.to_string()));
             let mut body = t.obra.as_mut().map(|o| std::mem::take(&mut o.stage_body)).unwrap_or_default();
             let mut cache = t.obra.as_mut().map(|o| std::mem::take(&mut o.editor)).unwrap_or_default();
             let styles = crate::editor::Styles::live(15.5, p);
@@ -1555,7 +1543,7 @@ fn brief_page(t: &mut Tracker, ui: &mut egui::Ui, p: Palette, pr: &Project) {
                 ui.label(RichText::new("Comece pelo problema. Uma frase basta para começar.").font(FontId::proportional(11.0)).color(p.faint));
                 ui.add_space(3.0);
             }
-            let id = egui::Id::new(("obra-brief-editor", pr.id.clone()));
+            let id = egui::Id::unique(("obra-brief-editor", pr.id.clone()));
             let mut body = t.obra.as_mut().map(|o| std::mem::take(&mut o.brief_body)).unwrap_or_default();
             let mut cache = t.obra.as_mut().map(|o| std::mem::take(&mut o.editor)).unwrap_or_default();
             let styles = crate::editor::Styles::live(15.0, p);
@@ -1894,7 +1882,7 @@ fn link_picker(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, pr
     let stage = o.link_stage.clone();
     kit::scrim(ui.ctx(), p);
     egui::Window::new(RichText::new("Adicionar material").font(kit::bold(15.0)))
-        .id(egui::Id::new("obra-link-picker"))
+        .id(egui::Id::unique("obra-link-picker"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
@@ -1994,7 +1982,7 @@ fn focus_dialog(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, p
     let color = widgets::color(&pr.color, p.accent);
     kit::scrim(ui.ctx(), p);
     egui::Window::new(RichText::new("Focar").font(kit::bold(16.0)))
-        .id(egui::Id::new("obra-focus-dialog"))
+        .id(egui::Id::unique("obra-focus-dialog"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)

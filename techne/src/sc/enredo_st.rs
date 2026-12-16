@@ -210,7 +210,7 @@ impl EnredoView {
             let sel = matches!(&self.sel, Some(Sel::Batida(k)) if k == &b.key);
             let mut hov = false;
             if vis.is_positive() {
-                let resp = ui.interact(vis, ui.id().with(("beat", &b.key)), Sense::click()).on_hover_text(&b.tip);
+                let resp = ui.interact(vis, ui.scope_id().with(("beat", &b.key)), Sense::click()).on_hover_text(&b.tip);
                 hov = resp.hovered();
                 if resp.clicked() {
                     out = Some(Sel::Batida(b.key.clone()));
@@ -236,7 +236,7 @@ impl EnredoView {
     pub(super) fn paint_band_label(&self, ui: &egui::Ui, band: &Band, r: Rect, vr: Rect, p: Palette) -> bool {
         let x = &self.apps[band.app];
         let lp = ui.painter().with_clip_rect(vr);
-        let resp = ui.interact(vr, ui.id().with(("band-lab", band.app)), Sense::click()).on_hover_text("Mudar o trecho, o modo ou editar a estrutura");
+        let resp = ui.interact(vr, ui.scope_id().with(("band-lab", band.app)), Sense::click()).on_hover_text("Mudar o trecho, o modo ou editar a estrutura");
         lp.rect_filled(r, 0.0, if resp.hovered() { p.bg_hover } else { p.bg });
         lp.line_segment([r.right_top(), r.right_bottom()], Stroke::new(1.0_f32, p.border_strong));
         lp.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0_f32, p.border));
@@ -382,7 +382,7 @@ impl EnredoView {
     }
 
     /// The scene's beats and the structure's questions about it.
-    pub(super) fn scene_beats(&mut self, ui: &mut egui::Ui, p: Palette, i: usize, id: &str, cols: &[Col]) -> bool {
+    pub(super) fn scene_beats(&mut self, ui: &mut egui::Ui, p: Palette, i: usize, _id: &str, cols: &[Col]) -> bool {
         if self.apps.is_empty() {
             return false;
         }
@@ -1248,7 +1248,7 @@ fn pct_inputs(ui: &mut egui::Ui, p: Palette, auto: &mut bool, de: &mut Option<f6
 }
 
 /// A chip that opens a list (same as the drawer's).
-fn pick(ui: &mut egui::Ui, p: Palette, id: &str, text: &str, items: &[(String, bool)]) -> Option<usize> {
+fn pick(ui: &mut egui::Ui, p: Palette, _id: &str, text: &str, items: &[(String, bool)]) -> Option<usize> {
     let r = kit::chip(ui, None, text, false, p);
     let mut out = None;
     egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {

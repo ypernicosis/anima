@@ -342,7 +342,7 @@ pub fn setting<R>(ui: &mut Ui, label: &str, desc: &str, p: Palette, control: imp
 /// A veil over the app behind a modal (drawn, not clickable).
 pub fn scrim(ctx: &egui::Context, p: Palette) {
     let screen = ctx.input(|i| i.viewport_rect());
-    egui::Area::new(egui::Id::new("modal-scrim")).order(egui::Order::Middle).interactable(false).fixed_pos(screen.min).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("modal-scrim")).order(egui::Order::Middle).interactable(false).fixed_pos(screen.min).show(ctx, |ui| {
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(if p.dark { 110 } else { 46 }));
     });
 }

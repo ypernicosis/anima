@@ -42,6 +42,7 @@ impl Downloads {
         if self.folder.trim().is_empty() || self.folder == "Filmes/Baixados" { self.folder = "Áudio/Baixados".into(); }
     }
 
+    #[allow(dead_code)]
     pub fn refresh(&mut self, root: &Path) {
         self.recent = fetch::load_history(root);
     }

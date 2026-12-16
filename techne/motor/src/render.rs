@@ -4,7 +4,6 @@
 //! One image is built per call, no GPU: the studio can render a still in the UI
 //! thread and a whole sequence from a worker.
 
-use super::fluid::Fluid;
 use super::gltf::{Anim, Glb, Prim};
 use super::math::{v3, M4, V3};
 

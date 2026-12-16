@@ -341,16 +341,16 @@ impl Compositor {
         let p = cx.palette;
         let mut ev = None;
         self.poll(ui.ctx());
-        egui::Panel::top(ui.id().with("cmp-top")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 8 })).show_inside(ui, |ui| {
+        egui::Panel::top(ui.scope_id().with("cmp-top")).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 16, right: 12, top: 10, bottom: 8 })).show(ui, |ui| {
             ev = self.top(ui, p);
         });
-        egui::Panel::left(ui.id().with("cmp-tools")).resizable(false).exact_size(196.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 10, top: 10, bottom: 10 })).show_inside(ui, |ui| {
+        egui::Panel::left(ui.scope_id().with("cmp-tools")).resizable(false).exact_size(196.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 10, top: 10, bottom: 10 })).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("cmp-tools-s").auto_shrink([false, false]).show(ui, |ui| self.tools(ui, p));
         });
-        egui::Panel::right(ui.id().with("cmp-props")).resizable(false).exact_size(284.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 10 })).show_inside(ui, |ui| {
+        egui::Panel::right(ui.scope_id().with("cmp-props")).resizable(false).exact_size(284.0).frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 10 })).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("cmp-props-s").auto_shrink([false, false]).show(ui, |ui| self.props(ui, p));
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show_inside(ui, |ui| self.stage(ui, p, cx));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg_secondary)).show(ui, |ui| self.stage(ui, p, cx));
         self.keys(ui.ctx());
         if self.drag.is_none() {
             self.commit();
@@ -551,7 +551,7 @@ impl Compositor {
             let room = vec2(size.x.max(avail.width() - 2.0), size.y.max(avail.height() - 2.0));
             let (outer, _) = ui.allocate_exact_size(room, Sense::hover());
             let rect = Rect::from_center_size(outer.center(), size);
-            let resp = ui.interact(rect, ui.id().with("cmp-canvas"), Sense::click_and_drag());
+            let resp = ui.interact(rect, ui.scope_id().with("cmp-canvas"), Sense::click_and_drag());
             let painter = ui.painter_at(outer);
             painter.rect_filled(rect.translate(vec2(0.0, 3.0)).expand(1.0), 2.0, Color32::from_black_alpha(if p.dark { 90 } else { 30 }));
             match &self.tex {

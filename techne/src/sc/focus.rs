@@ -135,15 +135,15 @@ pub fn hud(ctx: &egui::Context, p: Palette, session: i64, chapter: Option<i64>, 
         f.last_input = Instant::now() - Duration::from_secs(10);
     }
     let typing = f.last_input.elapsed() < Duration::from_secs(3);
-    let alpha = ctx.animate_bool_with_time(egui::Id::new("hud-visible"), !typing, 0.25);
+    let alpha = ctx.animate_bool_with_time(egui::Id::unique("hud-visible"), !typing, 0.25);
     if typing {
         ctx.request_repaint_after(Duration::from_millis(500));
     }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !(ctx.memory(|m| m.focused().is_some()) || ctx.any_popup_open()) {
         act = Some(HudAction::Exit);
     }
-    let work = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("ateliet-work-rect"))).unwrap_or_else(|| ctx.content_rect());
-    egui::Area::new(egui::Id::new("focus-hud")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(work.center().x, work.bottom() - 22.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+    let work = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("ateliet-work-rect"))).unwrap_or_else(|| ctx.content_rect());
+    egui::Area::new(egui::Id::unique("focus-hud")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(work.center().x, work.bottom() - 22.0)).order(egui::Order::Foreground).show(ctx, |ui| {
         ui.set_opacity(0.25 + 0.75 * alpha);
         egui::Frame::new().fill(p.bg).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(22.0).inner_margin(egui::Margin { left: 14, right: 8, top: 6, bottom: 6 }).shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if p.dark { 80 } else { 22 }) }).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -169,7 +169,7 @@ pub fn hud(ctx: &egui::Context, p: Palette, session: i64, chapter: Option<i64>, 
                             ui.label(RichText::new(if s.goal > 0 { format!("{}/{}", fmt_n(g), fmt_n(s.goal)) } else { format!("+{}", fmt_n(g)) }).size(11.5).color(p.muted));
                         });
                     });
-                    let r = ui.interact(r.response.rect, egui::Id::new("sprint-pill"), Sense::click()).on_hover_text("Pausar ou encerrar");
+                    let r = ui.interact(r.response.rect, egui::Id::unique("sprint-pill"), Sense::click()).on_hover_text("Pausar ou encerrar");
                     r.context_menu(|ui| {
                         if kit::menu_item(ui, if s.paused() { icons::PLAY } else { icons::PAUSE }, if s.paused() { "Retomar" } else { "Pausar" }, p) {
                             act = Some(HudAction::PauseSprint);

@@ -206,8 +206,8 @@ fn vertex_normals(m: &Mesh) -> Vec<Vec3> {
     n.into_iter().map(Vec3::normalized).collect()
 }
 
-fn raster_tri(color: &mut [u8], depth: &mut [f32], w: usize, h: usize, basis: &Basis, mut a: V, mut b: V, mut c: V, base: [f32; 3], light: &Light, l: Vec3, width: u32, height: u32) {
-    let (mut ax, mut ay) = basis.screen(a.0, width, height);
+fn raster_tri(color: &mut [u8], depth: &mut [f32], w: usize, h: usize, basis: &Basis, a: V, mut b: V, mut c: V, base: [f32; 3], light: &Light, l: Vec3, width: u32, height: u32) {
+    let (ax, ay) = basis.screen(a.0, width, height);
     let (mut bx, mut by) = basis.screen(b.0, width, height);
     let (mut cx, mut cy) = basis.screen(c.0, width, height);
     let mut area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);

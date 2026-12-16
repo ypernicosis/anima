@@ -110,7 +110,7 @@ enum DragKind {
 }
 
 #[derive(Clone, Debug)]
-struct Drag {
+pub(crate) struct Drag {
     track: usize,
     clip: usize,
     kind: DragKind,

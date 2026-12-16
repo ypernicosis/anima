@@ -180,6 +180,7 @@ pub fn export_file(root: &Path, circuit: &Circuit, setup: &SimSetup) -> Result<S
 }
 
 /// Reads `Dev/circuito.cir` (if it exists) as a netlist.
+#[allow(dead_code)]
 pub fn import_file(root: &Path) -> Result<ParsedNetlist, String> {
     let text = std::fs::read_to_string(root.join(CIRCUIT_REL))
         .map_err(|e| format!("{CIRCUIT_REL}: {e}"))?;

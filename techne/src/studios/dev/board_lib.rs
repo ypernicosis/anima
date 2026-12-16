@@ -777,6 +777,7 @@ impl UserLibrary {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn remove_footprint(&mut self, name: &str) -> bool {
         let before = self.footprints.len();
         self.footprints
@@ -784,6 +785,7 @@ impl UserLibrary {
         self.footprints.len() < before
     }
 
+    #[allow(dead_code)]
     pub fn remove_symbol(&mut self, name: &str) -> bool {
         let before = self.symbols.len();
         self.symbols.retain(|s| !s.name.eq_ignore_ascii_case(name));
@@ -857,6 +859,7 @@ pub fn footprint_views(lib: &UserLibrary) -> Vec<FootprintView> {
     out
 }
 
+#[allow(dead_code)]
 pub fn search_symbols(lib: &UserLibrary, query: &str) -> Vec<SymbolView> {
     symbol_views(lib)
         .into_iter()
@@ -864,6 +867,7 @@ pub fn search_symbols(lib: &UserLibrary, query: &str) -> Vec<SymbolView> {
         .collect()
 }
 
+#[allow(dead_code)]
 pub fn search_footprints(lib: &UserLibrary, query: &str) -> Vec<FootprintView> {
     footprint_views(lib)
         .into_iter()
@@ -877,6 +881,7 @@ pub fn find_footprint(lib: &UserLibrary, name: &str) -> Option<FootprintView> {
         .find(|f| f.name.eq_ignore_ascii_case(name.trim()))
 }
 
+#[allow(dead_code)]
 pub fn find_symbol(lib: &UserLibrary, name: &str) -> Option<SymbolView> {
     symbol_views(lib)
         .into_iter()

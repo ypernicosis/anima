@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// The keyboard's focus while typing.
 pub fn typing_id() -> egui::Id {
-    egui::Id::new("journal-typing")
+    egui::Id::unique("journal-typing")
 }
 
 /// A pause this long starts a new undo step.
@@ -439,11 +439,6 @@ impl Journal {
                 }
             }
             egui::ImeEvent::Commit(t) if t != "\n" && t != "\r" => self.replace_sel(b, &t),
-            egui::ImeEvent::Disabled => {
-                if let Some(e) = b.editing.as_mut() {
-                    e.ime = None;
-                }
-            }
             _ => {}
         }
     }
@@ -741,7 +736,7 @@ impl Journal {
     #[allow(clippy::too_many_arguments)]
     fn caret(&mut self, ui: &egui::Ui, pv: &PageView, base: Pos2, size: f32, lh: f32, ink: Color32, moved: bool) {
         let ctx = ui.ctx();
-        let root = egui::Id::new("journal-caret");
+        let root = egui::Id::unique("journal-caret");
         // a jump (another line, a click elsewhere, another text) puts it
         // there at once: a fresh animation starts where it is going
         let last: Option<Pos2> = ctx.data(|d| d.get_temp(root.with("at")));

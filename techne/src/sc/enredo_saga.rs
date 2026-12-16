@@ -154,7 +154,7 @@ impl EnredoView {
                         if !r.intersects(clip) {
                             continue;
                         }
-                        let resp = ui.interact(r, ui.id().with(("saga-card", ri, &s.book.path, en::str_of(sc, "id"))), Sense::click());
+                        let resp = ui.interact(r, ui.scope_id().with(("saga-card", ri, &s.book.path, en::str_of(sc, "id"))), Sense::click());
                         self.paint_card(ui, r, sc, p, resp.hovered(), false);
                         let cap = en::cap_of(sc).map(|c| s.cols.iter().find(|x| x.path == c).map(|x| x.title.clone()).unwrap_or_default()).unwrap_or_else(|| "ideia".into());
                         let g = truncated(ui, &cap, egui::FontId::proportional(10.5), p.faint, 110.0);
@@ -182,7 +182,7 @@ impl EnredoView {
             painter.text(pos2(o.x.max(clip.left()), ty + HEADH / 2.0), egui::Align2::LEFT_CENTER, "Tramas da saga", kit::medium(12.0), p.faint);
             for (ci, s) in srcs.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(o.x + LAB + COLW * ci as f32 + PAD, ty + 4.0), vec2(COLW - PAD * 2.0, HEADH - 10.0));
-                let resp = ui.interact(r, ui.id().with(("saga-book", &s.book.path)), Sense::click()).on_hover_text(if s.current() { "Este livro" } else { "Abrir o Enredo deste livro" });
+                let resp = ui.interact(r, ui.scope_id().with(("saga-book", &s.book.path)), Sense::click()).on_hover_text(if s.current() { "Este livro" } else { "Abrir o Enredo deste livro" });
                 if resp.hovered() && !s.current() {
                     painter.rect_filled(r, 8.0, p.bg_hover);
                 }

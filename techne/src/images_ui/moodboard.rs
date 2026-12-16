@@ -1028,7 +1028,7 @@ impl ImagesState {
                         ui.painter().text(name_pos + egui::vec2(0.0, 20.0), egui::Align2::LEFT_TOP, format!("{count} · {}", ago(meta.updated_at)), egui::FontId::proportional(12.0), p.muted);
                         // the card's menu
                         let mr = egui::Rect::from_min_size(egui::pos2(rect.right() - 28.0, cover.bottom() + 8.0), egui::vec2(26.0, 26.0));
-                        let more = ui.interact(mr, ui.id().with(("board-more", &meta.id)), Sense::click());
+                        let more = ui.interact(mr, ui.scope_id().with(("board-more", &meta.id)), Sense::click());
                         ui.painter().rect_filled(mr, 6.0, if more.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
                         ui.painter().text(mr.center(), egui::Align2::CENTER_CENTER, icons::ELLIPSIS, kit::icon_font(15.0), p.muted);
                         let menu = |ui: &mut egui::Ui, mbs: &mut Moodboards, open: &mut Option<String>, dup: &mut Option<String>| {
@@ -1894,7 +1894,7 @@ impl ImagesState {
         };
         // only the visible (cropped) part counts
         let c = it.crop.unwrap_or(mb::Crop { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
-        let [w, h] = img.size();
+        let [w, h] = img.resolution();
         let (x0, y0) = ((c.x * w as f64) as usize, (c.y * h as f64) as usize);
         let (x1, y1) = ((((c.x + c.w) * w as f64) as usize).min(w), (((c.y + c.h) * h as f64) as usize).min(h));
         let mut rgba = Vec::new();
@@ -2269,7 +2269,7 @@ impl ImagesState {
             return;
         };
         let z = self.mb.cam.z;
-        let id = egui::Id::new(("mb-edit", &it.id));
+        let id = egui::Id::unique(("mb-edit", &it.id));
         let center = self.mb.to_screen(origin, it.center());
         let top_left = self.mb.to_screen(origin, (it.x, it.y));
         let ed = self.mb.edit.as_mut().unwrap();
@@ -2558,10 +2558,10 @@ impl ImagesState {
                 }
                 Some(Kind::Swatch) if sel.len() == 1 => {
                     let it = &sel[0];
-                    let mut hex = ui.data(|d| d.get_temp::<(String, String)>(egui::Id::new("mb-hex"))).filter(|h| h.0 == it.id).map(|h| h.1).unwrap_or_else(|| it.color().to_uppercase());
+                    let mut hex = ui.data(|d| d.get_temp::<(String, String)>(egui::Id::unique("mb-hex"))).filter(|h| h.0 == it.id).map(|h| h.1).unwrap_or_else(|| it.color().to_uppercase());
                     let te = ui.add(egui::TextEdit::singleline(&mut hex).font(egui::FontId::monospace(12.0)).desired_width(70.0));
                     if te.changed() {
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new("mb-hex"), (it.id.clone(), hex.clone())));
+                        ui.data_mut(|d| d.insert_temp(egui::Id::unique("mb-hex"), (it.id.clone(), hex.clone())));
                     }
                     if te.lost_focus() {
                         let v = format!("#{}", hex.trim().trim_start_matches('#')).to_lowercase();
@@ -2569,7 +2569,7 @@ impl ImagesState {
                             self.mb.set_prop(|i| i.color = Some(v.clone()));
                             self.mb.prefs_set("lastColor", serde_json::json!(v));
                         }
-                        ui.data_mut(|d| d.remove::<(String, String)>(egui::Id::new("mb-hex")));
+                        ui.data_mut(|d| d.remove::<(String, String)>(egui::Id::unique("mb-hex")));
                     }
                     if kit::icon_button(ui, icons::DROPLET, "Cor", false, p).clicked() {
                         self.open_color(&it.id);
@@ -2648,7 +2648,7 @@ impl ImagesState {
         let mut c = hex_color(it.color());
         let at = self.mb.to_screen(origin, (it.x + it.w, it.y));
         let mut done = false;
-        let area = egui::Area::new(egui::Id::new("mb-color")).order(egui::Order::Foreground).fixed_pos(at + egui::vec2(12.0, 0.0)).constrain(true).show(ui.ctx(), |ui| {
+        let area = egui::Area::new(egui::Id::unique("mb-color")).order(egui::Order::Foreground).fixed_pos(at + egui::vec2(12.0, 0.0)).constrain(true).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
                     let v = mb::hex([c.r(), c.g(), c.b()]);
@@ -2678,7 +2678,7 @@ impl ImagesState {
     fn look_ui(&mut self, ui: &mut egui::Ui, anchor: &egui::Response, p: Palette) {
         let pos = egui::pos2(anchor.rect.right() - 280.0, anchor.rect.bottom() + 14.0);
         let mut close = false;
-        let area = egui::Area::new(egui::Id::new("mb-look")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ui.ctx(), |ui| {
+        let area = egui::Area::new(egui::Id::unique("mb-look")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).inner_margin(12.0).show(ui, |ui| {
                 ui.set_width(270.0);
                 let Some(b) = self.mb.board.clone() else { return };
@@ -2828,7 +2828,7 @@ impl ImagesState {
             let vr = egui::Rect::from_min_size(mr.min + egui::vec2((ox + view.x * s) as f32, (oy + view.y * s) as f32), egui::vec2((view.w * s) as f32, (view.h * s) as f32));
             painter.rect_stroke(vr, 1.0, Stroke::new(1.5_f32, p.accent_strong), egui::StrokeKind::Middle);
         });
-        let resp = ui.interact(map_rect, egui::Id::new("mb-minimap"), Sense::click_and_drag()).on_hover_text("Clique ou arraste para ir até lá");
+        let resp = ui.interact(map_rect, egui::Id::unique("mb-minimap"), Sense::click_and_drag()).on_hover_text("Clique ou arraste para ir até lá");
         if resp.is_pointer_button_down_on() {
             self.mb.op = Some(Op::Mini);
             if let Some(pos) = resp.interact_pointer_pos() {
@@ -2964,7 +2964,7 @@ impl ImagesState {
                 }
                 for (i, cell) in cells.iter().filter(|(_, c)| c.bottom() >= view.top() - 300.0 && c.top() <= view.bottom() + 300.0) {
                     let rect = cell.translate(origin.to_vec2());
-                    let resp = ui.interact(rect, ui.id().with(("mb-thumb", i)), Sense::click_and_drag());
+                    let resp = ui.interact(rect, ui.scope_id().with(("mb-thumb", i)), Sense::click_and_drag());
                     ui.painter().rect_filled(rect, 6.0, p.bg_secondary);
                     if let Some(t) = self.thumb_sized(*i, rect.width().max(rect.height()) * ppp, false, false) {
                         ui.painter().add(egui::epaint::RectShape::filled(rect, 6.0, Color32::WHITE).with_texture(t, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))));
@@ -3049,7 +3049,7 @@ impl ImagesState {
         let Some(ids) = carrying else { return };
         let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else { return };
         // what's carried, under the pointer
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("mb-drag")));
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("mb-drag")));
         if let Some(&first) = ids.first() {
             let e = &self.entries[first];
             let a = super::aspect(e);

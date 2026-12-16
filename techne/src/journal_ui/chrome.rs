@@ -28,7 +28,7 @@ impl Journal {
         let show = recent || near_foot || self.tool != Tool::Select || b.drag.is_none() && !b.sel.is_empty() || self.panel.is_some() || b.goto.is_some();
         // typing: the toolbar and the balloon stay away until the pointer moves
         let writing = self.quiet(b);
-        let t = ctx.animate_bool_with_time(egui::Id::new("journal-chrome"), show && !writing, 0.12);
+        let t = ctx.animate_bool_with_time(egui::Id::unique("journal-chrome"), show && !writing, 0.12);
         if t < 1.0 && show {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -55,7 +55,7 @@ impl Journal {
                     Payload::Snippet(n) => format!("{}  {}", icons::QUOTE, n.rsplit('/').next().unwrap_or(n).trim_end_matches(".md")),
                     Payload::Board(b) => format!("{}  {}", icons::CLAPPERBOARD, b.rsplit('/').next().unwrap_or(b).trim_end_matches(".storyboard")),
                 };
-                egui::Area::new(egui::Id::new("journal-carry")).fixed_pos(h + vec2(14.0, 10.0)).order(egui::Order::Tooltip).interactable(false).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("journal-carry")).fixed_pos(h + vec2(14.0, 10.0)).order(egui::Order::Tooltip).interactable(false).show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(RichText::new(label).size(12.0)));
                 });
             }
@@ -66,7 +66,7 @@ impl Journal {
         let p = cx.palette;
         let ctx = ui.ctx().clone();
         let at = egui::pos2(canvas.center().x, canvas.bottom() - 16.0);
-        egui::Area::new(egui::Id::new("journal-toolbar")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("journal-toolbar")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(at).order(egui::Order::Foreground).show(&ctx, |ui| {
             ui.set_opacity(t);
             egui::Frame::new().fill(p.bg).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 5)).shadow(egui::epaint::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(if p.dark { 90 } else { 26 }) }).show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -246,7 +246,7 @@ impl Journal {
         let (at, pivot) = if top.y > pv.rect.top() - 10.0 && top.y > 90.0 { (top - vec2(0.0, 30.0), egui::Align2::CENTER_BOTTOM) } else { (below + vec2(0.0, 14.0), egui::Align2::CENTER_TOP) };
         let one = (items.len() == 1).then(|| items[0].clone());
         let ctx = ui.ctx().clone();
-        egui::Area::new(egui::Id::new("journal-balloon")).pivot(pivot).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("journal-balloon")).pivot(pivot).fixed_pos(at).order(egui::Order::Foreground).constrain(true).show(&ctx, |ui| {
             egui::Frame::new().fill(p.bg).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(6, 3)).shadow(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(if p.dark { 80 } else { 22 }) }).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
@@ -556,7 +556,7 @@ impl Journal {
         let ctx = ui.ctx().clone();
         let mut done = false;
         let mut keep = true;
-        egui::Area::new(egui::Id::new("journal-goto")).pivot(egui::Align2::CENTER_TOP).fixed_pos(canvas.center_top() + vec2(0.0, 24.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("journal-goto")).pivot(egui::Align2::CENTER_TOP).fixed_pos(canvas.center_top() + vec2(0.0, 24.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Ir para a página").size(12.5).color(p.muted));
@@ -586,7 +586,7 @@ impl Journal {
         let Some((note, s)) = self.arrived.clone() else { return };
         let p = cx.palette;
         let ctx = ui.ctx().clone();
-        egui::Area::new(egui::Id::new("journal-arrived")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(canvas.right_top() + vec2(-16.0, 16.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("journal-arrived")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(canvas.right_top() + vec2(-16.0, 16.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_max_width(300.0);
                 ui.label(RichText::new(format!("{}  Trecho recebido", icons::INBOX)).font(kit::medium(12.5)).color(p.text));
@@ -789,7 +789,7 @@ fn align_step(a: &str) -> (&'static str, &'static str, &'static str) {
 pub const SIZES: &[(f64, &str)] = &[(0.8, "Pequena"), (1.0, "Normal"), (1.2, "Média"), (1.45, "Grande")];
 
 /// A menu of the sizes; the size picked, if one was.
-pub fn size_menu(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: f64, above: bool, p: crate::theme::Palette) -> Option<f64> {
+pub fn size_menu(ui: &mut egui::Ui, _salt: impl std::hash::Hash, current: f64, above: bool, p: crate::theme::Palette) -> Option<f64> {
     let name = SIZES.iter().find(|s| (s.0 - current).abs() < 0.01).map(|s| s.1.to_string()).unwrap_or_else(|| format!("{:.0}%", current * 100.0));
     let r = kit::chip(ui, Some(icons::HEADING), &name, false, p).on_hover_text("Tamanho da letra (Ctrl/Cmd+= e Ctrl/Cmd+- ao escrever)");
     let mut out = None;
@@ -809,7 +809,7 @@ pub fn size_menu(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: f64, ab
 
 /// A menu of the Journal's fonts, each name in its own face; the font
 /// picked, if one was.
-pub fn font_menu(ui: &mut egui::Ui, salt: impl std::hash::Hash, current: &str, above: bool, p: crate::theme::Palette) -> Option<String> {
+pub fn font_menu(ui: &mut egui::Ui, _salt: impl std::hash::Hash, current: &str, above: bool, p: crate::theme::Palette) -> Option<String> {
     let name = crate::fonts::JOURNAL_FONTS.iter().find(|f| f.0 == current).map(|f| f.1).unwrap_or("Fonte do tema");
     let short: String = name.split(" (").next().unwrap_or(name).to_string();
     let r = kit::chip(ui, Some(icons::TYPE), &short, false, p);
@@ -836,7 +836,7 @@ impl Journal {
     fn cover_bar(&mut self, ui: &mut egui::Ui, b: &mut Book, cx: &mut Cx, canvas: Rect) {
         let p = cx.palette;
         let ctx = ui.ctx().clone();
-        egui::Area::new(egui::Id::new("journal-cover-bar")).pivot(egui::Align2::CENTER_TOP).fixed_pos(canvas.center_top() + vec2(0.0, 12.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("journal-cover-bar")).pivot(egui::Align2::CENTER_TOP).fixed_pos(canvas.center_top() + vec2(0.0, 12.0)).order(egui::Order::Foreground).show(&ctx, |ui| {
             egui::Frame::new().fill(p.bg).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;

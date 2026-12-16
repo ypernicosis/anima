@@ -157,7 +157,7 @@ pub fn habit_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pale
     let mut open_note = None;
     let title = if ed.editing.is_some() { "Editar hábito" } else { "Novo hábito" };
     let win = egui::Window::new(RichText::new(title).font(kit::bold(16.0)))
-        .id(egui::Id::new("tracker-habit-editor"))
+        .id(egui::Id::unique("tracker-habit-editor"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
@@ -364,7 +364,7 @@ pub fn entry_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pale
     let mut keep = true;
     let mut apply = None;
     egui::Window::new(RichText::new("Registro").font(kit::bold(16.0)))
-        .id(egui::Id::new("tracker-entry-editor"))
+        .id(egui::Id::unique("tracker-entry-editor"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
@@ -587,7 +587,7 @@ pub fn project_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pa
     let mut open_note = None;
     let title = if ed.editing.is_some() { "Editar projeto" } else { "Novo projeto" };
     egui::Window::new(RichText::new(title).font(kit::bold(16.0)))
-        .id(egui::Id::new("tracker-project-editor"))
+        .id(egui::Id::unique("tracker-project-editor"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
@@ -776,7 +776,6 @@ pub fn project_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pa
 
 pub struct SessionEditor {
     pub project: String,
-    pub date: NaiveDate,
     pub date_text: String,
     pub minutes: String,
     pub note: String,
@@ -787,7 +786,6 @@ impl SessionEditor {
     pub fn new(p: &Project, date: NaiveDate) -> SessionEditor {
         SessionEditor {
             project: p.id.clone(),
-            date,
             date_text: date.format("%Y-%m-%d").to_string(),
             minutes: "30".into(),
             note: String::new(),
@@ -803,7 +801,7 @@ pub fn session_editor(ctx: &egui::Context, t: &mut Tracker, vault: &Vault, p: Pa
     let mut keep = true;
     let mut apply = false;
     egui::Window::new(RichText::new("Registrar sessão").font(kit::bold(16.0)))
-        .id(egui::Id::new("tracker-session-editor"))
+        .id(egui::Id::unique("tracker-session-editor"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)

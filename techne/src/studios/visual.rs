@@ -52,6 +52,7 @@ pub struct Visual {
     pub boards: Vec<String>,
     pub print: crate::studios::print::PrintRoom,
     pub material_query: String,
+    #[allow(dead_code)]
     pub material_note: String,
     /// The last picture sent to the library, for the "send" shortcuts.
     pub last_material: Option<String>,

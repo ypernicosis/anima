@@ -274,7 +274,7 @@ fn bars(ui: &mut egui::Ui, weeks: &[(NaiveDate, f32, u32, u32)], p: Palette) {
             painter.text(egui::pos2(x + bw / 2.0, bottom - h - 2.0), Align2::CENTER_BOTTOM, format!("{}%", (frac * 100.0).round() as u32), FontId::proportional(8.5), p.muted);
         }
         painter.text(egui::pos2(x + bw / 2.0, bottom + 4.0), Align2::CENTER_TOP, format!("{}", start.iso_week().week()), FontId::proportional(8.5), p.faint);
-        let resp = ui.interact(track, ui.id().with(("week-bar", start.num_days_from_ce())), Sense::hover());
+        let resp = ui.interact(track, ui.scope_id().with(("week-bar", start.num_days_from_ce())), Sense::hover());
         resp.on_hover_text(format!("Semana {} · {} registros de {} · {}%", start.iso_week().week(), done, expected, (frac * 100.0).round() as u32));
     }
     painter.text(egui::pos2(rect.left(), rect.top() - 2.0), Align2::LEFT_BOTTOM, "100%", FontId::proportional(8.5), p.faint);
@@ -380,7 +380,7 @@ fn weekday_bars(ui: &mut egui::Ui, h: &Habit, today: NaiveDate, c: Color32, p: P
             painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x, bottom - bh), egui::pos2(x + bw, bottom)), 3.0, c);
         }
         painter.text(egui::pos2(x + bw / 2.0, bottom + 3.0), Align2::CENTER_TOP, names[i], FontId::proportional(8.5), p.faint);
-        let resp = ui.interact(egui::Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + bw, bottom)), ui.id().with(("weekday", h.id.as_str(), i)), Sense::hover());
+        let resp = ui.interact(egui::Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + bw, bottom)), ui.scope_id().with(("weekday", h.id.as_str(), i)), Sense::hover());
         resp.on_hover_text(format!("{} · {} de {} ({:.0}%)", names[i], done[i], total[i], ratio * 100.0));
     }
 }

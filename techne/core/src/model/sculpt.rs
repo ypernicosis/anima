@@ -301,7 +301,7 @@ mod tests {
             .verts
             .iter()
             .enumerate()
-            .find(|(i, v)| (before[*i] - center).len() > 0.5 && (before[*i] - center).len() < 0.9)
+            .find(|(i, _)| (before[*i] - center).len() > 0.5 && (before[*i] - center).len() < 0.9)
             .map(|(i, _)| i)
             .unwrap();
         assert!(bm.verts[rim].co.z > 0.0 && bm.verts[rim].co.z < drag.z);

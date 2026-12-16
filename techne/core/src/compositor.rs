@@ -1553,7 +1553,6 @@ impl Comp {
         let mut items = serde_json::Map::new();
         let mut layers = Vec::new();
         let mut next_item = 100u64;
-        let val = |t: &str, v: serde_json::Value| json!({ "t": t, "v": v });
         let scalar = |a: &Animated<f32>| {
             let mut p = json!({ "t": "Scalar", "v": a.value });
             if !a.keys.is_empty() {

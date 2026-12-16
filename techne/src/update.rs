@@ -20,6 +20,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub available: bool,
+    #[allow(dead_code)]
     pub behind: u32,
     pub current: String,
     pub latest: String,
@@ -676,6 +677,7 @@ impl Updater {
         }
     }
 
+    #[allow(dead_code)]
     pub fn available(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.available) || self.state == State::Ready
     }

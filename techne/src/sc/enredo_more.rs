@@ -50,7 +50,7 @@ fn title_edit(ui: &mut egui::Ui, p: Palette, obj: &mut Json, key: &str, hint: &s
         }
         r.surrender_focus();
         let n = ui.ctx().cumulative_pass_nr();
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("en-focus-next"), n));
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("en-focus-next"), n));
     }
     ch
 }
@@ -61,7 +61,7 @@ fn area(ui: &mut egui::Ui, p: Palette, obj: &mut Json, key: &str, hint: &str, ro
 
 /// The summary under a title (takes the focus when Enter ends the title).
 fn plain_area(ui: &mut egui::Ui, p: Palette, obj: &mut Json, key: &str, hint: &str, rows: usize) -> bool {
-    let flag = egui::Id::new("en-focus-next");
+    let flag = egui::Id::unique("en-focus-next");
     let id = ui.make_persistent_id(("en-area", key));
     if ui.data(|d| d.get_temp::<u64>(flag)).is_some_and(|n| n < ui.ctx().cumulative_pass_nr()) {
         ui.data_mut(|d| d.remove_temp::<u64>(flag));
@@ -104,7 +104,7 @@ fn sec(ui: &mut egui::Ui, p: Palette, title: &str, glyph: &str, default_open: bo
 }
 
 /// A chip that opens a list; returns the index picked.
-fn pick(ui: &mut egui::Ui, p: Palette, id: &str, glyph: &str, text: &str, active: bool, items: &[(String, bool)]) -> Option<usize> {
+fn pick(ui: &mut egui::Ui, p: Palette, _id: &str, glyph: &str, text: &str, active: bool, items: &[(String, bool)]) -> Option<usize> {
     let r = kit::chip(ui, Some(glyph), text, active, p);
     let mut out = None;
     egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
@@ -1210,7 +1210,7 @@ impl EnredoView {
         ui.horizontal(|ui| {
             ui.add_space(20.0);
             ui.spacing_mut().item_spacing.x = 4.0;
-            let auto = ui.data(|d| d.get_temp::<f32>(egui::Id::new("crono-auto"))).unwrap_or(1.0);
+            let auto = ui.data(|d| d.get_temp::<f32>(egui::Id::unique("crono-auto"))).unwrap_or(1.0);
             if kit::icon_button(ui, icons::ZOOM_OUT, "Afastar", false, p).clicked() {
                 self.crono_zoom = Some(self.crono_zoom.unwrap_or(auto) / 1.4);
             }
@@ -1271,7 +1271,7 @@ impl EnredoView {
                 const RH: f32 = 42.0;
                 let w = ui.available_width().max(400.0);
                 let auto = ((w - LAB - CW - 30.0) as f64 / (max - min)).max(1e-4) as f32;
-                ui.data_mut(|d| d.insert_temp(egui::Id::new("crono-auto"), auto));
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("crono-auto"), auto));
                 let ppu = self.crono_zoom.unwrap_or(auto) as f64;
                 let mut lanes: Vec<String> = Vec::new();
                 for t in srcs.iter().flat_map(|s| s.d(&self.data)["tramas"].as_array().into_iter().flatten()) {
@@ -1320,7 +1320,7 @@ impl EnredoView {
                     painter.rect_filled(r, 4.0, c.gamma_multiply(0.12));
                     painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0_f32, c.gamma_multiply(0.6)));
                     painter.text(r.left_top() + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, en::str_of(e, "nome"), kit::medium(11.0), c);
-                    let resp = ui.interact(Rect::from_min_size(r.left_top(), vec2(r.width().max(60.0), 18.0)), ui.id().with(("era", en::str_of(e, "id"))), Sense::click()).on_hover_text("Editar era");
+                    let resp = ui.interact(Rect::from_min_size(r.left_top(), vec2(r.width().max(60.0), 18.0)), ui.scope_id().with(("era", en::str_of(e, "id"))), Sense::click()).on_hover_text("Editar era");
                     if resp.clicked() {
                         edit_era = Some(e.clone());
                     }
@@ -1354,7 +1354,7 @@ impl EnredoView {
                     if !r.intersects(clip) {
                         continue;
                     }
-                    let resp = ui.interact(r, ui.id().with(("crono", &it.book, &it.id)), Sense::click()).on_hover_text(if saga { format!("{} · {}", it.quando, srcs[it.bi].book.title) } else { it.quando.clone() });
+                    let resp = ui.interact(r, ui.scope_id().with(("crono", &it.book, &it.id)), Sense::click()).on_hover_text(if saga { format!("{} · {}", it.quando, srcs[it.bi].book.title) } else { it.quando.clone() });
                     let sel = it.book == current
                         && match &self.sel {
                             Some(Sel::Cena(id)) | Some(Sel::Evento(id)) => id == &it.id,
@@ -1480,7 +1480,7 @@ impl EnredoView {
             let ready = !self.pista_draft.trim().is_empty();
             let button = ui.add_enabled_ui(ready, |ui| kit::primary_icon(ui, icons::PLUS, action, p)).inner.on_hover_text("Adicionar · Enter");
             #[cfg(test)]
-            ui.data_mut(|d| d.insert_temp(egui::Id::new("pista-capture-geometry"), (input.rect, button.rect)));
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique("pista-capture-geometry"), (input.rect, button.rect)));
             capture = (button.clicked() || enter) && ready;
             if capture { self.pista_focus = true; }
         });
@@ -1589,13 +1589,13 @@ impl EnredoView {
                     painter.line_segment([pos2(x - CW / 2.0, o.y + 2.0), pos2(x - CW / 2.0, o.y + 30.0 + RH * order.len() as f32)], Stroke::new(1.0_f32, p.border));
                 }
                 let r = painter.text(pos2(x, o.y + 12.0), egui::Align2::CENTER_CENTER, &k.label, if saga && first { kit::medium(11.0) } else { egui::FontId::proportional(11.0) }, if saga && first { p.accent_strong } else { p.faint });
-                ui.interact(r.expand(4.0), ui.id().with(("pista-col", i)), Sense::hover()).on_hover_text(&k.tip);
+                ui.interact(r.expand(4.0), ui.scope_id().with(("pista-col", i)), Sense::hover()).on_hover_text(&k.tip);
             }
             for (ri, (pbook, pi)) in order.iter().enumerate() {
                 let y = o.y + 30.0 + RH * ri as f32;
                 let row = Rect::from_min_size(pos2(o.x - 8.0, y), vec2(NAME + CW * n as f32 + 16.0, RH - 4.0));
                 let pid = en::str_of(pi, "id").to_string();
-                let resp = ui.interact(row, ui.id().with(("pista", pbook, &pid)), Sense::click());
+                let resp = ui.interact(row, ui.scope_id().with(("pista", pbook, &pid)), Sense::click());
                 let is_sel = *pbook == current && matches!(&self.sel, Some(Sel::Pista(id)) if id == &pid);
                 if is_sel || resp.hovered() {
                     painter.rect_filled(row, 8.0, if is_sel { p.accent_soft } else { p.bg_hover });
@@ -1867,7 +1867,7 @@ mod pista_model_tests {
                     let out = crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 800.0))), ..Default::default() }, |ui| {
                         egui::CentralPanel::default().show(ui, |ui| view.pistas(ui, p, &sources()));
                     });
-                    let (input, button) = ctx.data(|d| d.get_temp::<(Rect, Rect)>(egui::Id::new("pista-capture-geometry"))).unwrap();
+                    let (input, button) = ctx.data(|d| d.get_temp::<(Rect, Rect)>(egui::Id::unique("pista-capture-geometry"))).unwrap();
                     assert!((input.center().y - button.center().y).abs() < 3.0, "{width}: {input:?} {button:?}");
                     assert!(button.right() <= width && input.right() < button.left());
                     assert!(!texts(&out.shapes).contains("Ex.:"));

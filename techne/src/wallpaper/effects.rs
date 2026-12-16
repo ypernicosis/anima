@@ -50,8 +50,8 @@ pub fn apply(img: &mut ColorImage, effect: &str, intensity: &str, density: &str,
     let strength = strength(intensity).clamp(0.0, 1.5);
     let threshold = threshold(density);
     let paper = if light { Color32::from_rgb(0xf6, 0xf1, 0xe2) } else { Color32::from_rgb(0x14, 0x14, 0x1b) };
-    let w = img.size()[0];
-    let h = img.size()[1];
+    let w = img.resolution()[0];
+    let h = img.resolution()[1];
     if w == 0 || h == 0 {
         return;
     }
@@ -228,7 +228,7 @@ mod tests {
     fn dither_keeps_the_picture_size_and_papers_the_foot() {
         let mut img = ColorImage::filled([32, 24], Color32::from_rgb(80, 140, 200));
         apply(&mut img, "dither", "medium", "medium", true, true);
-        assert_eq!(img.size(), [32, 24]);
+        assert_eq!(img.resolution(), [32, 24]);
         assert!(img.pixels().iter().any(|c| *c != Color32::from_rgb(80, 140, 200)));
     }
 }

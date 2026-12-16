@@ -78,7 +78,7 @@ impl Renderer {
         let w = if official { 720usize } else if self.id == "shire" { 512usize } else { 384usize };
         let h = ((w as f32 / aspect.max(0.35)).round() as usize).clamp(200, if w > 500 { 620 } else if w > 400 { 560 } else { 460 });
         if let Some(svg) = self.official {
-            if self.size != [w, h] || self.image.size() != [w, h] {
+            if self.size != [w, h] || self.image.resolution() != [w, h] {
                 if let Some(img) = rasterize(svg, w, h) {
                     self.image = img;
                 }
@@ -364,7 +364,7 @@ impl Canvas {
 }
 
 fn paint_into(c: &Canvas, out: &mut ColorImage) {
-    if out.size() != [c.w, c.h] {
+    if out.resolution() != [c.w, c.h] {
         *out = ColorImage::filled([c.w, c.h], Color32::BLACK);
     }
     out.pixels_mut().copy_from_slice(&c.px);

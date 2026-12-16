@@ -270,7 +270,7 @@ impl Journal {
             self.book = Some(b);
             return;
         }
-        let resp = ui.interact(canvas, ui.id().with("journal-spread"), egui::Sense::click_and_drag());
+        let resp = ui.interact(canvas, ui.scope_id().with("journal-spread"), egui::Sense::click_and_drag());
         self.zoom_and_swipe(ui, &mut b, canvas, &resp);
         self.follow_writing(ui, &mut b, canvas);
         // a page turning: the spread slides in from the side it comes from
@@ -322,7 +322,7 @@ impl Journal {
         // the empty side after the last page: a page waiting to be made
         if let (Look::Spread, (Some(_), None)) = (b.look, b.spread_pages()) {
             let slot = Rect::from_min_max(pos2(spread.center().x, spread.top()), spread.max).shrink(14.0);
-            let r = ui.interact(slot, ui.id().with("journal-new-page"), egui::Sense::click());
+            let r = ui.interact(slot, ui.scope_id().with("journal-new-page"), egui::Sense::click());
             let c = if r.hovered() { p.accent_strong } else { draw::ink_color(p).gamma_multiply(0.25) };
             let pts = [slot.left_top(), slot.right_top(), slot.right_bottom(), slot.left_bottom(), slot.left_top()];
             painter.add(egui::Shape::dashed_line(&pts, Stroke::new(1.2_f32, c), 6.0, 5.0));

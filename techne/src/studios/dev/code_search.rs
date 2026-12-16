@@ -31,6 +31,7 @@ pub struct Hit {
 
 impl Hit {
     /// `arquivo:linha:trecho`
+    #[allow(dead_code)]
     pub fn format(&self) -> String {
         format!("{}:{}:{}", self.file, self.line, self.excerpt)
     }
@@ -238,6 +239,7 @@ impl SearchPanel {
         self.last_run = Some((self.query.clone(), self.case_sensitive, root.to_path_buf()));
     }
 
+    #[allow(dead_code)]
     pub fn open_search(&mut self, root: &Path, query: &str, case_sensitive: bool) {
         self.open = true;
         self.query = query.to_string();
