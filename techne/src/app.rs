@@ -2251,6 +2251,8 @@ impl App {
                 // The sheet is the window's paper: never let a child's size
                 // (or an open dialog) shrink it to the content.
                 ui.set_min_height((card.height() - 2.0).max(0.0));
+                // The shared dock sits at the foot of every studio sheet.
+                self.dock_shell(&mut st, ui);
                 keep = match st.kind {
                     crate::studios::Kind::Home => self.techne_ui(&mut st, ui),
                     crate::studios::Kind::Literature => self.literature_ui(&mut st, ui),
@@ -2261,6 +2263,15 @@ impl App {
                 };
             });
         });
+        if keep {
+            if let Some(rel) = st.dock.open_note.take() {
+                if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+                    st.save(&root);
+                }
+                self.open(&rel, false);
+                return;
+            }
+        }
         if keep && st.switch_vault {
             st.switch_vault = false;
             if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
