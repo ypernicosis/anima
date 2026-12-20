@@ -5,6 +5,7 @@
 //! door. Everything here is pure enough to test without a window.
 
 pub mod history;
+pub mod input;
 pub mod signed;
 pub mod update;
 

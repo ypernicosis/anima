@@ -606,6 +606,172 @@ fn script_sign_update_gera_manifesto_aceito_pelo_cli() {
 }
 
 #[test]
+fn vault_tolerante_aceita_aspas_espacos_til_e_flag_igual() {
+    let home = Home::new("vault-tolerante");
+    let vault = home.dir.join("Meu Vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let vault_c = std::fs::canonicalize(&vault).unwrap();
+    let falso = modo_falso(&home, "ateliet");
+
+    // aspas externas (como vem do "Copiar como nome do caminho" do Finder)
+    let citado = format!("\"{}\"", vault.display());
+    limpa_args_do_modo(&home);
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open", "ateliet", "--vault"])
+        .arg(&citado)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        args_do_modo(&home, &falso).trim(),
+        vault_c.to_string_lossy()
+    );
+    assert_eq!(
+        home.read_config()["last_vault"],
+        vault_c.to_string_lossy().as_ref()
+    );
+
+    // ~/Meu Vault/ (til + barra final) com --open=... e --vault=...
+    limpa_args_do_modo(&home);
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open=ateliet", "--vault=~/Meu Vault/"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        args_do_modo(&home, &falso).trim(),
+        vault_c.to_string_lossy()
+    );
+    assert_eq!(
+        home.read_config()["last_vault"],
+        vault_c.to_string_lossy().as_ref()
+    );
+
+    // barra invertida escapando o espaço
+    limpa_args_do_modo(&home);
+    let escapado = format!("{}/Meu\\ Vault", home.dir.display());
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open", "ateliet", "--vault"])
+        .arg(&escapado)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        args_do_modo(&home, &falso).trim(),
+        vault_c.to_string_lossy()
+    );
+
+    // --file=<caminho com espaço>
+    let nota = vault.join("minha nota.md");
+    std::fs::write(&nota, "oi").unwrap();
+    let nota_c = std::fs::canonicalize(&nota).unwrap();
+    limpa_args_do_modo(&home);
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .arg(format!("--file={}", nota.display()))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(args_do_modo(&home, &falso).trim(), nota_c.to_string_lossy());
+}
+
+#[test]
+fn tema_aceita_maiusculas_e_flag_igual() {
+    let home = Home::new("tema");
+    let falso = modo_falso(&home, "ateliet");
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open=ateliet", "--theme=ESCURO"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(home.read_config()["theme"], "dark");
+
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open", "ateliet", "--theme", " Light "])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(home.read_config()["theme"], "light");
+}
+
+#[test]
+fn estudio_invalido_sai_com_2_listando_os_valores() {
+    for args in [
+        &["--open", "techne", "--studio", "typo"][..],
+        &["--open", "techne", "--studio=typo"][..],
+        &["--open", "techne", "--studio=CINEMA"][..],
+        &["--studio", "typo"][..],
+    ] {
+        let (code, err) = uso_invalido(args);
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(err.contains("estúdio desconhecido"), "{args:?}: {err}");
+        for v in ["letter", "visual", "cinema", "audio", "dev"] {
+            assert!(err.contains(v), "{args:?}: faltou {v}: {err}");
+        }
+    }
+}
+
+#[test]
+fn estudio_valido_passa_com_igual() {
+    let home = Home::new("studio");
+    let falso = modo_falso(&home, "techne");
+    let out = home
+        .animate()
+        .env("ANIMA_TECHNE", &falso)
+        .args(["--open=techne", "--studio=cinema"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(args_do_modo(&home, &falso).trim(), "--studio=cinema");
+}
+
+#[test]
+fn verify_update_aceita_igual() {
+    let (code, err) = uso_invalido(&["--verify-update=/caminho/que/nao/existe"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(!err.contains("argumento desconhecido"), "{err}");
+}
+
+#[test]
 fn list_sobrevive_a_config_corrompida() {
     let home = std::env::temp_dir().join(format!("anima-qa-home-{}", std::process::id()));
     let mac = home.join("Library/Application Support/anima");

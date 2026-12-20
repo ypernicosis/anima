@@ -8,10 +8,9 @@
     windows_subsystem = "windows"
 )]
 
+use anima_core::input::{self, InputError};
 use anima_core::update::{self, Report, Suite};
-use anima_core::{
-    choose_folder, discover, expected_path, signed, vault_name, Config, Install, Mode, Theme,
-};
+use anima_core::{discover, expected_path, signed, vault_name, Config, Install, Mode, Theme};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect, Sense, Stroke, StrokeKind,
     Vec2,
@@ -26,8 +25,50 @@ const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
 const INTER_SEMI: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 const DISPLAY: &[u8] = include_bytes!("../assets/fonts/Newsreader-Italic.ttf");
 
+/// Flags que aceitam `--flag=valor` (Postel): viram `--flag valor` antes do
+/// laço de parsing. `--help` e `--version` não mudam.
+fn expand_equals(args: Vec<String>) -> Vec<String> {
+    const FLAGS: [&str; 7] = [
+        "--open",
+        "--mode",
+        "--vault",
+        "--file",
+        "--studio",
+        "--theme",
+        "--verify-update",
+    ];
+    let mut out = Vec::with_capacity(args.len());
+    for arg in args {
+        if let Some((flag, value)) = arg.split_once('=') {
+            if FLAGS.contains(&flag) {
+                out.push(flag.to_string());
+                out.push(value.to_string());
+                continue;
+            }
+        }
+        out.push(arg);
+    }
+    out
+}
+
+/// Os estúdios que o techne aceita em `--studio`.
+const STUDIOS: [&str; 5] = ["letter", "visual", "cinema", "audio", "dev"];
+
+fn cwd_or_dot() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// Mensagem de erro do CLI para um caminho inválido: causa + dica.
+fn path_error(what: &str, raw: &str, err: InputError, example: &str) -> String {
+    let cause = match err {
+        InputError::Vazio => "o caminho está vazio".to_string(),
+        other => format!("{other}: {}", raw.trim()),
+    };
+    format!("anima: {what}: {cause}. dica: use um caminho existente, ex.: {example}")
+}
+
 fn main() -> eframe::Result {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = expand_equals(std::env::args().skip(1).collect());
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         return Ok(());
@@ -55,6 +96,9 @@ fn main() -> eframe::Result {
     let mut file_arg: Option<PathBuf> = None;
     let mut continue_flag = false;
     let mut verify_update: Option<PathBuf> = None;
+    let cwd = cwd_or_dot();
+    let home = dirs::home_dir();
+    let home = home.as_deref();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -75,10 +119,16 @@ fn main() -> eframe::Result {
             "--studio" => {
                 let Some(v) = args.get(i + 1) else {
                     eprintln!(
-                        "anima: --studio precisa de um nome (letter, visual, cinema, audio, dev)"
+                        "anima: --studio precisa de um nome (letter, visual, cinema, audio ou dev)"
                     );
                     std::process::exit(2);
                 };
+                if !STUDIOS.contains(&v.as_str()) {
+                    eprintln!(
+                        "anima: estúdio desconhecido: {v}; use letter, visual, cinema, audio ou dev"
+                    );
+                    std::process::exit(2);
+                }
                 studio = Some(v.clone());
                 i += 2;
             }
@@ -87,14 +137,15 @@ fn main() -> eframe::Result {
                     eprintln!("anima: --theme precisa de dark ou light");
                     std::process::exit(2);
                 };
-                cfg.theme = match v.as_str() {
-                    "dark" | "escuro" => Theme::Dark,
-                    "light" | "claro" => Theme::Light,
-                    _ => {
-                        eprintln!("anima: tema desconhecido: {v}");
+                match input::parse_theme_input(v) {
+                    Ok(t) => cfg.theme = t,
+                    Err(_) => {
+                        eprintln!(
+                            "anima: tema desconhecido: {v}; use dark ou light (aceita escuro/claro, sem diferenciar maiúsculas)"
+                        );
                         std::process::exit(2);
                     }
-                };
+                }
                 theme_set = true;
                 i += 2;
             }
@@ -103,15 +154,23 @@ fn main() -> eframe::Result {
                     eprintln!("anima: --vault precisa de um caminho");
                     std::process::exit(2);
                 };
-                let path = PathBuf::from(v);
-                if !path.is_dir() {
-                    eprintln!("anima: vault não encontrado: {}", path.display());
-                    std::process::exit(2);
-                }
                 // Keep the config absolute: a relative path breaks the next
                 // launch from another working directory.
-                let path = std::fs::canonicalize(&path).unwrap_or(path);
-                cfg.remember(&path);
+                match input::normalize_vault_input(v, &cwd, home) {
+                    Ok(path) => cfg.remember(&path),
+                    Err(e) => {
+                        eprintln!(
+                            "{}",
+                            path_error(
+                                "vault não encontrado",
+                                v,
+                                e,
+                                "anima --vault \"~/notas\" ou --vault=/caminho/da/pasta"
+                            )
+                        );
+                        std::process::exit(2);
+                    }
+                }
                 i += 2;
             }
             "--file" => {
@@ -119,14 +178,22 @@ fn main() -> eframe::Result {
                     eprintln!("anima: --file precisa de um caminho");
                     std::process::exit(2);
                 };
-                let path = PathBuf::from(v);
-                if !path.is_file() {
-                    eprintln!("anima: arquivo não encontrado: {}", path.display());
-                    std::process::exit(2);
-                }
                 // Absolute path: the mode may be launched from another cwd.
-                let path = std::fs::canonicalize(&path).unwrap_or(path);
-                file_arg = Some(path);
+                match input::normalize_file_input(v, &cwd, home) {
+                    Ok(path) => file_arg = Some(path),
+                    Err(e) => {
+                        eprintln!(
+                            "{}",
+                            path_error(
+                                "arquivo não encontrado",
+                                v,
+                                e,
+                                "anima --open ateliet --file \"~/notas/nota.md\""
+                            )
+                        );
+                        std::process::exit(2);
+                    }
+                }
                 i += 2;
             }
             "--continue" => {
@@ -142,7 +209,7 @@ fn main() -> eframe::Result {
                     eprintln!("anima: --verify-update precisa de uma pasta");
                     std::process::exit(2);
                 }
-                verify_update = Some(PathBuf::from(v));
+                verify_update = Some(input::split_input(v, &cwd, home));
                 i += 2;
             }
             other => {
@@ -350,12 +417,23 @@ fn history_cli(args: &[String]) {
                     eprintln!("anima: --vault precisa de um caminho");
                     std::process::exit(2);
                 };
-                let path = PathBuf::from(v);
-                if !path.is_dir() {
-                    eprintln!("anima: vault não encontrado: {}", path.display());
-                    std::process::exit(2);
+                let cwd = cwd_or_dot();
+                let home = dirs::home_dir();
+                match input::normalize_vault_input(v, &cwd, home.as_deref()) {
+                    Ok(path) => vault = Some(path),
+                    Err(e) => {
+                        eprintln!(
+                            "{}",
+                            path_error(
+                                "vault não encontrado",
+                                v,
+                                e,
+                                "anima --history --vault \"~/notas\""
+                            )
+                        );
+                        std::process::exit(2);
+                    }
                 }
-                vault = Some(path);
                 i += 2;
             }
             other => {
@@ -541,6 +619,8 @@ fn install_style(ctx: &egui::Context, theme: Theme) {
     .into();
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     style.spacing.button_padding = Vec2::new(12.0, 7.0);
+    // Fitts: nenhum alvo clicável do lançador fica abaixo de ~30 px.
+    style.spacing.interact_size = Vec2::new(36.0, 30.0);
     let mut v = if skin.dark {
         egui::Visuals::dark()
     } else {
@@ -680,6 +760,33 @@ fn hairline(painter: &egui::Painter, a: Pos2, b: Pos2, color: Color32) {
     painter.line_segment([a, b], Stroke::new(1.0, color));
 }
 
+/// Quanto uma cor sob o ponteiro pressionado é escurecida (Doherty: o
+/// pressionado aparece no primeiro frame, não no clique).
+fn press_mix(active: bool, down: bool) -> f32 {
+    if active && down {
+        0.20
+    } else {
+        0.0
+    }
+}
+
+/// Cor de repouso misturada para baixo (~20% mais escura) enquanto pressionada.
+fn pressed_color(base: Color32, active: bool, down: bool) -> Color32 {
+    mix(base, Color32::BLACK, press_mix(active, down))
+}
+
+/// Cor de um clique desenhado à mão (link, chip, caixa): repouso → realce no
+/// hover → ~20% mais escura quando pressionado.
+fn link_press_color(rest: Color32, hover: Color32, hovered: bool, down: bool) -> Color32 {
+    if down {
+        pressed_color(hover, true, true)
+    } else if hovered {
+        hover
+    } else {
+        rest
+    }
+}
+
 fn paint_button(
     ui: &egui::Ui,
     rect: Rect,
@@ -687,7 +794,6 @@ fn paint_button(
     primary: bool,
     enabled: bool,
     skin: Skin,
-    hover: bool,
 ) -> egui::Response {
     let resp = ui.interact(
         rect,
@@ -704,31 +810,45 @@ fn paint_button(
     } else {
         resp
     };
+    let down = enabled && resp.is_pointer_button_down_on();
+    let hover = enabled && resp.hovered();
     let (fill, text) = if !enabled {
         (Color32::TRANSPARENT, skin.faint)
     } else if primary {
-        (
-            if hover {
-                skin.hover(skin.accent, 0.12)
-            } else {
-                skin.accent
-            },
-            skin.accent_ink,
-        )
+        let base = if down {
+            pressed_color(skin.accent, true, true)
+        } else if hover {
+            skin.hover(skin.accent, 0.12)
+        } else {
+            skin.accent
+        };
+        (base, skin.accent_ink)
     } else {
+        let base = if hover || down {
+            skin.panel_hi
+        } else {
+            Color32::TRANSPARENT
+        };
         (
-            if hover {
-                skin.panel_hi
+            if down {
+                pressed_color(base, true, true)
             } else {
-                Color32::TRANSPARENT
+                base
             },
-            skin.muted,
+            pressed_color(skin.muted, true, down),
         )
     };
     let stroke = if primary || !enabled {
         Stroke::NONE
     } else {
-        Stroke::new(1.0, skin.border)
+        Stroke::new(
+            1.0,
+            if down {
+                skin.border_strong
+            } else {
+                skin.border
+            },
+        )
     };
     ui.painter()
         .rect(rect, 2.0, fill, stroke, StrokeKind::Inside);
@@ -759,6 +879,240 @@ struct UpdateState {
     status: Option<Result<(), String>>,
     suite: Option<Suite>,
     rx: Option<Receiver<UpdateMsg>>,
+    /// Nº de passos do plano em execução (0 = nem chegou a montar o plano).
+    total: usize,
+    /// Versão do manifesto verificado.
+    version: Option<String>,
+    /// O log técnico começa fechado (carga cognitiva).
+    details_open: bool,
+    /// Relatório final da última tentativa (passos e erro).
+    last: Option<Report>,
+}
+
+/// Quantos passos o log mostra iniciados: `update::run` ecoa `$ comando`
+/// antes de rodar cada passo.
+fn update_started(log: &[String]) -> usize {
+    log.iter().filter(|l| l.starts_with("$ ")).count()
+}
+
+/// Progresso derivado do log: `(done, total)`.
+/// `done` = iniciados - 1 enquanto roda (o passo atual ainda não acabou) e
+/// `total` no sucesso; no erro, só os passos anteriores ao que falhou contam.
+fn step_progress(log: &[String], total: usize, running: bool, ok: bool) -> (usize, usize) {
+    if total == 0 {
+        return (0, 0);
+    }
+    if !running && ok {
+        return (total, total);
+    }
+    let started = update_started(log);
+    (started.saturating_sub(1).min(total), total)
+}
+
+/// Fração preenchida da barra de progresso, sempre em 0.0..=1.0.
+fn progress_fraction(done: usize, total: usize) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (done as f32 / total as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// Rótulo curto acima da barra: "passo 2 de 7 · faltam 5", "concluída · 7 de 7".
+fn progress_label(log: &[String], total: usize, running: bool, ok: bool) -> String {
+    if total == 0 {
+        return if running {
+            "preparando…".into()
+        } else {
+            "nenhum passo rodou".into()
+        };
+    }
+    let (done, total) = step_progress(log, total, running, ok);
+    if !running && ok {
+        return format!("concluída · {total} de {total}");
+    }
+    let started = update_started(log).max(1).min(total);
+    if !running {
+        format!("interrompida no passo {started} de {total}")
+    } else {
+        let faltam = total.saturating_sub(done);
+        format!("passo {started} de {total} · faltam {faltam}")
+    }
+}
+
+/// Linha de status curta no lugar do log monolítico.
+fn short_status(log: &[String], running: bool, ok: bool) -> String {
+    if running {
+        match log.iter().rev().find(|l| !l.trim().is_empty()) {
+            Some(line) => elide(line, 88),
+            None => "conferindo assinatura…".into(),
+        }
+    } else if ok {
+        "suíte atualizada".into()
+    } else {
+        "a atualização parou".into()
+    }
+}
+
+/// Rótulo do passo + barra fina de 4 px com largura proporcional ao progresso.
+fn progress_bar(
+    ui: &mut egui::Ui,
+    log: &[String],
+    total: usize,
+    running: bool,
+    ok: bool,
+    skin: Skin,
+) {
+    ui.label(
+        egui::RichText::new(progress_label(log, total, running, ok))
+            .font(medium(11.5))
+            .color(skin.muted),
+    );
+    ui.add_space(6.0);
+    let (done, total) = step_progress(log, total, running, ok);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 2.0, skin.border);
+    let frac = progress_fraction(done, total);
+    if frac > 0.0 {
+        let w = (rect.width() * frac).max(4.0);
+        let fill = Rect::from_min_size(rect.min, Vec2::new(w, rect.height()));
+        p.rect_filled(fill, 2.0, skin.accent);
+    }
+}
+
+/// O log técnico sob demanda: só aparece com "detalhes técnicos" aberto.
+fn log_area(ui: &mut egui::Ui, log: &[String], skin: Skin, max_height: f32) {
+    egui::Frame::new()
+        .fill(if skin.dark {
+            Color32::from_rgb(0x0D, 0x0D, 0x10)
+        } else {
+            Color32::from_rgb(0xE4, 0xE0, 0xD6)
+        })
+        .stroke(Stroke::new(1.0, skin.border))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .min_scrolled_height(max_height.min(160.0))
+                .stick_to_bottom(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let texto = if log.is_empty() {
+                        "…".to_string()
+                    } else {
+                        log.join("\n")
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(texto)
+                                .font(FontId::monospace(10.5))
+                                .color(skin.muted),
+                        )
+                        .selectable(true),
+                    );
+                });
+        });
+}
+
+/// Toggle discreto do log técnico, com alvo de 32 px de altura e pressionado
+/// imediato.
+fn details_toggle(ui: &mut egui::Ui, open: bool, skin: Skin) -> bool {
+    let label = if open {
+        "▾ ocultar detalhes técnicos"
+    } else {
+        "▸ detalhes técnicos"
+    };
+    let measure = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), medium(10.5), skin.muted);
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(measure.size().x + 12.0, 32.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let down = resp.is_pointer_button_down_on();
+    let color = link_press_color(skin.muted, skin.text, resp.hovered(), down);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), medium(10.5), color);
+    let pos = Pos2::new(rect.left() + 6.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, color);
+    resp.clicked()
+}
+
+/// Botão do modal com 32 px de altura (Fitts).
+fn modal_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    width: f32,
+    primary: bool,
+    enabled: bool,
+    skin: Skin,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::hover());
+    paint_button(ui, rect, label, primary, enabled, skin)
+}
+
+// ── geometria do lançador ───────────────────────────────────────────────────
+
+const CARD_H: f32 = 268.0;
+const VAULT_PANEL_H: f32 = 104.0;
+
+/// (rótulo continuar, caminho do app, botão): mesma coluna, dentro do cartão
+/// de 268 px, sem sobreposição — rótulo → 8 px → botão → 7 px → caminho.
+fn card_footer_rects(card: Rect, has_continue: bool) -> (Option<Rect>, Rect, Rect) {
+    let left = card.left() + 24.0;
+    let right = card.right() - 24.0;
+    let button = Rect::from_min_max(
+        Pos2::new(left, card.bottom() - 26.0 - 32.0),
+        Pos2::new(right, card.bottom() - 26.0),
+    );
+    let path = Rect::from_min_size(
+        Pos2::new(left, card.bottom() - 19.0),
+        Vec2::new(right - left, 12.0),
+    );
+    let cont = has_continue.then(|| {
+        Rect::from_min_size(
+            Pos2::new(left, button.top() - 8.0 - 13.0),
+            Vec2::new(right - left, 13.0),
+        )
+    });
+    (cont, path, button)
+}
+
+/// (escolher, revelar) na linha de cima do painel do vault: 96×32 e 80×32.
+fn vault_button_rects(panel: Rect) -> (Rect, Rect) {
+    let y = panel.top() + 14.0;
+    let reveal = Rect::from_min_size(
+        Pos2::new(panel.right() - 18.0 - 80.0, y),
+        Vec2::new(80.0, 32.0),
+    );
+    let choose = Rect::from_min_size(
+        Pos2::new(reveal.left() - 8.0 - 96.0, y),
+        Vec2::new(96.0, 32.0),
+    );
+    (choose, reveal)
+}
+
+/// Faixa dos chips de recentes na linha de baixo do painel do vault (32 px).
+fn vault_recent_rect(panel: Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(panel.left() + 22.0, panel.top() + 64.0),
+        Vec2::new(panel.width() - 40.0, 32.0),
+    )
+}
+
+/// Teclado do lançador: 1/2 e setas só trocam o destaque; enter abre (em `ui`).
+fn next_selection(current: Mode, n1: bool, n2: bool, left: bool, right: bool) -> Mode {
+    if n1 || left {
+        Mode::Ateliet
+    } else if n2 || right {
+        Mode::Techne
+    } else {
+        current
+    }
 }
 
 /// De onde tentamos achar a suíte: o override, o cwd, o executável e, em
@@ -796,6 +1150,8 @@ struct Anima {
     screenshot_started: Option<Instant>,
     screenshot_taken: bool,
     update: UpdateState,
+    /// Escolha de pasta em andamento (o `osascript` roda fora da UI).
+    vault_pick: Option<Receiver<Option<PathBuf>>>,
 }
 
 impl Anima {
@@ -816,6 +1172,7 @@ impl Anima {
             screenshot_started: None,
             screenshot_taken: false,
             update: UpdateState::default(),
+            vault_pick: None,
         }
     }
 
@@ -912,11 +1269,42 @@ impl Anima {
         }
     }
 
-    fn pick_vault(&mut self) {
-        if let Some(path) = choose_folder() {
-            self.config.remember(&path);
-            self.vault = Some(path);
-            self.save_config();
+    /// Dispara o seletor nativo numa thread: a janela continua respondendo
+    /// (e mostra "escolhendo…") enquanto o `osascript` espera a pessoa.
+    fn pick_vault(&mut self, ctx: &egui::Context) {
+        if self.vault_pick.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.vault_pick = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let picked = anima_core::choose_folder();
+            let _ = tx.send(picked);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Drena a escolha de pasta sem bloquear; pede repaint curto enquanto
+    /// o seletor está aberto.
+    fn poll_vault_pick(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.vault_pick.as_ref() else {
+            return;
+        };
+        let finished = match rx.try_recv() {
+            Ok(picked) => Some(picked),
+            Err(mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(mpsc::TryRecvError::Empty) => None,
+        };
+        match finished {
+            Some(Some(path)) => {
+                self.vault_pick = None;
+                self.config.remember(&path);
+                self.vault = Some(path);
+                self.save_config();
+            }
+            Some(None) => self.vault_pick = None,
+            None => ctx.request_repaint_after(Duration::from_millis(80)),
         }
     }
 
@@ -936,6 +1324,10 @@ impl Anima {
         self.update.log.clear();
         self.update.status = None;
         self.update.suite = None;
+        self.update.total = 0;
+        self.update.version = None;
+        self.update.details_open = false;
+        self.update.last = None;
 
         let Some(suite) = find_suite() else {
             let inicio = std::env::current_dir()
@@ -1000,6 +1392,8 @@ impl Anima {
             }
         ));
         let passos = prepared.steps;
+        self.update.total = passos.len();
+        self.update.version = Some(prepared.update.manifest.version.clone());
 
         let (tx, rx) = mpsc::channel();
         self.update.rx = Some(rx);
@@ -1060,6 +1454,7 @@ impl Anima {
             } else {
                 Err(report
                     .error
+                    .clone()
                     .unwrap_or_else(|| "a atualização falhou".into()))
             });
             self.update.log.push(if ok {
@@ -1067,6 +1462,7 @@ impl Anima {
             } else {
                 "✗ interrompido".into()
             });
+            self.update.last = Some(report);
             ctx.request_repaint();
         } else if self.update.running {
             ctx.request_repaint_after(Duration::from_millis(120));
@@ -1089,7 +1485,18 @@ impl Anima {
         } else {
             Color32::from_black_alpha(70)
         };
+        let running = self.update.running;
+        let ok = matches!(self.update.status, Some(Ok(())));
+        let failed = matches!(self.update.status, Some(Err(_)));
+        let error_text = match &self.update.status {
+            Some(Err(e)) => Some(e.clone()),
+            _ => None,
+        };
         let mut fechar = false;
+        let mut retry = false;
+        let mut copiar = false;
+        let mut abrir: Option<Mode> = None;
+        let mut toggle_detalhes = false;
         let modal = egui::Modal::new(egui::Id::unique("atualizar-suite"))
             .frame(frame)
             .backdrop_color(backdrop)
@@ -1123,72 +1530,185 @@ impl Anima {
                 }
                 ui.add_space(12.0);
 
-                egui::Frame::new()
-                    .fill(if skin.dark {
-                        Color32::from_rgb(0x0D, 0x0D, 0x10)
-                    } else {
-                        Color32::from_rgb(0xE4, 0xE0, 0xD6)
-                    })
-                    .stroke(Stroke::new(1.0, skin.border))
-                    .corner_radius(3.0)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(320.0)
-                            .min_scrolled_height(180.0)
-                            .stick_to_bottom(true)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                let texto = if self.update.log.is_empty() {
-                                    "…".to_string()
-                                } else {
-                                    self.update.log.join("\n")
-                                };
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(texto)
-                                            .font(FontId::monospace(10.5))
-                                            .color(skin.muted),
-                                    )
-                                    .selectable(true),
+                if running {
+                    progress_bar(ui, &self.update.log, self.update.total, true, false, skin);
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(short_status(&self.update.log, true, false))
+                            .font(FontId::new(11.5, FontFamily::Proportional))
+                            .color(skin.muted),
+                    );
+                    ui.add_space(6.0);
+                    toggle_detalhes = details_toggle(ui, self.update.details_open, skin);
+                    if self.update.details_open {
+                        ui.add_space(6.0);
+                        log_area(ui, &self.update.log, skin, 220.0);
+                    }
+                } else if ok {
+                    // Barra cheia + "concluída · N de N" antes do bloco de fecho.
+                    progress_bar(ui, &self.update.log, self.update.total, false, true, skin);
+                    ui.add_space(8.0);
+                    // Pico-Fim: check, versão, o que foi reinstalado e o próximo passo.
+                    egui::Frame::new()
+                        .fill(skin.accent_soft)
+                        .stroke(Stroke::new(1.0, skin.accent))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(16, 14))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("✓")
+                                        .font(semibold(22.0))
+                                        .color(skin.accent_text),
                                 );
+                                ui.add_space(6.0);
+                                ui.vertical(|ui| {
+                                    let title = match &self.update.version {
+                                        Some(v) => format!("suíte atualizada · versão {v}"),
+                                        None => "suíte atualizada".to_string(),
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(title)
+                                            .font(semibold(14.5))
+                                            .color(skin.text),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        egui::RichText::new("reinstalados: anima, ateliet, techne")
+                                            .font(FontId::new(11.5, FontFamily::Proportional))
+                                            .color(skin.muted),
+                                    );
+                                });
                             });
-                    });
+                        });
+                    ui.add_space(8.0);
+                    toggle_detalhes = details_toggle(ui, self.update.details_open, skin);
+                    if self.update.details_open {
+                        ui.add_space(6.0);
+                        log_area(ui, &self.update.log, skin, 180.0);
+                    }
+                } else if failed {
+                    if self.update.total > 0 {
+                        progress_bar(ui, &self.update.log, self.update.total, false, false, skin);
+                        ui.add_space(8.0);
+                    }
+                    let texto = error_text
+                        .clone()
+                        .unwrap_or_else(|| "a atualização falhou".into());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(texto)
+                                .font(medium(12.5))
+                                .color(skin.error),
+                        )
+                        .selectable(true),
+                    );
+                    if let Some(step) = self.update.last.as_ref().and_then(|r| r.steps.last()) {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "parou em: {step} · o que já tinha rodado foi mantido"
+                            ))
+                            .font(FontId::new(11.0, FontFamily::Proportional))
+                            .color(skin.muted),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    toggle_detalhes = details_toggle(ui, self.update.details_open, skin);
+                    if self.update.details_open {
+                        ui.add_space(6.0);
+                        log_area(ui, &self.update.log, skin, 180.0);
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new("pronto")
+                            .font(medium(11.5))
+                            .color(skin.muted),
+                    );
+                    ui.add_space(6.0);
+                    toggle_detalhes = details_toggle(ui, self.update.details_open, skin);
+                    if self.update.details_open {
+                        ui.add_space(6.0);
+                        log_area(ui, &self.update.log, skin, 180.0);
+                    }
+                }
 
-                ui.add_space(12.0);
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    if self.update.running {
+                    if running {
                         ui.spinner();
                         ui.label(
                             egui::RichText::new("atualizando…")
                                 .font(medium(11.5))
                                 .color(skin.muted),
                         );
-                    } else {
-                        let (texto, cor) = match &self.update.status {
-                            Some(Ok(())) => ("suíte atualizada".to_string(), skin.accent_text),
-                            Some(Err(erro)) => (erro.clone(), skin.error),
-                            None => ("pronto".to_string(), skin.muted),
-                        };
-                        ui.label(egui::RichText::new(texto).font(medium(11.5)).color(cor));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(104.0, 30.0), Sense::hover());
-                        let hover = rect
-                            .contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO));
-                        if paint_button(ui, rect, "fechar", true, !self.update.running, skin, hover)
-                            .clicked()
-                        {
+                        if running {
+                            // Enquanto roda, fechar fica desabilitado (e esc não fecha).
+                            modal_button(ui, "fechar", 104.0, false, false, skin);
+                        } else if ok {
+                            // Único preenchido do estado de sucesso.
+                            if modal_button(ui, "fechar", 104.0, true, true, skin).clicked() {
+                                fechar = true;
+                            }
+                            for mode in [Mode::Techne, Mode::Ateliet] {
+                                let found = self.install(mode).found();
+                                let label = format!("abrir {}", mode.id());
+                                let r = modal_button(ui, &label, 128.0, false, found, skin);
+                                if !found {
+                                    r.on_hover_text(format!(
+                                        "{} não está instalado em {}",
+                                        mode.id(),
+                                        expected_path(mode).display()
+                                    ));
+                                } else if r.clicked() {
+                                    abrir = Some(mode);
+                                }
+                            }
+                        } else if failed {
+                            // Único preenchido do estado de erro.
+                            if modal_button(ui, "tentar de novo", 132.0, true, true, skin).clicked()
+                            {
+                                retry = true;
+                            }
+                            if modal_button(ui, "copiar log", 112.0, false, true, skin).clicked() {
+                                copiar = true;
+                            }
+                            if modal_button(ui, "fechar", 92.0, false, true, skin).clicked() {
+                                fechar = true;
+                            }
+                        } else if modal_button(ui, "fechar", 104.0, true, true, skin).clicked() {
                             fechar = true;
                         }
                     });
                 });
             });
 
-        if !self.update.running && (fechar || modal.should_close()) {
+        if toggle_detalhes {
+            self.update.details_open = !self.update.details_open;
+        }
+        if !running && (fechar || modal.should_close()) {
             self.update.open = false;
+        }
+        if copiar {
+            ctx.copy_text(self.update.log.join("\n"));
+            self.note("log copiado", false);
+        }
+        if retry {
+            // Zera o estado e tenta de novo sem fechar o modal.
+            self.update.running = false;
+            self.update.status = None;
+            self.update.log.clear();
+            self.update.rx = None;
+            self.update.last = None;
+            self.update.total = 0;
+            self.update.version = None;
+            self.start_update(ctx);
+        }
+        if let Some(mode) = abrir {
+            self.update.open = false;
+            self.open(mode, ctx);
         }
     }
 
@@ -1211,62 +1731,48 @@ impl Anima {
             display(31.0),
             skin.text,
         );
-        p.text(
-            Pos2::new(left + 132.0, top + 15.0),
-            Align2::LEFT_TOP,
-            "a suíte",
-            medium(10.0),
-            skin.faint,
-        );
 
-        // theme and version, right aligned
+        // Tema e atualizar: links com alvo ≥ 30 px (Fitts) e pressionado imediato.
         let theme_label = if skin.dark { "claro" } else { "escuro" };
-        let tr = p.text(
-            Pos2::new(rect.right() - 36.0, top + 9.0),
-            Align2::RIGHT_TOP,
-            theme_label,
-            medium(11.0),
-            skin.muted,
-        );
-        let hit = Rect::from_min_max(
-            Pos2::new(tr.left() - 8.0, tr.top() - 6.0),
-            Pos2::new(tr.right() + 8.0, tr.bottom() + 6.0),
-        );
-        let resp = ui
-            .interact(hit, ui.scope_id().with("theme"), Sense::click())
+        let theme_w = p
+            .layout_no_wrap(theme_label.to_string(), medium(11.0), skin.muted)
+            .size();
+        let theme_pos = Pos2::new(rect.right() - 36.0 - theme_w.x, top + 9.0);
+        let theme_rect = Rect::from_min_size(theme_pos, theme_w);
+        let theme_resp = ui
+            .interact(
+                theme_rect.expand2(Vec2::new(10.0, 10.0)),
+                ui.scope_id().with("theme"),
+                Sense::click(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
-        if resp.hovered() {
-            p.text(
-                Pos2::new(rect.right() - 36.0, top + 9.0),
-                Align2::RIGHT_TOP,
-                theme_label,
-                medium(11.0),
-                skin.text,
-            );
-        }
-        if resp.clicked() {
+        let theme_down = theme_resp.is_pointer_button_down_on();
+        let theme_color = link_press_color(skin.muted, skin.text, theme_resp.hovered(), theme_down);
+        let theme_galley = p.layout_no_wrap(theme_label.to_string(), medium(11.0), theme_color);
+        p.galley(theme_pos, theme_galley, theme_color);
+        if theme_resp.clicked() {
             self.toggle_theme(ctx);
         }
 
-        // atualizar a suíte, discreto, ao lado do tema
+        // Atualizar a suíte, discreto, ao lado do tema.
         let update_label = "atualizar";
-        let medida = p.layout_no_wrap(update_label.to_string(), medium(11.0), skin.muted);
-        let update_pos = Pos2::new(tr.left() - 18.0 - medida.size().x, top + 9.0);
-        let update_hit =
-            Rect::from_min_size(update_pos, medida.size()).expand2(Vec2::new(8.0, 6.0));
+        let update_w = p
+            .layout_no_wrap(update_label.to_string(), medium(11.0), skin.muted)
+            .size();
+        let update_pos = Pos2::new(theme_rect.left() - 24.0 - update_w.x, top + 9.0);
+        let update_rect = Rect::from_min_size(update_pos, update_w);
         let update_resp = ui
-            .interact(update_hit, ui.scope_id().with("update"), Sense::click())
+            .interact(
+                update_rect.expand2(Vec2::new(10.0, 10.0)),
+                ui.scope_id().with("update"),
+                Sense::click(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
-        let update_color = if update_resp.hovered() {
-            skin.text
-        } else {
-            skin.muted
-        };
-        p.galley(
-            update_pos,
-            p.layout_no_wrap(update_label.to_string(), medium(11.0), update_color),
-            update_color,
-        );
+        let update_down = update_resp.is_pointer_button_down_on();
+        let update_color =
+            link_press_color(skin.muted, skin.text, update_resp.hovered(), update_down);
+        let update_galley = p.layout_no_wrap(update_label.to_string(), medium(11.0), update_color);
+        p.galley(update_pos, update_galley, update_color);
         if update_resp.clicked() {
             self.start_update(ctx);
         }
@@ -1274,7 +1780,7 @@ impl Anima {
         p.text(
             Pos2::new(rect.right() - 36.0, top + 27.0),
             Align2::RIGHT_TOP,
-            format!("v{}", anima_core::VERSION),
+            format!("v{} · rust · local-first", anima_core::VERSION),
             FontId::monospace(9.5),
             skin.faint,
         );
@@ -1371,13 +1877,17 @@ impl Anima {
             skin.muted,
             rect.width() - 48.0,
         );
-        p.galley(Pos2::new(x, y + 120.0), desc, skin.muted);
+        p.galley(Pos2::new(x, y + 116.0), desc, skin.muted);
 
-        if let Some(label) = continue_label(&self.config, mode, self.vault.as_deref()) {
+        // Conectividade: continuar fica colado no botão (8 px), na mesma coluna;
+        // o caminho do app desce para o rodapé do cartão.
+        let continue_label = continue_label(&self.config, mode, self.vault.as_deref());
+        let (cont_rect, path_rect, btn) = card_footer_rects(rect, continue_label.is_some());
+        if let (Some(label), Some(cont_rect)) = (continue_label.as_deref(), cont_rect) {
             p.text(
-                Pos2::new(x, rect.bottom() - 84.0),
+                cont_rect.min,
                 Align2::LEFT_TOP,
-                elide(&label, 54),
+                elide(label, 54),
                 medium(10.5),
                 skin.accent_text,
             );
@@ -1386,7 +1896,7 @@ impl Anima {
         if let Some(path) = install.display_path() {
             let text = path.to_string_lossy();
             p.text(
-                Pos2::new(x, rect.bottom() - 62.0),
+                path_rect.min,
                 Align2::LEFT_TOP,
                 elide(&text, 52),
                 FontId::monospace(9.0),
@@ -1395,7 +1905,7 @@ impl Anima {
         } else {
             let text = expected_path(mode);
             p.text(
-                Pos2::new(x, rect.bottom() - 62.0),
+                path_rect.min,
                 Align2::LEFT_TOP,
                 format!("esperado em {}", elide(&text.to_string_lossy(), 44)),
                 FontId::monospace(9.0),
@@ -1403,23 +1913,16 @@ impl Anima {
             );
         }
 
-        let btn = Rect::from_min_max(
-            Pos2::new(x, rect.bottom() - 46.0),
-            Pos2::new(rect.right() - 24.0, rect.bottom() - 18.0),
-        );
-        let b = paint_button(
-            ui,
-            btn,
-            if install.found() {
-                "abrir  ↵"
-            } else {
-                "indisponível"
-            },
-            selected || hover,
-            install.found(),
-            skin,
-            hover,
-        );
+        let button_label = if !install.found() {
+            "indisponível"
+        } else if continue_label.is_some() {
+            "continuar  ↵"
+        } else {
+            "abrir  ↵"
+        };
+        // Von Restorff: preenchido só no cartão selecionado; hover já aparece
+        // no fundo e na borda do cartão.
+        let b = paint_button(ui, btn, button_label, selected, install.found(), skin);
         if b.clicked() {
             self.open(mode, ui.ctx());
         }
@@ -1429,6 +1932,9 @@ impl Anima {
         hover
     }
 
+    /// Cofre + recentes num só bloco (Conectividade + Proximidade): linha de
+    /// cima com nome, caminho e botões; hairline interna; linha de baixo com
+    /// os chips de recentes (ou o texto de vazio).
     fn vault_panel(&mut self, ui: &mut egui::Ui, rect: Rect, skin: Skin) {
         let p = ui.painter().clone();
         p.rect(
@@ -1439,22 +1945,20 @@ impl Anima {
             StrokeKind::Inside,
         );
         let x = rect.left() + 22.0;
-        p.galley(
-            Pos2::new(x, rect.top() + 14.0),
-            tracked(&p, "vault", 9.0, skin.faint),
-            skin.faint,
-        );
+        let eyebrow = tracked(&p, "vault", 9.0, skin.faint);
+        let value_x = x + eyebrow.size().x + 12.0;
+        p.galley(Pos2::new(x, rect.top() + 14.0), eyebrow, skin.faint);
         match &self.vault {
             Some(v) => {
                 p.text(
-                    Pos2::new(x + 64.0, rect.top() + 12.0),
+                    Pos2::new(value_x, rect.top() + 12.0),
                     Align2::LEFT_TOP,
                     vault_name(v),
                     semibold(13.0),
                     skin.text,
                 );
                 p.text(
-                    Pos2::new(x + 64.0, rect.top() + 34.0),
+                    Pos2::new(value_x, rect.top() + 33.0),
                     Align2::LEFT_TOP,
                     elide(&v.to_string_lossy(), 78),
                     FontId::monospace(9.5),
@@ -1463,14 +1967,14 @@ impl Anima {
             }
             None => {
                 p.text(
-                    Pos2::new(x + 64.0, rect.top() + 12.0),
+                    Pos2::new(value_x, rect.top() + 12.0),
                     Align2::LEFT_TOP,
                     "nenhum escolhido",
                     semibold(13.0),
                     skin.muted,
                 );
                 p.text(
-                    Pos2::new(x + 64.0, rect.top() + 34.0),
+                    Pos2::new(value_x, rect.top() + 33.0),
                     Align2::LEFT_TOP,
                     "o app abre no seletor de vault",
                     FontId::monospace(9.5),
@@ -1478,71 +1982,62 @@ impl Anima {
                 );
             }
         }
-        let choose = Rect::from_min_max(
-            Pos2::new(rect.right() - 190.0, rect.top() + 20.0),
-            Pos2::new(rect.right() - 100.0, rect.top() + 50.0),
+        hairline(
+            &p,
+            Pos2::new(x, rect.top() + 56.0),
+            Pos2::new(rect.right() - 18.0, rect.top() + 56.0),
+            skin.border,
         );
-        if paint_button(
-            ui,
-            choose,
-            "escolher…",
-            false,
-            true,
-            skin,
-            choose.contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO)),
-        )
-        .clicked()
-        {
-            self.pick_vault();
+
+        let (choose, reveal) = vault_button_rects(rect);
+        let pending = self.vault_pick.is_some();
+        let choose_label = if pending {
+            "escolhendo…"
+        } else {
+            "escolher…"
+        };
+        if paint_button(ui, choose, choose_label, false, !pending, skin).clicked() {
+            let ctx = ui.ctx().clone();
+            self.pick_vault(&ctx);
         }
         if let Some(v) = self.vault.clone() {
-            let reveal = Rect::from_min_max(
-                Pos2::new(rect.right() - 92.0, rect.top() + 20.0),
-                Pos2::new(rect.right() - 18.0, rect.top() + 50.0),
-            );
-            if paint_button(
-                ui,
-                reveal,
-                "revelar",
-                false,
-                true,
-                skin,
-                reveal.contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or(Pos2::ZERO)),
-            )
-            .clicked()
-            {
+            if paint_button(ui, reveal, "revelar", false, true, skin).clicked() {
                 let _ = anima_core::reveal(&v);
             }
         }
+
+        let row = vault_recent_rect(rect);
+        self.recent(ui, row, skin);
     }
 
+    /// Chips dos vaults recentes (até 4), dentro do painel do cofre: 32 px de
+    /// altura, pressionado imediato e tooltip com o caminho.
     fn recent(&mut self, ui: &mut egui::Ui, rect: Rect, skin: Skin) {
         let p = ui.painter().clone();
-        p.galley(
-            Pos2::new(rect.left(), rect.top() + 2.0),
-            tracked(&p, "recentes", 9.0, skin.faint),
-            skin.faint,
-        );
+        let eyebrow = tracked(&p, "recentes", 9.0, skin.faint);
+        let label_pos = Pos2::new(rect.left(), rect.center().y - eyebrow.size().y / 2.0);
+        let start_x = rect.left() + eyebrow.size().x + 12.0;
+        p.galley(label_pos, eyebrow, skin.faint);
         let entries: Vec<anima_core::VaultEntry> =
             self.config.recent().iter().take(4).cloned().collect();
         if entries.is_empty() {
             p.text(
-                Pos2::new(rect.left() + 78.0, rect.top() + 1.0),
-                Align2::LEFT_TOP,
+                Pos2::new(start_x, rect.center().y),
+                Align2::LEFT_CENTER,
                 "o primeiro vault vira o padrão",
                 FontId::new(11.5, FontFamily::Proportional),
                 skin.faint,
             );
             return;
         }
-        let mut x = rect.left() + 78.0;
+        let mut x = start_x;
         for entry in entries {
             let label = entry.name.clone();
             let w = 26.0
                 + p.layout_no_wrap(label.clone(), medium(11.0), skin.text)
                     .size()
                     .x;
-            let chip = Rect::from_min_size(Pos2::new(x, rect.top() - 6.0), Vec2::new(w, 28.0));
+            let chip = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, 32.0));
             if chip.right() > rect.right() {
                 break;
             }
@@ -1557,25 +2052,37 @@ impl Anima {
                 .on_hover_text(entry.path.display().to_string());
             let on = self.vault.as_deref() == Some(entry.path.as_path());
             let hover = resp.hovered();
+            let down = resp.is_pointer_button_down_on();
+            let base = if on {
+                skin.accent_soft
+            } else if hover || down {
+                skin.panel_hi
+            } else {
+                Color32::TRANSPARENT
+            };
             p.rect(
                 chip,
                 2.0,
-                if on {
-                    skin.accent_soft
-                } else if hover {
-                    skin.panel_hi
+                if down {
+                    pressed_color(base, true, true)
                 } else {
-                    Color32::TRANSPARENT
+                    base
                 },
                 Stroke::new(1.0, if on { skin.accent } else { skin.border }),
                 StrokeKind::Inside,
+            );
+            let text_color = link_press_color(
+                if on { skin.text } else { skin.muted },
+                skin.text,
+                hover,
+                down,
             );
             p.text(
                 chip.center(),
                 Align2::CENTER_CENTER,
                 label,
                 medium(11.0),
-                if on { skin.text } else { skin.muted },
+                text_color,
             );
             if resp.clicked() {
                 self.vault = Some(entry.path.clone());
@@ -1595,15 +2102,25 @@ impl Anima {
             Pos2::new(rect.right() - 36.0, y - 12.0),
             skin.border,
         );
+        // Miller: dois blocos de atalhos com ~18 px de folga (modos × ações).
+        let shortcuts_modes = "1 ateliet · 2 techne";
+        let shortcuts_actions = "enter abrir · t tema · esc sair";
+        let g1 = p.layout_no_wrap(
+            shortcuts_modes.to_string(),
+            FontId::monospace(9.5),
+            skin.faint,
+        );
+        let x2 = rect.left() + 36.0 + g1.size().x + 18.0;
+        p.galley(Pos2::new(rect.left() + 36.0, y), g1, skin.faint);
         p.text(
-            Pos2::new(rect.left() + 36.0, y),
+            Pos2::new(x2, y),
             Align2::LEFT_TOP,
-            "1 ateliet   2 techne   enter abrir   t tema   esc sair",
+            shortcuts_actions,
             FontId::monospace(9.5),
             skin.faint,
         );
 
-        // keep-open toggle
+        // "manter aberto": alvo de 32 px de altura, da caixa ao fim do rótulo.
         let label = "manter aberto";
         let w = p
             .layout_no_wrap(label.to_string(), medium(10.0), skin.muted)
@@ -1613,23 +2130,28 @@ impl Anima {
         let text_x = right - w;
         let box_rect = Rect::from_center_size(Pos2::new(text_x - 12.0, y + 5.0), Vec2::splat(11.0));
         let hit = Rect::from_min_max(
-            Pos2::new(box_rect.left() - 4.0, y - 6.0),
-            Pos2::new(right, y + 16.0),
+            Pos2::new(box_rect.left() - 4.0, y - 12.0),
+            Pos2::new(right, y + 20.0),
         );
         let resp = ui
             .interact(hit, ui.scope_id().with("stay"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
+        let hover = resp.hovered();
+        let down = resp.is_pointer_button_down_on();
+        let box_fill = if self.config.stay_open {
+            pressed_color(skin.accent, true, down)
+        } else if down {
+            pressed_color(skin.panel_hi, true, true)
+        } else {
+            Color32::TRANSPARENT
+        };
         p.rect(
             box_rect,
             2.0,
-            if self.config.stay_open {
-                skin.accent
-            } else {
-                Color32::TRANSPARENT
-            },
+            box_fill,
             Stroke::new(
                 1.0,
-                if self.config.stay_open {
+                if self.config.stay_open || hover || down {
                     skin.accent
                 } else {
                     skin.border_strong
@@ -1651,23 +2173,12 @@ impl Anima {
             Align2::LEFT_TOP,
             label,
             medium(10.0),
-            if resp.hovered() {
-                skin.text
-            } else {
-                skin.muted
-            },
+            link_press_color(skin.muted, skin.text, hover, down),
         );
         if resp.clicked() {
             self.config.stay_open = !self.config.stay_open;
             self.save_config();
         }
-        p.text(
-            Pos2::new(text_x - 24.0, y),
-            Align2::RIGHT_TOP,
-            "rust · local-first",
-            FontId::monospace(9.5),
-            skin.faint,
-        );
     }
 }
 
@@ -1676,24 +2187,23 @@ impl eframe::App for Anima {
         let ctx = root.ctx().clone();
         let ctx = &ctx;
         self.screenshot_if_requested(ctx);
+        self.poll_vault_pick(ctx);
         self.poll_update(ctx);
         let skin = Skin::of(self.config.theme);
         if !ctx.egui_wants_keyboard_input() && !self.update.open {
-            let (n1, n2, enter, esc, t) = ctx.input(|i| {
+            let (n1, n2, left, right, enter, esc, t) = ctx.input(|i| {
                 (
                     i.key_pressed(egui::Key::Num1),
                     i.key_pressed(egui::Key::Num2),
+                    i.key_pressed(egui::Key::ArrowLeft),
+                    i.key_pressed(egui::Key::ArrowRight),
                     i.key_pressed(egui::Key::Enter),
                     i.key_pressed(egui::Key::Escape),
                     i.key_pressed(egui::Key::T),
                 )
             });
-            if n1 {
-                self.selected = Mode::Ateliet;
-            }
-            if n2 {
-                self.selected = Mode::Techne;
-            }
+            // 1/2 e setas selecionam (sem abrir); enter abre o selecionado.
+            self.selected = next_selection(self.selected, n1, n2, left, right);
             if t {
                 self.toggle_theme(ctx);
             }
@@ -1713,28 +2223,17 @@ impl eframe::App for Anima {
                 let p = ui.painter().clone();
                 let header_bottom = self.header(ui, rect, skin, ctx);
 
-                let mut y = header_bottom + 28.0;
-                p.galley(
-                    Pos2::new(rect.left() + 36.0, y),
-                    tracked(&p, "o lugar de escolher", 9.0, skin.faint),
-                    skin.faint,
-                );
-                y += 20.0;
+                // Occam: só o título display e os cartões, sem eyebrow nem
+                // parágrafo de moldura; os cartões sobem.
+                let title_y = header_bottom + 14.0;
                 p.text(
-                    Pos2::new(rect.left() + 36.0, y),
+                    Pos2::new(rect.left() + 36.0, title_y),
                     Align2::LEFT_TOP,
                     "escolha o modo.",
                     display(46.0),
                     skin.text,
                 );
-                y += 57.0;
-                p.text(
-                Pos2::new(rect.left() + 37.0, y),
-                Align2::LEFT_TOP,
-                "o mesmo vault, dois jeitos de trabalhar. sem janela intermediária, sem espera.",
-                FontId::new(12.5, FontFamily::Proportional),
-                skin.muted,
-            );
+                let cards_y = title_y + 52.0 + 24.0;
 
                 let margin = 36.0;
                 let gap = 18.0;
@@ -1748,8 +2247,7 @@ impl eframe::App for Anima {
                 };
                 let cards_w = total + gap;
                 let cx = rect.left() + (rect.width() - cards_w) / 2.0;
-                let cards_y = y + 28.0;
-                let ch = 268.0;
+                let ch = CARD_H;
                 let left_card = Rect::from_min_size(Pos2::new(cx, cards_y), Vec2::new(w_left, ch));
                 let right_card = Rect::from_min_size(
                     Pos2::new(cx + w_left + gap, cards_y),
@@ -1758,12 +2256,11 @@ impl eframe::App for Anima {
                 self.card(ui, left_card, Mode::Ateliet, skin);
                 self.card(ui, right_card, Mode::Techne, skin);
 
+                // Cofre + recentes num só bloco.
                 let vault_y = cards_y + ch + 16.0;
-                let vault = Rect::from_min_size(Pos2::new(cx, vault_y), Vec2::new(cards_w, 66.0));
+                let vault =
+                    Rect::from_min_size(Pos2::new(cx, vault_y), Vec2::new(cards_w, VAULT_PANEL_H));
                 self.vault_panel(ui, vault, skin);
-                let recent =
-                    Rect::from_min_size(Pos2::new(cx, vault_y + 78.0), Vec2::new(cards_w, 24.0));
-                self.recent(ui, recent, skin);
 
                 self.footer(ui, rect, skin);
 
@@ -1885,5 +2382,173 @@ mod tests {
         assert_eq!(continue_label(&cfg, Mode::Ateliet, Some(&vault)), None);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn press_mix_escurece_so_quando_pressionado() {
+        assert_eq!(press_mix(true, false), 0.0);
+        assert_eq!(press_mix(false, true), 0.0);
+        assert_eq!(press_mix(false, false), 0.0);
+        let t = press_mix(true, true);
+        assert!((0.18..=0.22).contains(&t), "{t}");
+        let base = Color32::from_rgb(0x9B, 0xD3, 0xEA);
+        let down = pressed_color(base, true, true);
+        assert!(down.r() < base.r() && down.g() < base.g() && down.b() < base.b());
+        assert_eq!(pressed_color(base, true, false), base);
+        // links/chips desenhados à mão: hover → pressionado mais escuro
+        let hover = Color32::from_rgb(0xF4, 0xF2, 0xEC);
+        let press = link_press_color(Color32::MAGENTA, hover, true, true);
+        assert!(press.r() < hover.r() && press.g() < hover.g() && press.b() < hover.b());
+        assert_eq!(
+            link_press_color(Color32::MAGENTA, hover, true, false),
+            hover
+        );
+        assert_eq!(
+            link_press_color(Color32::MAGENTA, hover, false, false),
+            Color32::MAGENTA
+        );
+    }
+
+    fn log_with_steps(n: usize) -> Vec<String> {
+        let mut log = vec!["suíte em /tmp (monorepo)".to_string()];
+        for i in 0..n {
+            log.push(format!("$ cargo build --passo {i}  ·  /tmp"));
+            log.push(format!("saída do passo {i}"));
+        }
+        log
+    }
+
+    #[test]
+    fn step_progress_tabela() {
+        // vazio: nada iniciado
+        assert_eq!(step_progress(&[], 5, true, false), (0, 5));
+        assert_eq!(step_progress(&log_with_steps(0), 5, true, false), (0, 5));
+        assert_eq!(progress_fraction(0, 5), 0.0);
+        // meio: 3 iniciados, o terceiro ainda não acabou → 2 concluídos
+        let meio = log_with_steps(3);
+        assert_eq!(step_progress(&meio, 5, true, false), (2, 5));
+        assert!((progress_fraction(2, 5) - 0.4).abs() < 1e-6);
+        assert_eq!(
+            progress_label(&meio, 5, true, false),
+            "passo 3 de 5 · faltam 3"
+        );
+        // fim ok: total cheio, mesmo que o log tenha sido podado
+        assert_eq!(step_progress(&log_with_steps(5), 5, false, true), (5, 5));
+        assert_eq!(step_progress(&[], 5, false, true), (5, 5));
+        assert_eq!(progress_fraction(5, 5), 1.0);
+        assert_eq!(
+            progress_label(&log_with_steps(5), 5, false, true),
+            "concluída · 5 de 5"
+        );
+        // erro no 2º passo: só o 1º conta
+        let erro = log_with_steps(2);
+        assert_eq!(step_progress(&erro, 5, false, false), (1, 5));
+        assert_eq!(
+            progress_label(&erro, 5, false, false),
+            "interrompida no passo 2 de 5"
+        );
+        // sem plano (suíte não encontrada / assinatura recusada)
+        assert_eq!(step_progress(&[], 0, false, false), (0, 0));
+        assert_eq!(progress_fraction(3, 0), 0.0);
+        assert_eq!(progress_fraction(9, 5), 1.0);
+        assert_eq!(progress_label(&[], 0, false, false), "nenhum passo rodou");
+        // nunca passa do total
+        assert_eq!(step_progress(&log_with_steps(9), 5, true, false), (5, 5));
+    }
+
+    #[test]
+    fn status_curto_nao_e_o_log() {
+        assert_eq!(short_status(&[], true, false), "conferindo assinatura…");
+        let log = log_with_steps(2);
+        let line = short_status(&log, true, false);
+        assert!(line.starts_with("saída do passo 1"), "{line}");
+        assert_eq!(short_status(&log, false, true), "suíte atualizada");
+        assert_eq!(short_status(&log, false, false), "a atualização parou");
+    }
+
+    #[test]
+    fn rodape_do_cartao_cabe_em_268_sem_sobreposicao() {
+        let card = Rect::from_min_size(Pos2::new(100.0, 200.0), Vec2::new(420.0, CARD_H));
+        let (cont, path, button) = card_footer_rects(card, true);
+        let cont = cont.expect("continuar presente");
+        for r in [cont, path, button] {
+            assert!(card.contains_rect(r), "{r:?} fora de {card:?}");
+        }
+        assert!(cont.bottom() <= button.top());
+        assert!((button.top() - cont.bottom() - 8.0).abs() < 0.01);
+        assert!(button.bottom() <= path.top());
+        assert_eq!(button.height(), 32.0);
+        assert_eq!(cont.left(), button.left());
+        assert_eq!(path.left(), button.left());
+        // sem continuar, caminho e botão continuam iguais e dentro do cartão
+        let (none, path2, button2) = card_footer_rects(card, false);
+        assert!(none.is_none());
+        assert_eq!(path, path2);
+        assert_eq!(button, button2);
+        // na altura mínima da janela (660) o cofre ainda cabe acima do rodapé
+        let cards_y = 26.0 + 44.0 + 14.0 + 52.0 + 24.0;
+        let vault_bottom = cards_y + CARD_H + 16.0 + VAULT_PANEL_H;
+        let footer_hairline = 660.0 - 34.0 - 12.0;
+        assert!(
+            vault_bottom < footer_hairline,
+            "{vault_bottom} vs {footer_hairline}"
+        );
+    }
+
+    #[test]
+    fn cofre_e_recentes_no_mesmo_painel() {
+        let panel = Rect::from_min_size(Pos2::new(40.0, 100.0), Vec2::new(800.0, VAULT_PANEL_H));
+        let (choose, reveal) = vault_button_rects(panel);
+        let row = vault_recent_rect(panel);
+        for r in [choose, reveal, row] {
+            assert!(panel.contains_rect(r), "{r:?} fora de {panel:?}");
+        }
+        assert_eq!(choose.size(), Vec2::new(96.0, 32.0));
+        assert_eq!(reveal.size(), Vec2::new(80.0, 32.0));
+        assert_eq!(row.height(), 32.0);
+        assert!(choose.right() < reveal.left());
+        assert!(row.top() > choose.bottom());
+        assert_eq!(VAULT_PANEL_H, 104.0);
+    }
+
+    #[test]
+    fn setas_e_numeros_selecionam_sem_abrir() {
+        assert_eq!(
+            next_selection(Mode::Ateliet, false, false, false, true),
+            Mode::Techne
+        );
+        assert_eq!(
+            next_selection(Mode::Techne, false, false, true, false),
+            Mode::Ateliet
+        );
+        assert_eq!(
+            next_selection(Mode::Techne, true, false, false, false),
+            Mode::Ateliet
+        );
+        assert_eq!(
+            next_selection(Mode::Ateliet, false, true, false, false),
+            Mode::Techne
+        );
+        assert_eq!(
+            next_selection(Mode::Techne, false, false, false, false),
+            Mode::Techne
+        );
+    }
+
+    #[test]
+    fn argumentos_aceitam_flag_igual_valor() {
+        let args = |v: &[&str]| expand_equals(v.iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            args(&["--vault=/tmp/Meu Vault", "--theme=ESCURO"]),
+            vec!["--vault", "/tmp/Meu Vault", "--theme", "ESCURO"]
+        );
+        assert_eq!(
+            args(&["--open=techne", "--studio=cinema"]),
+            vec!["--open", "techne", "--studio", "cinema"]
+        );
+        assert_eq!(args(&["--vault=a=b"]), vec!["--vault", "a=b"]);
+        assert_eq!(args(&["--help"]), vec!["--help"]);
+        assert_eq!(args(&["--desconhecido=x"]), vec!["--desconhecido=x"]);
+        assert_eq!(args(&["--vault"]), vec!["--vault"]);
     }
 }

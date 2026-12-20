@@ -132,3 +132,45 @@ pelos testes `tool_path_inclui_cargo_do_rustup_mesmo_com_path_do_finder`,
 `process_runner_encontra_cargo_fora_do_path_do_finder`,
 `cargo_real_e_encontrado_com_o_path_minimo_do_finder` e
 `ferramenta_ausente_gera_erro_claro_em_vez_de_enoent`.
+
+## 6. entrada tolerante no CLI e lançador (leis de UX)
+
+- **Entrada tolerante (`crates/anima-core/src/input.rs`)**: `split_input` é
+  puro (trim, tira um par de aspas externas, troca `\ ` por espaço, expande
+  `~`/`~/…` com o home, junta relativo com o cwd). `normalize_vault_input` e
+  `normalize_file_input` conferem o disco (pasta/arquivo) e canonicalizam,
+  devolvendo `InputError` com texto claro; `parse_theme_input` aceita
+  `dark|escuro|light|claro` em qualquer caixa.
+- **CLI (`crates/anima/src/main.rs`)**: `--open`, `--vault`, `--file`,
+  `--studio`, `--theme` e `--verify-update` aceitam `--flag=valor`; `--vault` e
+  `--file` usam os normalizadores (erro com causa + dica, exit 2); `--theme`
+  usa `parse_theme_input`; `--studio` é validado contra
+  `letter, visual, cinema, audio, dev` (valor inválido lista os aceitos, exit 2).
+  `--history --vault` usa o mesmo normalizador.
+- **Lançador**: alvos com pelo menos 32 px de altura (links do cabeçalho com
+  `expand2(10, 10)`, "manter aberto", chips de recentes, "escolher…" 96×32,
+  "revelar" 80×32, botão do cartão 32, botões do modal 32) e
+  `style.spacing.interact_size = (36, 30)`; pressionado imediato via
+  `is_pointer_button_down_on()` (`press_mix` ~20% mais escuro); botão do cartão
+  só é preenchido no cartão selecionado; `continuar: <arquivo>` fica 8 px acima
+  do botão ("continuar  ↵" vs "abrir  ↵") e o caminho do app desce para o
+  rodapé do cartão; cofre e recentes agora são um único painel de 104 px com
+  hairline interna; sumiram o eyebrow "o lugar de escolher", o parágrafo de
+  moldura, "a suíte" e "rust · local-first" do rodapé (foi para o cabeçalho ao
+  lado da versão); atalhos em dois blocos (`1 ateliet · 2 techne` e
+  `enter abrir · t tema · esc sair`); `←`/`→` alternam o modo destacado como
+  `1`/`2` (enter abre).
+- **Escolher pasta assíncrono**: `pick_vault` roda `choose_folder()` numa
+  thread com canal e `poll_vault_pick` drena no início de `ui()`; o botão vira
+  "escolhendo…" e fica desabilitado enquanto o seletor está aberto.
+- **Atualizar a suíte**: `UpdateState` guarda `total`, `version`,
+  `details_open` e `last: Option<Report>`. Barra de progresso determinada pelo
+  log (`$ ` conta passos iniciados; `done = iniciados - 1` rodando, `total` no
+  sucesso): "passo N de M · faltam K" ou "concluída · M de M". O log técnico
+  fica atrás do toggle "detalhes técnicos";uma linha de status curta mostra a
+  última linha. No sucesso: bloco com ✓, "suíte atualizada · versão {v}",
+  "reinstalados: anima, ateliet, techne", "abrir ateliet"/"abrir techne"
+  (desabilitados com dica se não instalados) e "fechar" como único preenchido.
+  No erro: mensagem, "tentar de novo" (preenchido, sem fechar o modal),
+  "copiar log" (toast "log copiado") e "fechar" discreto. Enquanto roda,
+  fechar fica desabilitado e `esc` não fecha.
