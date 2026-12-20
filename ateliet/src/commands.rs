@@ -123,6 +123,19 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::Techne(Studio::Dev), "techne:dev", "abrir no techne: dev"),
 ];
 
+/// The commands that open the palette when the query is empty, in the order
+/// they appear (Hick/Miller/serial position): the everyday ones first, at most
+/// seven. A bare Enter runs the first one (NewNote).
+pub(crate) const PINNED: &[Cmd] = &[
+    Cmd::NewNote,
+    Cmd::Switcher,
+    Cmd::Search,
+    Cmd::Save,
+    Cmd::ToggleMode,
+    Cmd::JournalMode,
+    Cmd::TrackerMode,
+];
+
 pub(crate) fn default_shortcut(c: Cmd) -> Option<KeyboardShortcut> {
     let cmd = Modifiers::COMMAND;
     Some(match c {
@@ -462,7 +475,9 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
             return;
         }
     }
-    if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::P))) {
+    let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+    let open_shift = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    if ctx.input_mut(|i| i.consume_shortcut(&open) || i.consume_shortcut(&open_shift)) {
         app.palette_ui = Some(Palette::commands());
         return;
     }
@@ -568,41 +583,69 @@ fn command_title(group: Group, title: &str) -> String {
     lower.strip_prefix(&prefix).unwrap_or(&lower).to_string()
 }
 
+/// Tie-break for a typed query: when two matches score the same, a destructive
+/// or app-level command does not jump ahead of an everyday one.
+fn danger_rank(choice: &Choice) -> u8 {
+    match choice {
+        Choice::Cmd(c) if matches!(c, Cmd::Delete | Cmd::CloseTab | Cmd::ClosePane | Cmd::ChangeVault | Cmd::Update) => 1,
+        _ => 0,
+    }
+}
+
 pub fn show_palette(app: &mut App, ctx: &egui::Context) {
     let Some(mut pal) = app.palette_ui.take() else { return };
     let mut items: Vec<Item> = Vec::new();
+    // commands hidden behind the empty-query "mais N — digite para filtrar" line
+    let mut more_hidden: usize = 0;
     match &pal.kind {
         Kind::Commands => {
-            for (c, id, name) in COMMANDS {
-                if !cfg!(target_os = "macos") && matches!(c, Cmd::ShowVideo | Cmd::ToggleVideo) {
-                    continue;
-                }
-                let group = group(*c);
-                // the section is part of the search ("techne", "journal", …)
-                let hay = format!("{} {}", group.label(), name);
-                if let Some(score) = fuzzy(&pal.query, &hay) {
-                    let sc = app
-                        .hotkeys
-                        .iter()
-                        .find(|(h, _)| h == id)
-                        .map(|(_, k)| ctx.format_shortcut(k))
-                        .or_else(|| default_shortcut(*c).map(|k| ctx.format_shortcut(&k)))
-                        .unwrap_or_default();
-                    items.push(Item { score, group, title: (*name).to_string(), note: sc, choice: Choice::Cmd(*c) });
-                }
-            }
-            // a command for each template given a hotkey in Templater's settings
-            for t in &app.templater_settings.hotkey_templates {
-                let path = if t.to_lowercase().ends_with(".md") { t.clone() } else { format!("{t}.md") };
-                let name = format!("Templater: Inserir {}", vault::basename(&path).trim_end_matches(".md"));
-                if let Some(score) = fuzzy(&pal.query, &name) {
-                    let id = format!("templater-obsidian:{path}");
-                    let sc = app.hotkeys.iter().find(|(h, _)| *h == id).map(|(_, k)| ctx.format_shortcut(k)).unwrap_or_default();
-                    items.push(Item { score, group: Group::Note, title: name, note: sc, choice: Choice::Template(path, app.tabs.is_empty()) });
-                }
-            }
+            let shortcut_for = |c: Cmd, id: &str| -> String {
+                app.hotkeys
+                    .iter()
+                    .find(|(h, _)| h.as_str() == id)
+                    .map(|(_, k)| ctx.format_shortcut(k))
+                    .or_else(|| default_shortcut(c).map(|k| ctx.format_shortcut(&k)))
+                    .unwrap_or_default()
+            };
             if pal.query.is_empty() {
-                items.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())));
+                // empty query: only the pinned everyday commands, in their
+                // fixed order — no dump of the whole catalogue, no App first
+                for wanted in PINNED.iter().take(7) {
+                    let Some(entry) = COMMANDS.iter().find(|e| e.0 == *wanted) else { continue };
+                    let (c, id, name) = entry;
+                    if !cfg!(target_os = "macos") && matches!(*c, Cmd::ShowVideo | Cmd::ToggleVideo) {
+                        continue;
+                    }
+                    items.push(Item { score: 0, group: group(*c), title: (*name).to_string(), note: shortcut_for(*c, *id), choice: Choice::Cmd(*c) });
+                }
+                let total = COMMANDS
+                    .iter()
+                    .filter(|(c, _, _)| cfg!(target_os = "macos") || !matches!(c, Cmd::ShowVideo | Cmd::ToggleVideo))
+                    .count();
+                // hotkeyed templates stay behind the filter as well
+                more_hidden = total.saturating_sub(items.len()) + app.templater_settings.hotkey_templates.len();
+            } else {
+                for (c, id, name) in COMMANDS {
+                    if !cfg!(target_os = "macos") && matches!(c, Cmd::ShowVideo | Cmd::ToggleVideo) {
+                        continue;
+                    }
+                    let group = group(*c);
+                    // the section is part of the search ("techne", "journal", …)
+                    let hay = format!("{} {}", group.label(), name);
+                    if let Some(score) = fuzzy(&pal.query, &hay) {
+                        items.push(Item { score, group, title: (*name).to_string(), note: shortcut_for(*c, *id), choice: Choice::Cmd(*c) });
+                    }
+                }
+                // a command for each template given a hotkey in Templater's settings
+                for t in &app.templater_settings.hotkey_templates {
+                    let path = if t.to_lowercase().ends_with(".md") { t.clone() } else { format!("{t}.md") };
+                    let name = format!("Templater: Inserir {}", vault::basename(&path).trim_end_matches(".md"));
+                    if let Some(score) = fuzzy(&pal.query, &name) {
+                        let id = format!("templater-obsidian:{path}");
+                        let sc = app.hotkeys.iter().find(|(h, _)| *h == id).map(|(_, k)| ctx.format_shortcut(k)).unwrap_or_default();
+                        items.push(Item { score, group: Group::Note, title: name, note: sc, choice: Choice::Template(path, app.tabs.is_empty()) });
+                    }
+                }
             }
         }
         Kind::Files => {
@@ -634,9 +677,19 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
         }
     }
     if !pal.query.is_empty() {
-        items.sort_by_key(|x| std::cmp::Reverse(x.score));
+        if matches!(pal.kind, Kind::Commands) {
+            items.sort_by(|a, b| {
+                b.score
+                    .cmp(&a.score)
+                    .then_with(|| danger_rank(&a.choice).cmp(&danger_rank(&b.choice)))
+                    .then_with(|| (a.group == Group::App).cmp(&(b.group == Group::App)))
+            });
+        } else {
+            items.sort_by_key(|x| std::cmp::Reverse(x.score));
+        }
     }
     items.truncate(60);
+    let flat_commands = matches!(pal.kind, Kind::Commands) && pal.query.is_empty();
     let n = items.len();
     if ctx.input(|i| i.key_pressed(Key::ArrowDown)) && n > 0 {
         pal.selected = (pal.selected + 1) % n;
@@ -678,9 +731,14 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
             egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
                     let show_groups = matches!(pal.kind, Kind::Commands);
+                    if flat_commands && !items.is_empty() {
+                        let w = ui.available_width();
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());
+                        ui.painter().text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::LEFT_CENTER, "frequentes", kit::medium(10.5), p.faint);
+                    }
                     let mut last_group: Option<Group> = None;
                     for (i, item) in items.iter().enumerate() {
-                        if show_groups && last_group != Some(item.group) {
+                        if show_groups && !flat_commands && last_group != Some(item.group) {
                             if last_group.is_some() {
                                 ui.add_space(6.0);
                             }
@@ -748,6 +806,12 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(14.0);
                         ui.vertical_centered(|ui| ui.label(RichText::new("nada encontrado").color(p.faint)));
                         ui.add_space(14.0);
+                    }
+                    if more_hidden > 0 && !items.is_empty() {
+                        ui.add_space(2.0);
+                        let w = ui.available_width();
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
+                        ui.painter().text(egui::pos2(rect.left() + 18.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("mais {more_hidden} — digite para filtrar"), egui::FontId::proportional(11.5), p.faint);
                     }
                 });
             });
@@ -830,6 +894,17 @@ mod find_shortcut_tests {
         // only the visual has a direct key; the rest live in the palette
         assert!(Studio::ALL.iter().filter(|s| default_shortcut(Cmd::Techne(**s)).is_some()).count() == 1);
         assert_eq!(default_shortcut(Cmd::Techne(Studio::Visual)), Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::T)));
+    }
+
+    #[test]
+    fn the_empty_palette_starts_with_new_note_followed_by_pinned_commands() {
+        assert!(!PINNED.is_empty() && PINNED.len() <= 7, "Miller: at most seven pinned commands");
+        assert_eq!(PINNED[0], Cmd::NewNote, "a bare Enter runs New Note");
+        for (i, c) in PINNED.iter().enumerate() {
+            assert!(COMMANDS.iter().any(|entry| entry.0 == *c), "{c:?} is not in COMMANDS");
+            assert_ne!(group(*c), Group::App, "{c:?}: App commands stay at the end, never pinned first");
+            assert!(!PINNED[..i].contains(c), "{c:?} is pinned twice");
+        }
     }
 
     #[test]

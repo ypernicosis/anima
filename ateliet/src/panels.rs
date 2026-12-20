@@ -177,6 +177,15 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, active: bool, p: Palet
     kit::icon_button(ui, glyph, tip, active, p)
 }
 
+/// A short vertical hairline between the ribbon's groups: 20 px tall with
+/// 6 px of air on each side.
+fn ribbon_rule(ui: &mut egui::Ui, p: Palette) {
+    ui.add_space(6.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
+    ui.painter().vline(rect.center().x, rect.y_range(), egui::Stroke::new(1.0_f32, p.border));
+    ui.add_space(6.0);
+}
+
 pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
     let rail = if app.left_open { 48.0 } else { 64.0 };
@@ -199,7 +208,7 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
             if icon_button(ui, icons::BOOKMARK, "Favoritos", app.left_open && app.left_tab == LeftTab::Bookmarks, p).clicked() {
                 toggle_left(app, LeftTab::Bookmarks);
             }
-            ui.add_space(10.0);
+            ribbon_rule(ui, p);
             if icon_button(ui, icons::NOTEBOOK_PEN, "Journal (Ctrl+Shift+J)", app.journal_mode, p).clicked() {
                 app.journal_mode = !app.journal_mode;
                 app.tracker_mode = false;
@@ -254,6 +263,7 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
                     app.vault = None;
                     app.tabs.clear();
                 }
+                ribbon_rule(ui, p);
             });
         });
     });
@@ -1561,7 +1571,9 @@ fn fmt_n(n: i64) -> String {
 }
 
 /// What the status bar names: the vault, the mode and the active note's
-/// words (a book or a board has none).
+/// words (a book or a board has none). The mode is still returned for
+/// callers and tests, but the bar itself leaves it to the ribbon's active
+/// button (Occam: no repeated mode label).
 pub(crate) fn status_parts(app: &App, ctx: &egui::Context) -> (Option<String>, &'static str, Option<usize>) {
     let vault = app.vault.as_ref().map(|v| v.name.clone());
     // the Journal and the tracker fill the window; the note behind them is
@@ -1576,7 +1588,7 @@ pub(crate) fn status_parts(app: &App, ctx: &egui::Context) -> (Option<String>, &
 
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     let p = app.palette;
-    let (vault, mode, words) = status_parts(app, ui.ctx());
+    let (vault, _mode, words) = status_parts(app, ui.ctx());
     // `techne::installed` caches its lookup in a OnceLock; asking every
     // frame costs nothing.
     let techne = crate::techne::installed();
@@ -1592,20 +1604,14 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
             }
             if let Some(name) = &vault {
                 ui.label(RichText::new(format!("cofre {name}")).size(11.5).color(p.muted));
-                ui.label(RichText::new(mode).size(11.5).color(p.faint_or()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
-                let state = ui.label(
-                    RichText::new(if techne { "techne" } else { "techne ausente" })
-                        .size(11.5)
-                        .color(if techne { p.muted } else { p.faint_or() }),
-                );
-                state.on_hover_text(if techne {
-                    "techne instalado".to_string()
-                } else {
-                    format!("techne não encontrado em {} — abrir no app do sistema", crate::techne::expected())
-                });
+                // Occam: the badge only appears when something is missing
+                if !techne {
+                    let state = ui.label(RichText::new("techne ausente").size(11.5).color(p.faint_or()));
+                    state.on_hover_text(format!("techne não encontrado em {} — abrir no app do sistema", crate::techne::expected()));
+                }
                 if let Some(words) = words {
                     if let Some(t) = app.tabs.get(app.active) {
                         let chars = t.text.chars().count();
@@ -1632,13 +1638,17 @@ pub fn empty_state(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(22.0);
         ui.allocate_ui(egui::vec2(300.0, 200.0), |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            let rows = [(icons::SQUARE_PEN, "Nova nota", "Ctrl+N"), (icons::SEARCH, "Ir para arquivo", "Ctrl+O"), (icons::CALENDAR_DAYS, "Nota de hoje", "")];
+            // Von Restorff: the one strong button of the empty state comes before the list
+            if kit::primary_icon(ui, icons::SQUARE_PEN, "Nova nota", p).clicked() {
+                app.new_note("");
+            }
+            ui.add_space(6.0);
+            let rows = [(icons::SEARCH, "Ir para arquivo", "Ctrl+O"), (icons::CALENDAR_DAYS, "Nota de hoje", "")];
             for (i, (g, label, key)) in rows.into_iter().enumerate() {
                 if kit::Row::new(label).icon(g).trailing(key).show(ui, p).clicked() {
                     match i {
-                        0 => app.new_note(""),
-                        1 => app.palette_ui = Some(crate::commands::Palette::files()),
-                        2 => app.open_daily(ateliet_core::datefmt::today().date()),
+                        0 => app.palette_ui = Some(crate::commands::Palette::files()),
+                        1 => app.open_daily(ateliet_core::datefmt::today().date()),
                         _ => {}
                     }
                 }
@@ -1659,6 +1669,13 @@ pub fn empty_state(app: &mut App, ui: &mut egui::Ui) {
 
 // ── dialogs ────────────────────────────────────────────────────────────────
 
+/// Up to eight names for a many-delete confirmation, plus how many were left
+/// out ("e mais N").
+fn confirm_list(items: &[String]) -> (Vec<String>, usize) {
+    let names: Vec<String> = items.iter().take(8).map(|it| vault::basename(it).to_string()).collect();
+    (names, items.len().saturating_sub(8))
+}
+
 pub fn ask_dialog(app: &mut App, ctx: &egui::Context) {
     let p = app.palette;
     let Some(ask) = &mut app.ask else { return };
@@ -1671,18 +1688,45 @@ pub fn ask_dialog(app: &mut App, ctx: &egui::Context) {
         ui.add_space(12.0);
         if confirm {
             ui.label(RichText::new("Os arquivos vão para a lixeira.").color(p.muted));
+            if let AskKind::ConfirmDeleteMany(items) = &ask.kind {
+                let (names, rest) = confirm_list(items);
+                if !names.is_empty() {
+                    ui.add_space(8.0);
+                    for name in names {
+                        ui.label(RichText::new(name).color(p.text));
+                    }
+                    if rest > 0 {
+                        ui.label(RichText::new(format!("e mais {rest}")).color(p.muted));
+                    }
+                }
+            }
         } else {
             let r = ui.add(egui::TextEdit::singleline(&mut ask.value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(10, 7)));
             r.request_focus();
         }
         ui.add_space(16.0);
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ok = if confirm { kit::danger(ui, "Excluir", p) } else { kit::primary(ui, "Confirmar", p) };
-            if ok.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                done = Some(true);
-            }
-            if kit::button(ui, None, "Cancelar", p).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                done = Some(false);
+            if confirm {
+                // Fitts/Murphy: the safe way out is the large target at the right
+                // edge; the destructive button sits to its left with 8 px of air,
+                // and Enter never confirms a deletion — only the click does.
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let cancel = ui.add(
+                    egui::Button::new(RichText::new("Cancelar").color(p.text)).corner_radius(7.0).min_size(egui::vec2(96.0, 32.0)),
+                );
+                if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    done = Some(false);
+                }
+                if kit::danger(ui, "Excluir", p).clicked() {
+                    done = Some(true);
+                }
+            } else {
+                if kit::primary(ui, "Confirmar", p).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    done = Some(true);
+                }
+                if kit::button(ui, None, "Cancelar", p).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    done = Some(false);
+                }
             }
         });
     });
@@ -2226,6 +2270,18 @@ mod tests {
         app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
         app.open("Nota.md", true);
         (app, ctx, root)
+    }
+
+    #[test]
+    fn a_many_delete_confirmation_lists_at_most_eight_names() {
+        let items: Vec<String> = (1..=11).map(|i| format!("Pasta/Nota {i}.md")).collect();
+        let (names, rest) = confirm_list(&items);
+        assert_eq!(names.len(), 8);
+        assert_eq!(names[0], "Nota 1");
+        assert_eq!(rest, 3, "the rest is summed up as “e mais 3”");
+        let (names, rest) = confirm_list(&items[..3]);
+        assert_eq!(names, ["Nota 1", "Nota 2", "Nota 3"]);
+        assert_eq!(rest, 0);
     }
 
     #[test]

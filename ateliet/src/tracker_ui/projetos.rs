@@ -697,18 +697,25 @@ pub fn inspector_ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palett
 
         // the next step
         let next = pr.next_step().map(|(i, m)| (i, m.text.clone()));
+        let header = match &next {
+            Some((index, _)) => format!("PRÓXIMO PASSO · ETAPA {} DE {}", index + 1, pr.milestones.len()),
+            None if pr.milestones.is_empty() && pr.explicit_progress.is_some() => "META MANUAL".to_string(),
+            None => "PRÓXIMO PASSO".to_string(),
+        };
         egui::Frame::new()
             .fill(widgets::tone(color, p, 0.10))
             .stroke(Stroke::new(1.0_f32, widgets::tone(color, p, 0.26)))
             .corner_radius(10)
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
-                ui.label(RichText::new("PRÓXIMO PASSO").font(kit::medium(8.5)).color(mix(color, p.text, 0.4)));
+                ui.label(RichText::new(header).font(kit::medium(8.5)).color(mix(color, p.text, 0.4)));
                 ui.add_space(2.0);
                 match &next {
-                    Some((index, text)) => {
+                    Some((_, text)) => {
                         ui.horizontal(|ui| {
-                            let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+                            // The ring stays 18 px; the click target is padded to 28 px.
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                            let resp = ui.interact(r.expand2(egui::vec2(5.0, 5.0)), ui.id().with(("finish-step", &id)), Sense::click());
                             ui.painter().circle_stroke(r.center(), 7.5, Stroke::new(1.4_f32, color));
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, icons::CHECK, kit::icon_font(9.0), color);
                             if resp.clicked() {
@@ -718,7 +725,6 @@ pub fn inspector_ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palett
                             if text.clicked() {
                                 t.finish_step(vault, &id);
                             }
-                            let _ = index;
                         });
                     }
                     None if pr.milestones.is_empty() => {
@@ -783,7 +789,7 @@ pub fn inspector_ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palett
         ui.horizontal(|ui| {
             ui.label(RichText::new("Etapas").font(kit::medium(UI_SMALL)).color(p.faint));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("{}/{}", pr.done_milestones(), pr.milestones.len())).font(FontId::proportional(9.5)).color(p.faint));
+                ui.label(RichText::new(format!("{} de {}", pr.done_milestones(), pr.milestones.len())).font(FontId::proportional(9.5)).color(p.faint));
             });
         });
         ui.add_space(4.0);
@@ -792,7 +798,7 @@ pub fn inspector_ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palett
             ui.add_space(4.0);
         }
         for (i, m) in pr.milestones.iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 27.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
             if ui.rect_contains_pointer(rect) {
                 ui.painter().rect_filled(rect, 6.0, p.bg_hover);
             }
@@ -934,9 +940,9 @@ pub fn today_strip(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette
                         t.tab = super::Tab::Panorama;
                         t.open_obra(vault, &id);
                     }
-                    if let Some((_, _, task)) = pr.next_action() {
+                    if let Some((index, _, task)) = pr.next_action() {
                         let step = task.map(|t| t.text.clone()).unwrap_or_else(|| pr.next_step().map(|(_, m)| m.text.clone()).unwrap_or_default());
-                        ui.add(egui::Label::new(RichText::new(format!("· {step}")).font(FontId::proportional(10.0)).color(p.faint)).truncate());
+                        ui.add(egui::Label::new(RichText::new(format!("· etapa {} de {} · {step}", index + 1, pr.milestones.len())).font(FontId::proportional(10.0)).color(p.faint)).truncate());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::chip(ui, "+30", false, p).clicked() {

@@ -60,3 +60,36 @@ A ponte é `src/techne.rs`: no macOS `open -a Techne --args <alvo>
   atualizado sem varrer o disco a cada frame.
 - a paleta mantém o grupo **techne** com os cinco estúdios e o `⌘⌥T` do visual.
 - evidência: `docs/evidencia/ateliet-cromo.png` e `ateliet-abas.png`.
+
+## 7. as 20 leis de ux (2026-12-20)
+
+> mapa completo em `docs/UX/LEIS.md` (raiz do monorepo) e um estudo por lei
+> em `docs/UX/leis/`. aqui fica só o que mudou no ateliet.
+
+- **kit** (`src/kit.rs`, igual ao do techne): `HIT = 32`, `HIT_MIN = 28`,
+  `ROW_H`/`BTN_H`/`MENU_H = 32`, `CHIP_H`/`SEG_H = 30`, `TAB_H = 40`;
+  `icon_button` 28→32, `icon_button_sized` com piso 28, `toggle` com hit
+  40×28; pressionado imediato em linha/aba/segmentado/chip/menu; novos
+  `group`, `done_row`, `progress` (+ `clamp_fraction`), `danger_quiet`,
+  `danger` com texto por contraste; `setting` com rótulo e controle a 12 px.
+- **paleta** (`src/commands.rs`): com consulta vazia mostra 7 comandos
+  fixados (`PINNED`: nova nota, alternar, buscar, salvar, modo leitura,
+  journal, tracker) + «mais N — digite para filtrar»; `enter` sem consulta
+  cria nota nova; `App` e destrutivos ficam no fim; `⇧⌘P` também abre.
+- **painéis** (`src/panels.rs`): `ask_dialog` com «cancelar» (96×32) à
+  direita e perigo à esquerda, `enter` não confirma exclusão, lista cortada
+  em 8 nomes + «e mais N»; estado vazio com «nova nota» primário; fios no
+  ribbon; barra de status sem o modo duplicado e «techne ausente» só quando
+  ausente.
+- **tracker** (`src/tracker_ui/{mod,hoje,projetos}.rs`): abas `hoje` …
+  `panorama`; onboarding «passo 1 de 2» / «passo 2 de 2 · 1 de 2 hábitos»
+  enquanto houver menos de 2 hábitos; «faltam N», «x de y», «etapa x de y»
+  no próximo passo e no `step_notice`; chip «Tarefas · n em aberto»; anel de
+  concluir etapa com hit 28 px.
+- **configurações** (`src/settings_pages.rs`): «instalar» dos temas é
+  `kit::button`; atalhos com alvos 28; «remover o fundo» em `danger_quiet`
+  afastado, com dois cliques; nome/erro do arquivo junto aos botões.
+- **vídeo** (`src/work_video.rs`): a barra compacta e o dock reservam 80 px
+  para os dois botões novos de 32 px (antes 72 para dois de 28) e o campo de
+  url usa `kit::HIT` — o painel de apoio não cresce mais ao alternar a
+  fonte.

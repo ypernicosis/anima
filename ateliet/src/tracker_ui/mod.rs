@@ -571,12 +571,10 @@ impl Tracker {
         self.push_project_undo(id);
         let next = self.projects[i].complete_step(index);
         let name = self.projects[i].name.clone();
+        let done = self.projects[i].done_milestones();
+        let total = self.projects[i].milestones.len();
         self.save_project(vault, id);
-        if let Some(next) = next {
-            self.notice = Some((format!("{name}: agora, {next}."), Instant::now()));
-        } else {
-            self.notice = Some((format!("{name} cumpriu todas as etapas."), Instant::now()));
-        }
+        self.notice = Some((step_notice(&name, done, total, next.as_deref()), Instant::now()));
     }
 
     pub fn add_milestone(&mut self, vault: &Vault, id: &str, text: &str) {
@@ -1243,24 +1241,14 @@ impl Tracker {
                     ui.add_space(2.0);
                 }
                 ui.add_space(18.0);
-                if widgets::tab(ui, crate::icons::LAYOUT_DASHBOARD, "Panorama", self.tab == Tab::Panorama, p).clicked() {
-                    self.tab = Tab::Panorama;
-                }
-                if widgets::tab(ui, crate::icons::SUN, "Hoje", self.tab == Tab::Today, p).clicked() {
-                    self.tab = Tab::Today;
-                    self.day = today;
-                }
-                if widgets::tab(ui, crate::icons::CALENDAR_RANGE, "Semana", self.tab == Tab::Week, p).clicked() {
-                    self.tab = Tab::Week;
-                }
-                if widgets::tab(ui, crate::icons::SQUARE_CHECK, "Tarefas", self.tab == Tab::Tasks, p).clicked() {
-                    self.tab = Tab::Tasks;
-                }
-                if widgets::tab(ui, crate::icons::TRENDING_UP, "Ritmo", self.tab == Tab::Insights, p).clicked() {
-                    self.tab = Tab::Insights;
-                }
-                if widgets::tab(ui, crate::icons::LIST_CHECKS, "Hábitos", self.tab == Tab::Habits, p).clicked() {
-                    self.tab = Tab::Habits;
+                for tab in TAB_ORDER {
+                    let (glyph, label) = tab_face(tab);
+                    if widgets::tab(ui, glyph, label, self.tab == tab, p).clicked() {
+                        self.tab = tab;
+                        if tab == Tab::Today {
+                            self.day = today;
+                        }
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -1704,6 +1692,31 @@ fn stat_line(ui: &mut egui::Ui, glyph: &str, value: &str, label: &str, p: Palett
     });
 }
 
+/// The notice after a milestone is ticked: how far the checklist is (step n of
+/// total) and what comes next, or the named finish when the last one closes.
+pub fn step_notice(name: &str, done: usize, total: usize, next: Option<&str>) -> String {
+    match next {
+        Some(next) => format!("{name}: etapa {done} de {total} · agora, {next}."),
+        None => format!("{name}: {total} de {total} etapas cumpridas."),
+    }
+}
+
+/// The visual order of the tracker tabs: the day first (primacy), the
+/// portfolio last (recency). The default tab is still `Panorama` on the first
+/// open, but the eye lands on `Hoje` first.
+pub const TAB_ORDER: [Tab; 6] = [Tab::Today, Tab::Tasks, Tab::Week, Tab::Habits, Tab::Insights, Tab::Panorama];
+
+fn tab_face(tab: Tab) -> (&'static str, &'static str) {
+    match tab {
+        Tab::Today => (crate::icons::SUN, "Hoje"),
+        Tab::Tasks => (crate::icons::SQUARE_CHECK, "Tarefas"),
+        Tab::Week => (crate::icons::CALENDAR_RANGE, "Semana"),
+        Tab::Habits => (crate::icons::LIST_CHECKS, "Hábitos"),
+        Tab::Insights => (crate::icons::TRENDING_UP, "Ritmo"),
+        Tab::Panorama => (crate::icons::LAYOUT_DASHBOARD, "Panorama"),
+    }
+}
+
 fn is_time_unit(unit: &str) -> bool {
     matches!(model::normalize(unit).as_str(), "min" | "mins" | "minuto" | "minutos" | "h" | "hora" | "horas" | "tempo")
 }
@@ -1751,6 +1764,24 @@ mod tests {
         assert_eq!(t.folder, "Rotina");
         assert_eq!(t.project_folder, "Rotina/Projetos");
         assert!(!t.loaded);
+    }
+
+    #[test]
+    fn aba_hoje_vem_primeiro() {
+        assert_eq!(TAB_ORDER.len(), 6);
+        assert_eq!(TAB_ORDER.first(), Some(&Tab::Today));
+        assert_eq!(TAB_ORDER.last(), Some(&Tab::Panorama));
+        for tab in TAB_ORDER {
+            let (glyph, label) = tab_face(tab);
+            assert!(!glyph.is_empty());
+            assert!(!label.is_empty());
+        }
+    }
+
+    #[test]
+    fn step_notice_counts_the_step_and_names_the_next() {
+        assert_eq!(step_notice("Álbum", 1, 3, Some("Mixar")), "Álbum: etapa 1 de 3 · agora, Mixar.");
+        assert_eq!(step_notice("Álbum", 3, 3, None), "Álbum: 3 de 3 etapas cumpridas.");
     }
 
     #[test]

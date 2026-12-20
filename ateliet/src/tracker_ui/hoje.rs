@@ -49,6 +49,11 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
     });
     ui.add_space(16.0);
 
+    let groups = t.day_groups(day);
+    let first_pending = groups.iter().flat_map(|(_, ids)| ids.iter()).find_map(|id| {
+        t.habit(id).filter(|h| !(h.met(day) || h.skipped(day))).map(|h| h.name.clone())
+    });
+
     // progress card
     egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(12).inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
         let wide_card = ui.available_width() > 740.0;
@@ -60,10 +65,11 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
                     "Dia livre".to_string()
                 } else if done >= total {
                     "Tudo feito por hoje".to_string()
-                } else if done == 0 {
-                    "Um passo de cada vez".to_string()
                 } else {
-                    format!("Faltam {}", total - done)
+                    match &first_pending {
+                        Some(name) => format!("Faltam {} · {name}", total - done),
+                        None => format!("Faltam {}", total - done),
+                    }
                 };
                 ui.label(RichText::new(title).font(kit::medium(16.0)).color(p.text));
                 ui.add_space(2.0);
@@ -74,7 +80,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
                 };
                 ui.label(RichText::new(caption).font(FontId::proportional(11.5)).color(p.muted));
                 ui.add_space(10.0);
-                let (today_n, overdue, _) = t.task_counts(vault, today);
+                let (today_n, overdue, open) = t.task_counts(vault, today);
                 if today_n + overdue > 0 {
                     let text = match (today_n, overdue) {
                         (0, n) => format!("{n} tarefas atrasadas"),
@@ -84,6 +90,15 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
                     if widgets::chip(ui, &text, false, p).clicked() {
                         t.tab = super::Tab::Tasks;
                         t.task_smart = ateliet_core::tracker::tasks::Smart::Today;
+                    }
+                }
+                // Tasks without a date for today still exist: a small counter
+                // keeps them from vanishing from the day screen.
+                if open > today_n + overdue {
+                    let text = format!("Tarefas · {open} em aberto");
+                    if widgets::chip(ui, &text, false, p).clicked() {
+                        t.tab = super::Tab::Tasks;
+                        t.task_smart = ateliet_core::tracker::tasks::Smart::Open;
                     }
                 }
             });
@@ -106,12 +121,17 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
     // half of the cockpit.
     super::projetos::today_strip(t, ui, vault, p, today, out);
     ui.add_space(18.0);
-    if t.habits.iter().filter(|h| !h.archived).count() == 0 {
-        onboarding(t, ui, vault, p, day);
-        return;
+    // The onboarding stays until the second habit exists: with one habit it
+    // shows "1 de 2" and the habit list below it, instead of vanishing.
+    let active = t.habits.iter().filter(|h| !h.archived).count();
+    if active < 2 {
+        onboarding(t, ui, vault, p, day, active);
+        if active == 0 {
+            return;
+        }
+        ui.add_space(14.0);
     }
 
-    let groups = t.day_groups(day);
     if groups.is_empty() {
         egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(12).inner_margin(egui::Margin::symmetric(22, 24)).show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -137,7 +157,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
             let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
             ui.painter().text(egui::pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, if collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN }, kit::icon_font(12.0), p.faint);
             ui.painter().text(egui::pos2(r.left() + 22.0, r.center().y), Align2::LEFT_CENTER, &group, kit::medium(UI_SMALL), p.muted);
-            ui.painter().text(egui::pos2(r.right() - 4.0, r.center().y), Align2::RIGHT_CENTER, format!("{group_done}/{group_total}"), FontId::proportional(10.5), p.faint);
+            ui.painter().text(egui::pos2(r.right() - 4.0, r.center().y), Align2::RIGHT_CENTER, format!("{group_done} de {group_total}"), FontId::proportional(10.5), p.faint);
             if resp.clicked() {
                 if collapsed {
                     t.collapsed.remove(&group);
@@ -158,11 +178,18 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
     }
 }
 
-fn onboarding(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, day: NaiveDate) {
+fn onboarding(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, day: NaiveDate, active: usize) {
     egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(12).inner_margin(egui::Margin::symmetric(24, 22)).show(ui, |ui| {
         ui.label(kit::icon(icons::TARGET, 28.0).color(p.accent_strong));
         ui.add_space(8.0);
-        ui.label(RichText::new("Comece com dois hábitos").font(kit::medium(19.0)).color(p.text));
+        let (step_text, title) = if active == 0 {
+            ("passo 1 de 2 · escolha o primeiro hábito", "Comece com dois hábitos".to_string())
+        } else {
+            ("passo 2 de 2 · escolha o segundo hábito", "1 de 2 hábitos · crie mais um".to_string())
+        };
+        ui.label(RichText::new(step_text).font(kit::medium(10.5)).color(p.accent_strong));
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).font(kit::medium(19.0)).color(p.text));
         ui.add_space(4.0);
         ui.label(RichText::new("Pequenos o bastante para caber num dia difícil. O histórico de cada um fica numa nota do cofre.").font(FontId::proportional(12.0)).color(p.muted));
         ui.add_space(18.0);
