@@ -135,15 +135,23 @@ desenvolvimento acontece só neste repositório.
 - `docs/RELATORIO.md` — o balanço da rodada, com provas e lacunas.
 - `docs/L2_DELEGACOES.md` — a onda l2: próximos passos, agentes, provas e lacunas.
 - `docs/ATUALIZACOES.md` — manifesto assinado, chave fixada, migração de config e "continuar".
+- `docs/UX/LEIS.md` — as 20 leis de ux: estudo de cada uma em `docs/UX/leis/` e o que foi aplicado no lançador, no ateliet e no techne.
 
 ## limpeza e instalação
 
-O `anima-clean` roda por LaunchAgent horário e só age quando o volume livre
-chega a 2 GB; o padrão é `--dry-run` e o log fica em
-`~/Library/Logs/anima-clean.log`.
+O `anima-clean` roda por três LaunchAgents: o horário de disco (só age quando o
+volume livre chega a 2 GB, log em `~/Library/Logs/anima-clean.log`), o `dev`
+a cada 15 min (dist/tmp/.DS_Store/.work antigos, log em
+`~/Library/Logs/anima-clean-dev.log`) e o **`targets`** a cada 5 min
+(`anima-clean --targets --now`, apaga pastas `target/` do Cargo validadas,
+log em `~/Library/Logs/anima-clean-targets.log`). O `--targets` adia enquanto
+há `cargo`/`rustc` rodando, exige 120 s de quietude, só aceita `target` de
+Cargo e respeita o arquivo de pausa
+`~/Library/Application Support/anima/clean-targets.hold`. O padrão de todos é
+`--dry-run`; nada é apagado sem `--now`.
 
 ```sh
-sh tools/cleanup/install.sh     # instala binário + agente
+sh tools/cleanup/install.sh     # instala binário + agentes (disco, dev e targets)
 sh tools/cleanup/uninstall.sh   # desliga
 ```
 
