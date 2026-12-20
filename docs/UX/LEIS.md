@@ -48,15 +48,55 @@ no código nesta rodada, sem prometer o que ficou para depois.
 | 19 | carga cognitiva | revele a complexidade aos poucos | modal de atualização com status curto e log técnico fechado em «detalhes técnicos»; hub e visual sem textos repetidos; cinema com «baixar vídeo» no menu e só 3 atalhos no rodapé; techne: «escolher pasta…» dentro dos detalhes da atualização; lançador sem parágrafo explicativo | [19](leis/19-carga-cognitiva.md) |
 | 20 | gradiente de meta | faça a conclusão parecer mais próxima | lançador com «passo N de M · faltam K» e barra proporcional; hub com «etapa X de Y · falta(m) N»; tracker com onboarding «passo 1 de 2» / «passo 2 de 2 · 1 de 2 hábitos» e etapas nomeadas («etapa x de y») no próximo passo e no aviso de conclusão | [20](leis/20-gradiente-de-meta.md) |
 
+## segunda onda (continuação, mesmo dia)
+
+- **doherty / parkinson**: atualização do `anima` otimista (assinatura e hash na
+  thread, `UpdateMsg::Plano`); preview do cinema renderiza em thread e só troca
+  a textura quando o quadro chega; render FL e parada de gravação do áudio não
+  bloqueiam mais o clique; hub do techne sem `scan` no quadro
+  (`vault_layout::summarize(&v.files)`); `leave_studio()` salva o estúdio antes
+  de abrir nota; `focus_pending` no editor do ateliet; paleta com foco pedido
+  uma vez; `⌘⌥L/C/A/D` para os estúdios na paleta do ateliet; o lançador passa
+  `--continue` ao techne quando não há arquivo recente (que abre direto o
+  último estúdio/obra pelo `hub.json`).
+- **postel / tesler / murphy**: `Config::load_checked()` preserva o original em
+  `config.json.bak` e avisa; `theme` em qualquer caixa sobrevive à migração;
+  `Config::save_to` atômico com `sync_all` e sync da pasta; `continue_file`
+  percorre os recentes e pula arquivos apagados; `vault_of` deriva o cofre do
+  arquivo (`--file` fora do último vault); `--studio <nome>` sem `--open` já
+  implica techne; `write_atomic` dos dois cores ganha `file.as_file().sync_all()`
+  + `sync_dir` best-effort; `save_session` do ateliet atômico com toast em
+  falha; `delete`/`rename` avisam quando o save falha; `unsaved()` do cinema já
+  cobre composição nova, `save` guarda erro e mantém `dirty`, nova composição
+  pede confirmação; `--continue` no techne com fallback para o hub.
+- **hick / miller / posição serial / carga**: paleta principal do techne com
+  `PINNED` (≤7: nova nota, alternar, buscar, salvar, modo leitura, journal,
+  tracker) + grupos + «mais N — digite para filtrar»; `⌘P`/`⇧⌘P`; `⇧⌘J`/`⇧⌘T`
+  para journal/tracker; esquema do dev com 6 chips + «mais símbolos…» (12 no
+  total) e contadores só no tooltip; shader GLSL e «como usar» recolhidos em
+  «detalhes técnicos (GLSL)»; aba «assetlib» → «luz»; fila de render do cinema
+  com «faltam n quadros» (`queue_frames_left`, `queue_running_label`).
+- **zeigarnik / gradiente de meta / pico-fim**: «faltam n quadros» na fila;
+  `kit::done_row` no aviso de render FL pronto; fila com barra com trilho +
+  preenchimento via `kit::clamp_fraction`.
+- **semelhança / von restorff**: constantes de forma iguais nos dois kits
+  (`BTN_RADIUS`, `BTN_ICON`, `BTN_FONT`, `CHIP_RADIUS`, `ICON_BTN`,
+  `EYEBROW`, `EYEBROW_TRACK`), `button` com os mesmos números, `chip` do
+  ateliet vira retângulo arredondado como o do techne (nunca pílula);
+  biblioteca do scriptorium e tracker (techne e ateliet) com um só primário
+  por tela; `entrar no estúdio` deixa de refrescar duas vezes no boot.
+
 ## provas
 
 ```text
-cargo test --workspace                      ok (anima 11+21, anima-core 57, anima-clean 25+7)
-cd techne && cargo test -p techne --bin techne    329 passed, 0 failed, 9 ignored
-cd ateliet && cargo test -p ateliet --bin ateliet 133 passed, 0 failed, 8 ignored
-cargo check -p techne --all-targets        ok
-cargo check -p ateliet --all-targets       ok
-cargo fmt --all --check (workspace raiz)   ok
+cargo test --workspace                                  ok (anima 12+25, anima-core 25+66, anima-clean 25+7)
+cd techne && cargo test -p techne --bin techne          340 passed, 0 failed, 9 ignored
+cd techne && cargo test -p techne_core --lib            499 passed, 0 failed, 1 ignored
+cd ateliet && cargo test -p ateliet_core --lib          260 passed, 0 failed, 1 ignored
+cd ateliet && cargo test -p ateliet --bin ateliet       134 passed, 0 failed, 8 ignored
+cargo check -p techne --all-targets                     ok, sem warnings
+cargo check -p ateliet --all-targets                    ok, sem warnings
+cargo fmt --all --check (workspace raiz)                ok
 ```
 
 - `kit::tests` (4 em cada app): constantes no piso, `clamp_fraction`,
@@ -76,22 +116,25 @@ cargo fmt --all --check (workspace raiz)   ok
 
 ## o que ficou de fora (honesto)
 
-- **threads e io pesado** (doherty/parkinson): o hub ainda chama
-  `vault_layout::scan(&root)` no quadro; trocar de estúdio ainda faz
-  `refresh` síncrono; o preview do cinema ainda renderiza na ui; a
-  verificação de assinatura do lançador ainda roda antes da thread; gravar
-  sessão/estúdio continua sem debounce e sem escrita atômica universal.
-- **config resiliente** (postel/tesler): `Config::load` ainda cai no default
-  sem backup do arquivo ilegível; `remember_file` não deriva o cofre do
-  arquivo; `continue_file` para no primeiro recente.
+- **threads e io pesado** (doherty/parkinson): trocar de estúdio ainda faz
+  `refresh` síncrono no techne; o hub ainda faz um `stat` por quadro para
+  `Bridge::found()` (binário do ateliet); a gravação de sessão do techne e o
+  estado dos estúdios ainda não têm debounce; o `--continue` do techne só
+  retoma o que está em `.obsidian/techne/hub.json`.
 - **tokens e raios** (semelhança): `design/TOKENS.md` pede raio 2 em
-  controles e proíbe pílula; os kits continuam com raios 7/8 e chips
-  arredondados. unificar raios/cores fica para uma rodada visual dedicada.
-- **telas densas** (hick/carga): esquema do dev (12 chips), ribbon do
-  ateliet (13 ícones), gaveta de efeitos do cinema e biblioteca de temas
-  ainda têm mais ações do que o teto proposto; só o essencial foi cortado.
-- **techne `commands.rs`**: a paleta principal do techne ainda não recebeu
-  `PINNED`/grupos (só a do dev e a do ateliet).
+  controles; os kits usam raio 7 (`BTN_RADIUS`/`CHIP_RADIUS`) e raio 8 em
+  poucos contêineres. unificar raios/cores ao `TOKENS.md` fica para uma
+  rodada visual dedicada; a lei da semelhança foi aplicada como paridade
+  entre os dois kits.
+- **telas densas** (hick/carga): ribbon do ateliet (13 ícones), gaveta de
+  efeitos do cinema, biblioteca de temas e a barra de projeto do áudio ainda
+  têm mais ações do que o teto proposto; só o essencial foi cortado.
+- **o que mais ficou anotado nos estudos**: frequência de uso persistida nas
+  paletas (`commandUsage`), agrupamento de recentes na paleta de arquivos,
+  aviso de corte dos 60 resultados, persistência do foco de projeto no
+  tracker, backup de versão anterior de notas (`.ateliet/backups`), `parse_hex`
+  tolerante nos configs, e a verificação de update com `done`/`failed_step`
+  por passo.
 - **sem screenshot novo**: o app gráfico não foi aberto nesta rodada; a
   prova é teste + `cargo check` (e `ANIMA_SCREENSHOT` continua disponível).
 - o agente de limpeza `anima-clean --targets` (a cada 5 min) foi instalado
