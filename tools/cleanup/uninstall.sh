@@ -1,5 +1,5 @@
 #!/bin/bash
-# Desinstala os LaunchAgents do anima-clean (disco e dev).
+# Desinstala os LaunchAgents do anima-clean (disco, dev e targets).
 # Uso: tools/cleanup/uninstall.sh [--purge]
 #   --purge  remove também o binário instalado (os logs são preservados).
 set -euo pipefail
@@ -19,7 +19,8 @@ fi
 
 for pair in \
   "ai.anima.clean:$HOME/Library/LaunchAgents/ai.anima.clean.plist" \
-  "ai.anima.clean.dev:$HOME/Library/LaunchAgents/ai.anima.clean.dev.plist"; do
+  "ai.anima.clean.dev:$HOME/Library/LaunchAgents/ai.anima.clean.dev.plist" \
+  "ai.anima.clean.targets:$HOME/Library/LaunchAgents/ai.anima.clean.targets.plist"; do
   label="${pair%%:*}"
   plist="${pair#*:}"
   launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
@@ -27,7 +28,8 @@ for pair in \
 done
 rm -f "$LOCK"
 
-echo "anima-clean: agentes removidos (ai.anima.clean e ai.anima.clean.dev)."
+echo "anima-clean: agentes removidos (ai.anima.clean, ai.anima.clean.dev e ai.anima.clean.targets)."
+# O arquivo de pausa clean-targets.hold é preservado de propósito.
 if [[ "$PURGE" == "1" ]]; then
   rm -f "$BIN"
   rmdir "$BIN_DIR" 2>/dev/null || true

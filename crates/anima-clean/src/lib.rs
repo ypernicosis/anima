@@ -9,6 +9,14 @@
 //! `.work`, poupando worktrees com alterações não commitadas) e ignora o
 //! limiar de espaço, porque é uma ação explícita no workspace.
 //!
+//! O modo `--targets` (opt-in) apaga as pastas `target/` do Cargo em
+//! `Documents` e `Developer`, também ignorando o limiar de espaço. Para não
+//! atrapalhar builds, só considera targets Cargo (marcadores `CACHEDIR.TAG`
+//! com "cargo" ou `.rustc_info.json`) com pelo menos `TARGET_QUIET_SECS` de
+//! quietude (mtime mais novo da árvore), adia tudo se houver processo de
+//! build ativo (`cargo`, `rustc`, `clippy-driver`, `rust-analyzer`) e respeita
+//! a pausa manual em `Library/Application Support/anima/clean-targets.hold`.
+//!
 //! Regras que este módulo garante, e que os testes provam:
 //!
 //! - symlinks nunca são seguidos nem apagados; um link para fora do HOME é
@@ -40,6 +48,13 @@ pub const DIST_AGE_DAYS: u64 = 7;
 /// Entradas antigas de `.work` (worktrees/scratch): 5 dias por padrão,
 /// configurável com `--work-age-days`.
 pub const WORK_AGE_DAYS: u64 = 5;
+/// Quietude mínima de uma pasta `target/` do Cargo antes de virar candidata
+/// no modo `--targets`: 120 s sem atividade (mtime mais novo da árvore).
+pub const TARGET_QUIET_SECS: u64 = 120;
+/// Arquivo de pausa manual do modo `--targets`, relativo à raiz.
+pub const TARGETS_HOLD_REL: &str = "Library/Application Support/anima/clean-targets.hold";
+/// Nomes de processos que indicam build Rust em andamento.
+const BUILD_PROCESSES: [&str; 4] = ["cargo", "rustc", "clippy-driver", "rust-analyzer"];
 
 const DAY_SECS: u64 = 86_400;
 const LOCK_STALE_HOURS: u64 = 12;
@@ -115,9 +130,15 @@ pub struct Options {
     pub downloads: bool,
     /// Inclui lixo do workspace de desenvolvimento e ignora o limiar.
     pub dev: bool,
+    /// Apaga as pastas `target/` do Cargo (quietude, hold e build ativo) e
+    /// ignora o limiar de espaço.
+    pub targets: bool,
     /// Idade mínima (em dias) para entradas antigas de `.work`.
     pub work_age_days: u64,
     pub free_override: Option<u64>,
+    /// Só para teste: força o resultado de `build_process_active()` no modo
+    /// `--targets` (o mesmo que `ScanConfig::force_build_active`).
+    pub force_build_active: Option<bool>,
 }
 
 /// De onde veio o candidato. O rótulo é o que aparece no relatório.
@@ -134,6 +155,7 @@ pub enum Kind {
     TempFile,
     DsStore,
     Work,
+    Target,
 }
 
 impl Kind {
@@ -150,6 +172,7 @@ impl Kind {
             Kind::TempFile => "temp",
             Kind::DsStore => "ds-store",
             Kind::Work => "worktree",
+            Kind::Target => "target do cargo",
         }
     }
 }
@@ -159,7 +182,12 @@ impl Kind {
 pub struct ScanConfig {
     pub downloads: bool,
     pub dev: bool,
+    pub targets: bool,
     pub work_age_days: u64,
+    /// Quietude mínima (em segundos) para um `target/` do Cargo ser candidato.
+    pub target_quiet_secs: u64,
+    /// Só para teste: força o resultado da checagem de build ativo.
+    pub force_build_active: Option<bool>,
     pub protected: Vec<PathBuf>,
 }
 
@@ -168,9 +196,18 @@ impl Default for ScanConfig {
         Self {
             downloads: false,
             dev: false,
+            targets: false,
             work_age_days: WORK_AGE_DAYS,
+            target_quiet_secs: TARGET_QUIET_SECS,
+            force_build_active: None,
             protected: Vec::new(),
         }
+    }
+}
+
+impl ScanConfig {
+    fn build_active(&self) -> bool {
+        self.force_build_active.unwrap_or_else(build_process_active)
     }
 }
 
@@ -275,6 +312,9 @@ pub fn scan(root: &Path, config: &ScanConfig) -> Scan {
     if config.dev {
         scan_dev(root, &mut scan, config.work_age_days);
     }
+    if config.targets {
+        scan_targets(root, &mut scan, config.target_quiet_secs);
+    }
     scan.candidates
         .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     scan.ignored.sort_by(|a, b| a.path.cmp(&b.path));
@@ -318,9 +358,9 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
         ..Outcome::default()
     };
 
-    // Em `--dev` o limiar de disco não se aplica: o modo é uma limpeza
-    // explícita do workspace, sempre com dry-run como padrão.
-    if !opts.dev && free > opts.threshold_bytes {
+    // Em `--dev` e `--targets` o limiar de disco não se aplica: o modo é uma
+    // limpeza explícita do workspace, sempre com dry-run como padrão.
+    if !opts.dev && !opts.targets && free > opts.threshold_bytes {
         writeln!(
             out,
             "nada a fazer: {} livres (limiar {}).",
@@ -334,9 +374,25 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
     let scan_config = ScanConfig {
         downloads: opts.downloads,
         dev: opts.dev,
+        targets: opts.targets,
         work_age_days: opts.work_age_days,
+        target_quiet_secs: TARGET_QUIET_SECS,
+        force_build_active: opts.force_build_active,
         protected: vec![log.clone()],
     };
+
+    // Pausa manual ou build ativo: antes de qualquer scan do modo targets,
+    // nada é apagado e o motivo fica registrado no log.
+    if opts.targets {
+        if let Some(reason) = targets_deferred_reason(&root, &scan_config) {
+            writeln!(out, "adiado: {reason}")?;
+            log_deferred(&log, opts, &root, free, &reason)
+                .unwrap_or_else(|e| warn_log(out, &log, e));
+            outcome.did_nothing = true;
+            return Ok(outcome);
+        }
+    }
+
     let scan = scan(&root, &scan_config);
     outcome.scan = scan.clone();
     let is_home = real_home().as_deref() == Some(root.as_path());
@@ -349,6 +405,13 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
             out,
             "escopo: dev (dist/tmp/.DS_Store/.work antigos; limiar de disco ignorado, .work > {} dias)",
             opts.work_age_days
+        )?;
+    }
+    if opts.targets {
+        writeln!(
+            out,
+            "escopo: targets (target/ do Cargo em Documents/Developer; limiar de disco ignorado, quietude {} s)",
+            TARGET_QUIET_SECS
         )?;
     }
     writeln!(
@@ -409,6 +472,16 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
                 .unwrap_or_else(|e| warn_log(out, &log, e));
         }
         RunMode::Now => {
+            // Reconfere logo antes de apagar: um build pode ter começado (ou
+            // o hold pode ter sido criado) durante o scan.
+            if opts.targets && scan.candidates.iter().any(|c| c.kind == Kind::Target) {
+                if let Some(reason) = targets_deferred_reason(&root, &scan_config) {
+                    writeln!(out, "\nadiado: {reason}")?;
+                    log_deferred(&log, opts, &root, free, &reason)
+                        .unwrap_or_else(|e| warn_log(out, &log, e));
+                    return Ok(outcome);
+                }
+            }
             if !scan.candidates.is_empty() {
                 writeln!(out, "\napagando…")?;
             }
@@ -486,6 +559,11 @@ fn remove_candidate(root: &Path, candidate: &Candidate) -> Result<Removed, Strin
         Target::Dir => {
             if !meta.is_dir() {
                 return Err("não é diretório".into());
+            }
+            // Um `target` só sai no modo targets se ainda for de Cargo (pode
+            // ter sido trocado por outra pasta entre o scan e a remoção).
+            if candidate.kind == Kind::Target && !is_cargo_target(&real) {
+                return Err("não é um target do Cargo".into());
             }
             // Worktree git só sai via `git worktree remove`, depois de
             // reconferir que não há alterações não commitadas.
@@ -811,6 +889,147 @@ fn consider_incremental(path: &Path, scan: &mut Scan) {
         bytes,
         files,
         age_days: age,
+    });
+}
+
+/// Caminho do arquivo de pausa manual do modo `--targets`.
+fn targets_hold_path(root: &Path) -> PathBuf {
+    root.join(TARGETS_HOLD_REL)
+}
+
+/// `true` se há processo de build Rust do usuário em andamento.
+///
+/// Conservador: se `ps` não puder ser consultado, devolve `true` (adia a
+/// limpeza em vez de arriscar apagar um target em uso).
+pub fn build_process_active() -> bool {
+    let Ok(output) = Command::new("/bin/ps").args(["-axo", "comm="]).output() else {
+        return true;
+    };
+    if !output.status.success() {
+        return true;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(comm_is_build_process)
+}
+
+fn comm_is_build_process(line: &str) -> bool {
+    let line = line.trim();
+    if line.is_empty() {
+        return false;
+    }
+    let name = Path::new(line)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(line);
+    BUILD_PROCESSES.contains(&name)
+}
+
+/// Motivo para adiar o modo `--targets` (pausa manual ou build ativo), ou
+/// `None` quando pode seguir.
+fn targets_deferred_reason(root: &Path, config: &ScanConfig) -> Option<String> {
+    let hold = targets_hold_path(root);
+    if fs::symlink_metadata(&hold).is_ok() {
+        return Some(format!("pausa manual ativa ({})", hold.display()));
+    }
+    if config.build_active() {
+        return Some("build em andamento; adiado".into());
+    }
+    None
+}
+
+/// Pastas `target/` do Cargo em `Documents` e `Developer`. Só roda com
+/// `--targets`.
+fn scan_targets(root: &Path, scan: &mut Scan, quiet_secs: u64) {
+    for base in ["Documents", "Developer"] {
+        let dir = root.join(base);
+        if dir.is_dir() {
+            walk_target_dirs(&dir, scan, quiet_secs, 0);
+        }
+    }
+}
+
+fn walk_target_dirs(dir: &Path, scan: &mut Scan, quiet_secs: u64, depth: u32) {
+    if depth > 6 {
+        return;
+    }
+    for entry in sorted_entries(dir) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == "target" {
+            consider_cargo_target(&path, scan, quiet_secs);
+            continue;
+        }
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        walk_target_dirs(&path, scan, quiet_secs, depth + 1);
+    }
+}
+
+/// Um diretório `target` só é de Cargo se tiver `CACHEDIR.TAG` com "cargo"
+/// (arquivo criado pelo Cargo), `.rustc_info.json`, ou um subdiretório
+/// `debug`/`release` com um desses marcadores.
+fn is_cargo_target(dir: &Path) -> bool {
+    if cargo_cachedir_tag(&dir.join("CACHEDIR.TAG"))
+        || is_file_nofollow(&dir.join(".rustc_info.json"))
+    {
+        return true;
+    }
+    for profile in ["debug", "release"] {
+        let p = dir.join(profile);
+        if is_file_nofollow(&p.join("CACHEDIR.TAG"))
+            || is_file_nofollow(&p.join(".rustc_info.json"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn cargo_cachedir_tag(path: &Path) -> bool {
+    if !is_file_nofollow(path) {
+        return false;
+    }
+    fs::read_to_string(path)
+        .map(|text| text.to_ascii_lowercase().contains("cargo"))
+        .unwrap_or(false)
+}
+
+fn is_file_nofollow(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+fn consider_cargo_target(path: &Path, scan: &mut Scan, quiet_secs: u64) {
+    if !is_cargo_target(path) {
+        return;
+    }
+    let Some(newest) = newest_mtime(path) else {
+        return;
+    };
+    // Atividade recente em qualquer arquivo da árvore adia o candidato.
+    let age_secs = SystemTime::now()
+        .duration_since(newest)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if age_secs < quiet_secs {
+        return;
+    }
+    let (bytes, files) = measure(path);
+    scan.candidates.push(Candidate {
+        path: path.to_path_buf(),
+        kind: Kind::Target,
+        target: Target::Dir,
+        bytes,
+        files,
+        age_days: age_secs / DAY_SECS,
     });
 }
 
@@ -1243,6 +1462,34 @@ fn warn_log(out: &mut impl Write, log: &Path, error: io::Error) {
     );
 }
 
+/// Registra uma execução adiada do modo `--targets` (pausa manual ou build).
+fn log_deferred(
+    path: &Path,
+    opts: &Options,
+    root: &Path,
+    free: u64,
+    reason: &str,
+) -> io::Result<()> {
+    let now = timestamp(SystemTime::now());
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(
+        file,
+        "{now} anima-clean mode={} dev={} targets={} root={} free={} threshold={} adiado: {reason}",
+        opts.mode.id(),
+        opts.dev,
+        opts.targets,
+        root.display(),
+        free,
+        opts.threshold_bytes
+    )?;
+    writeln!(
+        file,
+        "{now} anima-clean end mode={} deleted=0 freed=0 failed=0",
+        opts.mode.id()
+    )?;
+    Ok(())
+}
+
 fn log_run(
     path: &Path,
     opts: &Options,
@@ -1255,9 +1502,10 @@ fn log_run(
     let started = timestamp(SystemTime::now());
     let mut lines = Vec::new();
     lines.push(format!(
-        "{started} anima-clean mode={} dev={} root={} free={} threshold={} candidates={} bytes={}",
+        "{started} anima-clean mode={} dev={} targets={} root={} free={} threshold={} candidates={} bytes={}",
         opts.mode.id(),
         opts.dev,
+        opts.targets,
         root.display(),
         free,
         opts.threshold_bytes,
@@ -1435,6 +1683,42 @@ mod tests {
         walk(path, days);
     }
 
+    fn age_secs(path: &Path, secs: u64) {
+        let when = SystemTime::now() - Duration::from_secs(secs);
+        let file = File::open(path).unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(when).set_accessed(when))
+            .unwrap();
+    }
+
+    /// Envelhece a árvore inteira em segundos (filhos antes dos pais).
+    fn age_tree_secs(path: &Path, secs: u64) {
+        fn walk(path: &Path, secs: u64) {
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                return;
+            };
+            if meta.file_type().is_symlink() {
+                return;
+            }
+            if meta.is_dir() {
+                if let Ok(read) = fs::read_dir(path) {
+                    for entry in read.flatten() {
+                        walk(&entry.path(), secs);
+                    }
+                }
+            }
+            age_secs(path, secs);
+        }
+        walk(path, secs);
+    }
+
+    fn write_text(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    const CARGO_TAG: &str =
+        "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
+
     fn fixture() -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("home");
@@ -1526,8 +1810,10 @@ mod tests {
             mode,
             downloads: false,
             dev: false,
+            targets: false,
             work_age_days: WORK_AGE_DAYS,
             free_override: Some(free),
+            force_build_active: None,
         }
     }
 
@@ -2133,5 +2419,349 @@ mod tests {
         );
         assert_eq!(loose.candidates.len(), 1);
         assert_eq!(loose.candidates[0].kind, Kind::Work);
+    }
+
+    #[test]
+    fn targets_scan_finds_only_cargo_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+
+        // Cargo com CACHEDIR.TAG no topo.
+        write(&root.join("Documents/proj-a/target/debug/app.o"), 4096);
+        write_text(
+            &root.join("Documents/proj-a/target/CACHEDIR.TAG"),
+            CARGO_TAG,
+        );
+        // Cargo só com .rustc_info.json em Developer.
+        write(&root.join("Developer/app-b/target/release/app"), 2048);
+        write_text(&root.join("Developer/app-b/target/.rustc_info.json"), "{}");
+        // Cargo detectado por subdiretório debug com CACHEDIR.TAG.
+        write(&root.join("Documents/proj-c/target/debug/app.o"), 1024);
+        write_text(
+            &root.join("Documents/proj-c/target/debug/CACHEDIR.TAG"),
+            CARGO_TAG,
+        );
+        // target que NÃO é Cargo (dados) — ignorado.
+        write(&root.join("Documents/dados/target/relatorio.csv"), 512);
+        // CACHEDIR.TAG de outra ferramenta (sem "cargo") — ignorado.
+        write(&root.join("Documents/outro/target/coisa.bin"), 256);
+        write_text(
+            &root.join("Documents/outro/target/CACHEDIR.TAG"),
+            "Signature: x\n# not a rust cache\n",
+        );
+        // Dotdir e node_modules não são varridos.
+        write(
+            &root.join("Documents/.escondido/proj/target/debug/app.o"),
+            64,
+        );
+        write_text(
+            &root.join("Documents/.escondido/proj/target/CACHEDIR.TAG"),
+            CARGO_TAG,
+        );
+        write(
+            &root.join("Documents/node_modules/pkg/target/debug/app.o"),
+            64,
+        );
+        write_text(
+            &root.join("Documents/node_modules/pkg/target/CACHEDIR.TAG"),
+            CARGO_TAG,
+        );
+        // Todos já passaram da quietude mínima (inclusive os que devem ser
+        // ignorados por não serem Cargo ou estarem em pasta pulada).
+        for target in [
+            "Documents/proj-a/target",
+            "Developer/app-b/target",
+            "Documents/proj-c/target",
+            "Documents/dados/target",
+            "Documents/outro/target",
+            "Documents/.escondido/proj/target",
+            "Documents/node_modules/pkg/target",
+        ] {
+            age_tree(&root.join(target), 1);
+        }
+
+        // Sem --targets nada disso é candidato.
+        let base = scan(&root, &ScanConfig::default());
+        assert!(
+            base.candidates.is_empty(),
+            "scan base achou targets: {:?}",
+            base.candidates
+        );
+
+        let config = ScanConfig {
+            targets: true,
+            ..ScanConfig::default()
+        };
+        let scan = scan(&root, &config);
+        let mut found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                Path::new("Developer/app-b/target"),
+                Path::new("Documents/proj-a/target"),
+                Path::new("Documents/proj-c/target"),
+            ]
+        );
+        for c in &scan.candidates {
+            assert_eq!(c.kind, Kind::Target);
+            assert_eq!(c.kind.label(), "target do cargo");
+            assert_eq!(c.target, Target::Dir);
+        }
+    }
+
+    #[test]
+    fn targets_dry_run_lists_and_deletes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        write(&root.join("Documents/proj/src/main.rs"), 100);
+        write(&root.join("Documents/proj/target/debug/app.o"), 4096);
+        write_text(&root.join("Documents/proj/target/CACHEDIR.TAG"), CARGO_TAG);
+        age_tree(&root.join("Documents/proj/target"), 1);
+
+        let mut opts = options(&root, RunMode::DryRun, 10 * 1024 * 1024 * 1024);
+        opts.targets = true;
+        opts.force_build_active = Some(false);
+        opts.log = tmp.path().join("clean-targets.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(!outcome.did_nothing);
+        assert!(outcome.deleted.is_empty());
+        assert_eq!(outcome.scan.candidates.len(), 1);
+        assert_eq!(outcome.scan.candidates[0].kind, Kind::Target);
+        assert!(text.contains("escopo: targets"), "{text}");
+        assert!(text.contains("target do cargo"), "{text}");
+        assert!(text.contains("nada foi apagado"), "{text}");
+        assert!(root.join("Documents/proj/target/debug/app.o").exists());
+
+        let log = fs::read_to_string(&opts.log).unwrap();
+        assert!(log.contains("mode=dry-run dev=false targets=true"), "{log}");
+        assert!(log.contains("skip"), "{log}");
+        assert!(!log.contains(" remove "), "{log}");
+    }
+
+    #[test]
+    fn targets_now_deletes_cargo_target_and_keeps_non_cargo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write(&outside.path().join("precioso.txt"), 32);
+
+        write(&root.join("Documents/proj/src/main.rs"), 100);
+        write(&root.join("Documents/proj/target/debug/app.o"), 4096);
+        write_text(&root.join("Documents/proj/target/CACHEDIR.TAG"), CARGO_TAG);
+        symlink(
+            outside.path().join("precioso.txt"),
+            root.join("Documents/proj/target/link-externo"),
+        )
+        .unwrap();
+        age_tree(&root.join("Documents/proj/target"), 1);
+
+        // target de dados (não Cargo), também antigo: nunca é tocado.
+        write(&root.join("Documents/dados/target/relatorio.csv"), 512);
+        age_tree(&root.join("Documents/dados/target"), 1);
+
+        // Limiar alto é ignorado no modo targets.
+        let mut opts = options(&root, RunMode::Now, 10 * 1024 * 1024 * 1024);
+        opts.targets = true;
+        opts.force_build_active = Some(false);
+        opts.log = tmp.path().join("clean-targets.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(outcome.deleted.len(), 1);
+        assert_eq!(outcome.deleted[0].kind, Kind::Target);
+        assert!(!root.join("Documents/proj/target").exists());
+        assert!(root.join("Documents/proj/src/main.rs").exists());
+        assert!(root.join("Documents/dados/target/relatorio.csv").exists());
+        assert!(outside.path().join("precioso.txt").exists());
+        assert!(text.contains("apagados: 1 itens"), "{text}");
+
+        let log = fs::read_to_string(&opts.log).unwrap();
+        assert!(log.contains("mode=now dev=false targets=true"), "{log}");
+        assert!(log.contains(" remove "), "{log}");
+        assert!(log.contains("target do cargo"), "{log}");
+    }
+
+    #[test]
+    fn targets_defer_when_build_is_active() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        write(&root.join("Documents/proj/target/debug/app.o"), 4096);
+        write_text(&root.join("Documents/proj/target/CACHEDIR.TAG"), CARGO_TAG);
+        age_tree(&root.join("Documents/proj/target"), 1);
+
+        let mut opts = options(&root, RunMode::Now, 0);
+        opts.targets = true;
+        opts.force_build_active = Some(true);
+        opts.log = tmp.path().join("clean-targets.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(outcome.did_nothing);
+        assert!(outcome.deleted.is_empty());
+        assert!(outcome.scan.candidates.is_empty());
+        assert!(text.contains("build em andamento; adiado"), "{text}");
+        assert!(root.join("Documents/proj/target/debug/app.o").exists());
+
+        let log = fs::read_to_string(&opts.log).unwrap();
+        assert!(log.contains("build em andamento; adiado"), "{log}");
+        assert!(log.contains("deleted=0"), "{log}");
+        assert!(!log.contains(" remove "), "{log}");
+    }
+
+    #[test]
+    fn build_process_matching_uses_exact_executable_names() {
+        assert!(comm_is_build_process("/Users/omena/.cargo/bin/cargo"));
+        assert!(comm_is_build_process(
+            "/Users/omena/.rustup/toolchains/stable/bin/rustc"
+        ));
+        assert!(comm_is_build_process("clippy-driver"));
+        assert!(comm_is_build_process("/usr/local/bin/rust-analyzer"));
+        assert!(!comm_is_build_process("/usr/bin/grep"));
+        assert!(!comm_is_build_process("cargo-watch"));
+        assert!(!comm_is_build_process("my-cargo"));
+        assert!(!comm_is_build_process(""));
+    }
+
+    #[test]
+    fn targets_hold_file_defers_and_deletes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        write(&root.join("Documents/proj/target/debug/app.o"), 4096);
+        write_text(&root.join("Documents/proj/target/CACHEDIR.TAG"), CARGO_TAG);
+        age_tree(&root.join("Documents/proj/target"), 1);
+
+        let hold = root.join(TARGETS_HOLD_REL);
+        write(&hold, 0);
+
+        let mut opts = options(&root, RunMode::Now, 0);
+        opts.targets = true;
+        opts.force_build_active = Some(false);
+        opts.log = tmp.path().join("clean-targets.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+
+        assert!(outcome.did_nothing);
+        assert!(outcome.deleted.is_empty());
+        assert!(outcome.scan.candidates.is_empty());
+        assert!(text.contains("pausa manual ativa"), "{text}");
+        assert!(root.join("Documents/proj/target/debug/app.o").exists());
+        assert!(hold.exists(), "o hold não pode ser removido");
+
+        let log = fs::read_to_string(&opts.log).unwrap();
+        assert!(log.contains("pausa manual ativa"), "{log}");
+        assert!(log.contains("deleted=0"), "{log}");
+        assert!(!log.contains(" remove "), "{log}");
+    }
+
+    #[test]
+    fn targets_recent_target_is_not_a_candidate_until_quiet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(&root).unwrap();
+        write(&root.join("Documents/proj/target/debug/app.o"), 1024);
+        write_text(&root.join("Documents/proj/target/CACHEDIR.TAG"), CARGO_TAG);
+
+        // Atividade há 60 s: menos que a quietude padrão (120 s).
+        age_tree_secs(&root.join("Documents/proj/target"), 60);
+        let config = ScanConfig {
+            targets: true,
+            ..ScanConfig::default()
+        };
+        let fresh = scan(&root, &config);
+        assert!(
+            fresh.candidates.is_empty(),
+            "target recente virou candidato: {:?}",
+            fresh.candidates
+        );
+
+        // Quietude configurável menor (30 s) torna o mesmo target candidato.
+        let loose = scan(
+            &root,
+            &ScanConfig {
+                targets: true,
+                target_quiet_secs: 30,
+                ..ScanConfig::default()
+            },
+        );
+        assert_eq!(loose.candidates.len(), 1);
+        assert_eq!(loose.candidates[0].kind, Kind::Target);
+
+        // Envelhecido além de TARGET_QUIET_SECS vira candidato no padrão.
+        age_tree_secs(&root.join("Documents/proj/target"), TARGET_QUIET_SECS + 60);
+        let old = scan(&root, &config);
+        assert_eq!(old.candidates.len(), 1);
+        assert_eq!(old.candidates[0].kind, Kind::Target);
+    }
+
+    #[test]
+    fn targets_symlinks_and_outside_root_are_never_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        fs::create_dir_all(root.join("Documents")).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+
+        // Target Cargo fora da raiz.
+        write(&outside.path().join("proj/target/debug/app.o"), 4096);
+        write_text(&outside.path().join("proj/target/CACHEDIR.TAG"), CARGO_TAG);
+        age_tree(&outside.path().join("proj"), 1);
+
+        // Projeto inteiro por symlink, target direto por symlink e target de
+        // um projeto local apontando para fora.
+        symlink(
+            outside.path().join("proj"),
+            root.join("Documents/link-proj"),
+        )
+        .unwrap();
+        symlink(
+            outside.path().join("proj/target"),
+            root.join("Documents/target"),
+        )
+        .unwrap();
+        write(&root.join("Documents/local/src/main.rs"), 64);
+        symlink(
+            outside.path().join("proj/target"),
+            root.join("Documents/local/target"),
+        )
+        .unwrap();
+
+        let config = ScanConfig {
+            targets: true,
+            ..ScanConfig::default()
+        };
+        let scan = scan(&root, &config);
+        assert!(
+            scan.candidates.is_empty(),
+            "symlink virou candidato: {:?}",
+            scan.candidates
+        );
+
+        let mut opts = options(&root, RunMode::Now, 0);
+        opts.targets = true;
+        opts.force_build_active = Some(false);
+        opts.log = tmp.path().join("clean-targets.log");
+        let mut out = Vec::new();
+        let outcome = run(&opts, &mut out).unwrap();
+        assert!(outcome.deleted.is_empty());
+        assert!(outcome.failed.is_empty());
+
+        assert!(outside.path().join("proj/target/debug/app.o").exists());
+        assert!(outside.path().join("proj/target/CACHEDIR.TAG").exists());
+        assert!(root.join("Documents/link-proj").is_symlink());
+        assert!(root.join("Documents/target").is_symlink());
+        assert!(root.join("Documents/local/target").is_symlink());
+        assert!(root.join("Documents/local/src/main.rs").exists());
     }
 }

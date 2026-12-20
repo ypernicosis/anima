@@ -13,6 +13,7 @@ anima-clean — libera espaço com segurança no macOS
 uso:
   anima-clean [--dry-run | --now] [opções]
   anima-clean --dev [--dry-run | --now] [opções]
+  anima-clean --targets [--dry-run | --now] [opções]
 
 modos:
   --dry-run            lista o que apagaria e não apaga nada (padrão)
@@ -22,6 +23,10 @@ opções:
   --dev                inclui lixo de desenvolvimento (dist antigo, temporários
                        de build, .DS_Store, .work antigo com worktree limpo) e
                        ignora o limiar de espaço livre
+  --targets            apaga as pastas target/ do Cargo em Documents e Developer
+                       (só targets Cargo com >= 120 s de quietude; adia se houver
+                       build ativo ou Library/Application Support/anima/
+                       clean-targets.hold; ignora o limiar de espaço livre)
   --work-age-days <n>  idade mínima em dias para entradas de .work (padrão: 5)
   --threshold-mb <n>   limiar de espaço livre em MiB (padrão: 2048 = 2 GB)
   --root <dir>         raiz alternativa (testes); padrão: $HOME
@@ -33,8 +38,9 @@ opções:
 segurança:
   nunca toca em /System, /Library, /Applications ou fora do HOME;
   nunca segue symlinks; nunca apaga dotfiles da raiz;
-  só age quando o volume livre está no limiar ou abaixo (exceto --dev);
-  em --dev, worktree git com alterações não commitadas é poupado.
+  só age quando o volume livre está no limiar ou abaixo (exceto --dev e --targets);
+  em --dev, worktree git com alterações não commitadas é poupado;
+  em --targets, build ativo ou pausa manual adia tudo e só target Cargo é apagado.
 ";
 
 fn main() -> ExitCode {
@@ -76,6 +82,7 @@ fn real_main() -> Result<(), CliError> {
     let mut log_arg: Option<PathBuf> = None;
     let mut downloads = false;
     let mut dev = false;
+    let mut targets = false;
     let mut work_age_days = WORK_AGE_DAYS;
     let mut index = 0;
     while index < args.len() {
@@ -99,6 +106,7 @@ fn real_main() -> Result<(), CliError> {
             }
             "--downloads" => downloads = true,
             "--dev" => dev = true,
+            "--targets" => targets = true,
             "--threshold-mb" | "--root" | "--log" | "--work-age-days" => {
                 index += 1;
                 let value = args
@@ -151,8 +159,10 @@ fn real_main() -> Result<(), CliError> {
         mode,
         downloads,
         dev,
+        targets,
         work_age_days,
         free_override: None,
+        force_build_active: None,
     };
 
     let stdout = io::stdout();
