@@ -795,3 +795,194 @@ fn list_sobrevive_a_config_corrompida() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("vault"), "o default deveria aparecer: {text}");
 }
+
+#[test]
+fn studio_sem_open_implica_techne() {
+    let home = Home::new("studio-implicito");
+    let falso = modo_falso(&home, "techne");
+    let out = home
+        .animate()
+        .env("ANIMA_TECHNE", &falso)
+        .args(["--studio", "cinema"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(args_do_modo(&home, &falso).trim(), "--studio=cinema");
+    assert_eq!(home.read_config()["last_mode"], "techne");
+}
+
+#[test]
+fn file_de_outro_cofre_deriva_o_cofre_e_continua_nele() {
+    let home = Home::new("file-cofre");
+    let vault_a = home.dir.join("cofre-a");
+    let vault_b = home.dir.join("cofre-b");
+    std::fs::create_dir_all(vault_a.join(".obsidian")).unwrap();
+    std::fs::create_dir_all(vault_b.join(".obsidian")).unwrap();
+    let sub = vault_b.join("sub").join("notas");
+    std::fs::create_dir_all(&sub).unwrap();
+    let nota = sub.join("ideia.md");
+    std::fs::write(&nota, "# ideia").unwrap();
+    let vault_b_c = std::fs::canonicalize(&vault_b).unwrap();
+    let nota_c = std::fs::canonicalize(&nota).unwrap();
+    let falso = modo_falso(&home, "ateliet");
+
+    // primeiro lembra o cofre A
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open", "ateliet", "--vault"])
+        .arg(&vault_a)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let vault_a_c = std::fs::canonicalize(&vault_a).unwrap();
+    assert_eq!(
+        home.read_config()["last_vault"],
+        vault_a_c.to_string_lossy().as_ref()
+    );
+    // espera o processo falso terminar de gravar antes de limpar o arquivo
+    assert_eq!(
+        args_do_modo(&home, &falso).trim(),
+        vault_a_c.to_string_lossy()
+    );
+
+    // abre uma nota aninhada do cofre B: o cofre derivado pelo .obsidian vale
+    limpa_args_do_modo(&home);
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .args(["--open", "ateliet", "--file"])
+        .arg(&nota)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(args_do_modo(&home, &falso).trim(), nota_c.to_string_lossy());
+    let cfg = home.read_config();
+    assert_eq!(cfg["last_file"], nota_c.to_string_lossy().as_ref());
+    assert_eq!(
+        cfg["recent_files"][0]["vault"],
+        vault_b_c.to_string_lossy().as_ref(),
+        "{cfg}"
+    );
+    assert_eq!(cfg["last_vault"], vault_b_c.to_string_lossy().as_ref());
+
+    // --continue reabre a nota no cofre B
+    limpa_args_do_modo(&home);
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .arg("--continue")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(args_do_modo(&home, &falso).trim(), nota_c.to_string_lossy());
+}
+
+#[test]
+fn continue_pula_o_arquivo_apagado_e_abre_o_anterior() {
+    let home = Home::new("continue-pula");
+    let vault = home.dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let antiga = vault.join("antiga.md");
+    std::fs::write(&antiga, "antiga").unwrap();
+    let antiga_c = std::fs::canonicalize(&antiga).unwrap();
+    let vault_c = std::fs::canonicalize(&vault).unwrap();
+    let falso = modo_falso(&home, "ateliet");
+    home.write_config_both(&format!(
+        r#"{{
+            "version": 2,
+            "last_vault": "{v}",
+            "last_mode": "ateliet",
+            "theme": "dark",
+            "stay_open": false,
+            "vaults": [],
+            "last_file": "{sumiu}",
+            "recent_files": [
+                {{"path": "{sumiu}", "mode": "ateliet", "vault": "{v}", "opened_ms": 2}},
+                {{"path": "{antiga}", "mode": "ateliet", "vault": "{v}", "opened_ms": 1}}
+            ],
+            "update_key": null
+        }}"#,
+        v = vault_c.display(),
+        sumiu = vault_c.join("sumiu.md").display(),
+        antiga = antiga_c.display()
+    ));
+
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .arg("--continue")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        args_do_modo(&home, &falso).trim(),
+        antiga_c.to_string_lossy()
+    );
+
+    // --list também mostra o anterior ainda existente
+    let out = home
+        .animate()
+        .env("ANIMA_ATELIET", &falso)
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("antiga.md"), "{text}");
+}
+
+#[test]
+fn config_corrompida_ou_futura_vira_bak_e_avisa_no_stderr() {
+    for (tag, texto) in [
+        ("corrompida", "{ nao é json"),
+        ("futura", r#"{"version": 9, "last_vault": "/tmp/v"}"#),
+    ] {
+        let home = Home::new(&format!("config-{tag}"));
+        home.write_config_both(texto);
+        let falso = modo_falso(&home, "ateliet");
+        let out = home
+            .animate()
+            .env("ANIMA_ATELIET", &falso)
+            .args(["--open", "ateliet"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{tag}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("aviso"), "{tag}: {err}");
+        assert!(err.contains("não foi entendida"), "{tag}: {err}");
+        assert!(err.contains(".bak"), "{tag}: {err}");
+        // o original está preservado no backup ao lado do config ativo
+        let active = if cfg!(target_os = "macos") {
+            home.mac_config()
+        } else {
+            home.xdg_config()
+        };
+        let bak = active.with_file_name("config.json.bak");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), texto, "{tag}");
+    }
+}

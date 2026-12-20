@@ -10,8 +10,10 @@ pub mod signed;
 pub mod update;
 
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The house colours. The same three of ateliet and techne; no fourth.
@@ -510,12 +512,34 @@ pub fn migrate_config(value: &serde_json::Value) -> Result<(serde_json::Value, b
     if version == 0 {
         return Err("config inválida: versão 0".into());
     }
+    // Postel: `theme` chega em qualquer caixa/alias ("Dark", "ESCURO",
+    // "claro") de config editada à mão; normaliza só esse campo para a forma
+    // canônica sem derrubar o resto do documento. Valor desconhecido fica
+    // como veio para a desserialização falhar e `load_checked` avisar.
+    let mut next = obj.clone();
+    let mut theme_changed = false;
+    if let Some(raw) = next.get("theme").and_then(|v| v.as_str()) {
+        if let Ok(theme) = crate::input::parse_theme_input(raw) {
+            let canon = match theme {
+                Theme::Dark => "dark",
+                Theme::Light => "light",
+            };
+            if raw != canon {
+                next.insert("theme".into(), serde_json::Value::from(canon));
+                theme_changed = true;
+            }
+        }
+    }
     if version == CONFIG_VERSION {
-        return Ok((value.clone(), false));
+        let out = if theme_changed {
+            serde_json::Value::Object(next)
+        } else {
+            value.clone()
+        };
+        return Ok((out, theme_changed));
     }
     // v1 → v2: preserva last_vault, last_mode, theme, stay_open e vaults;
     // acrescenta os campos novos com default.
-    let mut next = obj.clone();
     next.insert("version".into(), serde_json::Value::from(CONFIG_VERSION));
     next.entry("last_file".to_string())
         .or_insert(serde_json::Value::Null);
@@ -535,6 +559,36 @@ pub fn backup_path(path: &Path, from_version: u32) -> PathBuf {
     path.with_file_name(format!("{name}.v{from_version}.bak"))
 }
 
+/// Nome do backup de uma config que não deu para entender: `config.json.bak`.
+pub fn broken_backup_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config.json".into());
+    path.with_file_name(format!("{name}.bak"))
+}
+
+/// Preserva os bytes originais de uma config ilegível em `backup`, de forma
+/// atômica. Um `.bak` anterior só é sobrescrito se o conteúdo tiver mudado
+/// (o mais recente que a anima não entendeu é o que importa recuperar).
+fn preserve_broken_config(path: &Path, backup: &Path) -> Result<(), String> {
+    let original = std::fs::read(path).map_err(|e| e.to_string())?;
+    if let Ok(existing) = std::fs::read(backup) {
+        if existing == original {
+            return Ok(());
+        }
+    }
+    let mut tmp = backup.as_os_str().to_os_string();
+    tmp.push(format!(".tmp.{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, &original).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, backup) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn path() -> PathBuf {
         dirs::config_dir()
@@ -546,14 +600,53 @@ impl Config {
     /// Load, and on a fresh install adopt the vault ateliet already knows.
     /// Friction is measured in decisions the user has to repeat.
     pub fn load() -> Config {
-        let mut cfg = Self::load_from(&Self::path()).unwrap_or_default();
+        Self::load_checked().0
+    }
+
+    /// Como [`Config::load`], mas não engole o erro quando a config existia e
+    /// não deu para entender (JSON inválido, versão futura, campo com tipo
+    /// errado): preserva o original em `<config>.bak` (ao lado do arquivo; um
+    /// `.bak` anterior só é sobrescrito quando o conteúdo mudou) e devolve o
+    /// aviso em pt-BR no segundo item, junto com `Config::default()`. Sem
+    /// arquivo ou com arquivo válido o aviso é `None` e o comportamento é o de
+    /// sempre (adoção do vault legado quando falta `last_vault`).
+    pub fn load_checked() -> (Config, Option<String>) {
+        let (mut cfg, warning) = Self::load_checked_from(&Self::path());
+        if warning.is_some() {
+            return (cfg, warning);
+        }
         if cfg.last_vault.is_none() {
             cfg.last_vault = legacy_vault();
         }
         if let Some(v) = cfg.last_vault.clone() {
             cfg.remember(&v);
         }
-        cfg
+        (cfg, warning)
+    }
+
+    /// Parte testável de [`Config::load_checked`]: lê um caminho qualquer, sem
+    /// adotar vault legado. Arquivo ausente é config nova (default, sem
+    /// aviso); arquivo presente que falha vira default + `.bak` + aviso.
+    fn load_checked_from(path: &Path) -> (Config, Option<String>) {
+        match Self::load_from(path) {
+            Ok(cfg) => (cfg, None),
+            Err(_) if !path.exists() => (Config::default(), None),
+            Err(err) => {
+                let backup = broken_backup_path(path);
+                let fate = match preserve_broken_config(path, &backup) {
+                    Ok(()) => format!("guardei uma cópia do original em {}", backup.display()),
+                    Err(e) => format!(
+                        "não consegui guardar uma cópia em {}: {e}",
+                        backup.display()
+                    ),
+                };
+                let warning = format!(
+                    "a config em {} não foi entendida ({err}); {fate}. abri com os padrões, sem descartar o original",
+                    path.display()
+                );
+                (Config::default(), Some(warning))
+            }
+        }
     }
 
     /// Lê e migra a config. Um arquivo v1 é migrado para v2, o original é
@@ -589,16 +682,49 @@ impl Config {
         self.save_to(&Self::path())
     }
 
+    /// Grava a config atomicamente: temporário único ao lado do destino
+    /// (`.<arquivo>.tmp.<pid>.<n>`), `sync_all` no arquivo, `rename` por cima e
+    /// `sync_all` da pasta. Se qualquer passo falhar, o temporário é removido,
+    /// o arquivo antigo fica intacto e o erro diz qual caminho falhou.
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("{}: não consegui serializar a config: {e}", path.display()))?;
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("{}: não consegui criar a pasta: {e}", dir.display()))?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "config.json".into());
+        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+        let write = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        };
+        if let Err(e) = write() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!(
+                "{}: não consegui gravar o temporário {}: {e}",
+                path.display(),
+                tmp.display()
+            ));
         }
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, &text).map_err(|e| e.to_string())?;
         if let Err(e) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(e.to_string());
+            return Err(format!(
+                "{}: não consegui substituir a config: {e}",
+                path.display()
+            ));
+        }
+        if let Ok(pasta) = std::fs::File::open(dir) {
+            let _ = pasta.sync_all();
         }
         Ok(())
     }
@@ -645,19 +771,21 @@ impl Config {
         &self.recent_files
     }
 
-    /// Último arquivo do modo dentro do vault dado (o mais recente primeiro).
-    /// O par é exato: vault `None` casa com `None`.
+    /// Último arquivo do modo dentro do vault dado que ainda existe no disco:
+    /// percorre `recent_files` do mais recente para o mais antigo e para no
+    /// primeiro do par (modo, vault) com `is_file()`. O par é exato: vault
+    /// `None` casa com `None`. Arquivo apagado não bloqueia o anterior.
     pub fn last_file_for(&self, mode: Mode, vault: Option<&Path>) -> Option<&FileEntry> {
         self.recent_files
             .iter()
-            .find(|f| f.mode == Some(mode) && f.vault.as_deref() == vault)
+            .filter(|f| f.mode == Some(mode) && f.vault.as_deref() == vault)
+            .find(|f| f.path.is_file())
     }
 
-    /// Como `last_file_for`, mas só devolve o caminho se o arquivo ainda existe.
+    /// Como `last_file_for`: devolve o caminho do arquivo ainda existente, ou
+    /// `None` se nenhum dos recentes do par (modo, vault) existir mais.
     pub fn continue_file(&self, mode: Mode, vault: Option<&Path>) -> Option<&Path> {
-        self.last_file_for(mode, vault)
-            .filter(|f| f.path.is_file())
-            .map(|f| f.path.as_path())
+        self.last_file_for(mode, vault).map(|f| f.path.as_path())
     }
 
     /// Modo em que este caminho foi aberto da última vez.
@@ -700,6 +828,32 @@ pub fn legacy_vault() -> Option<PathBuf> {
         .collect();
     candidates.sort();
     candidates.into_iter().next()
+}
+
+/// Cofre ao qual um arquivo pertence (mesma regra do ateliet): sobe pelos
+/// ancestrais da pasta do arquivo procurando uma pasta `.obsidian`; se achar,
+/// o cofre é o pai dessa pasta. Sem `.obsidian`, a pasta do próprio arquivo é
+/// o cofre. Um caminho que é pasta devolve a pasta (ou o ancestral com
+/// `.obsidian`, se houver). Caminho canônico quando o disco permite.
+pub fn vault_of(path: &Path) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let is_dir = path.is_dir();
+    let start = if is_dir {
+        path.as_path()
+    } else {
+        path.parent()?
+    };
+    if start.as_os_str().is_empty() {
+        return None;
+    }
+    if let Some(root) = start.ancestors().find(|d| d.join(".obsidian").is_dir()) {
+        return Some(root.to_path_buf());
+    }
+    if is_dir {
+        Some(path)
+    } else {
+        Some(start.to_path_buf())
+    }
 }
 
 pub fn vault_name(path: &Path) -> String {
@@ -1253,5 +1407,245 @@ mod tests {
     fn tema_inverte() {
         assert_eq!(Theme::Dark.flipped(), Theme::Light);
         assert_eq!(Theme::Light.flipped(), Theme::Dark);
+    }
+
+    #[test]
+    fn load_checked_sem_arquivo_nao_avisa_nem_cria_bak() {
+        let (_dir, path) = temp_config();
+        let (cfg, warning) = Config::load_checked_from(&path);
+        assert_eq!(cfg, Config::default());
+        assert!(warning.is_none(), "{warning:?}");
+        assert!(!broken_backup_path(&path).exists());
+    }
+
+    #[test]
+    fn load_checked_config_corrompida_preserva_bak_e_avisa() {
+        let (_dir, path) = temp_config();
+        let quebrada = "{ \"last_vault\": ";
+        std::fs::write(&path, quebrada).unwrap();
+
+        let (cfg, warning) = Config::load_checked_from(&path);
+        assert_eq!(cfg, Config::default());
+        let aviso = warning.expect("config quebrada deve avisar");
+        assert!(aviso.contains("não foi entendida"), "{aviso}");
+        assert!(aviso.contains(".bak"), "{aviso}");
+        assert!(aviso.contains(&path.display().to_string()), "{aviso}");
+
+        // original preservado byte a byte em `<config>.bak`
+        let backup = broken_backup_path(&path);
+        assert_eq!(backup.file_name().unwrap(), "config.json.bak");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), quebrada);
+        // e o arquivo original continua onde estava, sem reescrita
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), quebrada);
+
+        // um .bak antigo só é sobrescrito quando o conteúdo muda
+        std::fs::write(&backup, "antigo").unwrap();
+        let (_, again) = Config::load_checked_from(&path);
+        assert!(again.is_some());
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), quebrada);
+    }
+
+    #[test]
+    fn load_checked_config_de_versao_futura_avisa_e_preserva() {
+        let (_dir, path) = temp_config();
+        let futura = r#"{"version": 9, "last_vault": "/tmp/v"}"#;
+        std::fs::write(&path, futura).unwrap();
+
+        let (cfg, warning) = Config::load_checked_from(&path);
+        assert_eq!(cfg, Config::default());
+        let aviso = warning.expect("versão futura deve avisar");
+        assert!(aviso.contains("versão 9"), "{aviso}");
+        assert!(aviso.contains("mais nova"), "{aviso}");
+        assert_eq!(
+            std::fs::read_to_string(broken_backup_path(&path)).unwrap(),
+            futura
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), futura);
+    }
+
+    #[test]
+    fn migracao_normaliza_tema_em_qualquer_caixa_e_preserva_o_resto() {
+        let value = serde_json::json!({"version": 1, "theme": "Dark", "last_vault": "/tmp/x"});
+        let (migrated, changed) = migrate_config(&value).unwrap();
+        assert!(changed);
+        assert_eq!(migrated["version"], 2);
+        assert_eq!(migrated["theme"], "dark");
+        assert_eq!(migrated["last_vault"], "/tmp/x");
+
+        for (raw, canon, theme) in [
+            ("ESCURO", "dark", Theme::Dark),
+            ("Light", "light", Theme::Light),
+            ("claro", "light", Theme::Light),
+            ("  Claro ", "light", Theme::Light),
+        ] {
+            let v = serde_json::json!({"version": 2, "theme": raw, "last_vault": "/tmp/x"});
+            let (m, changed) = migrate_config(&v).unwrap();
+            assert!(changed, "raw={raw:?}");
+            assert_eq!(m["theme"], canon, "raw={raw:?}");
+            assert_eq!(m["last_vault"], "/tmp/x", "raw={raw:?}");
+            let cfg: Config = serde_json::from_value(m).unwrap();
+            assert_eq!(cfg.theme, theme);
+            assert_eq!(cfg.last_vault.as_deref(), Some(Path::new("/tmp/x")));
+        }
+
+        // já canônica continua idempotente
+        let ok = serde_json::json!({"version": 2, "theme": "light", "last_vault": "/tmp/x"});
+        let (same, changed) = migrate_config(&ok).unwrap();
+        assert!(!changed);
+        assert_eq!(same, ok);
+    }
+
+    #[test]
+    fn load_from_com_tema_em_maiuscula_preserva_vault_e_recentes() {
+        let (_dir, path) = temp_config();
+        let nota = Path::new("/tmp/vault/nota.md");
+        let text = serde_json::json!({
+            "version": 1,
+            "theme": "ESCURO",
+            "last_vault": "/tmp/vault",
+            "last_mode": "ateliet",
+            "last_file": nota,
+            "recent_files": [{"path": nota, "mode": "ateliet", "vault": "/tmp/vault", "opened_ms": 7}]
+        })
+        .to_string();
+        std::fs::write(&path, &text).unwrap();
+
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.theme, Theme::Dark);
+        assert_eq!(cfg.last_vault.as_deref(), Some(Path::new("/tmp/vault")));
+        assert_eq!(cfg.last_mode, Some(Mode::Ateliet));
+        assert_eq!(cfg.last_file.as_deref(), Some(nota));
+        assert_eq!(cfg.recent_files.len(), 1);
+        let disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(disk["theme"], "dark");
+        assert_eq!(disk["last_vault"], "/tmp/vault");
+    }
+
+    #[test]
+    fn save_to_e_atomico_e_nao_deixa_temporario() {
+        let (dir, path) = temp_config();
+        let mut cfg = Config::default();
+        cfg.stay_open = true;
+        cfg.save_to(&path).unwrap();
+        let entries: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["config.json".to_string()]);
+        assert_eq!(Config::load_from(&path).unwrap(), cfg);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_to_em_pasta_sem_escrita_falha_com_caminho_e_preserva_antigo() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ro = dir.path().join("ro");
+        std::fs::create_dir(&ro).unwrap();
+        let target = ro.join("config.json");
+        let mut antigo = Config::default();
+        antigo.theme = Theme::Light;
+        std::fs::write(&target, serde_json::to_string_pretty(&antigo).unwrap()).unwrap();
+        let before = std::fs::read_to_string(&target).unwrap();
+
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut novo = Config::default();
+        novo.stay_open = true;
+        novo.theme = Theme::Light;
+        let result = novo.save_to(&target);
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = result.unwrap_err();
+        assert!(
+            err.contains(&target.display().to_string()),
+            "o erro deve nomear o caminho: {err}"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), before);
+        let leftovers: Vec<String> = std::fs::read_dir(&ro)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporário órfão: {leftovers:?}");
+    }
+
+    #[test]
+    fn vault_of_sobe_ate_obsidian_e_cai_na_pasta_do_arquivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+
+        // cofre com .obsidian e nota aninhada
+        let vault = root.join("cofre");
+        let nested = vault.join("sub").join("pasta");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(&nested).unwrap();
+        let nota = nested.join("nota.md");
+        std::fs::write(&nota, "oi").unwrap();
+        assert_eq!(vault_of(&nota), Some(vault.clone()));
+        assert_eq!(vault_of(&vault), Some(vault.clone()));
+
+        // sem .obsidian: a pasta do próprio arquivo é o cofre
+        let solta = root.join("solta");
+        std::fs::create_dir_all(&solta).unwrap();
+        let arquivo = solta.join("livre.md");
+        std::fs::write(&arquivo, "oi").unwrap();
+        assert_eq!(vault_of(&arquivo), Some(solta.clone()));
+
+        // um .obsidian mais perto vence o de cima
+        let interno = vault.join("sub").join("segundo");
+        std::fs::create_dir_all(interno.join(".obsidian")).unwrap();
+        let dentro = interno.join("outra.md");
+        std::fs::write(&dentro, "x").unwrap();
+        assert_eq!(vault_of(&dentro), Some(interno));
+    }
+
+    #[test]
+    fn continuar_pula_arquivo_apagado_e_pega_o_anterior() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let a = vault.join("a.md");
+        let b = vault.join("b.md");
+        let c = vault.join("c.md");
+        for f in [&a, &b, &c] {
+            std::fs::write(f, "x").unwrap();
+        }
+        let mut cfg = Config::default();
+        cfg.remember_file(&c, Some(Mode::Ateliet), Some(&vault));
+        cfg.remember_file(&b, Some(Mode::Ateliet), Some(&vault));
+        cfg.remember_file(&a, Some(Mode::Ateliet), Some(&vault));
+        assert_eq!(
+            cfg.continue_file(Mode::Ateliet, Some(&vault)),
+            Some(a.as_path())
+        );
+
+        // o mais novo some: cai para o anterior ainda existente
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(
+            cfg.continue_file(Mode::Ateliet, Some(&vault)),
+            Some(b.as_path())
+        );
+        assert_eq!(
+            cfg.last_file_for(Mode::Ateliet, Some(&vault))
+                .map(|f| f.path.as_path()),
+            Some(b.as_path())
+        );
+
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(
+            cfg.continue_file(Mode::Ateliet, Some(&vault)),
+            Some(c.as_path())
+        );
+
+        // nenhum existe mais: None (não devolve caminho morto)
+        std::fs::remove_file(&c).unwrap();
+        assert_eq!(cfg.continue_file(Mode::Ateliet, Some(&vault)), None);
+        assert_eq!(cfg.last_file_for(Mode::Ateliet, Some(&vault)), None);
+        // outro vault/modo continua vazio
+        assert_eq!(cfg.continue_file(Mode::Techne, Some(&vault)), None);
+        assert_eq!(cfg.continue_file(Mode::Ateliet, None), None);
     }
 }

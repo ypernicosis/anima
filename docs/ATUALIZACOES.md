@@ -87,19 +87,24 @@ O script copia o artefato para a pasta de saída, calcula o sha256
   tocado.
 - `Config::load_from` migra ao ler: antes de regravar, copia o texto original
   para `config.json.v1.bak` (não sobrescreve backup existente) e grava a v2
-  atomicamente (`config.json.tmp` + rename).
-- JSON corrompido continua sendo erro em `load_from` (com o caminho no erro)
-  e `Config::load` cai no default, sem panic e sem mexer no arquivo.
-- `Config::save_to` agora grava por arquivo temporário + rename.
+  atomicamente (temporário único ao lado + `sync_all` + rename; ver §7).
+- JSON corrompido continua sendo erro em `load_from` (com o caminho no erro);
+  `Config::load_checked()` agora preserva o original em `config.json.bak`,
+  avisa em pt-BR e abre com os padrões; `Config::load()` delega para ele e
+  ignora o aviso (ver §7).
+- `Config::save_to` grava por arquivo temporário único + `sync_all` + rename,
+  com o caminho no erro (ver §7).
 
 ## 3. "continuar" com último arquivo
 
 - `Config::remember_file(path, mode, vault)` atualiza `last_file`, sobe a
   entrada para o topo de `recent_files` (sem duplicar por caminho+modo) e
   limita a 8.
-- `Config::last_file_for(mode, vault)` casa o par exato (modo, vault);
-  `Config::continue_file(mode, vault)` só devolve caminho que ainda existe no
-  disco; `Config::mode_for_file(path)` diz em que modo o arquivo foi aberto.
+- `Config::last_file_for(mode, vault)` percorre `recent_files` no par exato
+  (modo, vault) e devolve a primeira entrada cujo arquivo ainda existe
+  (`is_file()`); `Config::continue_file(mode, vault)` devolve esse caminho, ou
+  `None` se nenhum existir (arquivo apagado não bloqueia o anterior — ver §7);
+  `Config::mode_for_file(path)` diz em que modo o arquivo foi aberto.
 - **UI**: o cartão do modo mostra `continuar: <arquivo>` quando há último
   arquivo daquele modo no vault atual; `enter`, duplo clique ou "abrir"
   passam o arquivo como argumento posicional do modo (no lugar do vault),
@@ -110,8 +115,9 @@ O script copia o artefato para a pasta de saída, calcula o sha256
     `--file` sem `--open` usa o modo em que o arquivo foi aberto por último
     (ou `last_mode`, ou ateliet).
   - `anima --open ateliet --continue` e `anima --continue` retomam o último
-    arquivo do modo no vault atual; sem arquivo recente ou com arquivo
-    apagado, saem com código 2 e mensagem clara.
+    arquivo do modo no vault atual que ainda existe (pulando os apagados);
+    só saem com código 2 quando nenhum recente do par (modo, vault) existe
+    mais; sem nenhuma entrada, a mensagem é "nenhum arquivo recente".
   - `--file` e `--continue` juntos = erro de uso; `--file` inexistente = erro
     de uso; `--list` imprime a linha `continuar <modo> <caminho>` quando há.
 - **LaunchSpec**: `Install::launch_spec_with_file(vault, file, extra)` usa
@@ -174,3 +180,47 @@ pelos testes `tool_path_inclui_cargo_do_rustup_mesmo_com_path_do_finder`,
   No erro: mensagem, "tentar de novo" (preenchido, sem fechar o modal),
   "copiar log" (toast "log copiado") e "fechar" discreto. Enquanto roda,
   fechar fica desabilitado e `esc` não fecha.
+- **Atualizar otimista (Doherty, §7)**: `start_update` só marca `running =
+  true`, abre o modal e escreve "conferindo assinatura…" no log; `find_suite`
+  e `prepare_verified` (ssh-keygen + sha256) rodam na thread. A thread manda
+  `UpdateMsg::Plano { suite, total, version }` quando o plano está conferido
+  (consumido em `poll_update` antes das linhas) e `UpdateMsg::Fim(Report)` no
+  sucesso ou em qualquer falha de preparo.
+
+## 7. segunda onda das leis de UX
+
+- **Config à prova de bala (Postel/Tesler/Murphy)** em
+  `crates/anima-core/src/lib.rs`:
+  - `Config::load_checked() -> (Config, Option<String>)`: arquivo ausente ou
+    válido → config normal e `None`; arquivo presente que `load_from` não
+    entendeu (JSON inválido, versão futura, campo com tipo errado) → o
+    original é preservado em `<config>.bak` (`config.json.bak`; um `.bak`
+    anterior só é sobrescrito se o conteúdo mudou) e volta
+    `(Config::default(), Some(aviso em pt-BR))`, sem panic. `Config::load()`
+    chama `load_checked().0` e continua existindo para os demais chamadores.
+  - `crates/anima/src/main.rs` usa `load_checked()`: `Anima.config_warning`
+    vira toast de erro no primeiro quadro da janela e os caminhos CLI
+    (`--open`, `--file`, `--continue`, `--studio`, `--verify-update`,
+    `--list`, `--history`) imprimem `anima: aviso: …` no stderr.
+  - `migrate_config` normaliza `theme` em qualquer caixa/alias (`"Dark"`,
+    `"ESCURO"`, `"claro"`, `"light"`) para `"dark"`/`"light"` antes de
+    desserializar, em v1 e v2, sem descartar `last_vault`/`recent_files`;
+    valor desconhecido continua sendo erro (não vira default calado).
+  - `Config::save_to`: temporário único ao lado do destino
+    (`.<arquivo>.tmp.<pid>.<n>`), `sync_all` no arquivo, `rename` por cima e
+    `sync_all` da pasta; falha remove o temporário, mantém o arquivo antigo e
+    devolve erro com o caminho.
+- **Tesler — continuar e arquivo fora do cofre**:
+  - `anima_core::vault_of(path)`: sobe pelos ancestrais da pasta do arquivo
+    até achar `.obsidian` (mesma regra do ateliet; o cofre é o pai dessa
+    pasta); sem `.obsidian`, a pasta do arquivo é o cofre.
+  - `last_file_for`/`continue_file` percorrem `recent_files` e devolvem a
+    primeira entrada do par (modo, vault) cujo `is_file()` ainda é true;
+    `--continue` só falha quando nenhum existe (e ainda nomeia o mais recente
+    sumido).
+  - `--file` deriva o cofre do arquivo com `vault_of`, lembra o arquivo nesse
+    cofre (`remember_file(f, Some(mode), Some(&vault))` + `remember` do cofre)
+    e lança o modo com ele quando o arquivo está fora do último vault.
+  - `--studio <nome>` sem `--open` passa a implicar `Mode::Techne` (continua
+    erro com `--open ateliet --studio …`; a lista `letter, visual, cinema,
+    audio, dev` continua validada no parsing). `--help` e testes atualizados.

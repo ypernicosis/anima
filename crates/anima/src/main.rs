@@ -89,7 +89,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    let mut cfg = Config::load();
+    let (mut cfg, config_warning) = Config::load_checked();
     let mut open: Option<Mode> = None;
     let mut studio: Option<String> = None;
     let mut theme_set = false;
@@ -219,6 +219,18 @@ fn main() -> eframe::Result {
         }
     }
 
+    // Caminhos CLI avisam no stderr; a janela mostra o aviso como toast.
+    let cli_path = verify_update.is_some()
+        || file_arg.is_some()
+        || continue_flag
+        || open.is_some()
+        || studio.is_some();
+    if cli_path {
+        if let Some(w) = &config_warning {
+            eprintln!("anima: aviso: {w}");
+        }
+    }
+
     if let Some(dir) = verify_update {
         let key = cfg
             .update_key
@@ -264,33 +276,42 @@ fn main() -> eframe::Result {
         let mode = open.unwrap_or_else(|| cfg.last_mode.unwrap_or(Mode::Ateliet));
         open = Some(mode);
         let vault = cfg.last_vault.clone().filter(|p| p.is_dir());
+        // `last_file_for` já pula entradas apagadas e devolve o primeiro
+        // arquivo do par (modo, vault) que ainda existe.
         match cfg.last_file_for(mode, vault.as_deref()) {
-            Some(entry) if entry.path.is_file() => file_arg = Some(entry.path.clone()),
-            Some(entry) => {
-                eprintln!(
-                    "anima: o último arquivo de {} não existe mais: {}",
-                    mode.id(),
-                    entry.path.display()
-                );
-                std::process::exit(2);
-            }
+            Some(entry) => file_arg = Some(entry.path.clone()),
             None => {
-                eprintln!(
-                    "anima: nenhum arquivo recente para {}; abra um com --file <caminho>",
-                    mode.id()
-                );
+                let missing = cfg
+                    .recent_files()
+                    .iter()
+                    .find(|f| f.mode == Some(mode) && f.vault.as_deref() == vault.as_deref());
+                match missing {
+                    Some(entry) => eprintln!(
+                        "anima: o último arquivo de {} não existe mais: {}",
+                        mode.id(),
+                        entry.path.display()
+                    ),
+                    None => eprintln!(
+                        "anima: nenhum arquivo recente para {}; abra um com --file <caminho>",
+                        mode.id()
+                    ),
+                }
                 std::process::exit(2);
             }
         }
     }
 
+    // Tesler: pedir um estúdio já diz o modo; só techne tem estúdios.
     if studio.is_some() && open.is_none() {
-        eprintln!("anima: --studio precisa de --open techne");
-        std::process::exit(2);
+        open = Some(Mode::Techne);
     }
     if let Some(mode) = open {
         let install = discover(mode);
-        let vault = cfg.last_vault.clone().filter(|p| p.is_dir());
+        let file = file_arg;
+        // `--file` deriva o cofre do próprio arquivo (`.obsidian` acima, ou a
+        // pasta dele): um arquivo de outro cofre não é lembrado no cofre errado.
+        let derived_vault = file.as_deref().and_then(anima_core::vault_of);
+        let vault = derived_vault.or_else(|| cfg.last_vault.clone().filter(|p| p.is_dir()));
         if cfg.last_vault.is_some() && vault.is_none() {
             eprintln!("anima: o último vault não existe mais; abrindo no seletor");
         }
@@ -302,11 +323,13 @@ fn main() -> eframe::Result {
             }
             extra.push(format!("--studio={s}"));
         }
-        let file = file_arg;
         return match install.launch_with_file(vault.as_deref(), file.as_deref(), &extra) {
             Ok(()) => {
                 cfg.last_mode = Some(mode);
                 if let Some(f) = file.as_deref() {
+                    if let Some(v) = vault.as_deref() {
+                        cfg.remember(v);
+                    }
                     cfg.remember_file(f, Some(mode), vault.as_deref());
                 }
                 if let Err(e) = cfg.save() {
@@ -346,7 +369,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "anima",
         options,
-        Box::new(move |cc| Ok(Box::new(Anima::new(cc, cfg, vault)))),
+        Box::new(move |cc| Ok(Box::new(Anima::new(cc, cfg, vault, config_warning)))),
     )
 }
 
@@ -357,12 +380,14 @@ fn print_help() {
          uso:\n  anima                          abre a escolha de modo\n  \
          anima --list                   lista os modos e o que está instalado\n  \
          anima --open techne            abre um modo direto\n  \
+         anima --studio cinema          abre o techne direto no estúdio (implica techne)\n  \
          anima --vault <caminho>        escolhe o vault\n  \
          anima --theme light            força o tema\n  \
          anima --file <caminho>         abre um arquivo no último modo (ou --open)\n  \
          anima --continue               retoma o último arquivo do modo/vault\n  \
          anima --verify-update <pasta>  confere manifesto, assinatura e artefato\n  \
          anima --open techne --studio cinema --vault ~/notas\n  \
+         anima --studio cinema --vault ~/notas\n  \
          anima --open ateliet --file ~/notas/nota.md\n  \
          anima --open ateliet --continue\n  \
          anima --open ateliet --vault ~/notas\n  \
@@ -384,7 +409,10 @@ fn list() {
         };
         println!("  {:<8} {state}", mode.id());
     }
-    let cfg = Config::load();
+    let (cfg, warning) = Config::load_checked();
+    if let Some(w) = warning {
+        eprintln!("anima: aviso: {w}");
+    }
     match &cfg.last_vault {
         Some(v) => println!("  vault    {}", v.display()),
         None => println!("  vault    (nenhum; o app abre o seletor)"),
@@ -442,7 +470,11 @@ fn history_cli(args: &[String]) {
             }
         }
     }
-    let vault = vault.or_else(|| Config::load().last_vault.filter(|p| p.is_dir()));
+    let (cfg, warning) = Config::load_checked();
+    if let Some(w) = warning {
+        eprintln!("anima: aviso: {w}");
+    }
+    let vault = vault.or_else(|| cfg.last_vault.filter(|p| p.is_dir()));
     let Some(vault) = vault else {
         eprintln!("anima: nenhum vault aberto; use --vault <caminho>");
         std::process::exit(2);
@@ -867,6 +899,13 @@ fn paint_button(
 const UPDATE_LOG_MAX: usize = 2000;
 
 enum UpdateMsg {
+    /// Suíte encontrada e plano conferido (assinatura + artefato): preenche
+    /// `suite`, `total` e `version` no estado antes das linhas dos passos.
+    Plano {
+        suite: Suite,
+        total: usize,
+        version: Option<String>,
+    },
     Linha(String),
     Fim(Report),
 }
@@ -1152,10 +1191,18 @@ struct Anima {
     update: UpdateState,
     /// Escolha de pasta em andamento (o `osascript` roda fora da UI).
     vault_pick: Option<Receiver<Option<PathBuf>>>,
+    /// Aviso de config não entendida (preservada em `.bak`): vira toast de
+    /// erro no primeiro quadro da janela.
+    config_warning: Option<String>,
 }
 
 impl Anima {
-    fn new(cc: &eframe::CreationContext<'_>, config: Config, vault: Option<PathBuf>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        config: Config,
+        vault: Option<PathBuf>,
+        config_warning: Option<String>,
+    ) -> Self {
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx, config.theme);
         let selected = config.last_mode.unwrap_or(Mode::Ateliet);
@@ -1173,6 +1220,7 @@ impl Anima {
             screenshot_taken: false,
             update: UpdateState::default(),
             vault_pick: None,
+            config_warning,
         }
     }
 
@@ -1248,7 +1296,13 @@ impl Anima {
             .config
             .continue_file(mode, vault.as_deref())
             .map(Path::to_path_buf);
-        match install.launch_with_file(vault.as_deref(), file.as_deref(), &[]) {
+        // Tesler/Parkinson: sem arquivo recente, o techne ainda retoma o último
+        // estúdio ou obra (o hub é o fallback dentro do próprio techne).
+        let mut extra: Vec<String> = Vec::new();
+        if mode == Mode::Techne && file.is_none() {
+            extra.push("--continue".into());
+        }
+        match install.launch_with_file(vault.as_deref(), file.as_deref(), &extra) {
             Ok(()) => {
                 self.config.last_mode = Some(mode);
                 if let Some(v) = vault.as_deref() {
@@ -1315,7 +1369,10 @@ impl Anima {
     }
 
     /// Abre o painel e, se ninguém estiver no meio de uma atualização, começa
-    /// uma. O trabalho pesado vive numa thread; a janela só recebe linhas.
+    /// uma. Otimista (Doherty): o modal abre no mesmo frame do clique, com
+    /// `running = true` e "conferindo assinatura…"; achar a suíte, conferir a
+    /// assinatura e o sha256 (ssh-keygen) e rodar os passos vive tudo numa
+    /// thread. A janela só recebe mensagens pelo canal.
     fn start_update(&mut self, ctx: &egui::Context) {
         self.update.open = true;
         if self.update.running {
@@ -1329,29 +1386,10 @@ impl Anima {
         self.update.details_open = false;
         self.update.last = None;
 
-        let Some(suite) = find_suite() else {
-            let inicio = std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| "?".into());
-            self.update
-                .log
-                .push(format!("não encontrei a suíte a partir de {inicio}."));
-            self.update
-                .log
-                .push("procurei uma pasta com anima/, ateliet/ e techne/ (irmãos)".into());
-            self.update
-                .log
-                .push("ou com ateliet/, techne/ e crates/anima/ (monorepo).".into());
-            self.update.status = Some(Err("suíte não encontrada no disco".into()));
-            return;
-        };
-
-        self.update.log.push(format!(
-            "suíte em {} ({})",
-            suite.root.display(),
-            suite.layout.label()
-        ));
-        self.update.suite = Some(suite.clone());
+        let (tx, rx) = mpsc::channel();
+        self.update.rx = Some(rx);
+        self.update.running = true;
+        self.update.log.push("conferindo assinatura…".into());
 
         // A atualização só começa depois de a assinatura do manifesto e o
         // hash do artefato (quando houver) conferirem com a chave fixada.
@@ -1360,46 +1398,77 @@ impl Anima {
             .update_key
             .clone()
             .unwrap_or_else(|| signed::PINNED_UPDATE_KEY.to_string());
-        let manifest_dir = signed::manifest_dir();
-        self.update.log.push(format!(
-            "conferindo assinatura em {}",
-            manifest_dir.display()
-        ));
-        let prepared = match update::prepare_verified(
-            &suite.root,
-            &manifest_dir,
-            &key_text,
-            &signed::SshKeygenVerifier,
-        ) {
-            Ok(prepared) => prepared,
-            Err(e) => {
-                self.update.log.push(e.clone());
-                self.update.log.push(
-                    "nenhum passo rodou: atualização sem assinatura válida é recusada.".into(),
-                );
-                self.update.status = Some(Err(e));
-                return;
-            }
-        };
-        self.update.log.push(format!(
-            "assinatura válida · chave {} · versão {}{}",
-            prepared.update.key_id,
-            prepared.update.manifest.version,
-            if prepared.update.artifact_verified {
-                " · artefato confere (sha256)"
-            } else {
-                ""
-            }
-        ));
-        let passos = prepared.steps;
-        self.update.total = passos.len();
-        self.update.version = Some(prepared.update.manifest.version.clone());
-
-        let (tx, rx) = mpsc::channel();
-        self.update.rx = Some(rx);
-        self.update.running = true;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let fail = |tx: &mpsc::Sender<UpdateMsg>, e: String| {
+                let _ = tx.send(UpdateMsg::Fim(Report {
+                    ok: false,
+                    steps: Vec::new(),
+                    output: Vec::new(),
+                    error: Some(e),
+                }));
+                ctx.request_repaint();
+            };
+            let Some(suite) = find_suite() else {
+                let inicio = std::env::current_dir()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "?".into());
+                let _ = tx.send(UpdateMsg::Linha(format!(
+                    "não encontrei a suíte a partir de {inicio}."
+                )));
+                let _ = tx.send(UpdateMsg::Linha(
+                    "procurei uma pasta com anima/, ateliet/ e techne/ (irmãos)".into(),
+                ));
+                let _ = tx.send(UpdateMsg::Linha(
+                    "ou com ateliet/, techne/ e crates/anima/ (monorepo).".into(),
+                ));
+                fail(&tx, "suíte não encontrada no disco".into());
+                return;
+            };
+            let _ = tx.send(UpdateMsg::Linha(format!(
+                "suíte em {} ({})",
+                suite.root.display(),
+                suite.layout.label()
+            )));
+            let manifest_dir = signed::manifest_dir();
+            let _ = tx.send(UpdateMsg::Linha(format!(
+                "conferindo assinatura em {}",
+                manifest_dir.display()
+            )));
+            let prepared = match update::prepare_verified(
+                &suite.root,
+                &manifest_dir,
+                &key_text,
+                &signed::SshKeygenVerifier,
+            ) {
+                Ok(prepared) => prepared,
+                Err(e) => {
+                    let _ = tx.send(UpdateMsg::Linha(e.clone()));
+                    let _ = tx.send(UpdateMsg::Linha(
+                        "nenhum passo rodou: atualização sem assinatura válida é recusada.".into(),
+                    ));
+                    fail(&tx, e);
+                    return;
+                }
+            };
+            let _ = tx.send(UpdateMsg::Linha(format!(
+                "assinatura válida · chave {} · versão {}{}",
+                prepared.update.key_id,
+                prepared.update.manifest.version,
+                if prepared.update.artifact_verified {
+                    " · artefato confere (sha256)"
+                } else {
+                    ""
+                }
+            )));
+            let version = Some(prepared.update.manifest.version.clone());
+            let passos = prepared.steps;
+            let _ = tx.send(UpdateMsg::Plano {
+                suite,
+                total: passos.len(),
+                version,
+            });
+            ctx.request_repaint();
             let report = update::run(&passos, |linha| {
                 let _ = tx.send(UpdateMsg::Linha(linha.to_string()));
                 ctx.request_repaint();
@@ -1411,11 +1480,17 @@ impl Anima {
 
     /// Consome o canal sem bloquear. Cada linha nova pede um repaint à thread.
     fn poll_update(&mut self, ctx: &egui::Context) {
+        let mut plano: Option<(Suite, usize, Option<String>)> = None;
         let mut linhas = Vec::new();
         let mut fim: Option<Report> = None;
         if let Some(rx) = &self.update.rx {
             loop {
                 match rx.try_recv() {
+                    Ok(UpdateMsg::Plano {
+                        suite,
+                        total,
+                        version,
+                    }) => plano = Some((suite, total, version)),
                     Ok(UpdateMsg::Linha(linha)) => linhas.push(linha),
                     Ok(UpdateMsg::Fim(report)) => {
                         fim = Some(report);
@@ -1437,6 +1512,11 @@ impl Anima {
             }
         }
 
+        if let Some((suite, total, version)) = plano {
+            self.update.suite = Some(suite);
+            self.update.total = total;
+            self.update.version = version;
+        }
         if !linhas.is_empty() {
             self.update.log.extend(linhas);
             if self.update.log.len() > UPDATE_LOG_MAX {
@@ -2186,6 +2266,11 @@ impl eframe::App for Anima {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         let ctx = &ctx;
+        // Config não entendida: o original está em `.bak`; avisa como toast
+        // de erro ao abrir a janela (os caminhos CLI avisam no stderr).
+        if let Some(warning) = self.config_warning.take() {
+            self.note(warning, true);
+        }
         self.screenshot_if_requested(ctx);
         self.poll_vault_pick(ctx);
         self.poll_update(ctx);
@@ -2550,5 +2635,75 @@ mod tests {
         assert_eq!(args(&["--help"]), vec!["--help"]);
         assert_eq!(args(&["--desconhecido=x"]), vec!["--desconhecido=x"]);
         assert_eq!(args(&["--vault"]), vec!["--vault"]);
+    }
+
+    fn anima_de_teste() -> Anima {
+        Anima {
+            config: Config::default(),
+            ateliet: Install::default(),
+            techne: Install::default(),
+            selected: Mode::Ateliet,
+            vault: None,
+            toast: None,
+            screenshot_started: None,
+            screenshot_taken: false,
+            update: UpdateState::default(),
+            vault_pick: None,
+            config_warning: None,
+        }
+    }
+
+    #[test]
+    fn poll_update_aplica_plano_e_fecha_no_fim() {
+        let ctx = egui::Context::default();
+        let mut app = anima_de_teste();
+        let (tx, rx) = mpsc::channel();
+        app.update.rx = Some(rx);
+        app.update.running = true;
+        app.update.open = true;
+        app.update.log.push("conferindo assinatura…".into());
+
+        // enquanto só há o placeholder: otimista, total 0, "preparando…"
+        app.poll_update(&ctx);
+        assert!(app.update.running);
+        assert_eq!(app.update.total, 0);
+        assert!(app.update.status.is_none());
+        assert_eq!(app.update.log, vec!["conferindo assinatura…".to_string()]);
+        assert_eq!(
+            progress_label(&app.update.log, app.update.total, true, false),
+            "preparando…"
+        );
+
+        let suite = Suite {
+            layout: anima_core::update::Layout::Monorepo,
+            root: PathBuf::from("/tmp/suite"),
+        };
+        tx.send(UpdateMsg::Plano {
+            suite: suite.clone(),
+            total: 3,
+            version: Some("0.9.0".into()),
+        })
+        .unwrap();
+        tx.send(UpdateMsg::Linha("$ cargo build".into())).unwrap();
+        app.poll_update(&ctx);
+        assert_eq!(app.update.suite.as_ref(), Some(&suite));
+        assert_eq!(app.update.total, 3);
+        assert_eq!(app.update.version.as_deref(), Some("0.9.0"));
+        assert!(app.update.running);
+        assert!(app.update.log.iter().any(|l| l == "$ cargo build"));
+
+        // Fim com erro de preparo (assinatura ausente): para e guarda o report
+        tx.send(UpdateMsg::Fim(Report {
+            ok: false,
+            steps: Vec::new(),
+            output: Vec::new(),
+            error: Some("atualização recusada: assinatura ausente".into()),
+        }))
+        .unwrap();
+        app.poll_update(&ctx);
+        assert!(!app.update.running);
+        assert!(app.update.rx.is_none());
+        assert!(matches!(&app.update.status, Some(Err(e)) if e.contains("recusada")));
+        assert!(app.update.last.is_some());
     }
 }
