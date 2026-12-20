@@ -293,7 +293,7 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(8.0, 6.0);
     s.button_padding = egui::vec2(10.0, 5.0);
-    s.interact_size = egui::vec2(28.0, 26.0);
+    s.interact_size = egui::vec2(32.0, 30.0);
     s.menu_margin = Margin::same(6);
     s.window_margin = Margin::same(18);
     s.indent = 16.0;

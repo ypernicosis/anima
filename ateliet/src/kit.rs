@@ -6,6 +6,17 @@ use crate::icons;
 use crate::theme::{Palette, UI, UI_SMALL};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Response, RichText, Sense, Stroke, Ui};
 
+/// Alvo mínimo de clique (Fitts): 32 px no desktop.
+pub const HIT: f32 = 32.0;
+/// Piso absoluto de alvo em trilhos densos.
+pub const HIT_MIN: f32 = 28.0;
+pub const ROW_H: f32 = 32.0;
+pub const BTN_H: f32 = 32.0;
+pub const CHIP_H: f32 = 30.0;
+pub const SEG_H: f32 = 30.0;
+pub const MENU_H: f32 = 32.0;
+pub const TAB_H: f32 = 40.0;
+
 pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
@@ -26,10 +37,11 @@ pub fn icon(glyph: &str, size: f32) -> RichText {
 /// A square, frameless icon button: muted at rest, a soft fill on hover,
 /// the "selected" fill when active.
 pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: Palette) -> Response {
-    icon_button_sized(ui, glyph, tip, active, p, 28.0, 16.0)
+    icon_button_sized(ui, glyph, tip, active, p, HIT, 16.0)
 }
 
 pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: Palette, side: f32, size: f32) -> Response {
+    let side = side.max(HIT_MIN);
     let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if active {
@@ -50,16 +62,46 @@ pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: P
 
 /// The one strong button of a screen.
 pub fn primary(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.on_accent)).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, 30.0)));
+    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.on_accent)).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     r
 }
 
-/// A destructive confirmation.
+fn srgb_luminance(c: Color32) -> f32 {
+    let f = |v: u8| {
+        let s = v as f32 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
+/// White or near-black ink for text on `bg`, whichever has more contrast.
+fn contrast_text(bg: Color32) -> Color32 {
+    let l = srgb_luminance(bg);
+    let ink = Color32::from_rgb(0x12, 0x12, 0x12);
+    let on_white = 1.05 / (l + 0.05);
+    let on_ink = (l + 0.05) / (srgb_luminance(ink) + 0.05);
+    if on_white >= on_ink { Color32::WHITE } else { ink }
+}
+
+/// A destructive confirmation: error fill, text picked for contrast.
 pub fn danger(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(Color32::WHITE)).fill(p.error).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, 30.0)))
+    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(contrast_text(p.error))).fill(p.error).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+/// A quiet destructive button: error-coloured text and outline, no fill.
+pub fn danger_quiet(ui: &mut Ui, label: &str, p: Palette) -> Response {
+    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.error)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, p.error)).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
 }
 
 /// A primary button with an icon before the label.
@@ -67,7 +109,7 @@ pub fn primary_icon(ui: &mut Ui, glyph: &str, label: &str, p: Palette) -> Respon
     let mut job = egui::text::LayoutJob::default();
     job.append(glyph, 0.0, egui::TextFormat { font_id: icon_font(14.0), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
     job.append(label, 8.0, egui::TextFormat { font_id: medium(UI), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
-    let r = ui.add(egui::Button::new(job).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, 30.0)));
+    let r = ui.add(egui::Button::new(job).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -81,7 +123,7 @@ pub fn button(ui: &mut Ui, glyph: Option<&str>, label: &str, p: Palette) -> Resp
         job.append(g, 0.0, egui::TextFormat { font_id: icon_font(14.0), color: p.muted, valign: egui::Align::Center, ..Default::default() });
     }
     job.append(label, if glyph.is_some() { 8.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(UI), color: p.text, valign: egui::Align::Center, ..Default::default() });
-    ui.add(egui::Button::new(job).corner_radius(7.0).min_size(egui::vec2(0.0, 30.0)))
+    ui.add(egui::Button::new(job).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)))
 }
 
 /// A frameless text button (links, "show more"…).
@@ -91,7 +133,7 @@ pub fn quiet(ui: &mut Ui, glyph: Option<&str>, label: &str, p: Palette) -> Respo
         job.append(g, 0.0, egui::TextFormat { font_id: icon_font(13.0), color: p.muted, valign: egui::Align::Center, ..Default::default() });
     }
     job.append(label, if glyph.is_some() { 6.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(UI), color: p.muted, valign: egui::Align::Center, ..Default::default() });
-    ui.add(egui::Button::new(job).frame(false))
+    ui.add(egui::Button::new(job).frame(false).min_size(egui::vec2(0.0, HIT_MIN)))
 }
 
 /// A small label above a group ("Files", "Linked mentions"…).
@@ -104,6 +146,55 @@ pub fn section(ui: &mut Ui, title: &str, p: Palette) {
 pub fn hairline(ui: &mut Ui, p: Palette) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, p.border));
+}
+
+/// A connected container: one surface around related controls.
+pub fn group<R>(ui: &mut Ui, p: Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(egui::Margin::same(12)).show(ui, add).inner
+}
+
+/// A completion row: glyph, what finished, and an optional detail.
+pub fn done_row(ui: &mut Ui, glyph: &str, title: &str, detail: &str, p: Palette) -> Response {
+    egui::Frame::new()
+        .fill(p.accent_soft)
+        .stroke(Stroke::new(1.0_f32, p.accent_strong))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(icon(glyph, 15.0).color(p.accent_strong));
+                ui.label(RichText::new(title).font(medium(UI)).color(p.text));
+                if !detail.is_empty() {
+                    ui.label(RichText::new(detail).font(FontId::proportional(UI_SMALL)).color(p.muted));
+                }
+            })
+            .response
+        })
+        .inner
+}
+
+/// Clamps a progress fraction to 0..=1; NaN counts as zero.
+pub fn clamp_fraction(f: f32) -> f32 {
+    if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) }
+}
+
+/// A thin progress bar with an optional label above it.
+pub fn progress(ui: &mut Ui, fraction: f32, label: &str, p: Palette) -> Response {
+    let f = clamp_fraction(fraction);
+    ui.vertical(|ui| {
+        if !label.is_empty() {
+            ui.label(RichText::new(label).font(FontId::proportional(UI_SMALL)).color(p.muted));
+        }
+        let w = ui.available_width();
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 4.0), Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, p.bg_active);
+        if f > 0.0 {
+            let fill = egui::Rect::from_min_size(rect.min, egui::vec2(w * f, rect.height()));
+            ui.painter().rect_filled(fill, 2.0, p.accent_strong);
+        }
+        r
+    })
+    .inner
 }
 
 /// One row of a list (file tree, outline, results, menus).
@@ -125,7 +216,7 @@ pub struct Row<'a> {
 
 impl<'a> Row<'a> {
     pub fn new(label: &'a str) -> Row<'a> {
-        Row { label, icon: None, depth: 0, selected: false, dim: false, chevron: None, trailing: None, dot: None, height: 28.0, drag: false }
+        Row { label, icon: None, depth: 0, selected: false, dim: false, chevron: None, trailing: None, dot: None, height: ROW_H, drag: false }
     }
     pub fn draggable(mut self) -> Self {
         self.drag = true;
@@ -166,8 +257,13 @@ impl<'a> Row<'a> {
         if !ui.is_rect_visible(rect) {
             return r;
         }
+        if r.hovered() && !self.dim {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         let painter = ui.painter_at(rect);
         let fill = if self.selected {
+            p.bg_active
+        } else if r.is_pointer_button_down_on() {
             p.bg_active
         } else if r.hovered() {
             p.bg_hover
@@ -215,7 +311,7 @@ impl<'a> Row<'a> {
 
 /// A text field with a leading icon (search boxes).
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, p: Palette) -> Response {
-    let r = egui::Frame::new().fill(if p.dark { Color32::from_rgb(0x15, 0x15, 0x15) } else { p.bg }).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(7.0).inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 4 }).show(ui, |ui| {
+    let r = egui::Frame::new().fill(if p.dark { Color32::from_rgb(0x15, 0x15, 0x15) } else { p.bg }).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(7.0).inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 6 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(icon(icons::SEARCH, 13.0).color(p.faint));
             ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(p.faint)).frame(egui::Frame::NONE).desired_width(f32::INFINITY))
@@ -227,33 +323,47 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, p: Palette) -> R
 
 /// An on/off switch.
 pub fn toggle(ui: &mut Ui, on: &mut bool, p: Palette) -> Response {
-    let (rect, mut r) = ui.allocate_exact_size(egui::vec2(34.0, 20.0), Sense::click());
+    // The hit is 40×28; the switch itself is drawn 34×20 in the middle.
+    let (rect, mut r) = ui.allocate_exact_size(egui::vec2(40.0, 28.0), Sense::click());
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
     }
     let t = ui.ctx().animate_bool_with_time(r.id, *on, 0.12);
-    let track = if *on { p.accent_strong } else { p.border_strong };
-    ui.painter().rect_filled(rect, 10.0, track);
-    let x = egui::lerp((rect.left() + 10.0)..=(rect.right() - 10.0), t);
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
+    let track = egui::Rect::from_center_size(rect.center(), egui::vec2(34.0, 20.0));
+    let color = if *on { p.accent_strong } else { p.border_strong };
+    ui.painter().rect_filled(track, 10.0, color);
+    let x = egui::lerp((track.left() + 10.0)..=(track.right() - 10.0), t);
+    ui.painter().circle_filled(egui::pos2(x, track.center().y), 8.0, Color32::WHITE);
     r
 }
 
-/// A settings row: label and description on the left, the control on the right.
+/// Room kept free for a wide control (a 220 px combo plus its frame).
+const SETTING_CONTROL: f32 = 248.0;
+
+/// A settings row: the label, its description right under it, and the control
+/// 12 px to the label's right (proximity); a hairline separates one row from the next.
 pub fn setting<R>(ui: &mut Ui, label: &str, desc: &str, p: Palette, control: impl FnOnce(&mut Ui) -> R) -> R {
     let mut out = None;
-    ui.horizontal(|ui| {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
         let w = ui.available_width();
-        ui.allocate_ui_with_layout(egui::vec2(w * 0.55, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.label(RichText::new(label).font(medium(UI)).color(p.text));
-            if !desc.is_empty() {
-                ui.label(RichText::new(desc).size(UI_SMALL + 0.5).color(p.faint));
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let reserve = SETTING_CONTROL.min(w * 0.5);
+        let label_w = (w - 12.0 - reserve).max(48.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.vertical(|ui| {
+                ui.set_max_width(label_w);
+                ui.add(egui::Label::new(RichText::new(label).font(medium(UI)).color(p.text)).wrap());
+            });
             out = Some(control(ui));
         });
+        if !desc.is_empty() {
+            ui.scope(|ui| {
+                ui.set_max_width(label_w);
+                ui.add(egui::Label::new(RichText::new(desc).size(UI_SMALL + 0.5).color(p.faint)).wrap());
+            });
+        }
     });
     ui.add_space(12.0);
     hairline(ui, p);
@@ -286,13 +396,18 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palett
                     job.append(label, if glyph.is_empty() { 0.0 } else { 6.0 }, egui::TextFormat { font_id: if on { medium(12.5) } else { FontId::proportional(12.5) }, color: if on { p.text } else { p.muted }, valign: egui::Align::Center, ..Default::default() });
                 }
                 let g = ui.fonts_mut(|f| f.layout_job(job));
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, 26.0), Sense::click());
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, SEG_H), Sense::click());
                 if on {
                     ui.painter().rect(rect, 7.0, p.bg, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                } else if r.is_pointer_button_down_on() {
+                    ui.painter().rect_filled(rect, 7.0, p.bg_active);
                 } else if r.hovered() {
                     ui.painter().rect_filled(rect, 7.0, p.bg_hover);
                 }
                 ui.painter().galley(rect.center() - g.size() / 2.0, g, p.text);
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
                 if r.clicked() {
                     out = Some(i);
                 }
@@ -314,8 +429,16 @@ pub fn chip(ui: &mut Ui, glyph: Option<&str>, label: &str, active: bool, p: Pale
     }
     job.wrap = egui::text::TextWrapping::truncate_at_width(260.0);
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, 26.0), Sense::click());
-    let fill = if active { p.accent_soft } else if r.hovered() { p.bg_hover } else { Color32::TRANSPARENT };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, CHIP_H), Sense::click());
+    let fill = if active {
+        p.accent_soft
+    } else if r.is_pointer_button_down_on() {
+        p.accent_soft
+    } else if r.hovered() {
+        p.bg_hover
+    } else {
+        Color32::TRANSPARENT
+    };
     ui.painter().rect(rect, 13.0, fill, Stroke::new(1.0_f32, if active { p.accent_soft } else { p.border_strong }), egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, p.text);
     if r.hovered() {
@@ -338,10 +461,17 @@ pub fn menu_danger(ui: &mut Ui, glyph: &str, label: &str, p: Palette) -> bool {
 pub fn menu_entry(ui: &mut Ui, glyph: &str, label: &str, keys: &str, enabled: bool, danger: bool, p: Palette) -> bool {
     let need = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(UI), p.text).size().x + if keys.is_empty() { 0.0 } else { f.layout_no_wrap(keys.to_string(), FontId::proportional(UI_SMALL), p.faint).size().x + 24.0 }) + 52.0;
     let w = need.max(220.0).max(ui.min_rect().width());
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(w, MENU_H), if enabled { Sense::click() } else { Sense::hover() });
     let rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right().max(ui.min_rect().right()), rect.bottom()));
-    if r.hovered() && enabled {
-        ui.painter().rect_filled(rect, 8.0, p.bg_hover);
+    if enabled {
+        if r.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, 8.0, p.bg_active);
+        } else if r.hovered() {
+            ui.painter().rect_filled(rect, 8.0, p.bg_hover);
+        }
+        if r.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
     }
     let fg = if !enabled { p.faint } else if danger { p.error } else { p.text };
     let cy = rect.center().y;
@@ -376,4 +506,73 @@ pub fn menu_sep(ui: &mut Ui, p: Palette) {
 /// Ctrl/Cmd+Enter this frame, even when a text field already used the Enter.
 pub fn cmd_enter(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.raw.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.command)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ratio(a: Color32, b: Color32) -> f32 {
+        let (x, y) = (srgb_luminance(a), srgb_luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn clamp_fraction_stays_in_range() {
+        assert_eq!(clamp_fraction(-0.5), 0.0);
+        assert_eq!(clamp_fraction(0.0), 0.0);
+        assert_eq!(clamp_fraction(0.5), 0.5);
+        assert_eq!(clamp_fraction(1.0), 1.0);
+        assert_eq!(clamp_fraction(1.5), 1.0);
+        assert_eq!(clamp_fraction(f32::NAN), 0.0);
+        assert_eq!(clamp_fraction(f32::INFINITY), 1.0);
+        assert_eq!(clamp_fraction(f32::NEG_INFINITY), 0.0);
+    }
+
+    #[test]
+    fn contrast_text_reads_on_light_and_dark_error() {
+        let light_error = Color32::from_rgb(0xd9, 0x3f, 0x3f);
+        let dark_error = Color32::from_rgb(0xf2, 0x6d, 0x6d);
+        assert_eq!(contrast_text(light_error), Color32::WHITE);
+        let on_dark = contrast_text(dark_error);
+        assert_ne!(on_dark, Color32::WHITE);
+        assert!(ratio(light_error, Color32::WHITE) >= 4.4);
+        assert!(ratio(dark_error, on_dark) >= 4.5);
+        let ink = Color32::from_rgb(0x12, 0x12, 0x12);
+        for bg in [Color32::WHITE, Color32::BLACK, Color32::from_rgb(0x80, 0x80, 0x80)] {
+            let fg = contrast_text(bg);
+            assert!(ratio(bg, fg) >= ratio(bg, Color32::WHITE));
+            assert!(ratio(bg, fg) >= ratio(bg, ink));
+        }
+    }
+
+    #[test]
+    fn targets_respect_the_floor() {
+        assert!(HIT >= 32.0);
+        assert!(HIT_MIN >= 28.0 && HIT >= HIT_MIN);
+        assert!(BTN_H >= HIT);
+        assert!(ROW_H >= HIT);
+        assert!(MENU_H >= HIT);
+        assert!(TAB_H >= HIT);
+        assert!(CHIP_H >= HIT_MIN);
+        assert!(SEG_H >= HIT_MIN);
+    }
+
+    #[test]
+    fn primitives_allocate_at_least_the_floor() {
+        let p = crate::theme::Palette::new(&crate::config::Appearance::default());
+        egui::__run_test_ui(|ui| {
+            let r = icon_button(ui, "x", "fechar", false, p);
+            assert!(r.rect.width() >= HIT && r.rect.height() >= HIT);
+            let r = icon_button_sized(ui, "x", "", false, p, 18.0, 11.0);
+            assert!(r.rect.width() >= HIT_MIN && r.rect.height() >= HIT_MIN);
+            let mut on = false;
+            let t = toggle(ui, &mut on, p);
+            assert!(t.rect.width() >= 40.0 && t.rect.height() >= HIT_MIN);
+            let c = chip(ui, None, "chip", false, p);
+            assert!(c.rect.height() >= CHIP_H);
+            let row = Row::new("linha").show(ui, p);
+            assert!(row.rect.height() >= ROW_H);
+        });
+    }
 }
