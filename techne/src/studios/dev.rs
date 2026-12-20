@@ -989,11 +989,21 @@ impl Dev {
                         answer = Some(AskChoice::Cancel);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("↵ salvar · esc cancelar")
+                                .size(10.0)
+                                .color(p.faint),
+                        );
                         if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                             close = true;
                         }
                         if close {
                             answer = Some(AskChoice::Cancel);
+                        } else if answer.is_none()
+                            && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter))
+                            && !ui.ctx().egui_wants_keyboard_input()
+                        {
+                            answer = Some(AskChoice::Save);
                         }
                     });
                 });
@@ -1639,10 +1649,8 @@ impl Dev {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
-                if crate::kit::icon_button(ui, crate::icons::CIRCLE_STOP, "parar (f8)", false, p)
-                    .clicked()
-                {
-                    stop = true;
+                if crate::kit::icon_button(ui, crate::icons::PLAY, "play (f5)", false, p).clicked() {
+                    run = true;
                 }
                 let paused = (self.play.active && self.play.paused)
                     || (!self.play.active && self.paused);
@@ -1655,9 +1663,11 @@ impl Dev {
                 {
                     pause = true;
                 }
-                if crate::kit::icon_button(ui, crate::icons::PLAY, "play (f5)", false, p).clicked()
+                ui.separator();
+                if crate::kit::icon_button(ui, crate::icons::CIRCLE_STOP, "parar (f8)", false, p)
+                    .clicked()
                 {
-                    run = true;
+                    stop = true;
                 }
                 if crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), "exportar", p).clicked() {
                     export = true;
@@ -1771,32 +1781,20 @@ impl Dev {
     }
 
     fn game_tree(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let arm_id = egui::Id::new("dev-game-tree-delete-arm");
+        let mut armed: Option<u64> = ui.data(|d| d.get_temp(arm_id)).unwrap_or(None);
         let mut add_kind: Option<NodeKind> = None;
         let mut duplicate = false;
-        let mut delete = false;
         ui.horizontal(|ui| {
             crate::studios::chrome::panel_head(ui, Some(crate::icons::LIST_TREE), "cena", p);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::kit::icon_button_sized(
-                    ui,
-                    crate::icons::TRASH_2,
-                    "apagar nó",
-                    false,
-                    p,
-                    22.0,
-                    12.0,
-                )
-                .clicked()
-                {
-                    delete = true;
-                }
                 if crate::kit::icon_button_sized(
                     ui,
                     crate::icons::COPY_PLUS,
                     "duplicar nó",
                     false,
                     p,
-                    22.0,
+                    28.0,
                     12.0,
                 )
                 .clicked()
@@ -1874,9 +1872,15 @@ impl Dev {
                             ctx_dup = Some(id);
                             ui.close();
                         }
-                        if crate::kit::menu_item(ui, crate::icons::TRASH_2, "apagar", p) {
-                            ctx_del = Some(id);
-                            ui.close();
+                        crate::kit::menu_sep(ui, p);
+                        let label = if armed == Some(id) { "confirmar apagar" } else { "apagar" };
+                        if crate::kit::menu_danger(ui, crate::icons::TRASH_2, label, p) {
+                            if armed == Some(id) {
+                                ctx_del = Some(id);
+                                armed = None;
+                            } else {
+                                armed = Some(id);
+                            }
                         }
                     });
                 }
@@ -1889,6 +1893,7 @@ impl Dev {
                     );
                 }
             });
+        ui.data_mut(|d| d.insert_temp(arm_id, armed));
         if let Some(id) = select {
             self.sel_node = Some(id);
         }
@@ -1904,13 +1909,6 @@ impl Dev {
                     self.sel_node = Some(new_id);
                     self.save_scene(root);
                 }
-            }
-        }
-        if delete {
-            if let Some(id) = self.sel_node {
-                self.scene.remove(id);
-                self.sel_node = self.scene.nodes.first().map(|n| n.id);
-                self.save_scene(root);
             }
         }
         if let Some(id) = ctx_del {
@@ -2813,6 +2811,8 @@ impl Dev {
         let mut redo = false;
         let mut open_search = false;
         let mut toggle_terminal = false;
+        let editor_focused = self.editor_id.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
+        let plain_p = editor_focused || !ui.ctx().egui_wants_keyboard_input();
         ui.input_mut(|i| {
             let shift_cmd = egui::Modifiers {
                 command: true,
@@ -2829,8 +2829,9 @@ impl Dev {
                 ctrl: true,
                 ..Default::default()
             };
-            open_palette =
-                i.consume_key(shift_cmd, egui::Key::P) || i.consume_key(shift_ctrl, egui::Key::P);
+            open_palette = i.consume_key(shift_cmd, egui::Key::P)
+                || i.consume_key(shift_ctrl, egui::Key::P)
+                || (plain_p && (i.consume_key(cmd, egui::Key::P) || i.consume_key(ctrl, egui::Key::P)));
             open_search =
                 i.consume_key(shift_cmd, egui::Key::F) || i.consume_key(shift_ctrl, egui::Key::F);
             open_find = !open_search
@@ -2941,21 +2942,6 @@ impl Dev {
             });
         });
         crate::kit::hairline(ui, p);
-        if pick_folder {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("Abrir pasta do projeto")
-                .pick_folder()
-            {
-                self.folder = Some(dir);
-                self.folder_from_env = false;
-                self.buffers.clear();
-                self.active = 0;
-                self.files.clear();
-                self.list_files();
-                self.save(root);
-                self.status = Some("pasta do projeto aberta.".into());
-            }
-        }
 
         let full = fill_rect(ui);
         let left_w = 248.0;
@@ -3043,6 +3029,17 @@ impl Dev {
                                     .size(10.5)
                                     .color(p.faint),
                             );
+                            ui.add_space(4.0);
+                            if crate::kit::button(
+                                ui,
+                                Some(crate::icons::FOLDER_OPEN),
+                                "abrir pasta",
+                                p,
+                            )
+                            .clicked()
+                            {
+                                pick_folder = true;
+                            }
                         }
                     });
                 if let Some(path) = toggle {
@@ -3056,6 +3053,21 @@ impl Dev {
                 }
             },
         );
+        if pick_folder {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Abrir pasta do projeto")
+                .pick_folder()
+            {
+                self.folder = Some(dir);
+                self.folder_from_env = false;
+                self.buffers.clear();
+                self.active = 0;
+                self.files.clear();
+                self.list_files();
+                self.save(root);
+                self.status = Some("pasta do projeto aberta.".into());
+            }
+        }
         if let Some(hit) = search_hit {
             self.open_file(root, &hit.file);
             if let Some(buf) = self.buffers.get(self.active) {
@@ -3071,14 +3083,14 @@ impl Dev {
             let mut select = None;
             let mut close = None;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
                 for (i, (name, dirty)) in tabs.iter().enumerate() {
                     let on = i == self.active;
                     let label = if *dirty { format!("{name} ·") } else { name.clone() };
                     if crate::kit::chip(ui, None, &label, on, p).clicked() {
                         select = Some(i);
                     }
-                    if crate::kit::icon_button_sized(ui, crate::icons::X, "fechar", false, p, 16.0, 10.0).clicked() {
+                    if crate::kit::icon_button_sized(ui, crate::icons::X, "fechar", false, p, 24.0, 12.0).clicked() {
                         close = Some(i);
                     }
                 }
@@ -3412,14 +3424,6 @@ impl Dev {
         for f in self.files.iter().take(120) {
             entries.push((format!("abrir · {f}"), Act::Open(f.clone())));
         }
-        let q = self.palette_query.to_lowercase();
-        let filtered: Vec<(String, Act)> = entries
-            .into_iter()
-            .filter(|(label, _)| q.is_empty() || label.to_lowercase().contains(&q))
-            .collect();
-        if self.palette_sel >= filtered.len() {
-            self.palette_sel = filtered.len().saturating_sub(1);
-        }
         let mut chosen: Option<Act> = None;
         let mut close = false;
         egui::Window::new("comandos")
@@ -3445,24 +3449,95 @@ impl Dev {
                 if ui.memory(|m| m.focused().is_none()) {
                     r.request_focus();
                 }
+                if r.changed() {
+                    self.palette_sel = 0;
+                }
+                const IDLE_MAX: usize = 7;
+                let q = self.palette_query.trim().to_lowercase();
+                let (filtered, total): (Vec<(String, Act)>, usize) = if q.is_empty() {
+                    let mut idle: Vec<(String, Act)> = vec![
+                        ("salvar arquivo".into(), Act::Save),
+                        ("rodar o jogo".into(), Act::Run),
+                        ("busca global no projeto".into(), Act::Search),
+                        ("terminal integrado".into(), Act::Terminal),
+                        ("abrir pasta do projeto…".into(), Act::OpenFolder),
+                    ];
+                    for (label, act) in &entries {
+                        if idle.len() >= IDLE_MAX {
+                            break;
+                        }
+                        if label.starts_with("abrir · ") {
+                            idle.push((label.clone(), act.clone()));
+                        }
+                    }
+                    for (label, act) in &entries {
+                        if idle.len() >= IDLE_MAX {
+                            break;
+                        }
+                        if idle.iter().any(|(l, _)| l == label) {
+                            continue;
+                        }
+                        idle.push((label.clone(), act.clone()));
+                    }
+                    (idle, entries.len())
+                } else {
+                    let list: Vec<(String, Act)> = entries
+                        .iter()
+                        .filter(|(label, _)| label.to_lowercase().contains(&q))
+                        .map(|(label, act)| (label.clone(), act.clone()))
+                        .collect();
+                    let n = list.len();
+                    (list, n)
+                };
+                let len = filtered.len().min(60);
+                if len == 0 {
+                    self.palette_sel = 0;
+                } else if self.palette_sel >= len {
+                    self.palette_sel = len - 1;
+                }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     close = true;
                 }
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    chosen = filtered.first().map(|(_, a)| a.clone());
+                if !close && len > 0 {
+                    let mut delta: i64 = 0;
+                    ui.input(|i| {
+                        if i.key_pressed(egui::Key::ArrowDown) {
+                            delta += 1;
+                        }
+                        if i.key_pressed(egui::Key::ArrowUp) {
+                            delta -= 1;
+                        }
+                        if i.key_pressed(egui::Key::PageDown) {
+                            delta += 5;
+                        }
+                        if i.key_pressed(egui::Key::PageUp) {
+                            delta -= 5;
+                        }
+                    });
+                    if delta != 0 {
+                        let n = len as i64;
+                        self.palette_sel =
+                            (((self.palette_sel as i64 + delta) % n + n) % n) as usize;
+                    }
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        chosen = filtered.get(self.palette_sel).map(|(_, act)| act.clone());
+                    }
                 }
                 ui.add_space(6.0);
                 crate::kit::hairline(ui, p);
+                let scroll_h = (ui.available_height() - 22.0).max(60.0);
                 egui::ScrollArea::vertical()
                     .id_salt("dev-palette-list")
+                    .max_height(scroll_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        for (i, (label, act)) in filtered.iter().take(60).enumerate() {
-                            if crate::kit::Row::new(label)
-                                .selected(i == self.palette_sel)
-                                .show(ui, p)
-                                .clicked()
-                            {
+                        for (i, (label, act)) in filtered.iter().take(len).enumerate() {
+                            let selected = i == self.palette_sel;
+                            let row = crate::kit::Row::new(label).selected(selected).show(ui, p);
+                            if selected && !ui.clip_rect().contains(row.rect.center()) {
+                                row.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if row.clicked() {
                                 chosen = Some(act.clone());
                             }
                         }
@@ -3473,7 +3548,23 @@ impl Dev {
                                     .color(p.faint),
                             );
                         }
+                        if total > filtered.len() {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "mais {} — digite para filtrar",
+                                    total - filtered.len()
+                                ))
+                                .size(10.5)
+                                .color(p.faint),
+                            );
+                        }
                     });
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new("↑↓ navegar · ↵ executar · esc fechar")
+                        .size(10.0)
+                        .color(p.faint),
+                );
             });
         if close {
             self.palette_open = false;
@@ -4388,6 +4479,17 @@ impl Dev {
     }
 
     fn schematic(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        if !ui.ctx().egui_wants_keyboard_input()
+            && !ui.ctx().any_popup_open()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if self.sch_tool != SchTool::Select {
+                self.sch_tool = SchTool::Select;
+                self.wire_start = None;
+            } else {
+                self.sel_comp = None;
+            }
+        }
         let mut save_tsch = false;
         let mut open_tsch = false;
         let mut export: Option<&str> = None;
@@ -4876,6 +4978,19 @@ impl Dev {
     }
 
     fn board(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        if !ui.ctx().egui_wants_keyboard_input()
+            && !ui.ctx().any_popup_open()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if self.pcb_tool != PcbTool::Select {
+                self.pcb_tool = PcbTool::Select;
+                self.route_start = None;
+            } else {
+                self.sel_fp = None;
+                self.sel_track = None;
+                self.sel_pad = None;
+            }
+        }
         if !ui.ctx().egui_wants_keyboard_input() {
             let mut undo = false;
             let mut redo = false;

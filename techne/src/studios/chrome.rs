@@ -66,10 +66,10 @@ pub fn tool_rail(
 ) -> Option<usize> {
     let mut out = None;
     ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.spacing_mut().item_spacing.y = 4.0;
         ui.add_space(3.0);
         for (i, (glyph, label)) in tools.iter().enumerate() {
-            if kit::icon_button_sized(ui, glyph, label, active == Some(i), p, 26.0, 15.0).clicked()
+            if kit::icon_button_sized(ui, glyph, label, active == Some(i), p, 32.0, 16.0).clicked()
             {
                 out = Some(i);
             }
@@ -115,8 +115,8 @@ pub fn eye(ui: &mut Ui, on: bool, p: Palette) -> Response {
         if on { "visível" } else { "oculta" },
         false,
         p,
-        20.0,
-        12.0,
+        28.0,
+        13.0,
     )
 }
 

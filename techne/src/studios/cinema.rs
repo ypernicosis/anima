@@ -100,6 +100,8 @@ pub struct Cinema {
     pub(crate) history: crate::studios::history::Feed,
     /// The `salvar / descartar / cancelar` dialog for leaving the studio.
     leave: Option<Leave>,
+    /// "nova composição" over unsaved work is waiting for confirmation.
+    new_ask: bool,
     /// Answered "descartar": the automatic save on the way out must not run.
     discard: bool,
     pub status: Option<String>,
@@ -289,6 +291,7 @@ impl Default for Cinema {
             undo_gesture: None,
             history: crate::studios::history::Feed::fresh(),
             leave: None,
+            new_ask: false,
             discard: false,
             status: None,
             exported: false,
@@ -371,7 +374,9 @@ impl Cinema {
         if self.discard {
             return;
         }
-        let _ = self.save_document(root);
+        if !self.save_document(root) && self.dirty && self.error.is_none() {
+            self.error = Some("não consegui salvar a composição.".into());
+        }
     }
 
     /// Switches the preview/render proxy. Clears the preview so the next
@@ -395,11 +400,13 @@ impl Cinema {
     pub fn save_document(&mut self, root: &Path) -> bool {
         self.error = None;
         self.discard = false;
-        let Some(rel) = self.rel.clone() else {
-            return false;
-        };
+        let rel = self
+            .rel
+            .clone()
+            .unwrap_or_else(|| Comp::rel(&self.comp.name));
         match self.comp.save(root, &rel) {
             Ok(()) => {
+                self.rel = Some(rel);
                 self.dirty = false;
                 true
             }
@@ -516,7 +523,7 @@ impl Cinema {
     }
 
     fn unsaved(&self) -> bool {
-        self.dirty && self.rel.is_some() && !self.discard
+        self.dirty && !self.discard
     }
 
     /// The answer to the exit dialog as a state machine, so a unit test can
@@ -730,11 +737,80 @@ impl Cinema {
         self.refresh(root);
     }
 
+    /// "nova composição" when there is unsaved work: asks first instead of
+    /// throwing the open composition away.
+    fn request_new_comp(&mut self) {
+        if self.dirty && !self.discard {
+            self.new_ask = true;
+        } else {
+            self.new_comp();
+        }
+    }
+
+    /// The confirmation for "nova composição" over unsaved work. Returns true
+    /// when the person chose to discard it and start fresh.
+    fn new_comp_dialog(&mut self, ctx: &egui::Context, p: Palette) -> bool {
+        if !self.new_ask {
+            return false;
+        }
+        let mut choice: Option<bool> = None;
+        egui::Modal::new(egui::Id::unique("cinema-new-comp")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(
+                RichText::new("nova composição")
+                    .font(crate::kit::bold(15.0))
+                    .color(p.text),
+            );
+            ui.add_space(6.0);
+            let name = if self.comp.name.trim().is_empty() {
+                "a composição"
+            } else {
+                self.comp.name.as_str()
+            };
+            ui.label(
+                RichText::new(format!(
+                    "{name} tem alterações que ainda não foram para o disco."
+                ))
+                .size(11.5)
+                .color(p.muted),
+            );
+            if let Some(e) = &self.error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(e.as_str()).size(10.5).color(p.error));
+            }
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if crate::kit::primary(ui, "descartar e criar nova", p).clicked() {
+                    choice = Some(true);
+                }
+                if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if choice.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            choice = Some(false);
+        }
+        match choice {
+            Some(true) => {
+                self.new_ask = false;
+                self.new_comp();
+                true
+            }
+            Some(false) => {
+                self.new_ask = false;
+                false
+            }
+            None => false,
+        }
+    }
+
     fn new_comp(&mut self) {
         self.rel = None;
         self.comp = Comp::default();
         self.clear_history();
         self.discard = false;
+        self.dirty = false;
         self.selected = None;
         self.multi.clear();
         self.keysel = None;
@@ -3735,6 +3811,45 @@ fn panel_frame(p: Palette) -> egui::Frame {
         })
 }
 
+/// The end of an export: a quiet band in the accent tone naming the file and
+/// its size, with the two ways to go and look at it.
+fn export_done_band(ui: &mut egui::Ui, path: &str, p: Palette) {
+    let file = Path::new(path);
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    let size = std::fs::metadata(file)
+        .ok()
+        .map(|m| crate::update::human_size(m.len()));
+    let detail = match size {
+        Some(s) => format!("{name} · {s}"),
+        None => name,
+    };
+    crate::kit::done_row(ui, crate::icons::CHECK, "filme exportado", &detail, p)
+        .on_hover_text(path);
+    let mut open_it = false;
+    let mut reveal = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::kit::quiet(ui, Some(crate::icons::EXTERNAL_LINK), "abrir", p).clicked() {
+                open_it = true;
+            }
+            if crate::kit::quiet(ui, Some(crate::icons::FOLDER_OPEN), "mostrar na pasta", p)
+                .clicked()
+            {
+                reveal = true;
+            }
+        });
+    });
+    if open_it {
+        let _ = open::that(file);
+    }
+    if reveal {
+        let _ = open::that(file.parent().unwrap_or(file));
+    }
+}
+
 fn bar_frame(p: Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(p.bg_secondary)
@@ -4137,6 +4252,10 @@ impl Cinema {
                 {
                     act.save = true;
                 }
+                crate::kit::menu_sep(ui, p);
+                if crate::kit::menu_item(ui, crate::icons::DOWNLOAD, "baixar vídeo…", p) {
+                    self.downloads.open_video();
+                }
                 if !self.project_rows.is_empty() {
                     crate::kit::menu_sep(ui, p);
                     for row in &self.project_rows {
@@ -4303,7 +4422,7 @@ impl Cinema {
                     tool.label(),
                     self.tool == tool,
                     p,
-                    24.0,
+                    30.0,
                     13.0,
                 )
                 .clicked()
@@ -4317,7 +4436,7 @@ impl Cinema {
                 "ímã de snap",
                 self.snap,
                 p,
-                24.0,
+                30.0,
                 13.0,
             )
             .clicked()
@@ -4330,23 +4449,16 @@ impl Cinema {
                 } else {
                     "exportar MP4"
                 };
-                if crate::kit::primary_icon(ui, crate::icons::DOWNLOAD, label, p).clicked()
-                    && !self.busy()
-                {
+                // one filled primary at a time: in the queue tab the primary
+                // is the queue's own export button, not this one.
+                let in_queue = self.bottom_tab == BottomTab::Queue;
+                let clicked = if in_queue {
+                    crate::kit::button(ui, Some(crate::icons::DOWNLOAD), label, p).clicked()
+                } else {
+                    crate::kit::primary_icon(ui, crate::icons::DOWNLOAD, label, p).clicked()
+                };
+                if clicked && !self.busy() {
                     act.export = true;
-                }
-                if crate::kit::icon_button_sized(
-                    ui,
-                    crate::icons::DOWNLOAD,
-                    "baixar vídeo da internet",
-                    false,
-                    p,
-                    24.0,
-                    13.0,
-                )
-                .clicked()
-                {
-                    self.downloads.open_video();
                 }
                 if self.rel.is_some() {
                     ui.label(
@@ -4519,7 +4631,7 @@ impl Cinema {
             );
         }
         if new_comp {
-            self.new_comp();
+            self.request_new_comp();
         }
         open
     }
@@ -4530,7 +4642,7 @@ impl Cinema {
             return;
         }
         egui::Panel::bottom(ui.scope_id().with("cinema-transport"))
-            .exact_size(34.0)
+            .exact_size(36.0)
             .show_separator_line(false)
             .frame(bar_frame(p))
             .show(ui, |ui| self.transport(ui, p));
@@ -4548,14 +4660,14 @@ impl Cinema {
         let total = self.comp.duration.max(0.1);
         let fps = self.comp.fps.max(1.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
             if crate::kit::icon_button_sized(
                 ui,
                 crate::icons::SKIP_BACK,
                 "início",
                 false,
                 p,
-                24.0,
+                28.0,
                 13.0,
             )
             .clicked()
@@ -4569,7 +4681,7 @@ impl Cinema {
                 "frame anterior",
                 false,
                 p,
-                24.0,
+                28.0,
                 13.0,
             )
             .clicked()
@@ -4586,7 +4698,7 @@ impl Cinema {
                 "tocar",
                 self.playing,
                 p,
-                24.0,
+                32.0,
                 13.0,
             )
             .clicked()
@@ -4600,7 +4712,7 @@ impl Cinema {
                 "frame seguinte",
                 false,
                 p,
-                24.0,
+                28.0,
                 13.0,
             )
             .clicked()
@@ -4613,7 +4725,7 @@ impl Cinema {
                 "fim",
                 false,
                 p,
-                24.0,
+                28.0,
                 13.0,
             )
             .clicked()
@@ -4621,7 +4733,7 @@ impl Cinema {
                 self.time = total;
                 self.playing = false;
             }
-            let w = (ui.available_width() - 236.0).max(80.0);
+            let w = (ui.available_width() - 252.0).max(80.0);
             let mut t = self.time;
             if ui
                 .add_sized(
@@ -6304,7 +6416,7 @@ impl Cinema {
         }
 
         // rows: the layer stack, top layer first
-        let row_h = 22.0;
+        let row_h = 28.0;
         let n = self.comp.layers.len();
         let max_scroll = (n as f32 * row_h - rows.height()).max(0.0);
         if ui.rect_contains_pointer(rows) {
@@ -6360,8 +6472,8 @@ impl Cinema {
                 pick_row = Some((i, add_sel));
             }
             let eye = Rect::from_center_size(
-                egui::pos2(rr.left() + 10.0, rr.center().y),
-                egui::vec2(18.0, 18.0),
+                egui::pos2(rr.left() + 14.0, rr.center().y),
+                egui::vec2(24.0, 24.0),
             );
             let er = ui.interact(eye, egui::Id::unique(("cinema-eye", l.id)), Sense::click());
             ui.painter().text(
@@ -6392,10 +6504,10 @@ impl Cinema {
                 },
             );
             job.wrap =
-                egui::text::TextWrapping::truncate_at_width((split - rr.left() - 58.0).max(20.0));
+                egui::text::TextWrapping::truncate_at_width((split - rr.left() - 65.0).max(20.0));
             let g = ui.fonts_mut(|f| f.layout_job(job));
             ui.painter().galley(
-                egui::pos2(rr.left() + 24.0, rr.center().y - g.size().y / 2.0),
+                egui::pos2(rr.left() + 31.0, rr.center().y - g.size().y / 2.0),
                 g,
                 p.text,
             );
@@ -6564,7 +6676,14 @@ impl Cinema {
             } else {
                 "exportar MP4"
             };
-            if crate::kit::primary(ui, label, p).clicked() && can_export {
+            // the queue's export is the filled primary only while this tab is
+            // the visible one; the top bar keeps the primary otherwise.
+            let clicked = if self.bottom_tab == BottomTab::Queue {
+                crate::kit::primary(ui, label, p).clicked()
+            } else {
+                crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), label, p).clicked()
+            };
+            if clicked && can_export {
                 export = true;
             }
             if crate::kit::quiet(ui, Some(crate::icons::PLUS), "adicionar à fila", p)
@@ -6746,12 +6865,8 @@ impl Cinema {
             self.enqueue_current();
         }
         if let Some(path) = &self.last_export {
-            ui.add_space(3.0);
-            ui.label(
-                RichText::new(format!("último: {path}"))
-                    .size(9.0)
-                    .color(p.faint),
-            );
+            ui.add_space(6.0);
+            export_done_band(ui, path, p);
         }
         if let Some(status) = &self.status {
             ui.add_space(2.0);
@@ -6839,8 +6954,6 @@ impl App {
         } else {
             "nenhuma composição".into()
         };
-        let right = "espaço · play   ←/→ · frame   i/o · in/out   ⌘D · duplicar   s · salvar";
-
         let mut top = TopAction::default();
         egui::Panel::top(ui.scope_id().with("cinema-top"))
             .exact_size(36.0)
@@ -6854,7 +6967,12 @@ impl App {
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(p.bg_secondary))
             .show(ui, |ui| {
-                crate::studios::chrome::status_bar(ui, &left, right, p);
+                crate::studios::chrome::status_bar_hints(
+                    ui,
+                    &left,
+                    &[("espaço", "play"), ("i·o", "in·out"), ("⌘D", "duplicar")],
+                    p,
+                );
             });
         let mut export = false;
         egui::Panel::bottom(ui.scope_id().with("cinema-bottom"))
@@ -6934,7 +7052,7 @@ impl App {
             st.cinema.pan = Vec2::ZERO;
         }
         if top.new_comp {
-            st.cinema.new_comp();
+            st.cinema.request_new_comp();
         }
         if top.save {
             if st.cinema.save_document(&root) {
@@ -6988,6 +7106,7 @@ impl App {
                 LeaveDone::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
+        st.cinema.new_comp_dialog(&ctx, p);
         true
     }
 }

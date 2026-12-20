@@ -123,7 +123,7 @@ impl App {
     /// The visual studio screen. Returns false when the studio should close.
     pub(crate) fn visual_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
         let p = self.palette;
-        let act = header(self, st, ui, "visual studio", "pintura e modelagem");
+        let act = header(self, st, ui, "visual studio", "");
         let root = self.vault.as_ref().map(|v| v.root.clone());
 
         // ── a porta do modelo ────────────────────────────────────────────
@@ -290,8 +290,6 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_width(400.0);
-                ui.label(RichText::new(format!("o modelo «{}» tem mudanças que ainda não estão no disco.", st.model.name)).size(12.0).color(p.text));
-                ui.add_space(4.0);
                 let where_to = match pending {
                     Leave::Hub => "ir para o techne",
                     Leave::Notes => "voltar às notas",
@@ -299,11 +297,7 @@ impl App {
                     Leave::Studio(_) => "trocar de estúdio",
                     Leave::Close => "fechar o techne",
                 };
-                ui.label(RichText::new(format!("{where_to} fecha o modelo sem salvar, a não ser que você salve agora.")).size(11.0).color(p.faint));
-                if st.model.rel.is_none() {
-                    ui.add_space(2.0);
-                    ui.label(RichText::new("este modelo nunca foi salvo: «salvar e sair» pede o arquivo.").size(10.0).color(p.faint));
-                }
+                ui.label(RichText::new(format!("o modelo «{}» tem mudanças não salvas. {where_to} fecha sem salvar.", st.model.name)).size(12.0).color(p.text));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if kit::primary(ui, "salvar e sair", p).clicked() {
@@ -315,9 +309,6 @@ impl App {
                     if kit::quiet(ui, None, "cancelar", p).clicked() {
                         choice = Some(LeaveChoice::Cancel);
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("Esc mantém").size(9.5).color(p.faint));
-                    });
                 });
             });
         if choice.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -473,21 +464,10 @@ impl App {
         let top = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 34.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
             ui.horizontal(|ui| {
-                ui.label(kit::icon(icons::IMAGES, 16.0).color(p.muted));
-                ui.label(RichText::new("materiais").font(kit::medium(14.0)).color(p.text));
-                ui.label(RichText::new("a biblioteca de imagens · Pinterest, pasta do cofre, coleções").size(11.0).color(p.faint));
-                ui.add_space(8.0);
                 ui.allocate_ui(egui::vec2(250.0, 28.0), |ui| {
                     let mut q = st.visual.material_query.clone();
                     if kit::search_field(ui, &mut q, "Buscar por nome ou pasta", p).changed() {
                         st.visual.material_query = q;
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if kit::quiet(ui, Some(icons::EXTERNAL_LINK), "abrir a biblioteca", p).clicked() {
-                        self.images_mode = true;
-                        self.journal_mode = false;
-                        self.tracker_mode = false;
                     }
                 });
             });
@@ -508,9 +488,11 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
                 ui.label(RichText::new("nenhuma imagem na biblioteca").size(14.0).color(p.text));
-                ui.label(RichText::new("traga do Pinterest pela biblioteca; o techne lê o mesmo cofre.").size(11.5).color(p.faint));
+                ui.add_space(6.0);
                 if kit::primary(ui, "abrir a biblioteca", p).clicked() {
                     self.images_mode = true;
+                    self.journal_mode = false;
+                    self.tracker_mode = false;
                 }
             });
             return;
@@ -538,23 +520,11 @@ impl App {
                         }
                         let label = egui::Rect::from_min_max(egui::pos2(rect.left() + 7.0, img.bottom() + 3.0), egui::pos2(rect.right() - 7.0, rect.bottom() - 3.0));
                         ui.painter().text(label.left_top(), egui::Align2::LEFT_TOP, truncate(&name, 24), egui::FontId::proportional(11.0), p.text);
-                        // four quiet actions, each a small hit target
-                        let by = rect.bottom() - 16.0;
-                        let actions = [("ref", icons::IMAGE), ("quadro", icons::LAYERS), ("3D", icons::SHAPES), ("retícula", icons::FILTER)];
-                        for (k, (what, glyph)) in actions.iter().enumerate() {
-                            let ar = egui::Rect::from_min_size(egui::pos2(rect.left() + 4.0 + k as f32 * 43.0, by), egui::vec2(41.0, 14.0));
-                            let rr = ui.interact(ar, resp.id.with(("mat", i, k)), Sense::click());
-                            ui.painter().rect_filled(ar, 4.0, if rr.hovered() { p.bg_hover } else { p.bg });
-                            ui.painter().text(ar.center(), egui::Align2::CENTER_CENTER, *glyph, kit::icon_font(10.0), p.muted);
-                            if rr.on_hover_text(match *what {
-                                "ref" => "Pôr nas referências",
-                                "quadro" => "Colocar no quadro como camada",
-                                "3D" => "Usar como referência no 3D",
-                                _ => "Abrir na retícula",
-                            }).clicked() {
-                                action = Some((i, *what));
-                            }
-                        }
+                        let resp = resp.on_hover_text(if st.visual.tab == Tab::Model {
+                            "Clique: usar como referência no 3D · botão direito: mais ações"
+                        } else {
+                            "Clique: pôr nas referências · botão direito: mais ações"
+                        });
                         if resp.clicked() && action.is_none() {
                             action = Some((i, if st.visual.tab == Tab::Model { "3D" } else { "ref" }));
                         }
@@ -636,7 +606,6 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(kit::icon(icons::FEATHER, 15.0).color(p.muted));
                 ui.label(RichText::new("renda").font(kit::medium(14.0)).color(p.text));
-                ui.label(RichText::new("a mesma receita, dois destinos").size(11.0).color(p.faint));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if kit::primary(ui, "inserir no 3D", p).clicked() {
                         st.lace.ensure();
@@ -688,7 +657,6 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(kit::icon(icons::FILTER, 15.0).color(p.muted));
                 ui.label(RichText::new("retícula").font(kit::medium(14.0)).color(p.text));
-                ui.label(RichText::new("a galeria de filtros de impressão").size(11.0).color(p.faint));
             });
         });
         let saved = st.visual.print.ui(ui, p, &self.images.entries);

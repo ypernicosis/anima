@@ -130,10 +130,13 @@ pub fn hotkeys_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pale
         ui.horizontal(|ui| {
             ui.label(RichText::new(&name).size(13.0).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !custom.is_empty() && kit::icon_button_sized(ui, crate::icons::ROTATE_CCW, "Voltar ao padrão", false, p, 22.0, 12.0).clicked() {
-                    reset = Some(id.clone());
+                if !custom.is_empty() {
+                    if kit::icon_button_sized(ui, crate::icons::ROTATE_CCW, "Voltar ao padrão", false, p, 28.0, 12.0).clicked() {
+                        reset = Some(id.clone());
+                    }
+                    ui.add_space(8.0);
                 }
-                if kit::icon_button_sized(ui, crate::icons::PLUS, "Definir atalho", false, p, 22.0, 12.0).clicked() {
+                if kit::icon_button_sized(ui, crate::icons::PLUS, "Definir atalho", false, p, 28.0, 12.0).clicked() {
                     set = Some(id.clone());
                 }
                 ui.label(RichText::new(shown).size(12.5).color(if custom.is_empty() { p.faint } else { p.accent_strong }));
@@ -335,17 +338,45 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         let mut open_file = false;
         let mut remove = false;
         let mut adjust = false;
+        let confirm_id = egui::Id::new("wallpaper-confirm-remove");
+        let mut confirm_armed: bool = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+        let picking = app.wallpaper.picking();
         kit::setting(ui, if video { "Vídeo" } else { "Imagem" }, "O arquivo fica onde está; o caminho é guardado no cofre quando ele está dentro dele.", p, |ui| {
-            if kit::button(ui, Some(if video { icons::FILM } else { icons::IMAGE }), "Trocar…", p).clicked() {
-                open_file = true;
-            }
-            if kit::button(ui, Some(icons::CROP), "Ajustar…", p).clicked() {
-                adjust = true;
-            }
-            if !app.wallpaper.picking() && kit::icon_button(ui, icons::TRASH_2, "Remover o fundo", false, p).clicked() {
-                remove = true;
-            }
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    if kit::button(ui, Some(if video { icons::FILM } else { icons::IMAGE }), "Trocar…", p).clicked() {
+                        open_file = true;
+                    }
+                    if kit::button(ui, Some(icons::CROP), "Ajustar…", p).clicked() {
+                        adjust = true;
+                    }
+                    if !picking {
+                        ui.add_space(12.0);
+                        let text = if confirm_armed { "Confirmar remoção" } else { "Remover o fundo" };
+                        if kit::danger_quiet(ui, text, p).clicked() {
+                            if confirm_armed {
+                                remove = true;
+                            }
+                            confirm_armed = !confirm_armed;
+                        } else if confirm_armed && ui.input(|i| i.pointer.any_click()) {
+                            confirm_armed = false;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new(&label).size(11.5).color(if path.is_empty() { p.error } else { p.faint }));
+            });
             false
+        });
+        if picking {
+            confirm_armed = false;
+        }
+        ui.data_mut(|d| {
+            if confirm_armed {
+                d.insert_temp(confirm_id, true);
+            } else {
+                d.remove::<bool>(confirm_id);
+            }
         });
         if open_file {
             chose = Some(s.kind);
@@ -357,7 +388,6 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
             s.kind = wall::Kind::None;
             s.path.clear();
         }
-        ui.label(RichText::new(&label).size(11.5).color(if path.is_empty() { p.error } else { p.faint }));
         if app.wallpaper.picking() {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(12.0).color(p.accent_strong));
@@ -367,6 +397,10 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         if video && !cfg!(target_os = "macos") {
             ui.label(RichText::new("Nos outros sistemas o vídeo de fundo é decodificado pelo ffmpeg; sem ele, use uma cena ou uma imagem.").size(11.5).color(p.faint));
         }
+    }
+
+    if s.kind != wall::Kind::Image && s.kind != wall::Kind::Video {
+        ui.data_mut(|d| d.remove::<bool>(egui::Id::new("wallpaper-confirm-remove")));
     }
 
     if let Some(e) = app.wallpaper.error() {
@@ -629,7 +663,7 @@ impl ThemeBrowser {
                                         if kit::button(ui, None, "Usar", p).clicked() {
                                             use_theme = Some(folder);
                                         }
-                                    } else if kit::primary(ui, "Instalar", p).clicked() && self.busy.is_none() {
+                                    } else if kit::button(ui, None, "Instalar", p).clicked() && self.busy.is_none() {
                                         self.busy = Some(t.name.clone());
                                         self.error = None;
                                         let (t2, dir) = ((*t).clone(), themes_dir.to_path_buf());

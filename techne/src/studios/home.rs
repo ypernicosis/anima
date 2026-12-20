@@ -221,6 +221,27 @@ fn hub_key(key: egui::Key) -> Option<HubKey> {
     }
 }
 
+/// The footer hints of the hub, most useful first: continue leads when there
+/// is something to continue.
+fn hub_hints(has_continue: bool) -> Vec<(&'static str, &'static str)> {
+    let mut hints: Vec<(&'static str, &'static str)> =
+        vec![("1–5", "estúdios"), ("n", "nova obra")];
+    if has_continue {
+        hints.insert(0, ("↵", "continuar"));
+    }
+    hints
+}
+
+/// "nova obra" is the one primary of the hub only while there is no
+/// continuation band competing for the eye; with one, it steps down.
+fn new_work_button(ui: &mut egui::Ui, primary: bool, p: Palette) -> bool {
+    if primary {
+        crate::kit::primary_icon(ui, crate::icons::PLUS, "nova obra", p).clicked()
+    } else {
+        crate::kit::button(ui, Some(crate::icons::PLUS), "nova obra", p).clicked()
+    }
+}
+
 /// The five studios, read as an index: a keycap, the name, the craft, the
 /// last source file and a primary action.
 fn studio_row(
@@ -319,11 +340,7 @@ fn studio_row(
         egui::Align2::RIGHT_CENTER,
         action,
         crate::kit::medium(11.5),
-        if hover {
-            p.accent_strong
-        } else {
-            p.accent_strong.gamma_multiply(0.82)
-        },
+        if hover { p.accent_strong } else { p.muted },
     );
     ui.painter().text(
         egui::pos2(right, cy - 9.0),
@@ -333,7 +350,7 @@ fn studio_row(
         if hover { p.accent_strong } else { p.faint },
     );
     ui.painter().hline(
-        tx..=rect.right(),
+        rect.left()..=rect.right(),
         rect.bottom(),
         egui::Stroke::new(1.0_f32, p.border),
     );
@@ -522,13 +539,6 @@ impl App {
             .unwrap_or([None, None, None, None, None]);
         let cont = continuation(st, &last);
         let products: usize = counts.iter().sum();
-        let assembling = st
-            .works
-            .items
-            .iter()
-            .filter(|w| !w.missing().is_empty())
-            .count();
-        let ready = st.works.items.len().saturating_sub(assembling);
         let mut go: Option<Kind> = None;
         let mut open_work: Option<String> = None;
         let mut new_work = false;
@@ -539,10 +549,7 @@ impl App {
             "5 estúdios · {products} produtos · {} obras",
             st.works.items.len()
         );
-        let mut hints: Vec<(&str, &str)> = vec![("1–5", "estúdios"), ("n", "nova obra")];
-        if cont.is_some() {
-            hints.insert(1, ("↵", "continuar"));
-        }
+        let hints = hub_hints(cont.is_some());
         egui::Panel::bottom("techne-hub-status")
             .resizable(false)
             .show_separator_line(false)
@@ -644,12 +651,7 @@ impl App {
                     }
 
                     // the five crafts, read as an index rather than a shelf
-                    ui.horizontal(|ui| {
-                        crate::kit::eyebrow(ui, "os estúdios", p);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("1–5 abrem direto").size(10.5).color(p.faint));
-                        });
-                    });
+                    crate::kit::eyebrow(ui, "os estúdios", p);
                     ui.add_space(4.0);
                     for (n, c) in Craft::ALL.iter().enumerate() {
                         let k = Kind::from_craft(*c);
@@ -657,38 +659,49 @@ impl App {
                             go = Some(k);
                         }
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(20.0);
 
-                    // the works that join the crafts
-                    ui.horizontal(|ui| {
-                        crate::kit::eyebrow(ui, "obras em montagem", p);
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(format!("{assembling} em montagem · {ready} prontas")).size(10.5).color(p.faint));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::kit::primary_icon(ui, crate::icons::PLUS, "nova obra", p).clicked() {
-                                new_work = true;
-                            }
+                    // the works that join the crafts: one connected group
+                    let mut order: Vec<&Work> = st.works.items.iter().collect();
+                    order.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.created.cmp(&a.created)));
+                    let primary_new_work = cont.is_none();
+                    if order.is_empty() {
+                        ui.horizontal(|ui| {
+                            crate::kit::eyebrow(ui, "obras em montagem", p);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if new_work_button(ui, primary_new_work, p) {
+                                    new_work = true;
+                                }
+                            });
                         });
-                    });
-                    ui.add_space(6.0);
-                    if st.works.items.is_empty() {
+                        ui.add_space(6.0);
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 76.0), Sense::hover());
                         let text = if products == 0 {
-                            "nenhuma obra ainda. uma obra junta os produtos dos estúdios numa pasta final."
+                            "nenhuma obra ainda."
                         } else {
                             "os produtos estão nos estúdios; crie uma obra para juntá-los numa pasta final."
                         };
                         let g = ui.painter().layout(text.into(), egui::FontId::proportional(12.0), p.faint, (rect.width() - 40.0).min(560.0));
                         ui.painter().galley(egui::pos2(rect.left() + 14.0, rect.center().y - g.size().y / 2.0), g, p.faint);
+                    } else {
+                        crate::kit::group(ui, p, |ui| {
+                            ui.horizontal(|ui| {
+                                crate::kit::eyebrow(ui, "obras em montagem", p);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if new_work_button(ui, primary_new_work, p) {
+                                        new_work = true;
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                            for wk in &order {
+                                if work_row(ui, wk, p).clicked() {
+                                    open_work = Some(wk.id.clone());
+                                }
+                            }
+                        });
                     }
-                    let mut order: Vec<&Work> = st.works.items.iter().collect();
-                    order.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.created.cmp(&a.created)));
-                    for wk in order {
-                        if work_row(ui, wk, p).clicked() {
-                            open_work = Some(wk.id.clone());
-                        }
-                    }
-                    ui.add_space(34.0);
+                    ui.add_space(20.0);
                     crate::kit::rule(ui, p);
                     ui.add_space(12.0);
 
@@ -702,7 +715,6 @@ impl App {
                             }
                         });
                     });
-                    ui.label(RichText::new("o cofre é a fonte da verdade: um produto é um arquivo, e a obra recolhe os arquivos numa pasta final.").size(10.5).color(p.faint));
                     ui.add_space(18.0);
                 });
             });
@@ -802,7 +814,7 @@ impl App {
                 crate::studios::chrome::status_bar_hints(
                     ui,
                     &format!("obra · {}", work.title),
-                    &[("esc", "obras"), ("⌘⇧e", "notas")],
+                    &[("esc", "obras")],
                     p,
                 );
             });
@@ -832,7 +844,23 @@ impl App {
                             ui.label(RichText::new(work.kind.about()).size(11.5).color(p.faint));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::kit::primary_icon(ui, crate::icons::ARCHIVE, "coletar obra", p).clicked() {
+                            let missing = work.missing();
+                            let pronta = missing.is_empty() && !work.assets.is_empty();
+                            let r = if pronta {
+                                crate::kit::primary_icon(ui, crate::icons::ARCHIVE, "coletar obra", p)
+                            } else {
+                                let falta = if missing.is_empty() {
+                                    "sem produtos ainda".to_string()
+                                } else {
+                                    format!(
+                                        "falta {}",
+                                        missing.iter().map(|(s, _)| studio_name(*s)).collect::<Vec<_>>().join(" · ")
+                                    )
+                                };
+                                crate::kit::button(ui, Some(crate::icons::ARCHIVE), "coletar obra", p)
+                                    .on_hover_text(falta)
+                            };
+                            if r.clicked() {
                                 collect = true;
                             }
                         });
@@ -863,12 +891,10 @@ impl App {
 
                     // the pipeline: a line with a node for each craft
                     ui.add_space(26.0);
-                    ui.horizontal(|ui| {
-                        crate::kit::eyebrow(ui, "o pipeline", p);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("o que cada estúdio entrega").size(10.5).color(p.faint));
-                        });
-                    });
+                    crate::kit::eyebrow(ui, "o pipeline", p);
+                    ui.add_space(6.0);
+                    let (fracao, rotulo) = obra_progresso(&work);
+                    crate::kit::progress(ui, fracao, &rotulo, p);
                     ui.add_space(10.0);
                     let roles = work.kind.roles();
                     let n = roles.len().max(1);
@@ -896,16 +922,10 @@ impl App {
                         ui.painter().text(egui::pos2(x, top + 36.0), egui::Align2::LEFT_CENTER, craft_icon(*craft), crate::kit::icon_font(13.0), p.muted);
                         ui.painter().text(egui::pos2(x + 20.0, top + 36.0), egui::Align2::LEFT_CENTER, studio_name(*craft), crate::kit::medium(12.0), p.text);
                         ui.painter().text(egui::pos2(x, top + 54.0), egui::Align2::LEFT_CENTER, *role, egui::FontId::proportional(10.5), p.faint);
-                        if let Some(a) = assets.first() {
-                            let mut job = egui::text::LayoutJob::single_section(a.title.clone(), egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: p.text, ..Default::default() });
-                            job.wrap = egui::text::TextWrapping::truncate_at_width((cw - 8.0).max(60.0));
-                            let g = ui.fonts_mut(|f| f.layout_job(job));
-                            ui.painter().galley(egui::pos2(x, top + 72.0), g, p.text);
-                            if assets.len() > 1 {
-                                ui.painter().text(egui::pos2(x, top + 90.0), egui::Align2::LEFT_CENTER, format!("+{}", assets.len() - 1), egui::FontId::proportional(9.5), p.faint);
-                            }
-                        } else {
+                        if assets.is_empty() {
                             ui.painter().text(egui::pos2(x, top + 76.0), egui::Align2::LEFT_CENTER, "falta", egui::FontId::proportional(11.0), p.muted);
+                        } else if assets.len() > 1 {
+                            ui.painter().text(egui::pos2(x, top + 76.0), egui::Align2::LEFT_CENTER, format!("+{}", assets.len() - 1), egui::FontId::proportional(10.5), p.faint);
                         }
                         let open = egui::Rect::from_min_size(egui::pos2(x, top + 110.0), egui::vec2(42.0, 20.0));
                         let rr = ui.interact(open, egui::Id::unique(("pipe-open", craft.id())), Sense::click());
@@ -988,15 +1008,29 @@ impl App {
                     crate::kit::rule(ui, p);
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "excluir a obra", p).clicked() {
-                            delete = true;
-                        }
                         if let Some(dir) = st.works.find(&id) {
                             let out = root.join("Obras").join(slug(&dir.title));
-                            if out.is_dir() && crate::kit::quiet(ui, Some(crate::icons::FOLDER_OPEN), "abrir a pasta coletada", p).clicked() {
+                            if out.is_dir()
+                                && crate::kit::quiet(ui, Some(crate::icons::FOLDER_OPEN), "abrir a pasta coletada", p).clicked()
+                            {
                                 let _ = open::that(out);
                             }
                         }
+                        // the destructive action stays on the far side, in the
+                        // error colour, and asks once more before it acts
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let arm = egui::Id::new(("techne-work-delete-armed", id.as_str()));
+                            let armed = ui.data_mut(|d| d.get_temp::<bool>(arm)).unwrap_or(false);
+                            let label = if armed { "confirmar exclusão?" } else { "excluir a obra" };
+                            if crate::kit::danger_quiet(ui, label, p).clicked() {
+                                if armed {
+                                    ui.data_mut(|d| d.remove::<bool>(arm));
+                                    delete = true;
+                                } else {
+                                    ui.data_mut(|d| d.insert_temp(arm, true));
+                                }
+                            }
+                        });
                     });
                     ui.add_space(24.0);
                 });
@@ -1082,6 +1116,7 @@ impl App {
             let mut open = true;
             let mut keep = true;
             let mut create = false;
+            let mut cancel = false;
             egui::Window::new(RichText::new("nova obra").font(crate::kit::bold(15.0)))
                 .collapsible(false)
                 .resizable(false)
@@ -1134,8 +1169,16 @@ impl App {
                         );
                     }
                     ui.add_space(12.0);
-                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !nw.title.trim().is_empty()
-                    {
+                    let popup = ui.ctx().any_popup_open();
+                    let (esc, enter) = ui.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::Escape),
+                            i.key_pressed(egui::Key::Enter),
+                        )
+                    });
+                    if esc && !popup {
+                        cancel = true;
+                    } else if enter && !popup && !nw.title.trim().is_empty() {
                         create = true;
                     }
                     ui.horizontal(|ui| {
@@ -1147,7 +1190,7 @@ impl App {
                             keep = false;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("↵ cria").size(9.5).color(p.faint));
+                            ui.label(RichText::new("esc cancelar · ↵ cria").size(9.5).color(p.faint));
                         });
                     });
                 });
@@ -1164,7 +1207,7 @@ impl App {
                     st.toast = Some(format!("Não foi possível salvar: {e}"));
                 }
             }
-            if !open {
+            if !open || cancel {
                 keep = false;
             }
             if keep && st.new_work.is_none() {
@@ -1172,10 +1215,13 @@ impl App {
             }
         }
         if let Some(asset) = st.pending_asset.take() {
+            let mut ordered: Vec<&Work> = st.works.items.iter().collect();
+            ordered.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.created.cmp(&a.created)));
             let mut chosen: Option<String> = st
                 .work
                 .clone()
-                .or_else(|| st.works.items.first().map(|w| w.id.clone()));
+                .filter(|id| ordered.iter().any(|w| w.id == *id))
+                .or_else(|| ordered.first().map(|w| w.id.clone()));
             let mut close = false;
             let mut send = false;
             egui::Window::new(RichText::new("enviar para obra").font(crate::kit::bold(15.0)))
@@ -1196,7 +1242,7 @@ impl App {
                             .size(11.5)
                             .color(p.muted),
                     );
-                    for w in &st.works.items {
+                    for w in &ordered {
                         if ui
                             .radio(
                                 chosen.as_deref() == Some(w.id.as_str()),
@@ -1207,7 +1253,7 @@ impl App {
                             chosen = Some(w.id.clone());
                         }
                     }
-                    if st.works.items.is_empty() {
+                    if ordered.is_empty() {
                         ui.label(
                             RichText::new("Nenhuma obra ainda: crie uma no techne.")
                                 .size(11.5)
@@ -1215,6 +1261,18 @@ impl App {
                         );
                     }
                     ui.add_space(12.0);
+                    let popup = ui.ctx().any_popup_open();
+                    let (esc, enter) = ui.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::Escape),
+                            i.key_pressed(egui::Key::Enter),
+                        )
+                    });
+                    if esc && !popup {
+                        close = true;
+                    } else if enter && !popup && chosen.is_some() {
+                        send = true;
+                    }
                     ui.horizontal(|ui| {
                         if crate::kit::primary(ui, "enviar", p).clicked() {
                             send = true;
@@ -1222,6 +1280,9 @@ impl App {
                         if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
                             close = true;
                         }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("esc cancelar · ↵ enviar").size(9.5).color(p.faint));
+                        });
                     });
                 });
             if send {
@@ -1273,6 +1334,26 @@ fn work_icon(k: WorkKind) -> &'static str {
         WorkKind::Circuit => crate::icons::COMPONENT,
         WorkKind::Other => crate::icons::SHAPES,
     }
+}
+
+/// How much of the work's pipeline is filled and the line that says it:
+/// "etapa 1 de 3 · faltam 2: visual · audio", or the done sentence.
+fn obra_progresso(w: &Work) -> (f32, String) {
+    let total = w.kind.roles().len().max(1);
+    let missing: Vec<&str> = w.missing().iter().map(|(s, _)| studio_name(*s)).collect();
+    let feitos = total.saturating_sub(missing.len());
+    let fraction = feitos as f32 / total as f32;
+    let label = if missing.is_empty() {
+        format!("etapa {feitos} de {total} · pronta para coletar")
+    } else {
+        let falta = if missing.len() == 1 {
+            "falta 1".to_string()
+        } else {
+            format!("faltam {}", missing.len())
+        };
+        format!("etapa {feitos} de {total} · {falta}: {}", missing.join(" · "))
+    };
+    (fraction, label)
 }
 
 fn work_row(ui: &mut egui::Ui, w: &Work, p: Palette) -> egui::Response {
@@ -1384,7 +1465,7 @@ fn work_row(ui: &mut egui::Ui, w: &Work, p: Palette) -> egui::Response {
         p.faint,
     );
     ui.painter().hline(
-        (rect.left() + 38.0)..=rect.right(),
+        rect.left()..=rect.right(),
         rect.bottom(),
         egui::Stroke::new(1.0_f32, p.border),
     );
@@ -1524,6 +1605,47 @@ mod tests {
         let missing: Vec<&str> = w.missing().iter().map(|(s, _)| studio_name(*s)).collect();
         assert_eq!(missing, vec!["visual", "audio"]);
         assert_eq!(work_name(w.kind), "livro");
+    }
+
+    #[test]
+    fn hint_de_continuar_vem_primeiro() {
+        let com = hub_hints(true);
+        assert_eq!(com.first().copied(), Some(("↵", "continuar")));
+        assert_eq!(com.len(), 3);
+        let sem = hub_hints(false);
+        assert_eq!(sem.first().copied(), Some(("1–5", "estúdios")));
+    }
+
+    #[test]
+    fn a_barra_de_progresso_conta_as_etapas_do_pipeline() {
+        let mut w = Work::new("x", "x", WorkKind::Book);
+        let (frac, label) = obra_progresso(&w);
+        assert_eq!(frac, 0.0);
+        assert!(label.contains("etapa 0 de 3"));
+        w.add(Asset::new(
+            Craft::Literature,
+            "Livros/x.md",
+            "x",
+            "manuscrito",
+        ));
+        let (frac, label) = obra_progresso(&w);
+        assert!((frac - 1.0 / 3.0).abs() < 1e-5);
+        assert!(label.contains("faltam 2"));
+        w.add(Asset::new(
+            Craft::Visual,
+            "Imagens/capa.png",
+            "capa",
+            "capa e ilustrações",
+        ));
+        w.add(Asset::new(
+            Craft::Audio,
+            "Audio/trilha.mp3",
+            "trilha",
+            "trilha e audiobook",
+        ));
+        let (frac, label) = obra_progresso(&w);
+        assert_eq!(frac, 1.0);
+        assert!(label.contains("pronta para coletar"));
     }
 }
 

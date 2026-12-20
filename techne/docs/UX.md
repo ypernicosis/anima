@@ -91,3 +91,44 @@ observações honestas:
 - arrastar a faixa `continuar` para fixar outra obra (o registro já tem
   `updated`, mas não há gesto de fixar);
 - onboarding em mais de duas linhas: a casa não quer wizard.
+
+## 6. as 20 leis de ux (2026-12-20)
+
+> mapa completo em `docs/UX/LEIS.md` (raiz do monorepo) e um estudo por lei
+> em `docs/UX/leis/`. aqui fica só o que mudou no techne.
+
+- **kit** (`src/kit.rs`, igual ao do ateliet): `HIT = 32`, `HIT_MIN = 28`,
+  `ROW_H`/`BTN_H`/`MENU_H = 32`, `CHIP_H`/`SEG_H = 30`, `TAB_H = 40`;
+  `icon_button` 28→32, `icon_button_sized` com piso 28, `toggle` com hit
+  40×28; estado pressionado imediato em linha/aba/segmentado/chip/menu;
+  novos `group`, `done_row`, `progress` (+ `clamp_fraction`), `danger_quiet`,
+  `danger` com texto por contraste; `setting` com rótulo e controle a 12 px.
+- **hub e cromo** (`studios/home.rs`, `chrome.rs`): `↵ continuar` é a
+  primeira dica; uma frase de obra por tela; «nova obra» só primário sem
+  `continuar`; «coletar obra» só primário quando pronta; obra com
+  `kit::progress` «etapa X de Y · falta(m) N»; lista de obras em
+  `kit::group`; «excluir a obra» afastada, em `danger_quiet`, com dois
+  cliques; «nova obra» cancela com `esc`; «enviar para obra» ordena por
+  `updated` e aceita `esc`/`enter`; trilho 32 px e olho 28 px.
+- **dev** (`studios/dev.rs`): paleta com `↑/↓`/PgUp/PgDn e `enter` sobre o
+  item selecionado; consulta vazia com 5 comandos fixos + até 7 + «mais N»;
+  `⌘P`/`⇧⌘P` abrem a paleta; `exit_dialog` salva com `enter`; `esc` sai da
+  ferramenta e limpa a seleção; «apagar nó» foi para o menu de contexto com
+  confirmação em dois cliques; `play` na ponta direita do `jogo`.
+- **cinema** (`studios/cinema.rs`): um só botão de exportar preenchido (barra
+  × fila conforme a aba); faixa `done_row` «filme exportado» com «abrir» e
+  «mostrar na pasta»; transporte 32/28, timeline 28, olho 24; composição nova
+  suja pede confirmação; `save` guarda o erro e mantém `dirty`; «baixar
+  vídeo…» mora no menu arquivo; rodapé com 3 dicas.
+- **visual** (`studios/visual.rs`): sem subtítulo no cabeçalho, sem a
+  segunda porta para a biblioteca, sem a fileira de micro-ações (tudo no
+  menu de contexto do cartão), diálogo de saída com uma frase.
+- **áudio** (`studios/audio.rs`, `audio/arrange.rs`, `audio/beat_ui.rs`):
+  M/S 28×22 com vão 6; passos do beat 28×28; transporte em `Frame` próprio
+  com play/pause 34×30; «tocar beat» secundário; `done_row` «exportado».
+- **atualização** (`panels.rs`): «tentar novamente» chama `u.update()` de
+  verdade; estado pronto mostra 3 linhas de commits fora de «detalhes»;
+  «escolher pasta…» foi para dentro dos detalhes.
+- **configurações** (`settings_pages.rs`): «instalar» dos temas é
+  `kit::button`; atalhos com alvos 28; «remover o fundo» em `danger_quiet`
+  afastado, com dois cliques; nome/erro do arquivo junto aos botões.

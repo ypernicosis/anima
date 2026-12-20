@@ -290,7 +290,7 @@ impl Video {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if kit::icon_button(ui, if self.snapshot.playing || self.snapshot.intent { icons::PAUSE } else { icons::PLAY }, "Reproduzir / pausar", false, p).clicked() { self.toggle(); }
-                    let width = ui.available_width() - 72.0;
+                    let width = ui.available_width() - 80.0;
                     if self.title_ui(ui, width, p).clicked() { self.reveal(); }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.action_menu(ui, p, None);
@@ -309,7 +309,7 @@ impl Video {
             if self.current.is_some() {
                 if kit::icon_button(ui, if playing { icons::PAUSE } else { icons::PLAY }, "Reproduzir / pausar", false, p).clicked() { self.toggle(); }
             } else { ui.label(kit::icon(icons::FILM, 16.0).color(p.faint)); }
-            let width = ui.available_width() - 72.0;
+            let width = ui.available_width() - 80.0;
             if self.title_ui(ui, width, p).clicked() { self.switcher = !self.switcher; self.focus_url = self.switcher; }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if kit::icon_button(ui, icons::MINUS, "Recolher e pausar", false, p).clicked() { self.collapse(); }
@@ -370,7 +370,7 @@ impl Video {
         let valid = model::youtube(&self.url);
         let mut submitted = false;
         ui.horizontal(|ui| {
-            let input = ui.add_sized([(ui.available_width() - 28.0 - ui.spacing().item_spacing.x).max(40.0), 28.0], egui::TextEdit::singleline(&mut self.url).hint_text("Cole um link do YouTube"));
+            let input = ui.add_sized([(ui.available_width() - kit::HIT - ui.spacing().item_spacing.x).max(40.0), kit::HIT], egui::TextEdit::singleline(&mut self.url).hint_text("Cole um link do YouTube"));
             if self.focus_url {
                 input.request_focus(); self.focus_url = false;
                 let mut state = egui::TextEdit::load_state(ui.ctx(), input.id).unwrap_or_default();

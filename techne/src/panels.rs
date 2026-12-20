@@ -2180,6 +2180,18 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
                 if u.cleaned.bytes > 0 {
                     ui.label(RichText::new(format!("{} de artefatos de build antigos removidos.", crate::update::human_size(u.cleaned.bytes))).size(11.0).color(p.muted));
                 }
+                // O que mudou, à vista: as três primeiras linhas de commits ficam
+                // fora do bloco fechado de detalhes; o restante continua nele.
+                if let Some(s) = &u.status {
+                    let changed: Vec<&String> = s.commits.iter().filter(|c| !c.trim().is_empty()).take(3).collect();
+                    if !changed.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("O que mudou:").color(p.muted));
+                        for commit in changed {
+                            ui.label(RichText::new(commit).color(p.text));
+                        }
+                    }
+                }
             }
             State::Failed => {
                 ui.label(RichText::new("Não foi possível preparar a atualização. Tente novamente.").color(p.error));
@@ -2204,6 +2216,10 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
                     if let Some(error) = &u.error { ui.label(RichText::new(error).size(11.0).color(p.error)); }
                     for line in &u.log { ui.label(RichText::new(line).size(11.0).monospace().color(p.muted)); }
                 });
+                ui.add_space(4.0);
+                if kit::button(ui, Some(icons::FOLDER_OPEN), "Escolher pasta…", p).clicked() {
+                    choose_source = true;
+                }
             });
         }
         ui.add_space(10.0);
@@ -2219,16 +2235,24 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
                         u.update();
                     }
                 }
-                State::Idle | State::Failed => {
+                State::Failed => {
+                    // Uma falha precisa poder ser repetida sem reiniciar o app;
+                    // procurar de novo sozinho não reconstruiria o mesmo commit.
+                    if kit::primary(ui, "Tentar novamente", p).clicked() {
+                        u.update();
+                    }
+                    if kit::button(ui, Some(icons::ROTATE_CW), "Procurar de novo", p).clicked() {
+                        u.state = State::Idle;
+                        u.check();
+                    }
+                }
+                State::Idle => {
                     if kit::button(ui, Some(icons::ROTATE_CW), "Procurar de novo", p).clicked() {
                         u.state = State::Idle;
                         u.check();
                     }
                 }
                 _ => {}
-            }
-            if kit::button(ui, Some(icons::FOLDER_OPEN), "Escolher pasta…", p).clicked() {
-                choose_source = true;
             }
             if kit::button(ui, None, "Fechar", p).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 close = true;

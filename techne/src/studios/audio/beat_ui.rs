@@ -16,7 +16,8 @@ impl Audio {
                 self.beat.bpm = bpm;
                 self.beat.last = Some(Instant::now());
             }
-            if crate::kit::primary_icon(ui, if self.beat.playing { crate::icons::PAUSE } else { crate::icons::PLAY }, if self.beat.playing { "parar" } else { "tocar beat" }, p).clicked() {
+            // botão secundário: o primário da tela é o "tocar" da barra de transporte
+            if crate::kit::button(ui, Some(if self.beat.playing { crate::icons::PAUSE } else { crate::icons::PLAY }), if self.beat.playing { "parar" } else { "tocar beat" }, p).clicked() {
                 if !self.beat.playing {
                     self.stop_playback(false);
                 }
@@ -49,9 +50,9 @@ impl Audio {
                 for s in 0..16 {
                     let on = self.beat.steps[track][s];
                     let fill = if on { p.accent_strong } else if s % 4 == 0 { p.bg_active } else { p.bg_secondary };
-                    let (rect, r) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                    ui.painter().rect_filled(rect, 4.0, fill);
-                    ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(1.0_f32, if self.beat.playing && self.beat.step == s { p.text } else { p.border }), egui::StrokeKind::Inside);
+                    let (rect, r) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 5.0, fill);
+                    ui.painter().rect_stroke(rect, 5.0, egui::Stroke::new(1.0_f32, if self.beat.playing && self.beat.step == s { p.text } else { p.border }), egui::StrokeKind::Inside);
                     if r.clicked() {
                         self.beat.steps[track][s] = !on;
                     }

@@ -1506,7 +1506,11 @@ impl Audio {
                 }
                 if let Some(s) = &self.status {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new(s).size(10.5).color(p.muted));
+                    if let Some(detail) = export_done_detail(s) {
+                        crate::kit::done_row(ui, crate::icons::CHECK, "exportado", &detail, p);
+                    } else {
+                        ui.label(egui::RichText::new(s).size(10.5).color(p.muted));
+                    }
                 }
             });
         self.export_open = open;
@@ -2015,13 +2019,33 @@ impl Audio {
 
     fn transport_bar(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         ui.horizontal(|ui| {
-            let play_icon = if self.playing { crate::icons::PAUSE } else { crate::icons::PLAY };
-            if crate::kit::primary_icon(ui, play_icon, if self.playing { "parar" } else { "tocar" }, p).clicked() {
-                self.toggle_play(root);
-            }
-            if crate::kit::icon_button(ui, crate::icons::CIRCLE_STOP, "voltar ao início", false, p).clicked() {
-                self.stop_playback(true);
-            }
+            // play/parar ficam juntos num contêiner leve, separados do zoom e do status
+            egui::Frame::new()
+                .fill(p.bg_secondary)
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .corner_radius(9.0)
+                .inner_margin(egui::Margin::symmetric(4, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let play_icon = if self.playing { crate::icons::PAUSE } else { crate::icons::PLAY };
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
+                        if ui.is_rect_visible(r) {
+                            let fill = if resp.is_pointer_button_down_on() { crate::theme::veil(p.accent_strong, 0.82) } else { p.accent_strong };
+                            ui.painter().rect_filled(r, 7.0, fill);
+                            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, play_icon, crate::kit::icon_font(16.0), p.on_accent);
+                        }
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.on_hover_text(if self.playing { "parar (espaço)" } else { "tocar (espaço)" }).clicked() {
+                            self.toggle_play(root);
+                        }
+                        if crate::kit::icon_button_sized(ui, crate::icons::CIRCLE_STOP, "voltar ao início (Esc)", false, p, 30.0, 15.0).clicked() {
+                            self.stop_playback(true);
+                        }
+                    });
+                });
             if self.playing {
                 ui.label(egui::RichText::new("tocando").size(10.5).color(p.accent_strong));
             }
@@ -2058,7 +2082,12 @@ impl Audio {
                     ui.label(egui::RichText::new("mix será refeito").size(10.0).color(p.faint));
                 }
                 if let Some(s) = &self.status {
-                    ui.label(egui::RichText::new(s).size(10.5).color(p.muted));
+                    if let Some(d) = export_done_detail(s) {
+                        ui.label(crate::kit::icon(crate::icons::CHECK, 12.0).color(p.accent_strong));
+                        ui.label(egui::RichText::new(format!("exportado · {d}")).size(10.5).color(p.accent_strong));
+                    } else {
+                        ui.label(egui::RichText::new(s).size(10.5).color(p.muted));
+                    }
                 }
                 if crate::kit::icon_button(ui, crate::icons::MINUS, "menos zoom", false, p).clicked() {
                     self.zoom = (self.zoom / 1.25).clamp(0.5, 4000.0);
@@ -2075,6 +2104,23 @@ impl Audio {
             });
         });
     }
+}
+
+/// When `status` reports a finished export, the short detail for the completion
+/// row: file name and size (or stem count and folder name).
+fn export_done_detail(status: &str) -> Option<String> {
+    if let Some(rest) = status.strip_prefix("Mix exportado: ") {
+        let path = rest.split(" · ").next().unwrap_or(rest);
+        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+        return Some(match std::fs::metadata(path) {
+            Ok(m) if m.is_file() => format!("{name} · {}", crate::update::human_size(m.len())),
+            _ => name,
+        });
+    }
+    let (count, dir) = status.split_once(" stems exportados em ")?;
+    let dir = Path::new(dir);
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string());
+    Some(if folder.is_empty() { format!("{count} stems") } else { format!("{count} stems · em {folder}") })
 }
 
 fn snap_text(beats: f64) -> String {

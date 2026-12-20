@@ -212,14 +212,14 @@ impl Audio {
             if track.instrument.is_some() {
                 painter.text(pos2(hr.right() - 8.0, hr.top() + 20.0), Align2::RIGHT_TOP, format!("{} midi", track.midi.len()), FontId::proportional(9.0), p.muted);
             }
-            // M/S
-            let by = hr.bottom() - 22.0;
-            let m_rect = Rect::from_min_size(pos2(hr.left() + 79.0, by), vec2(19.0, 15.0));
-            let s_rect = Rect::from_min_size(pos2(hr.left() + 100.0, by), vec2(19.0, 15.0));
+            // M/S: alvos de 28×22 com 6 px de vão entre si e folga até o medidor
+            let by = hr.bottom() - 26.0;
+            let m_rect = Rect::from_min_size(pos2(hr.left() + 79.0, by), vec2(28.0, 22.0));
+            let s_rect = Rect::from_min_size(pos2(hr.left() + 113.0, by), vec2(28.0, 22.0));
             for (r, on, label, col) in [(m_rect, track.mute, "M", p.error), (s_rect, track.solo, "S", p.accent_strong)] {
                 let rr = ui.interact(r, ui.scope_id().with((label, ti)), Sense::click());
-                painter.rect_filled(r, 3.0, if on { col } else { p.bg_active });
-                painter.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(9.0), if on { p.on_accent } else { p.faint });
+                painter.rect_filled(r, 5.0, if on { col } else { p.bg_active });
+                painter.text(r.center(), Align2::CENTER_CENTER, label, crate::kit::medium(11.0), if on { p.on_accent } else { p.faint });
                 if rr.clicked() {
                     acts.push(if label == "M" { Act::Mute(ti) } else { Act::Solo(ti) });
                 }
@@ -230,7 +230,7 @@ impl Audio {
             // peak meter
             let dbv = techne_core::daw::peaks::db(track_peaks[ti]);
             let v = ((dbv + 60.0) / 60.0).clamp(0.0, 1.0);
-            waveform::level_bar(&painter, Rect::from_min_size(pos2(hr.left() + 126.0, by + 4.0), vec2(45.0, 6.0)), v, color, p.bg_active);
+            waveform::level_bar(&painter, Rect::from_min_size(pos2(hr.left() + 147.0, by + 8.0), vec2(30.0, 6.0)), v, color, p.bg_active);
             if hr_resp.clicked() {
                 acts.push(Act::Track(ti));
             }

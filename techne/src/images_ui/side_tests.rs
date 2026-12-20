@@ -60,14 +60,16 @@ impl W {
     }
 
     /// The first square of the grid: the panel's right part, below the search.
-    fn first_square(&mut self) -> egui::Pos2 {
+    /// Returns the position and the key of the picture it actually opens
+    /// (the grid's first cell can move when the chrome's sizes change).
+    fn first_square(&mut self) -> (egui::Pos2, String) {
         for y in (80..360).step_by(8) {
             let q = egui::pos2(1280.0 - 250.0, y as f32);
             self.click(q);
-            if self.app.images.side_view.is_some() {
+            if let Some(key) = self.app.images.side_view.clone() {
                 self.app.images.side_view = None;
                 self.frame(vec![]);
-                return q;
+                return (q, key);
             }
         }
         panic!("no picture square found in the side panel");
@@ -83,7 +85,7 @@ impl Drop for W {
 #[test]
 fn a_click_opens_the_picture_in_the_panel_and_leaves_the_note_alone() {
     let mut w = W::new("click");
-    let q = w.first_square();
+    let (q, _) = w.first_square();
     w.click(q);
     let key = w.app.images.side_view.clone().expect("the picture opens in the panel");
     assert_eq!(w.app.tabs[0].text, NOTE, "a click must not touch the note");
@@ -99,8 +101,7 @@ fn a_click_opens_the_picture_in_the_panel_and_leaves_the_note_alone() {
 #[test]
 fn a_picture_dragged_onto_the_note_lands_where_it_is_dropped() {
     let mut w = W::new("drag");
-    let q = w.first_square();
-    let key = w.app.images.entries[w.app.images.shown[0]].key.clone();
+    let (q, key) = w.first_square();
     let name = key.rsplit('/').next().unwrap().to_string();
     // the block of the second paragraph, as drawn
     let (top, bottom, start, _) = *w.app.tabs[0].live.spots.iter().find(|s| s.2 == 4).expect("the second paragraph drawn");
