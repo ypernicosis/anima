@@ -302,9 +302,10 @@ obra como **renda 3D** pelo `.obj` salvo em `Modelos/Renda/`.
 
 ## Dev: três modos, três referências
 
-O dev studio tem um seletor no cabeçalho com três modos explícitos. O estado
+O dev studio tem um seletor no cabeçalho com três modos explícitos (e um
+quarto, **motor**, descrito em "motor × cidade cinemática" abaixo). O estado
 do modo fica em `.obsidian/techne/dev.json` (`mode`) e sobrevive à sessão;
-`TECHNE_DEV_MODE=jogo|codigo|placa` abre direto no modo certo.
+`TECHNE_DEV_MODE=jogo|codigo|placa|motor` abre direto no modo certo.
 
 ### jogo × Godot
 
@@ -351,6 +352,35 @@ propriedades e DRC com contagem e lista. A biblioteca mostra os símbolos
 desenhados pelo mesmo `draw_symbol` e as pegadas da placa; clicar num símbolo
 arma a colocação no esquema. A simulação DC fica em `simulação dc`, no canto
 da barra, sem virar uma quarta aba.
+
+### motor × cidade cinemática
+
+O quarto modo do dev (`motor`, `TECHNE_DEV_MODE=motor`, ícone de cidade) é a
+cidade cinemática do crate `cinematica` — CPU, sem Blender: o mesmo motor do
+CLI `cargo run -p cinematica --release --example still -- --project cena.tcena --out saida.png`.
+O projeto é um `.tcena` (JSON `techne.tcena`: `shot`, `look`, `scene`) em
+`Dev/cenas/<slug>.tcena`. *novo quarteirão* abre o kit de dia (sol 27°, força
+6.9, céu 0.115 / 0.52, look padrão do kit); *abrir* e a lista de `Dev/cenas/`
+carregam os `.tcena` do cofre e os exemplos de `cinematica/exemplos/` (`cidade`,
+`cidade_hora_azul`, `quarteirao`).
+
+`src/studios/dev/cine.rs` desenha seis abas: **cena** (entradas com olho, nome,
+posição/rotação/escala, geradores `cidade` e `quarteirao`, importar `.tmodel`
+do modelagem — copiado para `modelos/` ao lado do `.tcena` — e a construção da
+cena com erros e triângulos), **câmera & luz** (lente, aspecto, chaves, sol,
+céu, presets dia / hora azul), **look** (todos os dials de névoa e grau),
+**texturas** (os 15 mapas procedurais gerados em thread, com miniaturas e
+exportação PNG), **render** (prévia e final em thread com barra de progresso e
+PNG 16-bit) e **exportar** (`.tmodel` e `.obj` + `.mtl` em `Modelos/`, mapas,
+`.tcena` e *enviar para obra*). *abrir no modelagem* leva o `.tmodel` exportado
+direto para o visual → modelagem.
+
+Os produtos circulam pelo cofre: `.tcena` em `Dev/cenas/`, PNGs em
+`Dev/cenas/saidas/` e mapas em `Dev/cenas/texturas/` (mídia compartilhada,
+visível no cinema e nas referências do visual); `.tmodel` e `.obj` em
+`Modelos/` (modelagem, jogo e obra). O `3d` do modo jogo continua sendo o
+motor próprio `motor/` (personagens e fluidos); o modo `motor` do dev é a
+cidade cinemática.
 
 ## Audio
 

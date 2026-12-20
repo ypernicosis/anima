@@ -659,6 +659,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cinematica"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "techne_core",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5418,6 +5429,7 @@ dependencies = [
  "anima-core",
  "arboard",
  "chrono",
+ "cinematica",
  "dirs",
  "dunce",
  "eframe",

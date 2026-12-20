@@ -1,4 +1,4 @@
-//! Dev studio: three explicit modes with the grammar of their references.
+//! Dev studio: four explicit modes with the grammar of their references.
 //!
 //! - **jogo** — Godot: `2d | 3d | script | assetlib`, play/pause/stop, scene
 //!   tree, viewport, inspector and the bottom panel (saída, depuração,
@@ -8,6 +8,9 @@
 //!   opens here; saving reloads the scene.
 //! - **placa** — KiCad: `esquema | placa | biblioteca`, tool rail, layer panel
 //!   with colours, DRC and ratsnest. The EDA engine is the existing one.
+//! - **motor** — cidade cinemática: o crate `cinematica` (`.tcena` em
+//!   `Dev/cenas/`, look, texturas procedurais, render em CPU e exportação de
+//!   `.tmodel`/`.obj`), desenhado em `cine.rs`.
 //!
 //! The EDA model lives in `techne_core::eda`; the game scene in `game.rs`; the
 //! text engine (buffers, tree, tokenizer) in `text.rs`.
@@ -15,6 +18,7 @@
 mod board_drc;
 mod board_lib;
 mod board_spice;
+mod cine;
 mod code_lsp;
 mod code_parse;
 mod code_search;
@@ -51,6 +55,7 @@ pub enum Mode {
     Jogo,
     Codigo,
     Placa,
+    Motor,
 }
 
 impl Mode {
@@ -59,6 +64,7 @@ impl Mode {
             Mode::Jogo => "jogo",
             Mode::Codigo => "codigo",
             Mode::Placa => "placa",
+            Mode::Motor => "motor",
         }
     }
 
@@ -68,6 +74,7 @@ impl Mode {
             Mode::Jogo => "jogo",
             Mode::Codigo => "código",
             Mode::Placa => "placa",
+            Mode::Motor => "motor",
         }
     }
 
@@ -77,6 +84,7 @@ impl Mode {
             Mode::Jogo => crate::icons::PUZZLE,
             Mode::Codigo => crate::icons::CODE,
             Mode::Placa => crate::icons::COMPONENT,
+            Mode::Motor => crate::icons::LANDMARK,
         }
     }
 
@@ -85,6 +93,7 @@ impl Mode {
             Mode::Jogo => 0,
             Mode::Codigo => 1,
             Mode::Placa => 2,
+            Mode::Motor => 3,
         }
     }
 
@@ -92,6 +101,7 @@ impl Mode {
         match i {
             1 => Mode::Codigo,
             2 => Mode::Placa,
+            3 => Mode::Motor,
             _ => Mode::Jogo,
         }
     }
@@ -102,6 +112,7 @@ impl Mode {
             "jogo" | "game" | "godot" => Some(Mode::Jogo),
             "codigo" | "code" | "zed" | "código" => Some(Mode::Codigo),
             "placa" | "board" | "kicad" | "pcb" => Some(Mode::Placa),
+            "motor" | "engine" | "cinematica" | "cine" | "cidade" => Some(Mode::Motor),
             _ => None,
         }
     }
@@ -308,6 +319,8 @@ pub struct Dev {
     pub placa_view: PlacaView,
     pub bottom: BottomTab,
     pub motor: Motor,
+    /// O modo **motor**: a cidade cinemática (`cinematica`), em `cine.rs`.
+    pub cine: cine::CineState,
     pub light: crate::studios::light::LightTool,
     pub folder: Option<PathBuf>,
     folder_from_env: bool,
@@ -438,6 +451,7 @@ impl Default for Dev {
             placa_view: PlacaView::Placa,
             bottom: BottomTab::Saida,
             motor: Motor::default(),
+            cine: cine::CineState::default(),
             light: crate::studios::light::LightTool::default(),
             folder: None,
             folder_from_env: false,
@@ -3393,6 +3407,7 @@ impl Dev {
             ("ir para o modo jogo".into(), Act::Mode(Mode::Jogo)),
             ("ir para o modo código".into(), Act::Mode(Mode::Codigo)),
             ("ir para o modo placa".into(), Act::Mode(Mode::Placa)),
+            ("ir para o modo motor (cidade cinemática)".into(), Act::Mode(Mode::Motor)),
         ];
         for f in self.files.iter().take(120) {
             entries.push((format!("abrir · {f}"), Act::Open(f.clone())));
@@ -5638,7 +5653,7 @@ impl App {
                 }
             }
         }
-        let act = header(self, st, ui, "dev studio", "jogo, código e placa");
+        let act = header(self, st, ui, "dev studio", "jogo, código, placa e motor");
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return true;
         };
@@ -5668,6 +5683,7 @@ impl App {
                 (crate::icons::PUZZLE, "jogo"),
                 (crate::icons::CODE, "código"),
                 (crate::icons::COMPONENT, "placa"),
+                (crate::icons::LANDMARK, "motor"),
             ];
             if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
                 st.dev.mode = Mode::from_index(i);
@@ -5687,6 +5703,33 @@ impl App {
             Mode::Jogo => st.dev.jogo(ui, &root, p),
             Mode::Codigo => st.dev.codigo(ui, &root, p),
             Mode::Placa => st.dev.placa(ui, &root, p),
+            Mode::Motor => match st.dev.cine.ui(ui, &root, p) {
+                Some(cine::CineAct::OpenInModel(path)) => {
+                    if st.model.dirty {
+                        st.dev.cine.status = "o modelagem tem mudanças não salvas no modelo atual — salve-o antes de abrir outro.".into();
+                    } else {
+                        match st.model.open(&path) {
+                            Ok(()) => {
+                                st.model.rel = path.strip_prefix(&root).ok().map(|r| r.to_string_lossy().replace('\\', "/"));
+                                st.visual.tab = crate::studios::visual::Tab::Model;
+                                st.visual.tool = None;
+                                st.kind = crate::studios::Kind::Visual;
+                                st.toast = Some(format!("modelo aberto no modelagem: {}", path.display()));
+                            }
+                            Err(e) => st.dev.cine.status = format!("não consegui abrir o .tmodel no modelagem: {e}"),
+                        }
+                    }
+                }
+                Some(cine::CineAct::SendToWork(asset)) => {
+                    if st.works.items.is_empty() {
+                        st.dev.cine.status = "Crie uma obra no techne (hub) para juntar os estúdios.".into();
+                    } else {
+                        st.pending_asset = Some(asset);
+                        st.kind = crate::studios::Kind::Home;
+                    }
+                }
+                None => {}
+            },
         }
         if st.dev.exit_ask.is_some() {
             if let Some(answer) = st.dev.exit_dialog(ui.ctx(), p) {
@@ -6232,6 +6275,23 @@ mod tests {
         assert_eq!(Mode::from_key("placa"), Some(Mode::Placa));
         assert_eq!(Mode::from_key("jogo"), Some(Mode::Jogo));
         assert_eq!(Mode::from_index(2), Mode::Placa);
+    }
+
+    #[test]
+    fn o_modo_motor_tem_chave_indice_e_persiste() {
+        assert_eq!(Mode::Motor.key(), "motor");
+        assert_eq!(Mode::Motor.label(), "motor");
+        assert_eq!(Mode::Motor.index(), 3);
+        assert_eq!(Mode::from_index(3), Mode::Motor);
+        assert_eq!(Mode::from_key("motor"), Some(Mode::Motor));
+        assert_eq!(Mode::from_key("cinematica"), Some(Mode::Motor));
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.mode = Mode::Motor;
+        dev.save(d.path());
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Motor);
     }
 
     #[test]

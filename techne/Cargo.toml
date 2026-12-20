@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "core", "motor"]
+members = [".", "core", "motor", "cinematica"]
 # `character-cli` and `character-test` are local work, outside the repository
 # (see .gitignore); excluding them keeps a fresh clone loading.
 exclude = ["character-cli", "character-test"]
@@ -37,6 +37,7 @@ screenshot = ["eframe/__screenshot"]
 anima-core = { path = "../crates/anima-core" }
 techne_core = { path = "core" }
 motor = { path = "motor" }
+cinematica = { path = "cinematica" }
 # `clipboard` and `links` connect egui to the system (copy/paste, `http(s)`
 # in the browser); `persistence` saves the window geometry. They are part of
 # eframe's default set, which `default-features = false` would otherwise drop.
