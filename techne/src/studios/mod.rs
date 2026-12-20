@@ -156,7 +156,7 @@ impl Recent {
         root.join(".obsidian").join("techne").join("hub.json")
     }
 
-    fn load(root: &Path) -> Recent {
+    pub(crate) fn load(root: &Path) -> Recent {
         let Ok(text) = std::fs::read_to_string(Recent::path(root)) else {
             return Recent::default();
         };

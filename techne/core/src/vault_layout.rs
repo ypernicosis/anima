@@ -59,9 +59,9 @@ impl Summary {
     }
 }
 
-pub fn scan(root: &Path) -> Summary {
+pub fn summarize(files: &[crate::vault::Entry]) -> Summary {
     let mut s = Summary::default();
-    for e in crate::vault::list(root) {
+    for e in files {
         if e.folder { continue; }
         match classify(&e.path) {
             Owner::Notes => s.notes += 1,
@@ -71,6 +71,10 @@ pub fn scan(root: &Path) -> Summary {
         }
     }
     s
+}
+
+pub fn scan(root: &Path) -> Summary {
+    summarize(&crate::vault::list(root))
 }
 
 pub fn rules() -> &'static str {
@@ -103,5 +107,34 @@ mod tests {
         assert_eq!(s.notes, 1);
         assert_eq!(s.techne, 1);
         assert_eq!(s.shared, 1);
+        assert_eq!(summarize(&crate::vault::list(d.path())), s);
+    }
+
+    #[test]
+    fn summarize_le_a_lista_em_memoria_e_pula_pastas() {
+        let e = |path: &str, folder: bool| crate::vault::Entry {
+            path: path.to_string(),
+            folder,
+            size: if folder { 0 } else { 1 },
+            ctime: 0,
+            mtime: 0,
+        };
+        let files = vec![
+            e("Notas", true),
+            e("Notas/a.md", false),
+            e("Notas/b.txt", false),
+            e("Filmes", true),
+            e("Filmes/curta.tcinema", false),
+            e("Modelos/peça.tmodel", false),
+            e("Imagens/capa.png", false),
+            e("Audio/tema.wav", false),
+            e("backup.zip", false),
+        ];
+        let s = summarize(&files);
+        assert_eq!(
+            s,
+            Summary { notes: 2, techne: 2, shared: 2, other: 1 }
+        );
+        assert_eq!(s.total(), 7);
     }
 }

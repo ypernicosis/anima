@@ -93,7 +93,12 @@ impl Library {
                         ui.label(RichText::new(line).color(p.muted));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::primary_icon(ui, icons::PLUS, "Novo livro", p).clicked() {
+                        let novo = if books.is_empty() {
+                            kit::primary_icon(ui, icons::PLUS, "Novo livro", p)
+                        } else {
+                            kit::button(ui, Some(icons::PLUS), "Novo livro", p)
+                        };
+                        if novo.clicked() {
                             acts.push(Action::NewBook);
                         }
                     });
@@ -108,7 +113,7 @@ impl Library {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Um livro traz manuscrito em capítulos, personagens, enredo, mapas e exportações.").color(p.muted));
                         ui.add_space(18.0);
-                        if kit::primary(ui, "Criar o primeiro livro", p).clicked() {
+                        if kit::button(ui, None, "Criar o primeiro livro", p).clicked() {
                             acts.push(Action::NewBook);
                         }
                     });

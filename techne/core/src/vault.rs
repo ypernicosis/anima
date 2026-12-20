@@ -53,9 +53,20 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     write_atomic_bytes(path, text.as_bytes())
 }
 
+/// Flush the rename's folder entry so a power loss cannot lose the new name.
+/// Best effort: some filesystems refuse fsync on a directory (EINVAL), and by
+/// then the file is already in place, so failing would be a false save error.
+#[cfg(unix)]
+fn sync_dir(dir: &Path) {
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
 /// The byte form of [`write_atomic`], for packages (`.tcinema`, `.ecproj`).
 /// The temporary file lives in the destination's own folder, so the final
 /// `rename` never crosses a filesystem: the old file survives a failure whole.
+/// Data is flushed to disk before the rename, then the folder after it.
 pub fn write_atomic_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -72,7 +83,10 @@ pub fn write_atomic_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     }
     let mut file = builder.tempfile_in(dir)?;
     file.write_all(data)?;
+    file.as_file().sync_all()?;
     file.persist(path)?;
+    #[cfg(unix)]
+    sync_dir(dir);
     Ok(())
 }
 

@@ -70,7 +70,12 @@ impl Audio {
             });
             ui.add_space(4.0);
             if let Some(n) = &self.plugin_notice {
-                ui.label(egui::RichText::new(n).size(10.0).color(p.muted));
+                if let Some(path) = n.strip_prefix("Render do FL pronto: ") {
+                    let name = Path::new(path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+                    crate::kit::done_row(ui, crate::icons::CHECK, "render do FL pronto", &name, p);
+                } else {
+                    ui.label(egui::RichText::new(n).size(10.0).color(p.muted));
+                }
             }
             if self.plugin_scan_job.is_some() {
                 ui.label(egui::RichText::new("procurando Audio Units e VST3…").size(10.0).color(p.accent_strong));

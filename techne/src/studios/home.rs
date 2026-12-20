@@ -705,8 +705,11 @@ impl App {
                     crate::kit::rule(ui, p);
                     ui.add_space(12.0);
 
-                    let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return; };
-                    let sum = techne_core::vault_layout::scan(&root);
+                    let Some((root, sum)) = self.vault.as_ref().map(|v| {
+                        (v.root.clone(), techne_core::vault_layout::summarize(&v.files))
+                    }) else {
+                        return;
+                    };
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} notas do ateliet · {} produtos techne · {} mídias", sum.notes, sum.techne, sum.shared)).size(10.5).color(p.faint)).on_hover_text(techne_core::vault_layout::rules());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1019,7 +1022,7 @@ impl App {
                         // the destructive action stays on the far side, in the
                         // error colour, and asks once more before it acts
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let arm = egui::Id::new(("techne-work-delete-armed", id.as_str()));
+                            let arm = egui::Id::unique("techne-work-delete-armed").with(id.as_str());
                             let armed = ui.data_mut(|d| d.get_temp::<bool>(arm)).unwrap_or(false);
                             let label = if armed { "confirmar exclusão?" } else { "excluir a obra" };
                             if crate::kit::danger_quiet(ui, label, p).clicked() {

@@ -24,16 +24,12 @@ impl Audio {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("● gravando  {:02}:{:05.2}", (elapsed / 60.0) as i64, elapsed % 60.0)).monospace().size(13.0).color(p.error));
                 if crate::kit::danger(ui, "parar a gravação", p).clicked() {
-                    if let Some(path) = self.record_stop() {
-                        self.refresh(root);
-                        if let Ok(rel) = path.strip_prefix(root) {
-                            let rel = rel.to_string_lossy().replace('\\', "/");
-                            self.select(root, &rel);
-                        }
-                    }
+                    self.record_stop();
                 }
             });
             ui.ctx().request_repaint_after(Duration::from_millis(100));
+        } else if self.stop_job.is_some() {
+            ui.label(egui::RichText::new("finalizando a gravação…").size(12.0).color(p.accent_strong));
         } else if crate::kit::primary_icon(ui, crate::icons::MIC, "começar a gravar", p).clicked() {
             self.stop_playback(false);
             self.record_start(root);

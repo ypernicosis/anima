@@ -86,12 +86,19 @@ fn vault_and_note(arg: Option<PathBuf>) -> (Option<PathBuf>, Option<String>) {
 }
 
 fn main() -> eframe::Result<()> {
-    let (vault, open_note) = vault_and_note(std::env::args().nth(1).map(PathBuf::from));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // The positional argument is the vault or note; `--continue` and
+    // `--studio=…` are flags and may come before or after it.
+    let positional = args.iter().find(|a| !a.starts_with("--")).map(|a| PathBuf::from(a.as_str()));
+    let (vault, open_note) = vault_and_note(positional);
     let vault = vault.or_else(config::last_vault);
     // techne is the suite of studios; there is no notes mode here.
     let studio = true;
-    let start = std::env::args().find_map(|a| a.strip_prefix("--studio=").map(str::to_string))
+    let start = args.iter().find_map(|a| a.strip_prefix("--studio=").map(str::to_string))
         .or_else(|| std::env::var("TECHNE_STUDIO_KIND").ok());
+    // `--continue` reopens the last work or studio touched (the launcher passes
+    // it when techne is opened without a file). `--studio=` still wins.
+    let resume = args.iter().any(|a| a == "--continue");
     // A fixed starting size is useful for screenshots and for testing the
     // narrow layouts without touching the saved window state.
     let size = std::env::var("ATELIET_WINDOW").ok().and_then(|s| {
@@ -119,12 +126,11 @@ fn main() -> eframe::Result<()> {
     };
     eframe::run_native("Techne", options, Box::new(move |cc| {
         let mut app = app::App::new(cc, vault);
-        if let Some(note) = open_note {
+        if let Some(note) = open_note.as_deref() {
             // The session restore already ran inside `App::new`.
-            app.open(&note, true);
+            app.open(note, true);
         }
         if studio {
-            app.enter_studio();
             let kind = match start.as_deref() {
                 Some("letter") | Some("literature") | Some("literatura") | Some("letras") => Some(crate::studios::Kind::Literature),
                 Some("visual") => Some(crate::studios::Kind::Visual),
@@ -134,7 +140,31 @@ fn main() -> eframe::Result<()> {
                 _ => None,
             };
             if let Some(k) = kind {
+                // `enter_studio_kind` creates the Studio (already refreshed)
+                // and opens `k` directly: no home pass first.
                 app.enter_studio_kind(k);
+            } else if resume && start.is_none() && open_note.is_none() {
+                // Straight to what `Recent::last()` says was touched last, as
+                // the hub's continuation would; without a history, or with a
+                // work that no longer exists, it opens the hub as usual.
+                let last = app.vault.as_ref().and_then(|v| {
+                    let recent = crate::studios::Recent::load(&v.root);
+                    recent.last().map(|touch| (touch, recent.work.clone()))
+                });
+                match last {
+                    Some((crate::studios::LastTouched::Studio(k), _)) => app.enter_studio_kind(k),
+                    Some((crate::studios::LastTouched::Work, Some(id))) => {
+                        app.enter_studio();
+                        if app.studio.as_ref().is_some_and(|st| st.works.find(&id).is_some()) {
+                            if let Some(st) = app.studio.as_mut() {
+                                st.open_work(&id);
+                            }
+                        }
+                    }
+                    _ => app.enter_studio(),
+                }
+            } else {
+                app.enter_studio();
             }
         }
         Ok(Box::new(app))

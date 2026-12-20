@@ -415,7 +415,8 @@ impl App {
         self.caches = Caches::default();
         self.images = Default::default();
         self.images_mode = false;
-        self.studio = None;
+        // the studio still belongs to the vault being left: save it there first
+        self.leave_studio();
         self.journal.save_all();
         self.journal = Default::default();
         self.journal_mode = false;
@@ -530,10 +531,13 @@ impl App {
     /// Open a note (or focus its tab), a book, or the work-session video.
     /// Other non-markdown files open in the system app.
     pub fn open(&mut self, path: &str, new_tab: bool) {
-        let Some(v) = &self.vault else { return };
+        if self.vault.is_none() {
+            return;
+        }
         // opening a document leaves the suite: the note tab takes over
-        self.studio = None;
+        self.leave_studio();
         self.tracker_mode = false;
+        let Some(v) = &self.vault else { return };
         if let Some(view) = crate::sc::View::from_path(path) {
             if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
                 self.focus_tab(i);
@@ -2182,6 +2186,17 @@ impl App {
 
     // ── techne: os estúdios ─────────────────────────────────────────────────
 
+    /// Sai do estúdio aceso guardando o estado dele no cofre aberto (o mesmo
+    /// que a saída pelo caminho do dock, `on_exit` e a troca de cofre fazem).
+    fn leave_studio(&mut self) {
+        if let Some(st) = self.studio.as_mut() {
+            if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+                st.save(&root);
+            }
+        }
+        self.studio = None;
+    }
+
     /// Abre a casa dos estúdios. Sem `kind`, abre o hub.
     pub fn enter_studio(&mut self) {
         self.enter_studio_kind(crate::studios::Kind::Home);
@@ -2189,12 +2204,17 @@ impl App {
 
     pub fn enter_studio_kind(&mut self, kind: crate::studios::Kind) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        if self.studio.is_none() {
+        // `Studio::new` already refreshes every studio; refreshing again here on
+        // the first entry only repeated the same disk walks at boot.
+        let created = self.studio.is_none();
+        if created {
             self.studio = Some(crate::studios::Studio::new(&root));
         }
         if let Some(st) = self.studio.as_mut() {
             st.kind = kind;
-            st.refresh(&root);
+            if !created {
+                st.refresh(&root);
+            }
             if kind == crate::studios::Kind::Visual && st.visual.board.is_none() {
                 if let Some(rel) = st.visual.boards.first().cloned() {
                     if let Err(e) = st.visual.open(&root, &rel) {

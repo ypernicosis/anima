@@ -13,7 +13,7 @@ use eframe::egui::{self, Color32, FontId, Rect, RichText, Sense, Stroke, Vec2};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
-use techne_core::cinema::{CinemaPrefs, EffectLibrary, JobStatus, ProxyMode, RenderQueue};
+use techne_core::cinema::{CinemaPrefs, EffectLibrary, JobStatus, ProxyMode, RenderJob, RenderQueue};
 use techne_core::compositor::{
     Animated, Blend, Comp, Effect, FontFace, Interp, Interpolate, Layer, LayerKind, RenderCache,
     ShapeKind, ShapeSpec, TextSpec,
@@ -109,6 +109,9 @@ pub struct Cinema {
     pub exported: bool,
     worker: Option<Worker>,
     preview: Option<(u64, f64, egui::TextureHandle)>,
+    /// The preview frame being drawn on a worker thread, if any. The UI
+    /// keeps `preview` (the previous texture) on screen until this lands.
+    preview_job: Option<PreviewJob>,
     cache: RenderCache,
     revision: u64,
     tick: Instant,
@@ -174,6 +177,16 @@ struct Worker {
     rx: Receiver<JobEvent>,
 }
 
+/// One preview frame being drawn on a worker thread. `key` is the
+/// (revision, time) it was asked for, so a result that arrives after the
+/// playhead moved is discarded instead of shown; `nearest` remembers the
+/// sampling the proxy asked for. Only the UI thread touches the texture.
+struct PreviewJob {
+    key: (u64, f64),
+    nearest: bool,
+    rx: Receiver<Result<egui::ColorImage, String>>,
+}
+
 /// The animated scalar properties the value-curve editor can shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScalarProp {
@@ -218,6 +231,25 @@ fn load_comp_for(root: &Path, rel: &str) -> Result<Comp, String> {
     } else {
         Comp::load(root, rel)
     }
+}
+
+/// tiny-skia hands back premultiplied RGBA; the texture wants straight alpha.
+fn preview_rgba(premul: &[u8]) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(premul.len());
+    for px in premul.chunks_exact(4) {
+        let a = px[3] as u16;
+        if a == 0 {
+            rgba.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            rgba.extend_from_slice(&[
+                ((px[0] as u16 * 255) / a).min(255) as u8,
+                ((px[1] as u16 * 255) / a).min(255) as u8,
+                ((px[2] as u16 * 255) / a).min(255) as u8,
+                px[3],
+            ]);
+        }
+    }
+    rgba
 }
 
 impl Default for Cinema {
@@ -297,6 +329,7 @@ impl Default for Cinema {
             exported: false,
             worker: None,
             preview: None,
+            preview_job: None,
             cache: RenderCache::default(),
             revision: 1,
             tick: Instant::now(),
@@ -350,6 +383,7 @@ impl Cinema {
         self.cache.clear();
         self.revision += 1;
         self.preview = None;
+        self.preview_job = None;
     }
 
     /// Writes the preferences (proxy + presets) and the queue to the vault
@@ -386,6 +420,7 @@ impl Cinema {
         self.cache.clear();
         self.revision += 1;
         self.preview = None;
+        self.preview_job = None;
         self.prefs_dirty = true;
         self.status = Some(format!("qualidade: {}", mode.label()));
     }
@@ -516,6 +551,7 @@ impl Cinema {
         self.cache.clear();
         self.revision += 1;
         self.preview = None;
+        self.preview_job = None;
         self.playing = false;
         self.dirty = true;
         self.discard = false;
@@ -681,6 +717,7 @@ impl Cinema {
                 self.cache.clear();
                 self.revision += 1;
                 self.preview = None;
+                self.preview_job = None;
                 self.tl_start = 0.0;
                 self.tl_span = 0.0;
                 self.tl_scroll = 0.0;
@@ -727,6 +764,7 @@ impl Cinema {
         self.cache.clear();
         self.revision += 1;
         self.preview = None;
+        self.preview_job = None;
         self.tl_start = 0.0;
         self.tl_span = 0.0;
         self.tl_scroll = 0.0;
@@ -817,6 +855,7 @@ impl Cinema {
         self.time = 0.0;
         self.playing = false;
         self.preview = None;
+        self.preview_job = None;
         self.error = None;
         self.status = None;
     }
@@ -870,7 +909,59 @@ impl Cinema {
         self.discard = false;
     }
 
+    /// The (revision, time) the viewer should be showing right now.
+    fn preview_key(&self) -> Option<(u64, f64)> {
+        self.rel.as_ref()?;
+        let t = self.time.clamp(0.0, self.comp.duration);
+        Some((self.revision, (t * 100.0).round() / 100.0))
+    }
+
+    /// Takes a finished preview frame, if there is one: a result whose key is
+    /// still the current one becomes the shown texture; a stale one (the
+    /// playhead or the document moved while it drew) is dropped, and the
+    /// next `ensure_preview` asks for the frame the viewer is on now.
+    /// The one exception is playback: the clock runs ahead of the worker, so
+    /// a frame for the same document that lands one step behind the playhead
+    /// is shown (it is the newest frame there is) instead of being thrown
+    /// away — otherwise a render slower than a frame would freeze the viewer.
+    fn poll_preview(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.preview_job else {
+            return;
+        };
+        let got = match job.rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        let (key, nearest) = (job.key, job.nearest);
+        self.preview_job = None;
+        let Some(Ok(img)) = got else {
+            return;
+        };
+        let current = self.preview_key();
+        let fresh = current == Some(key);
+        let one_step_behind = self.playing && current.is_some_and(|(rev, _)| rev == key.0);
+        if !fresh && !one_step_behind {
+            return;
+        }
+        // proxy frames use nearest sampling: cheaper and honestly coarse
+        let opts = if nearest {
+            egui::TextureOptions::NEAREST
+        } else {
+            egui::TextureOptions::LINEAR
+        };
+        let tex = ctx.load_texture("cinema-frame", img, opts);
+        self.preview = Some((key.0, key.1, tex));
+        ctx.request_repaint();
+    }
+
+    /// Makes sure a preview frame is on its way for the current key. The
+    /// render itself never runs on the UI thread: when the key changes and no
+    /// job is in flight, the comp is cloned and `render` + the straight-alpha
+    /// conversion run on a worker; while it draws, the previous texture stays
+    /// on screen and no second job starts.
     fn ensure_preview(&mut self, ctx: &egui::Context, root: &Path) {
+        self.poll_preview(ctx);
         if self.rel.is_none() {
             return;
         }
@@ -883,33 +974,32 @@ impl Cinema {
         {
             return;
         }
-        let scale = self.preview_scale();
-        if let Some(p) = self.comp.render(root, t, scale, &mut self.cache) {
-            let (w, h) = (p.width() as usize, p.height() as usize);
-            let mut rgba = Vec::with_capacity(w * h * 4);
-            for px in p.data().chunks_exact(4) {
-                let a = px[3] as u16;
-                if a == 0 {
-                    rgba.extend_from_slice(&[0, 0, 0, 0]);
-                } else {
-                    rgba.extend_from_slice(&[
-                        ((px[0] as u16 * 255) / a).min(255) as u8,
-                        ((px[1] as u16 * 255) / a).min(255) as u8,
-                        ((px[2] as u16 * 255) / a).min(255) as u8,
-                        px[3],
-                    ]);
-                }
-            }
-            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
-            // proxy frames use nearest sampling: cheaper and honestly coarse
-            let opts = if self.proxy.nearest() {
-                egui::TextureOptions::NEAREST
-            } else {
-                egui::TextureOptions::LINEAR
-            };
-            let tex = ctx.load_texture("cinema-frame", img, opts);
-            self.preview = Some((key.0, key.1, tex));
+        if self.preview_job.is_some() {
+            // the worker wakes the UI when it answers; this keeps the viewer
+            // moving even if the wake-up is missed
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
         }
+        let comp = self.comp.clone();
+        let root = root.to_path_buf();
+        let scale = self.preview_scale();
+        let nearest = self.proxy.nearest();
+        let ctx2 = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.preview_job = Some(PreviewJob { key, nearest, rx });
+        std::thread::spawn(move || {
+            let mut cache = RenderCache::default();
+            let res = match comp.render(&root, t, scale, &mut cache) {
+                Some(p) => {
+                    let (w, h) = (p.width() as usize, p.height() as usize);
+                    let rgba = preview_rgba(p.data());
+                    Ok(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+                }
+                None => Err("não consegui desenhar o quadro".to_string()),
+            };
+            let _ = tx.send(res);
+            ctx2.request_repaint();
+        });
     }
 
     /// True while the worker thread is rendering a job.
@@ -1126,6 +1216,7 @@ impl Cinema {
                         self.cache.clear();
                         self.revision += 1;
                         self.preview = None;
+                        self.preview_job = None;
                         self.tl_start = 0.0;
                         self.tl_span = 0.0;
                         self.status = Some(format!("importado de {}", path.display()));
@@ -4868,10 +4959,12 @@ impl Cinema {
         if let Some((_, _, tex)) = &self.preview {
             draw_texture(&painter, frame, tex);
         } else {
+            // the first frame is drawn on a worker now: say so while it comes
+            let waiting = self.preview_job.is_some();
             painter.text(
                 frame.center(),
                 egui::Align2::CENTER_CENTER,
-                "sem quadro",
+                if waiting { "desenhando…" } else { "sem quadro" },
                 FontId::proportional(12.0),
                 p.faint,
             );
@@ -6705,14 +6798,21 @@ impl Cinema {
                 .iter()
                 .filter(|j| j.status == JobStatus::Failed)
                 .count();
-            ui.label(
-                RichText::new(format!(
-                    "{} na fila · {done} prontos · {failed} falharam",
-                    self.queue.pending()
-                ))
-                .size(9.0)
-                .color(p.faint),
-            );
+            let running = self
+                .queue
+                .jobs
+                .iter()
+                .filter(|j| j.status == JobStatus::Running)
+                .count();
+            let mut summary = String::new();
+            if running > 0 {
+                summary.push_str(&format!("{running} renderizando · "));
+            }
+            summary.push_str(&format!(
+                "{} na fila · {done} prontos · {failed} falharam",
+                self.queue.pending()
+            ));
+            ui.label(RichText::new(summary).size(9.0).color(p.faint));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (w, h) = self.proxy.dims(self.comp.width, self.comp.height);
                 ui.label(
@@ -6748,7 +6848,7 @@ impl Cinema {
                     let (dw, dh) = job.dims();
                     let state = match job.status {
                         JobStatus::Queued => "na fila".to_string(),
-                        JobStatus::Running => format!("{:.0}%", job.progress * 100.0),
+                        JobStatus::Running => queue_running_label(job),
                         JobStatus::Done => "pronto".to_string(),
                         JobStatus::Failed => "falhou".to_string(),
                     };
@@ -6793,11 +6893,20 @@ impl Cinema {
                         },
                     );
                     if job.status == JobStatus::Running {
-                        let bar = Rect::from_min_size(
-                            egui::pos2(row.left() + 2.0, row.bottom() - 2.0),
-                            egui::vec2((row.width() - 4.0) * job.progress.clamp(0.0, 1.0), 1.5),
+                        // rail + fill: the rail shows where the bar ends
+                        let rail = Rect::from_min_size(
+                            egui::pos2(row.left() + 2.0, row.bottom() - 3.0),
+                            egui::vec2(row.width() - 4.0, 1.5),
                         );
-                        ui.painter().rect_filled(bar, 0.5, p.accent_strong);
+                        ui.painter().rect_filled(rail, 0.5, p.bg_active);
+                        let f = crate::kit::clamp_fraction(job.progress);
+                        if f > 0.0 {
+                            let fill = Rect::from_min_size(
+                                rail.min,
+                                egui::vec2(rail.width() * f, rail.height()),
+                            );
+                            ui.painter().rect_filled(fill, 0.5, p.accent_strong);
+                        }
                     }
                     let by = row.center().y;
                     let bx0 = row.right() - buttons_w + 4.0;
@@ -6882,6 +6991,27 @@ enum QueueAct {
     Down(u64),
     Retry(u64),
     Remove(u64),
+}
+
+/// Frames a running job still has to draw. The job stores the fraction; the
+/// total is the same `ceil(duration × fps)` loop `export_scaled` runs (fps
+/// clamped the same way), so the queue does not need a new field for it.
+fn queue_frames_left(job: &RenderJob) -> u64 {
+    let fps = job.fps.clamp(1.0, 120.0);
+    let total = (job.duration.max(0.0) * fps).ceil().max(1.0) as u64;
+    let done = (job.progress.clamp(0.0, 1.0) as f64 * total as f64).floor() as u64;
+    total.saturating_sub(done)
+}
+
+/// The running row's text: "40% · faltam 72 quadros". The last frame says
+/// "concluindo" instead of promising "faltam 0".
+fn queue_running_label(job: &RenderJob) -> String {
+    let pct = (job.progress.clamp(0.0, 1.0) * 100.0).round();
+    match queue_frames_left(job) {
+        0 => format!("{pct:.0}% · concluindo"),
+        1 => format!("{pct:.0}% · falta 1 quadro"),
+        n => format!("{pct:.0}% · faltam {n} quadros"),
+    }
 }
 
 impl App {
@@ -7862,5 +7992,117 @@ mod tests {
             curve.eval(0.25)
         );
         assert_eq!(sel, Some(0));
+    }
+
+    #[test]
+    fn a_previa_despremultiplica_o_alfa_do_pixmap() {
+        // tiny-skia entrega premultiplicado; a textura quer alfa reto
+        assert_eq!(preview_rgba(&[128, 64, 0, 128]), vec![255, 127, 0, 128]);
+        assert_eq!(preview_rgba(&[0, 0, 0, 0]), vec![0, 0, 0, 0]);
+        assert_eq!(preview_rgba(&[255, 255, 255, 255]), vec![255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_previa_desenha_fora_da_thread_e_so_troca_a_textura_quando_chega() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut c = Cinema::default();
+        c.comp = Comp::new("previa", 640, 360, 30.0, 2.0);
+        c.comp.add(LayerKind::Solid {
+            color: [0.8, 0.2, 0.1],
+        });
+        c.rel = Some("Filmes/previa.comp.json".into());
+        c.revision = 3;
+        c.time = 0.5;
+        c.ensure_preview(&ctx, d.path());
+        assert_eq!(
+            c.preview_job.as_ref().map(|j| j.key),
+            Some((3, 0.5)),
+            "o quadro vai para uma thread"
+        );
+        assert!(c.preview.is_none(), "a ui não espera o render");
+        // o playhead anda enquanto o primeiro quadro desenha: não nasce um
+        // segundo job atrás dele, e a textura só troca quando um quadro atual chega
+        c.time = 1.0;
+        c.ensure_preview(&ctx, d.path());
+        assert!(c.preview.is_none());
+        if let Some(job) = &c.preview_job {
+            assert!(
+                job.key == (3, 0.5) || job.key == (3, 1.0),
+                "o quadro antigo é descartado antes de pedir o novo: {:?}",
+                job.key
+            );
+        }
+        let mut landed = false;
+        for _ in 0..400 {
+            c.poll_preview(&ctx);
+            if let Some((r, t, _)) = &c.preview {
+                if *r == 3 && (*t - 1.0).abs() < 1e-4 {
+                    landed = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            c.ensure_preview(&ctx, d.path());
+        }
+        assert!(landed, "o quadro pedido chega pela thread e vira textura");
+        assert!(c.preview_job.is_none());
+
+        // Durante o play o relógio anda enquanto o quadro desenha: o quadro que
+        // chega um passo atrás do playhead é mostrado (é o mais novo que há)
+        // em vez de descartado, senão a prévia congelaria no play inteiro.
+        c.playing = true;
+        c.time = 1.5;
+        c.ensure_preview(&ctx, d.path());
+        let mut shown_while_playing = false;
+        for _ in 0..400 {
+            c.poll_preview(&ctx);
+            if let Some((r, t, _)) = &c.preview {
+                if *r == 3 && *t > 1.0 {
+                    shown_while_playing = true;
+                    break;
+                }
+            }
+            c.time += 0.033;
+            std::thread::sleep(Duration::from_millis(10));
+            c.ensure_preview(&ctx, d.path());
+        }
+        assert!(
+            shown_while_playing,
+            "durante o play a prévia continua andando mesmo com o playhead à frente"
+        );
+    }
+
+    #[test]
+    fn a_fila_de_render_diz_quantos_quadros_faltam() {
+        let comp = Comp::new("curta", 1080, 1920, 30.0, 4.0); // 120 quadros
+        let mut q = RenderQueue::default();
+        let id = q.enqueue(
+            &comp,
+            "Filmes/curta.comp.json",
+            "Filmes/curta.mp4",
+            ProxyMode::Off,
+        );
+        assert!(q.start(id));
+        assert!(q.set_progress(id, 0.25));
+        let job = q.get(id).unwrap();
+        assert_eq!(queue_frames_left(job), 90);
+        assert_eq!(queue_running_label(job), "25% · faltam 90 quadros");
+        assert!(q.set_progress(id, 119.0 / 120.0));
+        let job = q.get(id).unwrap();
+        assert_eq!(queue_frames_left(job), 1);
+        assert!(
+            queue_running_label(job).contains("falta 1 quadro"),
+            "{}",
+            queue_running_label(job)
+        );
+        assert!(q.set_progress(id, 1.0));
+        let job = q.get(id).unwrap();
+        assert_eq!(queue_frames_left(job), 0);
+        let label = queue_running_label(job);
+        assert!(
+            label.contains("concluindo") && !label.contains("faltam 0"),
+            "faltam 0 não existe em ui: {label}"
+        );
     }
 }

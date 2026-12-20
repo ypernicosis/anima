@@ -132,3 +132,31 @@ observações honestas:
 - **configurações** (`settings_pages.rs`): «instalar» dos temas é
   `kit::button`; atalhos com alvos 28; «remover o fundo» em `danger_quiet`
   afastado, com dois cliques; nome/erro do arquivo junto aos botões.
+
+### 6.1 segunda onda
+
+- **hub**: `vault_layout::summarize(&v.files)` em memória no lugar de
+  `scan(&root)` a cada quadro (teste no core).
+- **paleta principal** (`commands.rs`): `PINNED` com 7 comandos (`NewNote`,
+  `Switcher`, `Search`, `Save`, `ToggleMode`, `JournalMode`, `TrackerMode`),
+  grupos por assunto, «mais N — digite para filtrar» com consulta vazia,
+  `enter` no vazio cria nota, `⌘P`/`⇧⌘P`, `⇧⌘J`/`⇧⌘T`; `App` e destrutivos
+  no fim dos empates.
+- **boot e saída** (`app.rs`, `main.rs`, `studios/mod.rs`): `leave_studio()`
+  salva o estúdio antes de abrir nota/trocar de cofre; `techne --continue`
+  retoma o último estúdio ou obra do `hub.json` (fallback: hub); sem refresh
+  duplicado quando o estúdio acabou de ser criado.
+- **cinema**: preview em thread (`PreviewJob`/`poll_preview`, textura anterior
+  fica até a nova chegar, descarta quadro obsoleto; no play aceita quadro da
+  mesma revisão); fila com «faltam n quadros» (`queue_frames_left`,
+  `queue_running_label`) e barra com trilho + preenchimento.
+- **áudio**: render FL (pgrep/preparo de pastas) dentro da thread; parada de
+  gravação assíncrona (`StopJob` + `try_wait` no poll, deadline 2 s);
+  `done_row` «render do FL pronto» em `plugins_ui.rs`.
+- **dev**: esquema com 6 chips fixos + `glyph_menu` «mais símbolos…» (12 no
+  total), contadores no tooltip; GLSL e «como usar» em «detalhes técnicos
+  (GLSL)» fechado; aba «assetlib» → «luz»; teste dos 6 símbolos.
+- **scriptorium e tracker**: «novo livro» só é primário com a estante vazia;
+  «focar» do cabeçalho da obra vira `kit::button` (o primário é «focar nesta
+  etapa»).
+- **vault core**: `write_atomic_bytes` com `sync_all` + `sync_dir`.

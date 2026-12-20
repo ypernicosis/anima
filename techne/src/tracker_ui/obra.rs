@@ -794,7 +794,7 @@ fn project_header(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette,
                 if kit::button(ui, Some(icons::TIMER), "Registrar", p).clicked() {
                     t.session_editor = Some(super::editor::SessionEditor::new(pr, today));
                 }
-                if kit::primary_icon(ui, icons::FOCUS, "Focar", p).clicked() {
+                if kit::button(ui, Some(icons::FOCUS), "Focar", p).clicked() {
                     let current = current_stage(t, pr);
                     let stage = current.map(|i| pr.milestones[i].text.clone()).or_else(|| pr.next_step().map(|(_, m)| m.text.clone()));
                     let intention = current

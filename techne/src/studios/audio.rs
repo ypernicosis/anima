@@ -100,6 +100,15 @@ struct Record {
     started: Instant,
 }
 
+/// A recording that already received the stop signal. The click only sends the
+/// signal and stores this; `poll` reaps the child with `try_wait` and kills it
+/// if the deadline passes.
+struct StopJob {
+    child: std::process::Child,
+    path: PathBuf,
+    deadline: Instant,
+}
+
 #[derive(Clone, Debug)]
 enum DragKind {
     Move,
@@ -219,6 +228,7 @@ pub struct Audio {
     // ── record and beat ──────────────────────────────────────────────
     pub device: String,
     record: Option<Record>,
+    stop_job: Option<StopJob>,
     pub beat: Beat,
     restore_tried: bool,
 }
@@ -313,6 +323,7 @@ impl Default for Audio {
             play_session: false,
             device: "0".into(),
             record: None,
+            stop_job: None,
             beat: Beat::default(),
             restore_tried: false,
         }
@@ -970,31 +981,26 @@ impl Audio {
         if self.fl_render_job.is_some() {
             return;
         }
-        let Some(app) = daw::plugin::fl_studio_path() else {
-            self.plugin_notice = Some("FL Studio não está instalado.".into());
-            return;
-        };
-        let running = std::process::Command::new("pgrep").args(["-x", "OsxFL"]).output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
-        if running {
-            self.plugin_notice = Some("Feche o FL Studio antes de renderizar um projeto.".into());
-            return;
-        }
         let dest = root.join("Áudio/FL Studio");
         let temp = root.join(".obsidian/techne/fl-render");
-        let _ = std::fs::remove_dir_all(&temp);
-        if let Err(e) = std::fs::create_dir_all(&dest).and_then(|_| std::fs::create_dir_all(&temp)) {
-            self.plugin_notice = Some(e.to_string());
-            return;
-        }
         let stem = flp.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "projeto".into());
         let out = dest.join(format!("{stem}.wav"));
         let out_tmp = temp.join(format!("{stem}.wav"));
-        let _ = std::fs::remove_file(&out);
         self.plugin_notice = Some(format!("Renderizando {stem}.flp no FL Studio…"));
         let (tx, rx) = mpsc::channel();
         self.fl_render_job = Some(rx);
         std::thread::spawn(move || {
             let result = (|| {
+                // The click returns right away; installing, the running check and
+                // the folder preparation all happen here and report through the channel.
+                let app = daw::plugin::fl_studio_path().ok_or_else(|| "FL Studio não está instalado.".to_string())?;
+                let running = std::process::Command::new("pgrep").args(["-x", "OsxFL"]).output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
+                if running {
+                    return Err("Feche o FL Studio antes de renderizar um projeto.".to_string());
+                }
+                let _ = std::fs::remove_dir_all(&temp);
+                std::fs::create_dir_all(&dest).and_then(|_| std::fs::create_dir_all(&temp)).map_err(|e| e.to_string())?;
+                let _ = std::fs::remove_file(&out);
                 let status = std::process::Command::new("open")
                     .arg(&app)
                     .arg("--args")
@@ -1577,6 +1583,32 @@ impl Audio {
                 ctx.request_repaint_after(Duration::from_millis(200));
             }
         }
+        // the stop click only sent the signal; reap the recorder here
+        if self.stop_job.is_some() {
+            let mut exited = false;
+            let mut timed_out = false;
+            if let Some(job) = self.stop_job.as_mut() {
+                exited = job.child.try_wait().ok().flatten().is_some();
+                timed_out = !exited && Instant::now() >= job.deadline;
+                if timed_out {
+                    let _ = job.child.kill();
+                    let _ = job.child.wait();
+                }
+            }
+            if exited || timed_out {
+                if let Some(job) = self.stop_job.take() {
+                    let path = job.path;
+                    self.refresh(root);
+                    if let Ok(rel) = path.strip_prefix(root) {
+                        let rel = rel.to_string_lossy().replace('\\', "/");
+                        self.select(root, &rel);
+                    }
+                    self.status = Some(format!("Gravação salva: {}", path.display()));
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(20));
+            }
+        }
         // peaks jobs
         let mut done = Vec::new();
         for (i, rx) in self.peaks_results.iter().enumerate() {
@@ -1756,7 +1788,7 @@ impl Audio {
     // ── record ───────────────────────────────────────────────────────
 
     fn record_start(&mut self, root: &Path) {
-        if self.record.is_some() {
+        if self.record.is_some() || self.stop_job.is_some() {
             return;
         }
         let Ok(ff) = techne_core::audio::ffmpeg() else {
@@ -1781,25 +1813,19 @@ impl Audio {
     }
 
     fn record_stop(&mut self) -> Option<PathBuf> {
-        let Some(mut r) = self.record.take() else { return None };
+        let Some(Record { child, path, started: _ }) = self.record.take() else { return None };
+        // SIGINT lets ffmpeg close the WAV header; the frame never waits for it.
         #[cfg(unix)]
-        {
-            let _ = std::process::Command::new("kill").args(["-INT", &r.child.id().to_string()]).status();
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while r.child.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if r.child.try_wait().ok().flatten().is_none() {
-                let _ = r.child.kill();
-            }
-        }
+        let _ = unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
         #[cfg(not(unix))]
-        {
-            let _ = r.child.kill();
-        }
-        let _ = r.child.wait();
-        self.status = Some(format!("Gravação salva: {}", r.path.display()));
-        Some(r.path)
+        let child = {
+            let mut child = child;
+            let _ = child.kill();
+            child
+        };
+        self.stop_job = Some(StopJob { child, path: path.clone(), deadline: Instant::now() + Duration::from_secs(2) });
+        self.status = Some("Finalizando a gravação…".into());
+        Some(path)
     }
 
     fn beat_tick(&mut self, root: &Path) {

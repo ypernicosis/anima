@@ -1,6 +1,6 @@
 //! Dev studio: four explicit modes with the grammar of their references.
 //!
-//! - **jogo** — Godot: `2d | 3d | script | assetlib`, play/pause/stop, scene
+//! - **jogo** — Godot: `2d | 3d | script | luz`, play/pause/stop, scene
 //!   tree, viewport, inspector and the bottom panel (saída, depuração,
 //!   animação). The game project (`Dev/jogo.json`) is the source of truth.
 //! - **código** — Zed: file tree, tabs, breadcrumbs, line numbers, real syntax
@@ -536,6 +536,27 @@ impl Default for Dev {
 fn cfg_path(root: &Path) -> PathBuf {
     root.join(".obsidian/techne/dev.json")
 }
+
+/// The six symbols always visible on the schematic bar (Hick: one row, six
+/// choices). Everything else lives behind the `⋯` "mais símbolos…" glyph menu,
+/// which lists the whole catalog; picking one arms placement just like a chip.
+const SCH_QUICK_SYMBOLS: &[(Symbol, &str)] = &[
+    (Symbol::Resistor, "R"),
+    (Symbol::Capacitor, "C"),
+    (Symbol::Inductor, "L"),
+    (Symbol::Diode, "D"),
+    (Symbol::Ground, "GND"),
+    (Symbol::Source, "V"),
+];
+
+const SCH_MORE_SYMBOLS: &[(Symbol, &str)] = &[
+    (Symbol::Led, "LED"),
+    (Symbol::Transistor, "NPN"),
+    (Symbol::Pnp, "PNP"),
+    (Symbol::Crystal, "Y"),
+    (Symbol::Connector, "J"),
+    (Symbol::Ic, "IC"),
+];
 
 impl Dev {
     pub fn refresh(&mut self, root: &Path) {
@@ -1643,7 +1664,7 @@ impl Dev {
         }
         ui.horizontal(|ui| {
             ui.add_space(2.0);
-            let items = [("", "2d"), ("", "3d"), ("", "script"), ("", "assetlib")];
+            let items = [("", "2d"), ("", "3d"), ("", "script"), ("", "luz")];
             if let Some(i) = crate::kit::tabs(ui, &items, self.game_view.index(), p) {
                 self.game_view = GameView::from_index(i);
             }
@@ -1781,7 +1802,7 @@ impl Dev {
     }
 
     fn game_tree(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let arm_id = egui::Id::new("dev-game-tree-delete-arm");
+        let arm_id = egui::Id::unique("dev-game-tree-delete-arm");
         let mut armed: Option<u64> = ui.data(|d| d.get_temp(arm_id)).unwrap_or(None);
         let mut add_kind: Option<NodeKind> = None;
         let mut duplicate = false;
@@ -4423,12 +4444,12 @@ impl Dev {
         ui.horizontal(|ui| {
             ui.label(crate::kit::icon(crate::icons::SUN, 14.0).color(p.muted));
             ui.label(
-                egui::RichText::new("assetlib · luz de sprite")
+                egui::RichText::new("luz de sprite")
                     .font(crate::kit::medium(12.0))
                     .color(p.text),
             );
             ui.label(
-                egui::RichText::new("rim light, normal map e shader")
+                egui::RichText::new("rim light e normal map")
                     .size(10.0)
                     .color(p.faint),
             );
@@ -4453,27 +4474,29 @@ impl Dev {
         });
         ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(6.0, 0.0))), |ui| {
             egui::ScrollArea::vertical().id_salt("game-shader").auto_shrink([false, false]).show(ui, |ui| {
-                crate::kit::section(ui, "o shader", p);
-                ui.horizontal_wrapped(|ui| {
-                    if crate::kit::button(ui, Some(crate::icons::COPY), "copiar GLSL", p).clicked() {
-                        ui.ctx().copy_text(techne_core::sprite_light::shader_glsl());
-                        self.status = Some("shader copiado".into());
-                    }
-                    if crate::kit::button(ui, Some(crate::icons::SAVE), "salvar em modelos", p).clicked() {
-                        let dir = root.join("Modelos");
-                        let _ = std::fs::create_dir_all(&dir);
-                        match std::fs::write(dir.join("rim-light.glsl"), techne_core::sprite_light::shader_glsl()) {
-                            Ok(()) => self.status = Some("Modelos/rim-light.glsl".into()),
-                            Err(e) => self.status = Some(e.to_string()),
-                        }
-                    }
-                });
-                let shader = techne_core::sprite_light::shader_glsl();
-                ui.add_space(4.0);
-                let mut view = shader.clone();
-                ui.add(egui::TextEdit::multiline(&mut view).code_editor().interactive(false).desired_width(f32::INFINITY).desired_rows(16));
-                crate::kit::section(ui, "como usar", p);
-                ui.label(egui::RichText::new("1. o png do sprite sai com alfa; o normal map gerado usa opengl (verde para cima).\n2. no shader, u_light é a direção da luz em xy; u_behind é max(0, -light.z).\n3. um normal map directx precisa de u_flip_green = true.\n4. o mesmo efeito aparece no cinema, no inspetor da camada, como rim light.").size(10.0).color(p.muted));
+                egui::CollapsingHeader::new("detalhes técnicos (GLSL)")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if crate::kit::button(ui, Some(crate::icons::COPY), "copiar GLSL", p).clicked() {
+                                ui.ctx().copy_text(techne_core::sprite_light::shader_glsl());
+                                self.status = Some("shader copiado".into());
+                            }
+                            if crate::kit::button(ui, Some(crate::icons::SAVE), "salvar em modelos", p).clicked() {
+                                let dir = root.join("Modelos");
+                                let _ = std::fs::create_dir_all(&dir);
+                                match std::fs::write(dir.join("rim-light.glsl"), techne_core::sprite_light::shader_glsl()) {
+                                    Ok(()) => self.status = Some("Modelos/rim-light.glsl".into()),
+                                    Err(e) => self.status = Some(e.to_string()),
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        let mut view = techne_core::sprite_light::shader_glsl();
+                        ui.add(egui::TextEdit::multiline(&mut view).code_editor().interactive(false).desired_width(f32::INFINITY).desired_rows(16));
+                        crate::kit::section(ui, "como usar", p);
+                        ui.label(egui::RichText::new("1. o png do sprite sai com alfa; o normal map gerado usa opengl (verde para cima).\n2. no shader, u_light é a direção da luz em xy; u_behind é max(0, -light.z).\n3. um normal map directx precisa de u_flip_green = true.\n4. o mesmo efeito aparece no cinema, no inspetor da camada, como rim light.").size(10.0).color(p.muted));
+                    });
             });
         });
     }
@@ -4539,39 +4562,24 @@ impl Dev {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
-                if crate::kit::primary(ui, "atualizar placa", p).clicked() {
+                let counts = format!(
+                    "{} comp · {} redes · {} fios",
+                    self.schematic.comps.len(),
+                    self.schematic.netlist().nets.len(),
+                    self.schematic.wires.len()
+                );
+                if crate::kit::primary(ui, "atualizar placa", p)
+                    .on_hover_text(counts)
+                    .clicked()
+                {
                     update = true;
                 }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} comp · {} redes · {} fios",
-                        self.schematic.comps.len(),
-                        self.schematic.netlist().nets.len(),
-                        self.schematic.wires.len()
-                    ))
-                    .monospace()
-                    .size(9.5)
-                    .color(p.faint),
-                );
             });
         });
         crate::kit::hairline(ui, p);
         ui.horizontal_wrapped(|ui| {
             ui.add_space(2.0);
-            for (sym, label) in [
-                (Symbol::Resistor, "R"),
-                (Symbol::Capacitor, "C"),
-                (Symbol::Inductor, "L"),
-                (Symbol::Diode, "D"),
-                (Symbol::Led, "LED"),
-                (Symbol::Transistor, "NPN"),
-                (Symbol::Pnp, "PNP"),
-                (Symbol::Crystal, "Y"),
-                (Symbol::Connector, "J"),
-                (Symbol::Source, "V"),
-                (Symbol::Ground, "GND"),
-                (Symbol::Ic, "IC"),
-            ] {
+            for &(sym, label) in SCH_QUICK_SYMBOLS {
                 let on = self.sch_tool == SchTool::Place(sym);
                 if crate::kit::chip(ui, Some(crate::icons::COMPONENT), label, on, p).clicked() {
                     self.sch_tool = if on {
@@ -4581,6 +4589,13 @@ impl Dev {
                     };
                 }
             }
+            glyph_menu(ui, crate::icons::ELLIPSIS, "mais símbolos…", p, |ui| {
+                for &(sym, label) in SCH_QUICK_SYMBOLS.iter().chain(SCH_MORE_SYMBOLS.iter()) {
+                    if crate::kit::menu_item(ui, crate::icons::COMPONENT, label, p) {
+                        self.sch_tool = SchTool::Place(sym);
+                    }
+                }
+            });
             ui.separator();
             ui.label(egui::RichText::new("rótulo").size(10.0).color(p.faint));
             ui.add(
@@ -6892,5 +6907,32 @@ mod tests {
         let out = board_spice::run(&c, &setup).unwrap();
         let lines = board_spice::summary_lines(&out);
         assert!(lines[0].contains("5 pontos"), "{lines:?}");
+    }
+
+    #[test]
+    fn o_esquema_mostra_seis_simbolos_e_os_demais_no_menu() {
+        assert_eq!(SCH_QUICK_SYMBOLS.len(), 6);
+        assert_eq!(SCH_QUICK_SYMBOLS.len() + SCH_MORE_SYMBOLS.len(), 12);
+        let all: Vec<Symbol> = SCH_QUICK_SYMBOLS
+            .iter()
+            .chain(SCH_MORE_SYMBOLS.iter())
+            .map(|(sym, _)| *sym)
+            .collect();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(*a, *b, "cada símbolo aparece uma vez só");
+            }
+        }
+        assert_eq!(
+            SCH_QUICK_SYMBOLS.iter().map(|(sym, _)| *sym).collect::<Vec<_>>(),
+            vec![
+                Symbol::Resistor,
+                Symbol::Capacitor,
+                Symbol::Inductor,
+                Symbol::Diode,
+                Symbol::Ground,
+                Symbol::Source,
+            ]
+        );
     }
 }
