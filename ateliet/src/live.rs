@@ -579,7 +579,7 @@ mod editing_tests {
             uid: crate::app::next_uid(), sync: 0, path: "note.md".into(),
             text: text.into(), saved: text.into(), mode: Mode::Edit, doc: None,
             last_edit: None, cursor: 0, highlight: Default::default(), find: Default::default(),
-            scroll_to: None, live: Default::default(), quadro: None, reader: None, back: Vec::new(), fwd: Vec::new(),
+            scroll_to: None, focus_pending: false, live: Default::default(), quadro: None, reader: None, back: Vec::new(), fwd: Vec::new(),
         }
     }
 

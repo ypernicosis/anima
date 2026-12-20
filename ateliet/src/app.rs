@@ -40,6 +40,10 @@ pub struct Tab {
     pub find: crate::find::Find,
     /// A heading line to scroll to on the next frame.
     pub scroll_to: Option<usize>,
+    /// Ask the editor for keyboard focus once, the next time it is drawn: set
+    /// when the user opens a note (palette, link, ⌘O, --continue, system file),
+    /// never on session restore or a split.
+    pub focus_pending: bool,
     pub live: crate::live::LiveState,
     /// A Kanban board or Excalidraw drawing open in the Quadro.
     pub quadro: Option<Box<crate::quadro_ui::QuadroEditor>>,
@@ -501,6 +505,15 @@ impl App {
             self.pane_focus = self.tabs.get(self.active).map(|t| t.uid).unwrap_or(0);
             self.fix_panes();
         }
+        // restoring the last session is not opening a note: nothing takes the focus
+        for t in &mut self.tabs {
+            t.focus_pending = false;
+        }
+        for w in &mut self.windows {
+            if let Some(t) = w.tab.as_mut() {
+                t.focus_pending = false;
+            }
+        }
         // for tests and scripts: ATELIET_OPEN=<note> [ATELIET_MODE=read]
         if let Ok(p) = std::env::var("ATELIET_OPEN") {
             self.open(&p, true);
@@ -544,48 +557,48 @@ impl App {
         }
     }
 
-    pub fn save_session(&self) {
-        if let Some(cfg) = &self.cfg {
-            // the tab being drawn in a window is among `tabs` for the frame,
-            // but belongs to the windows in the session
-            let tabs: Vec<&str> = self
-                .tabs
-                .iter()
-                .filter(|t| Some(t.uid) != self.window_in_flight)
-                .map(|t| t.path.as_str())
-                .collect();
-            let mut windows: Vec<&str> = self
-                .windows
-                .iter()
-                .filter_map(|w| w.tab.as_ref().map(|t| t.path.as_str()))
-                .collect();
-            if let Some(uid) = self.window_in_flight {
-                if let Some(t) = self.tabs.iter().find(|t| t.uid == uid) {
-                    windows.push(&t.path);
-                }
+    pub fn save_session(&mut self) {
+        let Some(dir) = self.cfg.as_ref().map(|c| c.dir.clone()) else { return };
+        // the tab being drawn in a window is among `tabs` for the frame,
+        // but belongs to the windows in the session
+        let tabs: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| Some(t.uid) != self.window_in_flight)
+            .map(|t| t.path.clone())
+            .collect();
+        let mut windows: Vec<String> = self
+            .windows
+            .iter()
+            .filter_map(|w| w.tab.as_ref().map(|t| t.path.clone()))
+            .collect();
+        if let Some(uid) = self.window_in_flight {
+            if let Some(t) = self.tabs.iter().find(|t| t.uid == uid) {
+                windows.push(t.path.clone());
             }
-            let path = cfg.dir.join("ateliet/native-session.json");
-            if let Some(d) = path.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            let panes = self
-                .panes
-                .as_ref()
-                .map(|n| {
-                    n.to_json(&|u| {
-                        self.tabs
-                            .iter()
-                            .position(|t| t.uid == u)
-                            .map(|i| serde_json::json!(i))
-                    })
+        }
+        let path = dir.join("ateliet/native-session.json");
+        let panes = self
+            .panes
+            .as_ref()
+            .map(|n| {
+                n.to_json(&|u| {
+                    self.tabs
+                        .iter()
+                        .position(|t| t.uid == u)
+                        .map(|i| serde_json::json!(i))
                 })
-                .unwrap_or(serde_json::Value::Null);
-            let active = if self.window_in_flight.is_some() {
-                self.active.min(tabs.len().saturating_sub(1))
-            } else {
-                self.active
-            };
-            let _ = std::fs::write(path, serde_json::json!({ "tabs": tabs, "windows": windows, "active": active, "recent": self.recent, "panes": panes }).to_string());
+            })
+            .unwrap_or(serde_json::Value::Null);
+        let active = if self.window_in_flight.is_some() {
+            self.active.min(tabs.len().saturating_sub(1))
+        } else {
+            self.active
+        };
+        let json = serde_json::json!({ "tabs": tabs, "windows": windows, "active": active, "recent": self.recent, "panes": panes }).to_string();
+        // one rename over a sibling temp file; a failed save is not swallowed
+        if let Err(e) = ateliet_core::vault::write_atomic(&path, &json) {
+            self.toast_persistent(format!("Não foi possível salvar a sessão em {}: {e}", path.display()));
         }
     }
 
@@ -593,6 +606,14 @@ impl App {
         self.toasts.push(Toast {
             text: text.into(),
             until: Instant::now() + Duration::from_secs(4),
+        });
+    }
+
+    /// A toast that stays on screen: for a failure the user has to act on.
+    pub fn toast_persistent(&mut self, text: impl Into<String>) {
+        self.toasts.push(Toast {
+            text: text.into(),
+            until: Instant::now() + Duration::from_secs(24 * 60 * 60),
         });
     }
 
@@ -655,6 +676,7 @@ impl App {
             return;
         }
         if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
+            self.tabs[i].focus_pending = true;
             self.focus_tab(i);
             return;
         }
@@ -698,6 +720,8 @@ impl App {
             highlight: Default::default(),
             find: Default::default(),
             scroll_to: None,
+            // the user asked for this note: the editor takes the first keystroke
+            focus_pending: true,
             live: Default::default(),
             quadro: None,
             reader: None,
@@ -967,20 +991,28 @@ impl App {
     /// The window's tab, saved as if it were the active one. The tab is put
     /// back among `tabs` for `save_tab`, which knows every kind of tab.
     pub fn save_window_tab(&mut self, key: u64) {
+        if let Err((file, why)) = self.try_save_window_tab(key) {
+            self.toast(format!("Não foi possível salvar {file}: {why}"));
+        }
+    }
+
+    /// Save the tab of window `key`; on failure the pair is (file, reason).
+    fn try_save_window_tab(&mut self, key: u64) -> Result<(), (String, String)> {
         let Some(w) = self.windows.iter_mut().find(|w| w.key == key) else {
-            return;
+            return Ok(());
         };
-        let Some(tab) = w.tab.take() else { return };
+        let Some(tab) = w.tab.take() else { return Ok(()) };
         let prev = self.active;
         self.tabs.push(tab);
         let i = self.tabs.len() - 1;
         self.active = i;
-        self.save_tab(i);
+        let res = self.try_save_tab(i);
         let tab = self.tabs.remove(i);
         if let Some(w) = self.windows.iter_mut().find(|w| w.key == key) {
             w.tab = Some(tab);
         }
         self.active = prev.min(self.tabs.len().saturating_sub(1));
+        res
     }
 
     /// The panes kept in line with the tabs: closed tabs leave their pane, the
@@ -1037,6 +1069,8 @@ impl App {
             highlight: Default::default(),
             find: Default::default(),
             scroll_to: None,
+            // a split or a twin does not grab the keyboard
+            focus_pending: false,
             live: Default::default(),
             quadro: None,
             reader: None,
@@ -1177,6 +1211,10 @@ impl App {
                 let n = self.tabs.len();
                 let keep = self.panes.take();
                 self.open(&o, true);
+                // the note lands in the new pane, not as a user-opened note
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.focus_pending = false;
+                }
                 self.panes = keep;
                 new = (self.tabs.len() > n).then_some(self.active);
             }
@@ -1355,6 +1393,14 @@ impl App {
     }
 
     pub fn save_tab(&mut self, i: usize) {
+        if let Err((file, why)) = self.try_save_tab(i) {
+            self.toast(format!("Não foi possível salvar {file}: {why}"));
+        }
+    }
+
+    /// Save tab `i` without the toast: on failure the tab stays dirty and the
+    /// pair is (file, reason), so delete/rename can say why they stopped.
+    fn try_save_tab(&mut self, i: usize) -> Result<(), (String, String)> {
         // A shortcut or a close can save between the edit and the next frame's sync.
         let has_twins = self.tabs.get(i).is_some_and(|t| {
             t.is_note()
@@ -1366,21 +1412,28 @@ impl App {
         if has_twins {
             self.sync_clones();
         }
-        let Some(v) = &self.vault else { return };
+        if self.tabs.get(i).is_none() {
+            return Ok(());
+        }
+        if self.vault.is_none() {
+            return Err((self.tabs[i].path.clone(), "o cofre não está aberto".to_string()));
+        }
+        let v = self.vault.as_ref().unwrap();
         let Some(t) = self.tabs.get_mut(i) else {
-            return;
+            return Ok(());
         };
         if let Some(q) = t.quadro.as_mut() {
             q.save();
             let err = q.error.take();
-            v.index.write().unwrap().update(&[t.path.clone()]);
+            let path = t.path.clone();
+            v.index.write().unwrap().update(&[path.clone()]);
             if let Some(e) = err {
-                self.toast(e);
+                return Err((path, e));
             }
-            return;
+            return Ok(());
         }
         if !t.dirty() {
-            return;
+            return Ok(());
         }
         match v.write(&t.path, &t.text) {
             Ok(()) => {
@@ -1389,11 +1442,9 @@ impl App {
                 if has_twins {
                     self.sync_clones();
                 }
+                Ok(())
             }
-            Err(e) => {
-                let msg = format!("Não foi possível salvar {}: {e}", t.path);
-                self.toast(msg);
-            }
+            Err(e) => Err((t.path.clone(), e.to_string())),
         }
     }
 
@@ -1613,14 +1664,36 @@ impl App {
     }
 
     pub fn rename(&mut self, from: &str, new_name: &str) {
-        self.save_all();
-        if self.tabs.iter().any(Tab::dirty)
-            || self
-                .windows
-                .iter()
-                .filter_map(|w| w.tab.as_ref())
-                .any(Tab::dirty)
-        {
+        // Save everything first, as save_all does, but keep the cause: a draft
+        // that cannot be saved stops the rename with a reason, never in silence.
+        let mut failed: Option<(String, String)> = None;
+        for i in 0..self.tabs.len() {
+            if let Err(e) = self.try_save_tab(i) {
+                if failed.is_none() {
+                    failed = Some(e);
+                }
+            }
+        }
+        let keys: Vec<u64> = self.windows.iter().map(|w| w.key).collect();
+        for key in keys {
+            if let Err(e) = self.try_save_window_tab(key) {
+                if failed.is_none() {
+                    failed = Some(e);
+                }
+            }
+        }
+        self.journal.save_all();
+        if failed.is_none() {
+            let mut still_dirty: Option<String> = self.tabs.iter().find(|t| t.dirty()).map(|t| t.path.clone());
+            if still_dirty.is_none() {
+                still_dirty = self.windows.iter().filter_map(|w| w.tab.as_ref()).find(|t| t.dirty()).map(|t| t.path.clone());
+            }
+            if let Some(file) = still_dirty {
+                failed = Some((file, "a gravação não foi concluída".to_string()));
+            }
+        }
+        if let Some((file, why)) = failed {
+            self.toast(format!("nada foi renomeado: não consegui salvar {file}: {why}"));
             return;
         }
         let Some(v) = &self.vault else { return };
@@ -1765,13 +1838,28 @@ impl App {
             .collect();
         // The copy in the trash should include even the last keystroke.
         for &i in &open {
-            self.save_tab(i);
-            if self.tabs[i].dirty() {
+            let file = self.tabs.get(i).map(|t| t.path.clone()).unwrap_or_else(|| path.to_string());
+            if let Err((f, why)) = self.try_save_tab(i) {
+                self.toast(format!("nada foi excluído: não consegui salvar {f}: {why}"));
+                return;
+            }
+            if self.tabs.get(i).is_some_and(Tab::dirty) {
+                self.toast(format!("nada foi excluído: não consegui salvar {file}"));
                 return;
             }
         }
         for &key in &win_open {
-            self.save_window_tab(key);
+            let file = self
+                .windows
+                .iter()
+                .find(|w| w.key == key)
+                .and_then(|w| w.tab.as_ref())
+                .map(|t| t.path.clone())
+                .unwrap_or_else(|| path.to_string());
+            if let Err((f, why)) = self.try_save_window_tab(key) {
+                self.toast(format!("nada foi excluído: não consegui salvar {f}: {why}"));
+                return;
+            }
             if self
                 .windows
                 .iter()
@@ -1779,6 +1867,7 @@ impl App {
                 .and_then(|w| w.tab.as_ref())
                 .is_some_and(Tab::dirty)
             {
+                self.toast(format!("nada foi excluído: não consegui salvar {file}"));
                 return;
             }
         }
@@ -3246,6 +3335,14 @@ impl App {
                                 let mut host = RenderHost { vault, palette: p, size, source: &path, caches: &mut self.caches, settings: &self.dv_settings };
                                 let mut acts = crate::live::show(ui, tab, &mut host, &st);
                                 actions.append(&mut acts);
+                                if tab.focus_pending && tab.live.active.is_some() {
+                                    // a note opened by the user is ready for the
+                                    // first keystroke; a resting Live Preview (no
+                                    // editor drawn yet) keeps the request for when
+                                    // it enters editing
+                                    tab.focus_pending = false;
+                                    ui.ctx().memory_mut(|m| m.request_focus(tab.editor_id()));
+                                }
                                 if tab.live.active.is_some() {
                                     video_card(ui, tab);
                                 }
@@ -3262,6 +3359,12 @@ impl App {
                             Mode::Edit => {
                                 let st = editor::Styles::source(size, p);
                                 let id = tab.editor_id();
+                                if tab.focus_pending {
+                                    // opened by palette, link, ⌘O, --continue or a
+                                    // system file: focus once, on the first frame
+                                    tab.focus_pending = false;
+                                    ui.ctx().memory_mut(|m| m.request_focus(id));
+                                }
                                 if let Some((pid, ci)) = PENDING_CURSOR.with(|c| c.borrow_mut().take()) {
                                     if pid == id {
                                         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();

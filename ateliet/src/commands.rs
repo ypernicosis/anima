@@ -158,7 +158,11 @@ pub(crate) fn default_shortcut(c: Cmd) -> Option<KeyboardShortcut> {
         Cmd::Forward => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::ArrowRight),
         Cmd::NextTab => KeyboardShortcut::new(Modifiers::CTRL, Key::Tab),
         Cmd::PrevTab => KeyboardShortcut::new(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab),
+        Cmd::Techne(Studio::Letter) => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::L),
         Cmd::Techne(Studio::Visual) => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::T),
+        Cmd::Techne(Studio::Cinema) => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::C),
+        Cmd::Techne(Studio::Audio) => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::A),
+        Cmd::Techne(Studio::Dev) => KeyboardShortcut::new(cmd | Modifiers::ALT, Key::D),
         _ => return None,
     })
 }
@@ -522,17 +526,19 @@ pub struct Palette {
     pub kind: Kind,
     pub query: String,
     pub selected: usize,
+    /// The search field asked for focus already: once, not every frame.
+    pub focused: bool,
 }
 
 impl Palette {
     pub fn commands() -> Self {
-        Palette { kind: Kind::Commands, query: String::new(), selected: 0 }
+        Palette { kind: Kind::Commands, query: String::new(), selected: 0, focused: false }
     }
     pub fn files() -> Self {
-        Palette { kind: Kind::Files, query: String::new(), selected: 0 }
+        Palette { kind: Kind::Files, query: String::new(), selected: 0, focused: false }
     }
     pub fn templates(_app: &App, new_note: bool) -> Self {
-        Palette { kind: Kind::Templates { new_note }, query: String::new(), selected: 0 }
+        Palette { kind: Kind::Templates { new_note }, query: String::new(), selected: 0, focused: false }
     }
 }
 
@@ -721,7 +727,10 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
                     ui.label(kit::icon(icons::SEARCH, 16.0).color(p.faint));
                     ui.add_space(10.0);
                     let r = ui.add(egui::TextEdit::singleline(&mut pal.query).hint_text(RichText::new(placeholder).color(p.faint)).frame(egui::Frame::NONE).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)));
-                    r.request_focus();
+                    if !pal.focused {
+                        r.request_focus();
+                        pal.focused = true;
+                    }
                     if r.changed() {
                         pal.selected = 0;
                     }
@@ -891,9 +900,23 @@ mod find_shortcut_tests {
         for (c, _, _) in techne {
             assert_eq!(group(*c), Group::Techne, "{c:?} belongs to the techne group");
         }
-        // only the visual has a direct key; the rest live in the palette
-        assert!(Studio::ALL.iter().filter(|s| default_shortcut(Cmd::Techne(**s)).is_some()).count() == 1);
-        assert_eq!(default_shortcut(Cmd::Techne(Studio::Visual)), Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::T)));
+        // every studio has its own direct key (one key per studio)
+        let direct = [
+            (Studio::Letter, Key::L),
+            (Studio::Visual, Key::T),
+            (Studio::Cinema, Key::C),
+            (Studio::Audio, Key::A),
+            (Studio::Dev, Key::D),
+        ];
+        for (studio, key) in direct {
+            assert_eq!(
+                default_shortcut(Cmd::Techne(studio)),
+                Some(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, key)),
+                "{}",
+                studio.key()
+            );
+        }
+        assert!(Studio::ALL.iter().filter(|s| default_shortcut(Cmd::Techne(**s)).is_some()).count() == 5);
     }
 
     #[test]

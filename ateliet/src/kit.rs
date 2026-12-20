@@ -6,6 +6,9 @@ use crate::icons;
 use crate::theme::{Palette, UI, UI_SMALL};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Response, RichText, Sense, Stroke, Ui};
 
+// Gêmeos: techne/src/kit.rs e ateliet/src/kit.rs são cópias — mudou num,
+// mude no outro. Alvos de clique (lei 2, Fitts): 32 px no desktop, piso 28
+// em trilhos densos; estes pisos não descem.
 /// Alvo mínimo de clique (Fitts): 32 px no desktop.
 pub const HIT: f32 = 32.0;
 /// Piso absoluto de alvo em trilhos densos.
@@ -15,7 +18,24 @@ pub const BTN_H: f32 = 32.0;
 pub const CHIP_H: f32 = 30.0;
 pub const SEG_H: f32 = 30.0;
 pub const MENU_H: f32 = 32.0;
+#[allow(dead_code)] // paridade com o kit do techne
 pub const TAB_H: f32 = 40.0;
+
+// Contrato de forma da suíte (lei 16, semelhança): botão — primário,
+// secundário e perigo — usa BTN_RADIUS, BTN_ICON e BTN_FONT; chip é
+// retângulo arredondado de CHIP_RADIUS, sem fio (nunca pílula); sobretítulo
+// usa EYEBROW/EYEBROW_TRACK. Mudou num kit, mude no outro.
+pub const BTN_RADIUS: f32 = 7.0;
+pub const BTN_ICON: f32 = 14.0;
+pub const BTN_FONT: f32 = 13.5; // UI
+pub const CHIP_RADIUS: f32 = 7.0;
+/// Ícone-botão padrão: HIT/16 (32 px, lei 2). `icon_button_sized` aceita
+/// lados menores para barras densas, mas nunca desce abaixo de HIT_MIN.
+pub const ICON_BTN: f32 = HIT;
+#[allow(dead_code)] // paridade com o kit do techne
+pub const EYEBROW: f32 = 9.5;
+#[allow(dead_code)] // paridade com o kit do techne
+pub const EYEBROW_TRACK: f32 = 1.4;
 
 pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
@@ -37,7 +57,7 @@ pub fn icon(glyph: &str, size: f32) -> RichText {
 /// A square, frameless icon button: muted at rest, a soft fill on hover,
 /// the "selected" fill when active.
 pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: Palette) -> Response {
-    icon_button_sized(ui, glyph, tip, active, p, HIT, 16.0)
+    icon_button_sized(ui, glyph, tip, active, p, ICON_BTN, 16.0)
 }
 
 pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: Palette, side: f32, size: f32) -> Response {
@@ -62,7 +82,7 @@ pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: P
 
 /// The one strong button of a screen.
 pub fn primary(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.on_accent)).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
+    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.on_accent)).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -88,7 +108,7 @@ fn contrast_text(bg: Color32) -> Color32 {
 
 /// A destructive confirmation: error fill, text picked for contrast.
 pub fn danger(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(contrast_text(p.error))).fill(p.error).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
+    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(contrast_text(p.error))).fill(p.error).stroke(Stroke::NONE).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -97,7 +117,7 @@ pub fn danger(ui: &mut Ui, label: &str, p: Palette) -> Response {
 
 /// A quiet destructive button: error-coloured text and outline, no fill.
 pub fn danger_quiet(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.error)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, p.error)).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
+    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.error)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, p.error)).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -107,23 +127,25 @@ pub fn danger_quiet(ui: &mut Ui, label: &str, p: Palette) -> Response {
 /// A primary button with an icon before the label.
 pub fn primary_icon(ui: &mut Ui, glyph: &str, label: &str, p: Palette) -> Response {
     let mut job = egui::text::LayoutJob::default();
-    job.append(glyph, 0.0, egui::TextFormat { font_id: icon_font(14.0), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
+    job.append(glyph, 0.0, egui::TextFormat { font_id: icon_font(BTN_ICON), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
     job.append(label, 8.0, egui::TextFormat { font_id: medium(UI), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
-    let r = ui.add(egui::Button::new(job).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)));
+    let r = ui.add(egui::Button::new(job).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     r
 }
 
-/// A secondary button: hairline outline, with an optional icon.
+/// A secondary button: hairline outline, with an optional icon. Same numbers
+/// in both apps: icon BTN_ICON (14), label BTN_FONT (13.5 = UI), radius
+/// BTN_RADIUS (7), height BTN_H.
 pub fn button(ui: &mut Ui, glyph: Option<&str>, label: &str, p: Palette) -> Response {
     let mut job = egui::text::LayoutJob::default();
     if let Some(g) = glyph {
-        job.append(g, 0.0, egui::TextFormat { font_id: icon_font(14.0), color: p.muted, valign: egui::Align::Center, ..Default::default() });
+        job.append(g, 0.0, egui::TextFormat { font_id: icon_font(BTN_ICON), color: p.muted, valign: egui::Align::Center, ..Default::default() });
     }
-    job.append(label, if glyph.is_some() { 8.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(UI), color: p.text, valign: egui::Align::Center, ..Default::default() });
-    ui.add(egui::Button::new(job).corner_radius(7.0).min_size(egui::vec2(0.0, BTN_H)))
+    job.append(label, if glyph.is_some() { 8.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(BTN_FONT), color: p.text, valign: egui::Align::Center, ..Default::default() });
+    ui.add(egui::Button::new(job).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)))
 }
 
 /// A frameless text button (links, "show more"…).
@@ -149,11 +171,13 @@ pub fn hairline(ui: &mut Ui, p: Palette) {
 }
 
 /// A connected container: one surface around related controls.
+#[allow(dead_code)] // paridade com o kit do techne
 pub fn group<R>(ui: &mut Ui, p: Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(egui::Margin::same(12)).show(ui, add).inner
 }
 
 /// A completion row: glyph, what finished, and an optional detail.
+#[allow(dead_code)] // paridade com o kit do techne
 pub fn done_row(ui: &mut Ui, glyph: &str, title: &str, detail: &str, p: Palette) -> Response {
     egui::Frame::new()
         .fill(p.accent_soft)
@@ -174,11 +198,13 @@ pub fn done_row(ui: &mut Ui, glyph: &str, title: &str, detail: &str, p: Palette)
 }
 
 /// Clamps a progress fraction to 0..=1; NaN counts as zero.
+#[allow(dead_code)] // paridade com o kit do techne
 pub fn clamp_fraction(f: f32) -> f32 {
     if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) }
 }
 
 /// A thin progress bar with an optional label above it.
+#[allow(dead_code)] // paridade com o kit do techne
 pub fn progress(ui: &mut Ui, fraction: f32, label: &str, p: Palette) -> Response {
     let f = clamp_fraction(fraction);
     ui.vertical(|ui| {
@@ -417,7 +443,10 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palett
     out
 }
 
-/// A small outlined pill with an optional icon (pickers, filters).
+/// A filter chip with an optional icon (pickers, filters): a rounded rectangle
+/// (CHIP_RADIUS, never a pill), fixed CHIP_H, text 12.5. One rule in both apps:
+/// active = accent_soft with no stroke; pressed = accent_soft; hover =
+/// bg_hover; rest = transparent. PointingHand on hover.
 pub fn chip(ui: &mut Ui, glyph: Option<&str>, label: &str, active: bool, p: Palette) -> Response {
     let mut job = egui::text::LayoutJob::default();
     let fg = if active { p.accent_strong } else { p.muted };
@@ -439,7 +468,7 @@ pub fn chip(ui: &mut Ui, glyph: Option<&str>, label: &str, active: bool, p: Pale
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect(rect, 13.0, fill, Stroke::new(1.0_f32, if active { p.accent_soft } else { p.border_strong }), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CHIP_RADIUS, fill, Stroke::NONE, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - g.size().y / 2.0), g, p.text);
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -556,6 +585,17 @@ mod tests {
         assert!(TAB_H >= HIT);
         assert!(CHIP_H >= HIT_MIN);
         assert!(SEG_H >= HIT_MIN);
+    }
+
+    #[test]
+    fn tokens_de_forma_batem_com_o_contrato() {
+        assert_eq!(BTN_RADIUS, 7.0);
+        assert_eq!(BTN_ICON, 14.0);
+        assert_eq!(BTN_FONT, UI);
+        assert_eq!(CHIP_RADIUS, 7.0);
+        assert!(CHIP_RADIUS * 2.0 < CHIP_H, "chip é retângulo arredondado, nunca pílula");
+        assert_eq!(ICON_BTN, HIT);
+        assert!(BTN_H >= HIT && CHIP_H >= HIT_MIN);
     }
 
     #[test]

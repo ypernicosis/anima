@@ -715,7 +715,7 @@ pub fn inspector_ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palett
                         ui.horizontal(|ui| {
                             // The ring stays 18 px; the click target is padded to 28 px.
                             let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-                            let resp = ui.interact(r.expand2(egui::vec2(5.0, 5.0)), ui.id().with(("finish-step", &id)), Sense::click());
+                            let resp = ui.interact(r.expand2(egui::vec2(5.0, 5.0)), ui.scope_id().with(("finish-step", &id)), Sense::click());
                             ui.painter().circle_stroke(r.center(), 7.5, Stroke::new(1.4_f32, color));
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, icons::CHECK, kit::icon_font(9.0), color);
                             if resp.clicked() {

@@ -48,7 +48,19 @@ pub fn rel_path(root: &Path, p: &Path) -> String {
     r.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
+/// Flush the rename's folder entry so a power loss cannot lose the new name.
+/// Best effort: some filesystems refuse fsync on a directory (EINVAL), and by
+/// then the file is already in place, so failing would be a false save error.
+#[cfg(unix)]
+fn sync_dir(dir: &Path) {
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
 /// Replace a note in one rename, without borrowing a sibling's filename.
+/// Data is flushed to disk before the rename, then the folder after it: a
+/// crash leaves either the old note whole or the new one, never an empty file.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -65,7 +77,10 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     }
     let mut file = builder.tempfile_in(dir)?;
     file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
     file.persist(path)?;
+    #[cfg(unix)]
+    sync_dir(dir);
     Ok(())
 }
 

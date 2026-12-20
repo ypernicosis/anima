@@ -231,7 +231,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
         let mut open_file = false;
         let mut remove = false;
         let mut adjust = false;
-        let confirm_id = egui::Id::new("wallpaper-confirm-remove");
+        let confirm_id = egui::Id::unique("wallpaper-confirm-remove");
         let mut confirm_armed: bool = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
         let picking = app.wallpaper.picking();
         kit::setting(ui, if video { "Vídeo" } else { "Imagem" }, "O arquivo fica onde está; o caminho é guardado no cofre quando ele está dentro dele.", p, |ui| {
@@ -293,7 +293,7 @@ pub fn wallpaper_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pa
     }
 
     if s.kind != wall::Kind::Image && s.kind != wall::Kind::Video {
-        ui.data_mut(|d| d.remove::<bool>(egui::Id::new("wallpaper-confirm-remove")));
+        ui.data_mut(|d| d.remove::<bool>(egui::Id::unique("wallpaper-confirm-remove")));
     }
 
     if let Some(e) = app.wallpaper.error() {

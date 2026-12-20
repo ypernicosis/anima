@@ -93,3 +93,20 @@ A ponte é `src/techne.rs`: no macOS `open -a Techne --args <alvo>
   para os dois botões novos de 32 px (antes 72 para dois de 28) e o campo de
   url usa `kit::HIT` — o painel de apoio não cresce mais ao alternar a
   fonte.
+
+### 7.1 segunda onda
+
+- **foco e atalhos** (`app.rs`, `commands.rs`, `reader_mode.rs`, `live.rs`):
+  `Tab.focus_pending` (aberta por paleta/link/`⌘O`/`--continue`/arquivo do
+  sistema) consome o foco uma vez no editor; `Palette.focused` pede foco só
+  no primeiro quadro; `⌘⌥L/T/C/A/D` abrem letter, visual, cinema, audio e dev
+  direto da paleta (teste dos cinco estúdios).
+- **sessão e arquivos** (`app.rs`): `save_session` grava com
+  `ateliet_core::vault::write_atomic` e avisa em toast persistente quando
+  falha; `delete`/`rename` avisam «nada foi excluído/renomeado: não consegui
+  salvar …» em vez de retornar calados.
+- **tracker**: «focar» do cabeçalho da obra vira `kit::button` (um primário só).
+- **vault core**: `write_atomic` com `sync_all` + `sync_dir`; o kit alinha
+  `chip` ao formato do techne (retângulo arredondado, nunca pílula) e ganha
+  as mesmas constantes de forma (`BTN_RADIUS`, `BTN_ICON`, `BTN_FONT`,
+  `CHIP_RADIUS`).
