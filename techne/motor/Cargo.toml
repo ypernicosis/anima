@@ -21,3 +21,5 @@ bytemuck = { version = "1", features = ["derive"] }
 [dev-dependencies]
 minifb = "0.27"
 tempfile = "3"
+
+[lints]

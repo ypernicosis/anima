@@ -163,7 +163,10 @@ impl App {
                     {
                         match st.model.save(&f) {
                             Ok(()) => {
-                                st.model.rel = f.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
+                                st.model.rel = f
+                                    .strip_prefix(root)
+                                    .ok()
+                                    .map(|p| p.to_string_lossy().replace('\\', "/"));
                                 leave = st.model.take_leave();
                                 st.toast = Some(format!("modelo salvo: {}", f.display()));
                             }
@@ -188,7 +191,12 @@ impl App {
         let root = self.vault.as_ref().map(|v| v.root.clone());
         ui.horizontal(|ui| {
             ui.add_space(2.0);
-            if let Some(i) = kit::segmented(ui, &[("", "pintura"), ("", "modelagem")], if st.visual.tab == Tab::Paint { 0 } else { 1 }, p) {
+            if let Some(i) = kit::segmented(
+                ui,
+                &[("", "pintura"), ("", "modelagem")],
+                if st.visual.tab == Tab::Paint { 0 } else { 1 },
+                p,
+            ) {
                 st.visual.tab = if i == 0 { Tab::Paint } else { Tab::Model };
                 st.visual.tool = None;
             }
@@ -196,24 +204,43 @@ impl App {
                 ui.add_space(4.0);
                 let current = st.visual.title();
                 let boards = st.visual.boards.clone();
-                egui::ComboBox::from_id_salt("visual-paint-board").width(150.0).selected_text(current).show_ui(ui, |ui| {
-                    for b in &boards {
-                        let name = b.trim_end_matches(".storyboard").rsplit('/').next().unwrap_or(b);
-                        if ui.selectable_label(st.visual.path.as_deref() == Some(b.as_str()), name).clicked() {
-                            if let Some(root) = &root {
-                                st.visual.save();
-                                match st.visual.open(root, b) {
-                                    Ok(()) => {}
-                                    Err(e) => st.toast = Some(e),
+                egui::ComboBox::from_id_salt("visual-paint-board")
+                    .width(150.0)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for b in &boards {
+                            let name = b
+                                .trim_end_matches(".storyboard")
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(b);
+                            if ui
+                                .selectable_label(
+                                    st.visual.path.as_deref() == Some(b.as_str()),
+                                    name,
+                                )
+                                .clicked()
+                            {
+                                if let Some(root) = &root {
+                                    st.visual.save();
+                                    match st.visual.open(root, b) {
+                                        Ok(()) => {}
+                                        Err(e) => st.toast = Some(e),
+                                    }
                                 }
                             }
                         }
-                    }
-                });
-                if kit::icon_button_sized(ui, icons::PLUS, "Novo storyboard", false, p, 24.0, 13.0).clicked() {
+                    });
+                if kit::icon_button_sized(ui, icons::PLUS, "Novo storyboard", false, p, 24.0, 13.0)
+                    .clicked()
+                {
                     if let Some(root) = &root {
                         st.visual.save();
-                        let rel = self.vault.as_ref().map(|v| v.available_path("Storyboard", "storyboard")).unwrap_or_else(|| "Storyboard.storyboard".into());
+                        let rel = self
+                            .vault
+                            .as_ref()
+                            .map(|v| v.available_path("Storyboard", "storyboard"))
+                            .unwrap_or_else(|| "Storyboard.storyboard".into());
                         match st.visual.create(root, &rel, "animatic") {
                             Ok(()) => {
                                 if let Some(v) = self.vault.as_mut() {
@@ -228,21 +255,36 @@ impl App {
                 }
             }
             ui.add_space(10.0);
-            if kit::quiet(ui, Some(icons::IMAGES), "materiais", p).on_hover_text("A biblioteca de imagens do cofre (Pinterest incluído)").clicked() {
+            if kit::quiet(ui, Some(icons::IMAGES), "materiais", p)
+                .on_hover_text("A biblioteca de imagens do cofre (Pinterest incluído)")
+                .clicked()
+            {
                 st.visual.tool = Some(Tool::Materials);
             }
-            if kit::quiet(ui, Some(icons::FEATHER), "renda", p).on_hover_text("Gerar renda: vira referência na pintura ou malha no 3D").clicked() {
+            if kit::quiet(ui, Some(icons::FEATHER), "renda", p)
+                .on_hover_text("Gerar renda: vira referência na pintura ou malha no 3D")
+                .clicked()
+            {
                 st.visual.tool = Some(Tool::Lace);
             }
-            if kit::quiet(ui, Some(icons::FILTER), "retícula", p).on_hover_text("Retícula e bordas rasgadas sobre uma imagem").clicked() {
+            if kit::quiet(ui, Some(icons::FILTER), "retícula", p)
+                .on_hover_text("Retícula e bordas rasgadas sobre uma imagem")
+                .clicked()
+            {
                 st.visual.tool = Some(Tool::Print);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if st.visual.tab == Tab::Paint && st.visual.board.is_some() && kit::quiet(ui, Some(icons::MAXIMIZE_2), "abrir em aba", p).clicked() {
+                if st.visual.tab == Tab::Paint
+                    && st.visual.board.is_some()
+                    && kit::quiet(ui, Some(icons::MAXIMIZE_2), "abrir em aba", p).clicked()
+                {
                     open_tab = true;
                 }
                 if let Some(t) = st.visual.tool {
-                    if kit::quiet(ui, Some(icons::ARROW_LEFT), "voltar", p).on_hover_text(format!("Fechar {}", t.label())).clicked() {
+                    if kit::quiet(ui, Some(icons::ARROW_LEFT), "voltar", p)
+                        .on_hover_text(format!("Fechar {}", t.label()))
+                        .clicked()
+                    {
                         st.visual.tool = None;
                     }
                 }
@@ -279,7 +321,11 @@ impl App {
 
     /// Salvar / descartar / cancelar, drawn over the studio while a leave
     /// waits. Esc cancels; the window has no close button.
-    fn model_exit_dialog(&mut self, st: &mut Studio, ctx: &egui::Context) -> Option<crate::studios::model::LeaveChoice> {
+    fn model_exit_dialog(
+        &mut self,
+        st: &mut Studio,
+        ctx: &egui::Context,
+    ) -> Option<crate::studios::model::LeaveChoice> {
         use crate::studios::model::{Leave, LeaveChoice};
         let pending = st.model.pending_leave?;
         let p = self.palette;
@@ -297,7 +343,14 @@ impl App {
                     Leave::Studio(_) => "trocar de estúdio",
                     Leave::Close => "fechar o techne",
                 };
-                ui.label(RichText::new(format!("o modelo «{}» tem mudanças não salvas. {where_to} fecha sem salvar.", st.model.name)).size(12.0).color(p.text));
+                ui.label(
+                    RichText::new(format!(
+                        "o modelo «{}» tem mudanças não salvas. {where_to} fecha sem salvar.",
+                        st.model.name
+                    ))
+                    .size(12.0)
+                    .color(p.text),
+                );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if kit::primary(ui, "salvar e sair", p).clicked() {
@@ -319,7 +372,12 @@ impl App {
 
     /// Carries out a confirmed leave. `false` closes the studio (the notes
     /// door), exactly as the header's actions did before the guard.
-    fn model_leave(&mut self, st: &mut Studio, to: crate::studios::model::Leave, ui: &egui::Ui) -> bool {
+    fn model_leave(
+        &mut self,
+        st: &mut Studio,
+        to: crate::studios::model::Leave,
+        ui: &egui::Ui,
+    ) -> bool {
         use crate::studios::model::Leave;
         match to {
             Leave::Hub => {
@@ -377,10 +435,13 @@ impl App {
 
     fn visual_paint_start(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            return;
+        };
         let full = ui.available_rect_before_wrap();
         let mid = full.center();
-        let card = egui::Rect::from_center_size(mid, egui::vec2(full.width().min(560.0) - 40.0, 360.0));
+        let card =
+            egui::Rect::from_center_size(mid, egui::vec2(full.width().min(560.0) - 40.0, 360.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
@@ -454,14 +515,17 @@ impl App {
     fn visual_materials(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
         let ctx = ui.ctx().clone();
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            return;
+        };
         self.images.open(&root, &ctx);
         self.images.show_vault = true;
         // The scan is asynchronous; consume its result before deciding the
         // grid is empty (otherwise the first frame's "empty" return would
         // leave the receiver unread forever).
         self.images.poll(&ctx);
-        let top = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 34.0));
+        let top =
+            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 34.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
             ui.horizontal(|ui| {
                 ui.allocate_ui(egui::vec2(250.0, 28.0), |ui| {
@@ -479,15 +543,24 @@ impl App {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| q.is_empty() || e.name.to_lowercase().contains(&q) || e.folder.to_lowercase().contains(&q))
+            .filter(|(_, e)| {
+                q.is_empty()
+                    || e.name.to_lowercase().contains(&q)
+                    || e.folder.to_lowercase().contains(&q)
+            })
             .map(|(i, _)| i)
             .take(400)
             .collect();
         if shown.is_empty() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.label(RichText::new("nenhuma imagem na biblioteca").size(14.0).color(p.text));
+                ui.label(
+                    RichText::new("nenhuma imagem na biblioteca")
+                        .size(14.0)
+                        .color(p.text),
+                );
                 ui.add_space(6.0);
                 if kit::primary(ui, "abrir a biblioteca", p).clicked() {
                     self.images_mode = true;
@@ -498,63 +571,99 @@ impl App {
             return;
         }
         let mut action: Option<(usize, &'static str)> = None;
-        egui::ScrollArea::vertical().id_salt("materials-grid").auto_shrink([false, false]).show(ui, |ui| {
-            let card_w = 176.0;
-            let cols = ((ui.available_width() + 8.0) / (card_w + 8.0)).floor().max(1.0) as usize;
-            for chunk in shown.chunks(cols) {
-                ui.horizontal(|ui| {
-                    for &i in chunk {
-                        let (name, w, h) = {
-                            let e = &self.images.entries[i];
-                            (e.name.clone(), e.width, e.height)
-                        };
-                        let card = egui::vec2(card_w, card_w * 0.82 + 42.0);
-                        let (rect, resp) = ui.allocate_exact_size(card, Sense::click());
-                        ui.painter().rect_filled(rect, 8.0, p.bg_secondary);
-                        ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(1.0_f32, if resp.hovered() { p.border_strong } else { p.border }), egui::StrokeKind::Inside);
-                        let img = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(card.x - 8.0, card.y - 46.0));
-                        if let Some(t) = self.images.thumb_for(i, img.width() * 2.0) {
-                            painter_image_cover(ui, t, img, &name, &w, &h);
-                        } else {
-                            ui.painter().rect_filled(img, 5.0, p.bg_hover);
+        egui::ScrollArea::vertical()
+            .id_salt("materials-grid")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let card_w = 176.0;
+                let cols = ((ui.available_width() + 8.0) / (card_w + 8.0))
+                    .floor()
+                    .max(1.0) as usize;
+                for chunk in shown.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        for &i in chunk {
+                            let (name, w, h) = {
+                                let e = &self.images.entries[i];
+                                (e.name.clone(), e.width, e.height)
+                            };
+                            let card = egui::vec2(card_w, card_w * 0.82 + 42.0);
+                            let (rect, resp) = ui.allocate_exact_size(card, Sense::click());
+                            ui.painter().rect_filled(rect, 8.0, p.bg_secondary);
+                            ui.painter().rect_stroke(
+                                rect,
+                                8.0,
+                                egui::Stroke::new(
+                                    1.0_f32,
+                                    if resp.hovered() {
+                                        p.border_strong
+                                    } else {
+                                        p.border
+                                    },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                            let img = egui::Rect::from_min_size(
+                                rect.min + egui::vec2(4.0, 4.0),
+                                egui::vec2(card.x - 8.0, card.y - 46.0),
+                            );
+                            if let Some(t) = self.images.thumb_for(i, img.width() * 2.0) {
+                                painter_image_cover(ui, t, img, &name, &w, &h);
+                            } else {
+                                ui.painter().rect_filled(img, 5.0, p.bg_hover);
+                            }
+                            let label = egui::Rect::from_min_max(
+                                egui::pos2(rect.left() + 7.0, img.bottom() + 3.0),
+                                egui::pos2(rect.right() - 7.0, rect.bottom() - 3.0),
+                            );
+                            ui.painter().text(
+                                label.left_top(),
+                                egui::Align2::LEFT_TOP,
+                                truncate(&name, 24),
+                                egui::FontId::proportional(11.0),
+                                p.text,
+                            );
+                            let resp = resp.on_hover_text(if st.visual.tab == Tab::Model {
+                                "Clique: usar como referência no 3D · botão direito: mais ações"
+                            } else {
+                                "Clique: pôr nas referências · botão direito: mais ações"
+                            });
+                            if resp.clicked() && action.is_none() {
+                                action = Some((
+                                    i,
+                                    if st.visual.tab == Tab::Model {
+                                        "3D"
+                                    } else {
+                                        "ref"
+                                    },
+                                ));
+                            }
+                            resp.context_menu(|ui| {
+                                if kit::menu_item(ui, icons::IMAGE, "pôr nas referências", p) {
+                                    action = Some((i, "ref"));
+                                    ui.close();
+                                }
+                                if kit::menu_item(ui, icons::LAYERS, "colocar no quadro", p) {
+                                    action = Some((i, "quadro"));
+                                    ui.close();
+                                }
+                                if kit::menu_item(ui, icons::SHAPES, "referência no 3D", p) {
+                                    action = Some((i, "3D"));
+                                    ui.close();
+                                }
+                                if kit::menu_item(ui, icons::PALETTE, "textura do material 3D", p) {
+                                    action = Some((i, "textura"));
+                                    ui.close();
+                                }
+                                if kit::menu_item(ui, icons::FILTER, "abrir na retícula", p) {
+                                    action = Some((i, "retícula"));
+                                    ui.close();
+                                }
+                            });
                         }
-                        let label = egui::Rect::from_min_max(egui::pos2(rect.left() + 7.0, img.bottom() + 3.0), egui::pos2(rect.right() - 7.0, rect.bottom() - 3.0));
-                        ui.painter().text(label.left_top(), egui::Align2::LEFT_TOP, truncate(&name, 24), egui::FontId::proportional(11.0), p.text);
-                        let resp = resp.on_hover_text(if st.visual.tab == Tab::Model {
-                            "Clique: usar como referência no 3D · botão direito: mais ações"
-                        } else {
-                            "Clique: pôr nas referências · botão direito: mais ações"
-                        });
-                        if resp.clicked() && action.is_none() {
-                            action = Some((i, if st.visual.tab == Tab::Model { "3D" } else { "ref" }));
-                        }
-                        resp.context_menu(|ui| {
-                            if kit::menu_item(ui, icons::IMAGE, "pôr nas referências", p) {
-                                action = Some((i, "ref"));
-                                ui.close();
-                            }
-                            if kit::menu_item(ui, icons::LAYERS, "colocar no quadro", p) {
-                                action = Some((i, "quadro"));
-                                ui.close();
-                            }
-                            if kit::menu_item(ui, icons::SHAPES, "referência no 3D", p) {
-                                action = Some((i, "3D"));
-                                ui.close();
-                            }
-                            if kit::menu_item(ui, icons::PALETTE, "textura do material 3D", p) {
-                                action = Some((i, "textura"));
-                                ui.close();
-                            }
-                            if kit::menu_item(ui, icons::FILTER, "abrir na retícula", p) {
-                                action = Some((i, "retícula"));
-                                ui.close();
-                            }
-                        });
-                    }
-                });
-                ui.add_space(8.0);
-            }
-        });
+                    });
+                    ui.add_space(8.0);
+                }
+            });
         if let Some((i, what)) = action {
             let e = self.images.entries[i].clone();
             st.visual.last_material = Some(e.key.clone());
@@ -562,15 +671,13 @@ impl App {
             match what {
                 "ref" => self.material_to_paint(st, &path, false),
                 "quadro" => self.material_to_paint(st, &path, true),
-                "3D" => {
-                    match st.model.set_reference(&ctx, &path) {
-                        Ok(()) => {
-                            st.visual.tab = Tab::Model;
-                            st.toast = Some(format!("referência no 3D: {}", e.name));
-                        }
-                        Err(err) => st.toast = Some(err),
+                "3D" => match st.model.set_reference(&ctx, &path) {
+                    Ok(()) => {
+                        st.visual.tab = Tab::Model;
+                        st.toast = Some(format!("referência no 3D: {}", e.name));
                     }
-                }
+                    Err(err) => st.toast = Some(err),
+                },
                 "textura" => {
                     st.model.use_texture(&path);
                     st.visual.tab = Tab::Model;
@@ -590,7 +697,14 @@ impl App {
             if place {
                 b.place_current_reference();
             }
-            st.toast = Some(if place { "imagem colocada no quadro" } else { "imagem nas referências" }.into());
+            st.toast = Some(
+                if place {
+                    "imagem colocada no quadro"
+                } else {
+                    "imagem nas referências"
+                }
+                .into(),
+            );
             st.visual.tab = Tab::Paint;
         } else {
             st.toast = Some("abra um storyboard na pintura para receber a imagem".into());
@@ -601,7 +715,8 @@ impl App {
 
     fn visual_lace_tool(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
-        let top = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 34.0));
+        let top =
+            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 34.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
             ui.horizontal(|ui| {
                 ui.label(kit::icon(icons::FEATHER, 15.0).color(p.muted));
@@ -610,7 +725,8 @@ impl App {
                     if kit::primary(ui, "inserir no 3D", p).clicked() {
                         st.lace.ensure();
                         if let Some(doc) = st.lace.doc.as_ref() {
-                            let name = format!("renda {}", st.lace.spec.style.label().to_lowercase());
+                            let name =
+                                format!("renda {}", st.lace.spec.style.label().to_lowercase());
                             let doc = doc.clone();
                             st.model.insert_lace(&doc, &name);
                             st.visual.tab = Tab::Model;
@@ -630,7 +746,9 @@ impl App {
                                 st.visual.tool = None;
                                 st.toast = Some("renda colocada no quadro".into());
                             } else {
-                                st.toast = Some("abra um storyboard na pintura para receber a renda".into());
+                                st.toast = Some(
+                                    "abra um storyboard na pintura para receber a renda".into(),
+                                );
                             }
                         }
                     }
@@ -649,20 +767,31 @@ impl App {
     fn visual_print_tool(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
         let ctx = ui.ctx().clone();
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            return;
+        };
         self.images.open(&root, &ctx);
         self.images.poll(&ctx);
-        let top = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
+        let top =
+            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
             ui.horizontal(|ui| {
                 ui.label(kit::icon(icons::FILTER, 15.0).color(p.muted));
-                ui.label(RichText::new("retícula").font(kit::medium(14.0)).color(p.text));
+                ui.label(
+                    RichText::new("retícula")
+                        .font(kit::medium(14.0))
+                        .color(p.text),
+                );
             });
         });
         let saved = st.visual.print.ui(ui, p, &self.images.entries);
         if let Some(path) = saved {
             self.images.rescan();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("imagem").to_string();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("imagem")
+                .to_string();
             st.toast = Some(format!("Retícula salva: {name}"));
         }
         self.images.poll(&ctx);
@@ -681,15 +810,28 @@ fn truncate(s: &str, n: usize) -> String {
 /// Draw a picture filling `rect`, cropped to its aspect (the library's mosaic
 /// uses the same trick). `w` and `h` come from the index so even a picture
 /// without a loaded preview keeps its proportions.
-fn painter_image_cover(ui: &egui::Ui, tex: egui::TextureId, rect: egui::Rect, _name: &str, w: &u32, h: &u32) {
+fn painter_image_cover(
+    ui: &egui::Ui,
+    tex: egui::TextureId,
+    rect: egui::Rect,
+    _name: &str,
+    w: &u32,
+    h: &u32,
+) {
     let aspect = if *h > 0 { *w as f32 / *h as f32 } else { 1.0 };
     let target = rect.width() / rect.height().max(1.0);
     let uv = if aspect > target {
         let k = target / aspect;
-        egui::Rect::from_min_max(egui::pos2((1.0 - k) * 0.5, 0.0), egui::pos2(1.0 - (1.0 - k) * 0.5, 1.0))
+        egui::Rect::from_min_max(
+            egui::pos2((1.0 - k) * 0.5, 0.0),
+            egui::pos2(1.0 - (1.0 - k) * 0.5, 1.0),
+        )
     } else {
         let k = aspect / target;
-        egui::Rect::from_min_max(egui::pos2(0.0, (1.0 - k) * 0.5), egui::pos2(1.0, 1.0 - (1.0 - k) * 0.5))
+        egui::Rect::from_min_max(
+            egui::pos2(0.0, (1.0 - k) * 0.5),
+            egui::pos2(1.0, 1.0 - (1.0 - k) * 0.5),
+        )
     };
     ui.painter().image(tex, rect, uv, Color32::WHITE);
 }

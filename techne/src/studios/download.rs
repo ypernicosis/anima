@@ -25,7 +25,19 @@ pub struct Downloads {
 
 impl Default for Downloads {
     fn default() -> Self {
-        Downloads { open: false, url: String::new(), mode: Mode::Video, quality: "1080".into(), playlist: false, folder: "Filmes/Baixados".into(), log: String::new(), busy: None, recent: Vec::new(), notice: None, folder_loaded: false }
+        Downloads {
+            open: false,
+            url: String::new(),
+            mode: Mode::Video,
+            quality: "1080".into(),
+            playlist: false,
+            folder: "Filmes/Baixados".into(),
+            log: String::new(),
+            busy: None,
+            recent: Vec::new(),
+            notice: None,
+            folder_loaded: false,
+        }
     }
 }
 
@@ -33,13 +45,17 @@ impl Downloads {
     pub fn open_video(&mut self) {
         self.open = true;
         self.mode = Mode::Video;
-        if self.folder.trim().is_empty() { self.folder = "Filmes/Baixados".into(); }
+        if self.folder.trim().is_empty() {
+            self.folder = "Filmes/Baixados".into();
+        }
     }
 
     pub fn open_audio(&mut self) {
         self.open = true;
         self.mode = Mode::Audio;
-        if self.folder.trim().is_empty() || self.folder == "Filmes/Baixados" { self.folder = "Áudio/Baixados".into(); }
+        if self.folder.trim().is_empty() || self.folder == "Filmes/Baixados" {
+            self.folder = "Áudio/Baixados".into();
+        }
     }
 
     #[allow(dead_code)]
@@ -52,7 +68,13 @@ impl Downloads {
             return;
         }
         let _ = fetch::save_folder(root, &self.folder);
-        let req = Request { url: self.url.clone(), mode: self.mode, quality: self.quality.clone(), playlist: self.playlist, folder: self.folder.clone() };
+        let req = Request {
+            url: self.url.clone(),
+            mode: self.mode,
+            quality: self.quality.clone(),
+            playlist: self.playlist,
+            folder: self.folder.clone(),
+        };
         let root = root.to_path_buf();
         let (tx, rx) = mpsc::channel();
         self.busy = Some(rx);
@@ -69,11 +91,32 @@ impl Downloads {
         let Some(rx) = &self.busy else { return out };
         match rx.try_recv() {
             Ok(Ok((path, log))) => {
-                self.log = log.chars().rev().take(12000).collect::<String>().chars().rev().collect();
-                let rel = path.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| path.to_string_lossy().into_owned());
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| rel.clone());
-                let rec = Record { url: self.url.clone(), title, path: rel, site: fetch::site(&self.url).into(), at: chrono::Local::now().timestamp_millis() };
-                if let Err(e) = fetch::add_history(root, rec) { self.notice = Some(e); }
+                self.log = log
+                    .chars()
+                    .rev()
+                    .take(12000)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                let rel = path
+                    .strip_prefix(root)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+                let title = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| rel.clone());
+                let rec = Record {
+                    url: self.url.clone(),
+                    title,
+                    path: rel,
+                    site: fetch::site(&self.url).into(),
+                    at: chrono::Local::now().timestamp_millis(),
+                };
+                if let Err(e) = fetch::add_history(root, rec) {
+                    self.notice = Some(e);
+                }
                 self.notice = Some(format!("Baixado: {}", path.display()));
                 self.recent = fetch::load_history(root);
                 self.busy = None;
@@ -87,7 +130,9 @@ impl Downloads {
                 self.notice = Some("O yt-dlp terminou sem resposta.".into());
                 self.busy = None;
             }
-            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(400)),
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(400))
+            }
         }
         out
     }

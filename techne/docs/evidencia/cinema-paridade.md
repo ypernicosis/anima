@@ -131,3 +131,44 @@
   sliders + LUT (editor gráfico de curvas de projeto fica no EaseIt); o cache
   de retomada é por job (quadros RGBA), não um cache semântico por clipe;
   codecs além de h264/h265/vp9 e legendas/multicâmera ficam fora.
+
+
+## fechamento da mission (rigs/shape keys, GIF/MP4 2D, áudio de vídeo, curvas, cache)
+
+- **3D / rig**: `gltf.rs` importa `skins` (joints + inverse bind matrices),
+  `JOINTS_0`/`WEIGHTS_0`, `targets[].POSITION` (morph targets) e animações
+  `weights`; `anim3d.rs` ganhou `Bone`/`BoneTrack` (hierarquia), `SkinBinding`
+  (linear blend skinning na CPU), `MorphBinding`/`MorphTarget`
+  (shape keys com peso animável), `Action.{bones,morphs}` e seleção de
+  action. `deform_mesh` aplica morph + skinning antes do rasterizador
+  (`MeshView` com identidade para malhas skinned) e `pose_bones` resolve a
+  pose por hierarquia. A UI 3D lista actions, ossos (com loc/rot/esc e
+  “chavear osso”) e shape keys (peso + “chavear”); canais de ossos e shapes
+  entram no dope sheet; `key_bone`/`key_morph_weight` gravam na action ativa.
+  Prova: `anim3d::tests::importa_skin_armature_shape_keys_e_anima_rig` e
+  `o_palco_3d_expoe_action_ossos_e_shape_keys_e_chaveia`.
+  Limite restante: autoria de armature/deltas no visual modeling (o rig entra
+  por glTF; o cinema salva, anima e renderiza; `.tmodel` não exporta rig).
+  NLA avançado com blend de faixas continua opcional/fora (actions tocam uma
+  por vez).
+- **2D**: `Animation2D::export_gif` (GIF89a com holds), `export_mp4` (ffmpeg,
+  respeitando o `ExportSettings` do projeto) e `to_storyboard`; a UI 2D ganhou
+  “exportar GIF…”, “exportar MP4…” e “converter em .storyboard” para fontes
+  `.clip`/PSD/imagem, tornando holds editáveis numa cópia no cofre. Prova:
+  `anim2d::tests::exporta_gif_e_mp4_da_animacao_e_converte_em_storyboard_editavel`
+  e `fonte_2d_importada_vira_storyboard_editavel_pela_ui`.
+- **NLE**: `mix_audio` agora puxa o som embutido de clipes de vídeo (na faixa
+  de vídeo ou de áudio), além de `Comp::audio` e clipes de áudio; 4 codecs
+  (`h264`, `h265`, `vp9`, `mpeg4`); `NleCache.frames` cacheia quadros da
+  timeline (limite 64 MiB) além dos renderers 2D/3D/imagens/LUTs; a UI ganhou
+  editor gráfico de curvas de tom (master/R/G/B, adicionar/arrastar/remover
+  pontos) no grade mestre e no clipe. Prova:
+  `cache_de_timeline_reusa_quadros_e_limpa`,
+  `audio_de_video_na_faixa_de_video_entra_na_mixagem_e_mpeg4_exporta`,
+  `o_editor_de_curva_de_tom_adiciona_e_arrasta_pontos`.
+- **fila**: além do snapshot de `ExportSettings` e do cache de quadros por job,
+  `save_document` grava `.tcinema` como pacote atômico e `open` lê o pacote
+  (com fallback JSON); o fluxo de aceite continua passando.
+- **docs**: `PARIDADE.md`, `CINEMATICA.md`, `ESTUDIOS.md`, `FORMATOS.md`,
+  `MODELAGEM.md` e este arquivo atualizados; screenshots de evidência
+  `cinema-anim3d.png`, `cinema-anim2d.png`, `cinema-edicao.png`.

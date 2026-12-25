@@ -6,7 +6,11 @@ use techne_core::daw::Peaks;
 pub(super) fn color(hex: &str) -> Color32 {
     let h = hex.trim().trim_start_matches('#');
     if h.len() >= 6 {
-        if let (Ok(r), Ok(g), Ok(b)) = (u8::from_str_radix(&h[0..2], 16), u8::from_str_radix(&h[2..4], 16), u8::from_str_radix(&h[4..6], 16)) {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        ) {
             return Color32::from_rgb(r, g, b);
         }
     }
@@ -18,7 +22,14 @@ pub(super) fn alpha(c: Color32, a: f32) -> Color32 {
 }
 
 /// Draw the min/max envelope of source time `t0..t1` into `rect`.
-pub(super) fn draw(painter: &egui::Painter, rect: Rect, peaks: &Peaks, t0: f64, t1: f64, color: Color32) {
+pub(super) fn draw(
+    painter: &egui::Painter,
+    rect: Rect,
+    peaks: &Peaks,
+    t0: f64,
+    t1: f64,
+    color: Color32,
+) {
     if rect.width() < 1.0 || rect.height() < 2.0 || t1 <= t0 {
         return;
     }
@@ -40,7 +51,13 @@ pub(super) fn draw(painter: &egui::Painter, rect: Rect, peaks: &Peaks, t0: f64, 
 }
 
 /// The whole source with a highlighted window (the clip inspector).
-pub(super) fn draw_source(painter: &egui::Painter, rect: Rect, peaks: &Peaks, color: Color32, region: Option<(f64, f64)>) {
+pub(super) fn draw_source(
+    painter: &egui::Painter,
+    rect: Rect,
+    peaks: &Peaks,
+    color: Color32,
+    region: Option<(f64, f64)>,
+) {
     if rect.width() < 1.0 || rect.height() < 2.0 {
         return;
     }
@@ -48,7 +65,11 @@ pub(super) fn draw_source(painter: &egui::Painter, rect: Rect, peaks: &Peaks, co
     if let Some((a, b)) = region {
         let x0 = rect.left() + (a / dur).clamp(0.0, 1.0) as f32 * rect.width();
         let x1 = rect.left() + (b / dur).clamp(0.0, 1.0) as f32 * rect.width();
-        painter.rect_filled(egui::Rect::from_x_y_ranges(x0.min(x1)..=x1.max(x0), rect.y_range()), 0.0, alpha(color, 0.13));
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(x0.min(x1)..=x1.max(x0), rect.y_range()),
+            0.0,
+            alpha(color, 0.13),
+        );
     }
     draw(painter, rect, peaks, 0.0, dur, color);
 }
@@ -57,6 +78,10 @@ pub(super) fn level_bar(painter: &egui::Painter, rect: Rect, v: f32, color: Colo
     painter.rect_filled(rect, 2.0, bg);
     let w = (rect.width() * v.clamp(0.0, 1.0)).max(0.0);
     if w > 0.5 {
-        painter.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(w, rect.height())), 2.0, color);
+        painter.rect_filled(
+            egui::Rect::from_min_size(rect.min, egui::vec2(w, rect.height())),
+            2.0,
+            color,
+        );
     }
 }

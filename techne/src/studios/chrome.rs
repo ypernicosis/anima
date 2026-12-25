@@ -199,11 +199,7 @@ pub fn status_bar_hints(ui: &mut Ui, left: &str, hints: &[(&str, &str)], p: Pale
 /// The "painéis" menu of the shared studio header: opens and closes the dock
 /// panels, switches between workspace presets and restores the default layout
 /// (two columns, default height). Returns true when the workspace changed.
-pub fn workspace_menu(
-    ui: &mut Ui,
-    p: Palette,
-    ws: &mut crate::studios::dock::Workspace,
-) -> bool {
+pub fn workspace_menu(ui: &mut Ui, p: Palette, ws: &mut crate::studios::dock::Workspace) -> bool {
     use crate::studios::dock::{self, Layout};
     let mut changed = false;
     ui.scope(|ui| {

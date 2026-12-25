@@ -34,19 +34,28 @@
 //! still.save_png(std::path::Path::new("saida.png"), 16).unwrap();
 //! ```
 
+pub mod agx;
+pub mod anim;
 pub mod assets;
 pub mod atmos;
 pub mod city;
+pub mod cycles_validate;
 pub mod grade;
 pub mod io;
+pub mod liquid;
 pub mod material;
 pub mod math;
 pub mod mesh;
 pub mod project;
 pub mod render;
 pub mod scene;
+pub mod smoke;
+pub mod smoke_mesh;
+pub mod smoke_validate;
+pub mod steam_ref;
 pub mod still;
 pub mod texture;
+pub mod viewport;
 
 pub use math::{rng, xform, Mat4, V3};
 pub use mesh::{
@@ -57,9 +66,10 @@ pub use project::{
     CameraKey, Grade, Haze, Look, Project, SceneEntry, SceneSpec, Shot, Sky, Sun, Sunmap, FORMAT,
 };
 pub use render::{Camera, Frame};
-pub use scene::{Object, Scene};
+pub use scene::{EntrySpan, Object, Scene};
 pub use still::{render_still, Still, StillOpts};
 pub use texture::{Map, Maps};
+pub use viewport::{ViewCamera, ViewFrame, ViewportScene};
 
 /// Version of the ported kit this crate implements.
 pub const KIT: &str = "cinematic-blender-shots (library/) — port Rust 0.1";

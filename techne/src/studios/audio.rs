@@ -26,15 +26,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use techne_core::daw::{self, Depth, Imported, MediaInfo, MixReport, Peaks, Session};
 use techne_core::daw::plugin::{FlNative, PluginParameter, PluginRef, ScanReport};
+use techne_core::daw::{self, Depth, Imported, MediaInfo, MixReport, Peaks, Session};
 use techne_core::native::{Kind as NativeKind, Package};
 
 /// Sentinel slot for a track instrument (not an insert index).
 pub(crate) const INSTRUMENT_SLOT: usize = usize::MAX;
 
 fn config_path(root: &Path, name: &str) -> PathBuf {
-    techne_core::vault::config_dir(root).join("techne").join(name)
+    techne_core::vault::config_dir(root)
+        .join("techne")
+        .join(name)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -83,7 +85,14 @@ fn samples_default() -> Vec<String> {
 
 impl Default for Beat {
     fn default() -> Self {
-        Beat { bpm: bpm_default(), steps: tracks_default(), samples: vec![String::new(); 4], playing: false, step: 0, last: None }
+        Beat {
+            bpm: bpm_default(),
+            steps: tracks_default(),
+            samples: vec![String::new(); 4],
+            playing: false,
+            step: 0,
+            last: None,
+        }
     }
 }
 
@@ -339,13 +348,27 @@ impl Audio {
         let mut files = Vec::new();
         for e in techne_core::vault::list(root) {
             if !e.folder && techne_core::audio::is_audio(&e.path) {
-                let title = e.path.rsplit('/').next().unwrap_or(&e.path).rsplit_once('.').map(|x| x.0.to_string()).unwrap_or_else(|| e.path.clone());
-                files.push(Media { path: e.path, title });
+                let title = e
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&e.path)
+                    .rsplit_once('.')
+                    .map(|x| x.0.to_string())
+                    .unwrap_or_else(|| e.path.clone());
+                files.push(Media {
+                    path: e.path,
+                    title,
+                });
             }
         }
         files.sort_by_key(|m| m.path.to_lowercase());
         self.files = files;
-        if self.selected.as_ref().is_some_and(|s| !self.files.iter().any(|m| &m.path == s)) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|s| !self.files.iter().any(|m| &m.path == s))
+        {
             self.selected = None;
             self.peaks = None;
             self.stop_legacy();
@@ -451,13 +474,30 @@ impl Audio {
 
     fn restore_state(&mut self, root: &Path) {
         let path = config_path(root, "audio-state.json");
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return };
-        let Some(mut sess) = v.get("session").and_then(|s| serde_json::from_value::<Session>(s.clone()).ok()) else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return;
+        };
+        let Some(mut sess) = v
+            .get("session")
+            .and_then(|s| serde_json::from_value::<Session>(s.clone()).ok())
+        else {
+            return;
+        };
         sess.normalize();
         self.session = Some(sess);
-        self.base = v["base"].as_str().map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| root.to_path_buf());
-        self.project_folder = v["project"].as_str().map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| self.base.clone());
+        self.base = v["base"]
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| root.to_path_buf());
+        self.project_folder = v["project"]
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| self.base.clone());
         self.session_path = v["path"].as_str().map(PathBuf::from);
         self.tab = match v["tab"].as_str().unwrap_or("arranjo") {
             "mixer" => Tab::Mixer,
@@ -467,7 +507,11 @@ impl Audio {
             "gravar" => Tab::Record,
             _ => Tab::Arrange,
         };
-        self.zoom = v["zoom"].as_f64().map(|x| x as f32).unwrap_or(10.0).clamp(0.5, 4000.0);
+        self.zoom = v["zoom"]
+            .as_f64()
+            .map(|x| x as f32)
+            .unwrap_or(10.0)
+            .clamp(0.5, 4000.0);
         self.scroll = v["scroll"].as_f64().unwrap_or(0.0).max(0.0) as f32;
         self.snap_beats = v["snap_beats"].as_f64().unwrap_or(0.25);
         self.snap_on = v["snap_on"].as_bool().unwrap_or(true);
@@ -475,7 +519,13 @@ impl Audio {
         self.playhead = v["playhead"].as_f64().unwrap_or(0.0).max(0.0);
         self.fit_pending = 0;
         self.selected_track = 0;
-        self.selected_clip = self.session.as_ref().and_then(|s| s.tracks.first().map(|t| !t.clips.is_empty()).filter(|x| *x).map(|_| (0, 0)));
+        self.selected_clip = self.session.as_ref().and_then(|s| {
+            s.tracks
+                .first()
+                .map(|t| !t.clips.is_empty())
+                .filter(|x| *x)
+                .map(|_| (0, 0))
+        });
         self.invalidate(true);
         self.ensure_all_peaks();
     }
@@ -491,7 +541,15 @@ impl Audio {
         self.duration = techne_core::audio::duration(&abs).unwrap_or(0.0);
         self.start = 0.0;
         self.end = self.duration;
-        self.output_name = format!("{}-corte", path.rsplit('/').next().unwrap_or(path).rsplit_once('.').map(|x| x.0.to_string()).unwrap_or_else(|| "audio".into()));
+        self.output_name = format!(
+            "{}-corte",
+            path.rsplit('/')
+                .next()
+                .unwrap_or(path)
+                .rsplit_once('.')
+                .map(|x| x.0.to_string())
+                .unwrap_or_else(|| "audio".into())
+        );
         let (tx, rx) = mpsc::channel();
         let path2 = path.to_string();
         std::thread::spawn(move || {
@@ -524,7 +582,11 @@ impl Audio {
         self.dirty = true;
         self.tab = Tab::Arrange;
         self.selected_track = 0;
-        self.selected_clip = Some((0, 0)).filter(|_| self.session.as_ref().is_some_and(|s| !s.tracks.is_empty() && !s.tracks[0].clips.is_empty()));
+        self.selected_clip = Some((0, 0)).filter(|_| {
+            self.session
+                .as_ref()
+                .is_some_and(|s| !s.tracks.is_empty() && !s.tracks[0].clips.is_empty())
+        });
         self.playhead = 0.0;
         self.zoom = 10.0;
         self.scroll = 0.0;
@@ -533,17 +595,31 @@ impl Audio {
         self.clear_undo();
         self.invalidate(false);
         self.ensure_all_peaks();
-        self.status = Some(format!("{} — {}", self.session.as_ref().map(|s| s.name.clone()).unwrap_or_default(), imported.note));
+        self.status = Some(format!(
+            "{} — {}",
+            self.session
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_default(),
+            imported.note
+        ));
     }
 
     pub(crate) fn open_folder_dialog(&mut self) {
-        if let Some(f) = rfd::FileDialog::new().set_title("Abrir uma pasta de stems como sessão").pick_folder() {
+        if let Some(f) = rfd::FileDialog::new()
+            .set_title("Abrir uma pasta de stems como sessão")
+            .pick_folder()
+        {
             self.open_folder(f);
         }
     }
 
     pub(crate) fn open_session_dialog(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().add_filter("Sessão techne", &["taudio"]).set_title("Abrir sessão de áudio").pick_file() {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Sessão techne", &["taudio"])
+            .set_title("Abrir sessão de áudio")
+            .pick_file()
+        {
             if let Err(e) = self.open_session_path(&path) {
                 self.status = Some(e);
             }
@@ -553,17 +629,29 @@ impl Audio {
     pub(crate) fn open_session_path(&mut self, path: &Path) -> Result<(), String> {
         let pkg = Package::load(path)?;
         if pkg.content.get("tracks").is_some() {
-            let mut sess: Session = serde_json::from_value(pkg.content.clone()).map_err(|e| format!("sessão inválida: {e}"))?;
+            let mut sess: Session = serde_json::from_value(pkg.content.clone())
+                .map_err(|e| format!("sessão inválida: {e}"))?;
             sess.normalize();
             let base = daw::base_dir(&sess, Some(path));
-            self.base = if base.as_os_str().is_empty() { path.parent().unwrap_or(Path::new(".")).to_path_buf() } else { base };
-            self.project_folder = path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.base.clone());
+            self.base = if base.as_os_str().is_empty() {
+                path.parent().unwrap_or(Path::new(".")).to_path_buf()
+            } else {
+                base
+            };
+            self.project_folder = path
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| self.base.clone());
             self.session = Some(sess);
             self.session_path = Some(path.to_path_buf());
             self.dirty = false;
             self.tab = Tab::Arrange;
             self.selected_track = 0;
-            self.selected_clip = Some((0, 0)).filter(|_| self.session.as_ref().is_some_and(|s| !s.tracks.is_empty() && !s.tracks[0].clips.is_empty()));
+            self.selected_clip = Some((0, 0)).filter(|_| {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| !s.tracks.is_empty() && !s.tracks[0].clips.is_empty())
+            });
             self.playhead = 0.0;
             self.scroll = 0.0;
             self.track_scroll = 0.0;
@@ -589,9 +677,21 @@ impl Audio {
                 }
             }
         }
-        self.start = pkg.content.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        self.end = pkg.content.get("end").and_then(|v| v.as_f64()).unwrap_or(self.duration);
-        self.gain = pkg.content.get("gain").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        self.start = pkg
+            .content
+            .get("start")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        self.end = pkg
+            .content
+            .get("end")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(self.duration);
+        self.gain = pkg
+            .content
+            .get("gain")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         if let Some(b) = pkg.content.get("beat") {
             if let Ok(b) = serde_json::from_value(b.clone()) {
                 self.beat = b;
@@ -607,11 +707,23 @@ impl Audio {
             self.status = Some("Nenhuma sessão aberta.".into());
             return;
         };
-        let mut path = if force_as { None } else { self.session_path.clone() };
+        let mut path = if force_as {
+            None
+        } else {
+            self.session_path.clone()
+        };
         if path.is_none() {
             let name = format!("{}.taudio", techne_core::techne::slug(&sess.name));
-            let folder = if self.project_folder.as_os_str().is_empty() { self.base.clone() } else { self.project_folder.clone() };
-            path = rfd::FileDialog::new().add_filter("Sessão techne", &["taudio"]).set_directory(&folder).set_file_name(name).save_file();
+            let folder = if self.project_folder.as_os_str().is_empty() {
+                self.base.clone()
+            } else {
+                self.project_folder.clone()
+            };
+            path = rfd::FileDialog::new()
+                .add_filter("Sessão techne", &["taudio"])
+                .set_directory(&folder)
+                .set_file_name(name)
+                .save_file();
         }
         let Some(path) = path else { return };
         match self.write_session(&path) {
@@ -625,7 +737,9 @@ impl Audio {
     }
 
     fn write_session(&mut self, path: &Path) -> Result<(), String> {
-        let Some(sess) = self.session.as_mut() else { return Err("Nenhuma sessão aberta.".into()) };
+        let Some(sess) = self.session.as_mut() else {
+            return Err("Nenhuma sessão aberta.".into());
+        };
         let parent = path.parent().unwrap_or(Path::new("."));
         let mut out = sess.clone();
         out.base = daw::session::relative_from(parent, &self.base);
@@ -646,17 +760,32 @@ impl Audio {
         if self.session.is_none() {
             // A folder around the files becomes the project base.
             let base = common_parent(&audio);
-            let mut sess = Session::new(&base.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sessão".into()), 120.0);
+            let mut sess = Session::new(
+                &base
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "sessão".into()),
+                120.0,
+            );
             sess.base = base.to_string_lossy().replace('\\', "/");
             sess.sample_rate = 48000;
             for p in &audio {
-                let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "faixa".into());
+                let name = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "faixa".into());
                 let dur = daw::meta::duration(p);
                 if dur <= 0.0 {
                     continue;
                 }
-                let source = p.strip_prefix(&base).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| p.to_string_lossy().replace('\\', "/"));
-                let mut t = daw::Track { name: name.clone(), ..Default::default() };
+                let source = p
+                    .strip_prefix(&base)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| p.to_string_lossy().replace('\\', "/"));
+                let mut t = daw::Track {
+                    name: name.clone(),
+                    ..Default::default()
+                };
                 t.clips.push(daw::Clip::new(&name, &source, 0.0, dur));
                 sess.tracks.push(t);
             }
@@ -675,24 +804,38 @@ impl Audio {
             self.fit_pending = 3;
             self.invalidate(true);
             self.ensure_all_peaks();
-            self.status = Some(format!("{} faixas na sessão", self.session.as_ref().map(|s| s.tracks.len()).unwrap_or(0)));
+            self.status = Some(format!(
+                "{} faixas na sessão",
+                self.session.as_ref().map(|s| s.tracks.len()).unwrap_or(0)
+            ));
             return;
         }
         self.push_undo_label("adicionar faixas");
         let at = self.playhead;
         let mut added = 0;
         for p in &audio {
-            let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "faixa".into());
+            let name = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "faixa".into());
             let dur = daw::meta::duration(p);
             if dur <= 0.0 {
                 continue;
             }
-            let source = p.strip_prefix(&self.base).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| p.to_string_lossy().replace('\\', "/"));
-            let track = daw::Track { name: name.clone(), ..Default::default() };
+            let source = p
+                .strip_prefix(&self.base)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| p.to_string_lossy().replace('\\', "/"));
+            let track = daw::Track {
+                name: name.clone(),
+                ..Default::default()
+            };
             if let Some(sess) = self.session.as_mut() {
                 sess.tracks.push(track);
                 let ti = sess.tracks.len() - 1;
-                sess.tracks[ti].clips.push(daw::Clip::new(&name, &source, at, dur));
+                sess.tracks[ti]
+                    .clips
+                    .push(daw::Clip::new(&name, &source, at, dur));
                 sess.normalize();
                 added += 1;
                 self.selected_track = ti;
@@ -708,7 +851,15 @@ impl Audio {
     }
 
     pub(crate) fn add_audio_dialog(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new().add_filter("Áudio", &["wav", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "opus", "aac"]).pick_files() {
+        if let Some(paths) = rfd::FileDialog::new()
+            .add_filter(
+                "Áudio",
+                &[
+                    "wav", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "opus", "aac",
+                ],
+            )
+            .pick_files()
+        {
             self.add_audio_files(paths);
         }
     }
@@ -760,7 +911,11 @@ impl Audio {
 
     pub(crate) fn ensure_peaks(&mut self, abs: PathBuf) {
         let key = abs.to_string_lossy().into_owned();
-        if self.peaks_cache.contains_key(&key) || self.peaks_failed.contains(&key) || self.peaks_queue.contains(&abs) || self.peaks_waiting.contains(&abs) {
+        if self.peaks_cache.contains_key(&key)
+            || self.peaks_failed.contains(&key)
+            || self.peaks_queue.contains(&abs)
+            || self.peaks_waiting.contains(&abs)
+        {
             return;
         }
         if self.peak_dir.as_os_str().is_empty() {
@@ -771,7 +926,9 @@ impl Audio {
 
     fn pump_peaks(&mut self) {
         while self.peaks_busy < 2 {
-            let Some(abs) = self.peaks_queue.pop_front() else { break };
+            let Some(abs) = self.peaks_queue.pop_front() else {
+                break;
+            };
             let key = abs.to_string_lossy().into_owned();
             if self.peaks_cache.contains_key(&key) {
                 continue;
@@ -799,7 +956,9 @@ impl Audio {
 
     pub(crate) fn peaks_for(&self, source: &str) -> Option<Arc<Peaks>> {
         let abs = self.abs_source(source);
-        self.peaks_cache.get(&abs.to_string_lossy().into_owned()).cloned()
+        self.peaks_cache
+            .get(&abs.to_string_lossy().into_owned())
+            .cloned()
     }
 
     pub(crate) fn info_for(&mut self, source: &str) -> Option<&MediaInfo> {
@@ -841,9 +1000,20 @@ impl Audio {
     }
 
     pub(crate) fn open_plugin_params(&mut self, track: usize, slot: usize) {
-        let Some(p) = self.session.as_ref().and_then(|s| s.tracks.get(track)).and_then(|t| {
-            if slot == INSTRUMENT_SLOT { t.instrument.clone() } else { t.plugins.get(slot).cloned() }
-        }) else { return };
+        let Some(p) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.tracks.get(track))
+            .and_then(|t| {
+                if slot == INSTRUMENT_SLOT {
+                    t.instrument.clone()
+                } else {
+                    t.plugins.get(slot).cloned()
+                }
+            })
+        else {
+            return;
+        };
         if self.plugin_params_job.is_some() {
             return;
         }
@@ -857,7 +1027,12 @@ impl Audio {
     }
 
     pub(crate) fn import_midi_for_track(&mut self, track: usize) {
-        let Some(path) = rfd::FileDialog::new().add_filter("MIDI", &["mid", "midi"]).pick_file() else { return };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("MIDI", &["mid", "midi"])
+            .pick_file()
+        else {
+            return;
+        };
         match daw::midi::Midi::read(&path) {
             Ok(midi) => {
                 let notes = midi.session_notes();
@@ -866,7 +1041,9 @@ impl Audio {
                 if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(track)) {
                     t.midi = notes;
                     if t.instrument.is_none() {
-                        self.plugin_notice = Some("MIDI importado; escolha um instrumento AU/VST3i para tocar.".into());
+                        self.plugin_notice = Some(
+                            "MIDI importado; escolha um instrumento AU/VST3i para tocar.".into(),
+                        );
                     }
                 }
                 if let Some(s) = &mut self.session {
@@ -881,9 +1058,20 @@ impl Audio {
     }
 
     pub(crate) fn open_native_editor(&mut self, track: usize, slot: usize) {
-        let Some(p) = self.session.as_ref().and_then(|s| s.tracks.get(track)).and_then(|t| {
-            if slot == INSTRUMENT_SLOT { t.instrument.clone() } else { t.plugins.get(slot).cloned() }
-        }) else { return };
+        let Some(p) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.tracks.get(track))
+            .and_then(|t| {
+                if slot == INSTRUMENT_SLOT {
+                    t.instrument.clone()
+                } else {
+                    t.plugins.get(slot).cloned()
+                }
+            })
+        else {
+            return;
+        };
         if p.is_fl_studio() {
             self.plugin_notice = Some("O editor do FL Studio AU não entrega a interface neste host: só aparece o placeholder do wrapper. Use \"renderizar projeto FL\" para tocar os plugins nativos via FL Studio.".into());
             return;
@@ -891,7 +1079,9 @@ impl Audio {
         #[cfg(target_os = "macos")]
         {
             self.close_native_editor();
-            let Some((window, ptr)) = au_window::AuWindow::create(&format!("{} · editor", p.name), 1100.0, 760.0) else {
+            let Some((window, ptr)) =
+                au_window::AuWindow::create(&format!("{} · editor", p.name), 1100.0, 760.0)
+            else {
                 self.plugin_notice = Some("Não consegui criar a janela do editor.".into());
                 return;
             };
@@ -904,7 +1094,8 @@ impl Audio {
                     self.native_editor = Some(editor);
                     self.editor_window = Some(window);
                     self.editor_target = Some((track, slot));
-                    self.plugin_notice = Some(format!("Editor de {} aberto numa janela separada.", p.name));
+                    self.plugin_notice =
+                        Some(format!("Editor de {} aberto numa janela separada.", p.name));
                 }
                 Err(e) => {
                     window.close();
@@ -934,16 +1125,22 @@ impl Audio {
 
     pub(crate) fn capture_editor_state(&mut self) {
         #[cfg(target_os = "macos")]
-        if let (Some(mut ed), Some((track, slot))) = (self.native_editor.take(), self.editor_target) {
+        if let (Some(mut ed), Some((track, slot))) = (self.native_editor.take(), self.editor_target)
+        {
             match ed.save_state() {
                 Ok(state) => {
                     let n = state.len();
                     if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(track)) {
-                        let p = if slot == INSTRUMENT_SLOT { t.instrument.as_mut() } else { t.plugins.get_mut(slot) };
+                        let p = if slot == INSTRUMENT_SLOT {
+                            t.instrument.as_mut()
+                        } else {
+                            t.plugins.get_mut(slot)
+                        };
                         if let Some(p) = p {
                             p.state = state;
                             self.dirty = true;
-                            self.plugin_notice = Some(format!("Estado do editor salvo ({n} bytes)."));
+                            self.plugin_notice =
+                                Some(format!("Estado do editor salvo ({n} bytes)."));
                         }
                     }
                     // keep the editor alive after the state snapshot
@@ -958,9 +1155,20 @@ impl Audio {
     }
 
     pub(crate) fn capture_plugin_state(&mut self, track: usize, slot: usize) {
-        let Some(p) = self.session.as_ref().and_then(|s| s.tracks.get(track)).and_then(|t| {
-            if slot == INSTRUMENT_SLOT { t.instrument.clone() } else { t.plugins.get(slot).cloned() }
-        }) else { return };
+        let Some(p) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.tracks.get(track))
+            .and_then(|t| {
+                if slot == INSTRUMENT_SLOT {
+                    t.instrument.clone()
+                } else {
+                    t.plugins.get(slot).cloned()
+                }
+            })
+        else {
+            return;
+        };
         if self.plugin_state_job.is_some() {
             return;
         }
@@ -977,7 +1185,12 @@ impl Audio {
         if self.fl_render_job.is_some() {
             return;
         }
-        let Some(flp) = rfd::FileDialog::new().add_filter("Projeto FL Studio", &["flp"]).pick_file() else { return };
+        let Some(flp) = rfd::FileDialog::new()
+            .add_filter("Projeto FL Studio", &["flp"])
+            .pick_file()
+        else {
+            return;
+        };
         self.start_fl_render(root, flp);
     }
 
@@ -987,7 +1200,10 @@ impl Audio {
         }
         let dest = root.join("Áudio/FL Studio");
         let temp = config_path(root, "fl-render");
-        let stem = flp.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "projeto".into());
+        let stem = flp
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "projeto".into());
         let out = dest.join(format!("{stem}.wav"));
         let out_tmp = temp.join(format!("{stem}.wav"));
         self.plugin_notice = Some(format!("Renderizando {stem}.flp no FL Studio…"));
@@ -997,13 +1213,20 @@ impl Audio {
             let result = (|| {
                 // The click returns right away; installing, the running check and
                 // the folder preparation all happen here and report through the channel.
-                let app = daw::plugin::fl_studio_path().ok_or_else(|| "FL Studio não está instalado.".to_string())?;
-                let running = std::process::Command::new("pgrep").args(["-x", "OsxFL"]).output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
+                let app = daw::plugin::fl_studio_path()
+                    .ok_or_else(|| "FL Studio não está instalado.".to_string())?;
+                let running = std::process::Command::new("pgrep")
+                    .args(["-x", "OsxFL"])
+                    .output()
+                    .map(|o| !o.stdout.is_empty())
+                    .unwrap_or(false);
                 if running {
                     return Err("Feche o FL Studio antes de renderizar um projeto.".to_string());
                 }
                 let _ = std::fs::remove_dir_all(&temp);
-                std::fs::create_dir_all(&dest).and_then(|_| std::fs::create_dir_all(&temp)).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(&dest)
+                    .and_then(|_| std::fs::create_dir_all(&temp))
+                    .map_err(|e| e.to_string())?;
                 let _ = std::fs::remove_file(&out);
                 let status = std::process::Command::new("open")
                     .arg(&app)
@@ -1025,7 +1248,8 @@ impl Audio {
                         if m.len() > 0 && m.len() == last_len {
                             stable += 1;
                             if stable >= 3 {
-                                std::fs::copy(&out_tmp, &out).map_err(|e| format!("copiar render: {e}"))?;
+                                std::fs::copy(&out_tmp, &out)
+                                    .map_err(|e| format!("copiar render: {e}"))?;
                                 let _ = std::fs::remove_dir_all(&temp);
                                 return Ok(out);
                             }
@@ -1036,7 +1260,10 @@ impl Audio {
                     }
                     std::thread::sleep(Duration::from_millis(700));
                 }
-                Err(format!("o FL não terminou o render em 15 minutos ({})", out_tmp.display()))
+                Err(format!(
+                    "o FL não terminou o render em 15 minutos ({})",
+                    out_tmp.display()
+                ))
             })();
             let _ = tx.send(result);
         });
@@ -1052,10 +1279,8 @@ impl Audio {
                     let errs = rep.errors.len();
                     self.plugin_scanned = true;
                     self.plugin_scan_job = None;
-                    self.plugin_notice = Some(format!(
-                        "{} plugins ({errs} aviso(s))",
-                        self.plugins.len()
-                    ));
+                    self.plugin_notice =
+                        Some(format!("{} plugins ({errs} aviso(s))", self.plugins.len()));
                 }
                 Ok(Err(e)) => {
                     self.plugin_scan_job = None;
@@ -1067,7 +1292,9 @@ impl Audio {
                     self.plugin_scanned = true;
                     self.plugin_notice = Some("A varredura de plugins parou.".into());
                 }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(200))
+                }
             }
         }
         if let Some(rx) = &self.fl_render_job {
@@ -1083,7 +1310,9 @@ impl Audio {
                     self.plugin_notice = Some(e);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.fl_render_job = None,
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(300)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(300))
+                }
             }
         }
         if let Some(rx) = &self.plugin_params_job {
@@ -1099,7 +1328,9 @@ impl Audio {
                     self.plugin_notice = Some(e);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.plugin_params_job = None,
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(200))
+                }
             }
         }
         if let Some(rx) = &self.plugin_state_job {
@@ -1107,7 +1338,11 @@ impl Audio {
                 Ok(Ok((track, slot, state))) => {
                     self.plugin_state_job = None;
                     if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(track)) {
-                        let p = if slot == INSTRUMENT_SLOT { t.instrument.as_mut() } else { t.plugins.get_mut(slot) };
+                        let p = if slot == INSTRUMENT_SLOT {
+                            t.instrument.as_mut()
+                        } else {
+                            t.plugins.get_mut(slot)
+                        };
                         if let Some(p) = p {
                             let n = state.len();
                             p.state = state;
@@ -1121,7 +1356,9 @@ impl Audio {
                     self.plugin_notice = Some(e);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.plugin_state_job = None,
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(200))
+                }
             }
         }
     }
@@ -1138,7 +1375,12 @@ impl Audio {
 
     pub(crate) fn toggle_play(&mut self, root: &Path) {
         if std::env::var("TECHNE_AUDIO_DEBUG").is_ok() {
-            eprintln!("[audio] toggle_play playing={} dirty={} mix={}", self.playing, self.mix_dirty, self.mix.is_some());
+            eprintln!(
+                "[audio] toggle_play playing={} dirty={} mix={}",
+                self.playing,
+                self.mix_dirty,
+                self.mix.is_some()
+            );
         }
         if self.session.is_none() {
             if self.playing {
@@ -1158,7 +1400,11 @@ impl Audio {
         if let Some(s) = &self.session {
             let end = s.end_time();
             if end > 0.01 && self.playhead >= end - 0.01 {
-                self.playhead = if s.loop_on && s.loop_end > s.loop_start { s.loop_start } else { 0.0 };
+                self.playhead = if s.loop_on && s.loop_end > s.loop_start {
+                    s.loop_start
+                } else {
+                    0.0
+                };
             }
         }
         if self.mix_dirty || self.mix.is_none() || self.mix_metro != self.metro {
@@ -1173,7 +1419,9 @@ impl Audio {
         if self.render_job.is_some() {
             return;
         }
-        let Some(sess) = self.session.clone() else { return };
+        let Some(sess) = self.session.clone() else {
+            return;
+        };
         let base = self.base.clone();
         let (tx, rx) = mpsc::channel();
         self.render_job = Some(rx);
@@ -1184,7 +1432,14 @@ impl Audio {
         let end = sess.end_time().max(0.01);
         self.status = Some("Preparando o mix…".into());
         std::thread::spawn(move || {
-            let opts = daw::RenderOptions { start, end: Some(end), click, solo: None, normalize: false, limit: true };
+            let opts = daw::RenderOptions {
+                start,
+                end: Some(end),
+                click,
+                solo: None,
+                normalize: false,
+                limit: true,
+            };
             let r = daw::render::render(&base, &sess, &opts, &mut |p| {
                 progress.store((p * 1000.0).clamp(0.0, 1000.0) as u32, Ordering::Relaxed);
             })
@@ -1226,7 +1481,11 @@ impl Audio {
     }
 
     pub(crate) fn stop_playback(&mut self, reset: bool) {
-        let pos = if self.playing { Some(self.position()) } else { None };
+        let pos = if self.playing {
+            Some(self.position())
+        } else {
+            None
+        };
         #[cfg(feature = "audio")]
         if let Some(s) = self.sink.take() {
             s.stop();
@@ -1269,7 +1528,11 @@ impl Audio {
             if let Some(s) = &self.sink {
                 let pos = self.play_from + s.get_pos().as_secs_f64();
                 if self.play_session {
-                    let dur = self.mix.as_ref().map(|m| m.len() as f64 / 2.0 / self.mix_rate.max(1) as f64).unwrap_or(f64::MAX);
+                    let dur = self
+                        .mix
+                        .as_ref()
+                        .map(|m| m.len() as f64 / 2.0 / self.mix_rate.max(1) as f64)
+                        .unwrap_or(f64::MAX);
                     return pos.min(dur);
                 }
                 return pos;
@@ -1304,11 +1567,18 @@ impl Audio {
             if let Some(sink) = &self.sink {
                 let pos = self.play_from + sink.get_pos().as_secs_f64();
                 if let Some(sess) = &self.session {
-                    if sess.loop_on && sess.loop_end > sess.loop_start + 0.02 && pos >= sess.loop_end {
+                    if sess.loop_on
+                        && sess.loop_end > sess.loop_start + 0.02
+                        && pos >= sess.loop_end
+                    {
                         restart = Some(sess.loop_start);
                     } else if sink.empty() {
                         stopped = true;
-                        self.playhead = if sess.loop_on { sess.loop_start } else { sess.end_time() };
+                        self.playhead = if sess.loop_on {
+                            sess.loop_start
+                        } else {
+                            sess.end_time()
+                        };
                     }
                 }
             }
@@ -1319,17 +1589,21 @@ impl Audio {
                 self.restart_at(t);
             }
         }
-        self.level = self.mix.as_ref().map(|m| {
-            let p = self.position();
-            let rate = self.mix_rate.max(1) as f64;
-            let i = ((p * rate) as usize * 2).min(m.len());
-            let z = (i + 256).min(m.len());
-            let mut peak = 0.0f32;
-            for v in &m[i..z] {
-                peak = peak.max(v.abs());
-            }
-            peak
-        }).unwrap_or(0.0);
+        self.level = self
+            .mix
+            .as_ref()
+            .map(|m| {
+                let p = self.position();
+                let rate = self.mix_rate.max(1) as f64;
+                let i = ((p * rate) as usize * 2).min(m.len());
+                let z = (i + 256).min(m.len());
+                let mut peak = 0.0f32;
+                for v in &m[i..z] {
+                    peak = peak.max(v.abs());
+                }
+                peak
+            })
+            .unwrap_or(0.0);
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 
@@ -1359,7 +1633,9 @@ impl Audio {
     }
 
     pub(crate) fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo.pop() else { return false };
+        let Some(prev) = self.undo.pop() else {
+            return false;
+        };
         if let Some(cur) = self.session.replace(prev) {
             self.redo.push(cur);
         }
@@ -1370,7 +1646,9 @@ impl Audio {
     }
 
     pub(crate) fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else { return false };
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
         if let Some(cur) = self.session.replace(next) {
             self.undo.push(cur);
         }
@@ -1386,7 +1664,12 @@ impl Audio {
         }
         self.dirty = true;
         self.invalidate(true);
-        self.selected_track = self.selected_track.min(self.session.as_ref().map(|s| s.tracks.len().saturating_sub(1)).unwrap_or(0));
+        self.selected_track = self.selected_track.min(
+            self.session
+                .as_ref()
+                .map(|s| s.tracks.len().saturating_sub(1))
+                .unwrap_or(0),
+        );
         self.selected_clip = None;
         self.ensure_all_peaks();
     }
@@ -1396,7 +1679,12 @@ impl Audio {
         let t = self.position();
         if let Some(s) = &mut self.session {
             let n = s.markers.iter().filter(|m| m.kind == "user").count() + 1;
-            s.markers.push(daw::Marker { time: t, name: format!("marcador {n}"), color: "#D98B5F".into(), kind: "user".into() });
+            s.markers.push(daw::Marker {
+                time: t,
+                name: format!("marcador {n}"),
+                color: "#D98B5F".into(),
+                kind: "user".into(),
+            });
             s.normalize();
         }
         self.dirty = true;
@@ -1417,7 +1705,9 @@ impl Audio {
     // ── exports ──────────────────────────────────────────────────────
 
     fn export_mix(&mut self, path: PathBuf) {
-        let Some(sess) = self.session.clone() else { return };
+        let Some(sess) = self.session.clone() else {
+            return;
+        };
         let base = self.base.clone();
         let depth = self.export_depth;
         let normalize = self.export_normalize;
@@ -1430,7 +1720,14 @@ impl Audio {
         self.export_progress = Some(progress.clone());
         self.status = Some("Exportando o mix…".into());
         std::thread::spawn(move || {
-            let opts = daw::RenderOptions { start: 0.0, end: None, click: false, solo: None, normalize, limit: false };
+            let opts = daw::RenderOptions {
+                start: 0.0,
+                end: None,
+                click: false,
+                solo: None,
+                normalize,
+                limit: false,
+            };
             let r = daw::render::render(&base, &sess, &opts, &mut |p| {
                 progress.store((p * 1000.0) as u32, Ordering::Relaxed);
             })
@@ -1451,7 +1748,9 @@ impl Audio {
     }
 
     fn export_stems(&mut self, dir: PathBuf) {
-        let Some(sess) = self.session.clone() else { return };
+        let Some(sess) = self.session.clone() else {
+            return;
+        };
         let base = self.base.clone();
         let depth = self.export_depth;
         if self.export_job.is_some() {
@@ -1525,14 +1824,32 @@ impl Audio {
             });
         self.export_open = open;
         if do_mix {
-            let name = format!("{}-mix.wav", self.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "mix".into()));
-            let dir = if self.project_folder.as_os_str().is_empty() { PathBuf::from(".") } else { self.project_folder.clone() };
-            if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_directory(dir).set_file_name(name).save_file() {
+            let name = format!(
+                "{}-mix.wav",
+                self.session
+                    .as_ref()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "mix".into())
+            );
+            let dir = if self.project_folder.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                self.project_folder.clone()
+            };
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("WAV", &["wav"])
+                .set_directory(dir)
+                .set_file_name(name)
+                .save_file()
+            {
                 self.export_mix(path);
             }
         }
         if do_stems {
-            if let Some(dir) = rfd::FileDialog::new().set_title("Pasta para os stems").pick_folder() {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Pasta para os stems")
+                .pick_folder()
+            {
                 self.export_stems(dir);
             }
         }
@@ -1559,7 +1876,9 @@ impl Audio {
                     self.peaks_job = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.peaks_job = None,
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(200)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(200))
+                }
             }
         }
         if let Some(rx) = &self.output {
@@ -1574,7 +1893,9 @@ impl Audio {
                     self.output = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.output = None,
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(300)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(300))
+                }
             }
         }
         if let Some(r) = &mut self.record {
@@ -1618,7 +1939,9 @@ impl Audio {
         for (i, rx) in self.peaks_results.iter().enumerate() {
             match rx.try_recv() {
                 Ok((abs, r)) => done.push((i, abs, r)),
-                Err(mpsc::TryRecvError::Disconnected) => done.push((i, PathBuf::new(), Err("cache interrompido".into()))),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    done.push((i, PathBuf::new(), Err("cache interrompido".into())))
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -1633,7 +1956,8 @@ impl Audio {
             self.peaks_busy = self.peaks_busy.saturating_sub(1);
             match r {
                 Ok(p) => {
-                    self.peaks_cache.insert(abs.to_string_lossy().into_owned(), Arc::new(p));
+                    self.peaks_cache
+                        .insert(abs.to_string_lossy().into_owned(), Arc::new(p));
                 }
                 Err(_) => {
                     self.peaks_failed.insert(abs.to_string_lossy().into_owned());
@@ -1658,7 +1982,9 @@ impl Audio {
                     self.import_job = None;
                     self.status = Some("A leitura da pasta parou sem resposta.".into());
                 }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(150))
+                }
             }
         }
         // render
@@ -1678,7 +2004,11 @@ impl Audio {
                     self.mix_dirty = false;
                     self.status = Some(format!(
                         "Mix pronto · {peak:.2} dBFS · {clips} clipes · {plugs} plugin(s){}",
-                        if bad > 0 { format!(" · {bad} erro(s)") } else { String::new() }
+                        if bad > 0 {
+                            format!(" · {bad} erro(s)")
+                        } else {
+                            String::new()
+                        }
                     ));
                     if self.pending_play {
                         self.begin_playback();
@@ -1695,7 +2025,9 @@ impl Audio {
                     self.render_progress = None;
                     self.status = Some("O render parou sem resposta.".into());
                 }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100))
+                }
             }
         }
         // export
@@ -1713,7 +2045,9 @@ impl Audio {
                     self.export_job = None;
                     self.export_progress = None;
                 }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(150))
+                }
             }
         }
         let _ = root;
@@ -1724,7 +2058,9 @@ impl Audio {
     fn play_legacy(&mut self, root: &Path) {
         #[cfg(feature = "audio")]
         {
-            let Some(sel) = self.selected.clone() else { return };
+            let Some(sel) = self.selected.clone() else {
+                return;
+            };
             self.stop_legacy();
             if self.stream.is_none() {
                 match rodio::OutputStreamBuilder::open_default_stream() {
@@ -1749,7 +2085,9 @@ impl Audio {
             use rodio::Source as _;
             let from = self.start.max(0.0);
             let take = (self.end - self.start).max(0.05);
-            let src = dec.skip_duration(Duration::from_secs_f64(from)).take_duration(Duration::from_secs_f64(take));
+            let src = dec
+                .skip_duration(Duration::from_secs_f64(from))
+                .take_duration(Duration::from_secs_f64(take));
             let sink = rodio::Sink::connect_new(self.stream.as_ref().unwrap().mixer());
             sink.append(src);
             self.sink = Some(sink);
@@ -1774,8 +2112,14 @@ impl Audio {
     }
 
     fn trim(&mut self, root: &Path) {
-        let Some(sel) = self.selected.clone() else { return };
-        let name = if self.output_name.trim().is_empty() { "corte" } else { self.output_name.trim() };
+        let Some(sel) = self.selected.clone() else {
+            return;
+        };
+        let name = if self.output_name.trim().is_empty() {
+            "corte"
+        } else {
+            self.output_name.trim()
+        };
         let rel = format!("Áudio/Editados/{}.wav", techne_core::techne::slug(name));
         let src = root.join(&sel);
         let dst = root.join(&rel);
@@ -1806,10 +2150,15 @@ impl Audio {
             let _ = std::fs::create_dir_all(dir);
         }
         let mut cmd = techne_core::audio::record_cmd(&ff, &self.device, &path);
-        cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
         match cmd.spawn() {
             Ok(child) => {
-                self.record = Some(Record { child, path: path.clone(), started: Instant::now() });
+                self.record = Some(Record {
+                    child,
+                    path: path.clone(),
+                    started: Instant::now(),
+                });
                 self.status = Some("Gravando…".into());
             }
             Err(e) => self.status = Some(format!("Não consegui gravar: {e}")),
@@ -1817,7 +2166,14 @@ impl Audio {
     }
 
     fn record_stop(&mut self) -> Option<PathBuf> {
-        let Some(Record { child, path, started: _ }) = self.record.take() else { return None };
+        let Some(Record {
+            child,
+            path,
+            started: _,
+        }) = self.record.take()
+        else {
+            return None;
+        };
         // SIGINT lets ffmpeg close the WAV header; the frame never waits for it.
         #[cfg(unix)]
         let _ = unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
@@ -1827,7 +2183,11 @@ impl Audio {
             let _ = child.kill();
             child
         };
-        self.stop_job = Some(StopJob { child, path: path.clone(), deadline: Instant::now() + Duration::from_secs(2) });
+        self.stop_job = Some(StopJob {
+            child,
+            path: path.clone(),
+            deadline: Instant::now() + Duration::from_secs(2),
+        });
         self.status = Some("Finalizando a gravação…".into());
         Some(path)
     }
@@ -1888,25 +2248,26 @@ impl Audio {
         if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
-        let (space, esc, s, del, bs, cmd_s, cmd_z, cmd_shift_z, cmd_o, l, m, f2, home, plus, minus) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Space),
-                i.key_pressed(egui::Key::Escape),
-                i.key_pressed(egui::Key::S),
-                i.key_pressed(egui::Key::Delete),
-                i.key_pressed(egui::Key::Backspace),
-                i.modifiers.command && i.key_pressed(egui::Key::S),
-                i.modifiers.command && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
-                i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::Z),
-                i.modifiers.command && i.key_pressed(egui::Key::O),
-                i.key_pressed(egui::Key::L),
-                i.key_pressed(egui::Key::M),
-                i.key_pressed(egui::Key::F2),
-                i.key_pressed(egui::Key::Home),
-                i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
-                i.key_pressed(egui::Key::Minus),
-            )
-        });
+        let (space, esc, s, del, bs, cmd_s, cmd_z, cmd_shift_z, cmd_o, l, m, f2, home, plus, minus) =
+            ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Space),
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::S),
+                    i.key_pressed(egui::Key::Delete),
+                    i.key_pressed(egui::Key::Backspace),
+                    i.modifiers.command && i.key_pressed(egui::Key::S),
+                    i.modifiers.command && i.key_pressed(egui::Key::Z) && !i.modifiers.shift,
+                    i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::Z),
+                    i.modifiers.command && i.key_pressed(egui::Key::O),
+                    i.key_pressed(egui::Key::L),
+                    i.key_pressed(egui::Key::M),
+                    i.key_pressed(egui::Key::F2),
+                    i.key_pressed(egui::Key::Home),
+                    i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
+                    i.key_pressed(egui::Key::Minus),
+                )
+            });
         if cmd_s {
             self.save_session(false);
         } else if cmd_o {
@@ -1972,62 +2333,127 @@ impl Audio {
                 if crate::kit::quiet(ui, Some(crate::icons::SAVE), "salvar", p).clicked() {
                     self.save_session(ui.input(|i| i.modifiers.shift));
                 }
-            } else if crate::kit::quiet(ui, Some(crate::icons::FILE_PLUS), "sessão vazia", p).clicked() {
+            } else if crate::kit::quiet(ui, Some(crate::icons::FILE_PLUS), "sessão vazia", p)
+                .clicked()
+            {
                 self.add_empty_session();
             }
             ui.add_space(4.0);
             ui.separator();
             if let Some(s) = &mut self.session {
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(&s.name).font(crate::kit::medium(13.0)).color(p.text));
+                ui.label(
+                    egui::RichText::new(&s.name)
+                        .font(crate::kit::medium(13.0))
+                        .color(p.text),
+                );
                 if self.dirty {
                     ui.label(egui::RichText::new("•").size(14.0).color(p.accent_strong));
                 }
                 ui.add_space(8.0);
                 let mut bpm = s.bpm;
-                if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).speed(0.1).suffix(" BPM").fixed_decimals(1)).changed() {
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut bpm)
+                            .range(20.0..=300.0)
+                            .speed(0.1)
+                            .suffix(" BPM")
+                            .fixed_decimals(1),
+                    )
+                    .changed()
+                {
                     s.bpm = bpm;
                     s.normalize();
                     self.dirty = true;
                     self.mix_dirty = true;
                 }
-                ui.label(egui::RichText::new(format!("{}/{}", s.time_sig_num, s.time_sig_den)).size(11.0).color(p.faint));
+                ui.label(
+                    egui::RichText::new(format!("{}/{}", s.time_sig_num, s.time_sig_den))
+                        .size(11.0)
+                        .color(p.faint),
+                );
                 ui.add_space(6.0);
-                let snap_label = if !self.snap_on { "livre".to_string() } else { snap_text(self.snap_beats) };
-                egui::ComboBox::from_id_salt("snap").width(58.0).selected_text(snap_label).show_ui(ui, |ui| {
-                    for (b, label) in [(0.25f64, "1/16"), (0.5, "1/8"), (1.0, "1/4"), (2.0, "1/2"), (4.0, "compasso")] {
-                        if ui.selectable_label(self.snap_on && (self.snap_beats - b).abs() < 1e-6, label).clicked() {
-                            self.snap_beats = b;
-                            self.snap_on = true;
+                let snap_label = if !self.snap_on {
+                    "livre".to_string()
+                } else {
+                    snap_text(self.snap_beats)
+                };
+                egui::ComboBox::from_id_salt("snap")
+                    .width(58.0)
+                    .selected_text(snap_label)
+                    .show_ui(ui, |ui| {
+                        for (b, label) in [
+                            (0.25f64, "1/16"),
+                            (0.5, "1/8"),
+                            (1.0, "1/4"),
+                            (2.0, "1/2"),
+                            (4.0, "compasso"),
+                        ] {
+                            if ui
+                                .selectable_label(
+                                    self.snap_on && (self.snap_beats - b).abs() < 1e-6,
+                                    label,
+                                )
+                                .clicked()
+                            {
+                                self.snap_beats = b;
+                                self.snap_on = true;
+                            }
                         }
-                    }
-                    if ui.selectable_label(!self.snap_on, "livre").clicked() {
-                        self.snap_on = false;
-                    }
-                });
-                if crate::kit::icon_button(ui, crate::icons::MAGNET, "ímã (segure Alt para soltar)", self.snap_on, p).clicked() {
+                        if ui.selectable_label(!self.snap_on, "livre").clicked() {
+                            self.snap_on = false;
+                        }
+                    });
+                if crate::kit::icon_button(
+                    ui,
+                    crate::icons::MAGNET,
+                    "ímã (segure Alt para soltar)",
+                    self.snap_on,
+                    p,
+                )
+                .clicked()
+                {
                     self.snap_on = !self.snap_on;
                 }
-                if crate::kit::chip(ui, Some(crate::icons::MUSIC), "click", self.metro, p).clicked() {
+                if crate::kit::chip(ui, Some(crate::icons::MUSIC), "click", self.metro, p).clicked()
+                {
                     self.metro = !self.metro;
                     self.mix_dirty = true;
                 }
-                if crate::kit::chip(ui, Some(crate::icons::CIRCLE_DOT), "loop", s.loop_on, p).clicked() {
+                if crate::kit::chip(ui, Some(crate::icons::CIRCLE_DOT), "loop", s.loop_on, p)
+                    .clicked()
+                {
                     self.toggle_loop();
                 }
-                if crate::kit::icon_button(ui, crate::icons::BOOKMARK_PLUS, "marcador no cursor (M)", false, p).clicked() {
+                if crate::kit::icon_button(
+                    ui,
+                    crate::icons::BOOKMARK_PLUS,
+                    "marcador no cursor (M)",
+                    false,
+                    p,
+                )
+                .clicked()
+                {
                     self.add_marker();
                 }
                 ui.add_space(4.0);
-                if crate::kit::icon_button(ui, crate::icons::UNDO_2, "desfazer", false, p).clicked() {
+                if crate::kit::icon_button(ui, crate::icons::UNDO_2, "desfazer", false, p).clicked()
+                {
                     self.undo();
                 }
-                if crate::kit::icon_button(ui, crate::icons::REDO_2, "refazer", false, p).clicked() {
+                if crate::kit::icon_button(ui, crate::icons::REDO_2, "refazer", false, p).clicked()
+                {
                     self.redo();
                 }
             } else {
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new("Nenhuma sessão aberta — abra uma pasta de stems ou um .taudio.").size(11.5).color(p.faint));
+                ui.label(
+                    egui::RichText::new(
+                        "Nenhuma sessão aberta — abra uma pasta de stems ou um .taudio.",
+                    )
+                    .size(11.5)
+                    .color(p.faint),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.session.is_some() {
@@ -2035,7 +2461,11 @@ impl Audio {
                         self.export_open = true;
                     }
                 }
-                let transcribe_label = if self.transcribe.job.is_some() { "transcrevendo…" } else { "áudio → midi" };
+                let transcribe_label = if self.transcribe.job.is_some() {
+                    "transcrevendo…"
+                } else {
+                    "áudio → midi"
+                };
                 if crate::kit::quiet(ui, Some(crate::icons::MUSIC), transcribe_label, p).clicked() {
                     self.transcribe.open = true;
                 }
@@ -2058,26 +2488,62 @@ impl Audio {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let play_icon = if self.playing { crate::icons::PAUSE } else { crate::icons::PLAY };
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
+                        let play_icon = if self.playing {
+                            crate::icons::PAUSE
+                        } else {
+                            crate::icons::PLAY
+                        };
+                        let (r, resp) =
+                            ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
                         if ui.is_rect_visible(r) {
-                            let fill = if resp.is_pointer_button_down_on() { crate::theme::veil(p.accent_strong, 0.82) } else { p.accent_strong };
+                            let fill = if resp.is_pointer_button_down_on() {
+                                crate::theme::veil(p.accent_strong, 0.82)
+                            } else {
+                                p.accent_strong
+                            };
                             ui.painter().rect_filled(r, 7.0, fill);
-                            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, play_icon, crate::kit::icon_font(16.0), p.on_accent);
+                            ui.painter().text(
+                                r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                play_icon,
+                                crate::kit::icon_font(16.0),
+                                p.on_accent,
+                            );
                         }
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        if resp.on_hover_text(if self.playing { "parar (espaço)" } else { "tocar (espaço)" }).clicked() {
+                        if resp
+                            .on_hover_text(if self.playing {
+                                "parar (espaço)"
+                            } else {
+                                "tocar (espaço)"
+                            })
+                            .clicked()
+                        {
                             self.toggle_play(root);
                         }
-                        if crate::kit::icon_button_sized(ui, crate::icons::CIRCLE_STOP, "voltar ao início (Esc)", false, p, 30.0, 15.0).clicked() {
+                        if crate::kit::icon_button_sized(
+                            ui,
+                            crate::icons::CIRCLE_STOP,
+                            "voltar ao início (Esc)",
+                            false,
+                            p,
+                            30.0,
+                            15.0,
+                        )
+                        .clicked()
+                        {
                             self.stop_playback(true);
                         }
                     });
                 });
             if self.playing {
-                ui.label(egui::RichText::new("tocando").size(10.5).color(p.accent_strong));
+                ui.label(
+                    egui::RichText::new("tocando")
+                        .size(10.5)
+                        .color(p.accent_strong),
+                );
             }
             ui.add_space(8.0);
             let pos = self.position();
@@ -2085,10 +2551,25 @@ impl Audio {
                 let bar = s.bar_at(pos);
                 let bar_n = bar.floor() as i64 + 1;
                 let beat = ((bar.fract() * s.beats_per_bar()).floor() as i64) + 1;
-                ui.label(egui::RichText::new(format!("{bar_n}.{beat}")).monospace().size(12.0).color(p.text));
-                ui.label(egui::RichText::new(daw::wav::fmt_time(pos)).monospace().size(11.0).color(p.muted));
+                ui.label(
+                    egui::RichText::new(format!("{bar_n}.{beat}"))
+                        .monospace()
+                        .size(12.0)
+                        .color(p.text),
+                );
+                ui.label(
+                    egui::RichText::new(daw::wav::fmt_time(pos))
+                        .monospace()
+                        .size(11.0)
+                        .color(p.muted),
+                );
             } else {
-                ui.label(egui::RichText::new(daw::wav::fmt_time(pos)).monospace().size(11.0).color(p.muted));
+                ui.label(
+                    egui::RichText::new(daw::wav::fmt_time(pos))
+                        .monospace()
+                        .size(11.0)
+                        .color(p.muted),
+                );
             }
             if let Some(s) = &self.session {
                 if self.follow && self.playing {
@@ -2098,31 +2579,58 @@ impl Audio {
                 if end > 0.0 {
                     ui.add_space(8.0);
                     let frac = (pos / end).clamp(0.0, 1.0) as f32;
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(110.0, 8.0), egui::Sense::hover());
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(110.0, 8.0), egui::Sense::hover());
                     ui.painter().rect_filled(r, 4.0, p.bg_active);
-                    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * frac, r.height())), 4.0, p.accent_strong);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(r.min, egui::vec2(r.width() * frac, r.height())),
+                        4.0,
+                        p.accent_strong,
+                    );
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(pr) = &self.render_progress {
                     let v = pr.load(Ordering::Relaxed) as f32 / 1000.0;
-                    ui.label(egui::RichText::new(format!("mix {:.0}%", v * 100.0)).size(10.5).color(p.muted));
-                    ui.add(egui::ProgressBar::new(v).desired_width(90.0).desired_height(5.0).fill(p.accent_strong));
+                    ui.label(
+                        egui::RichText::new(format!("mix {:.0}%", v * 100.0))
+                            .size(10.5)
+                            .color(p.muted),
+                    );
+                    ui.add(
+                        egui::ProgressBar::new(v)
+                            .desired_width(90.0)
+                            .desired_height(5.0)
+                            .fill(p.accent_strong),
+                    );
                 } else if self.mix_dirty && self.session.is_some() {
-                    ui.label(egui::RichText::new("mix será refeito").size(10.0).color(p.faint));
+                    ui.label(
+                        egui::RichText::new("mix será refeito")
+                            .size(10.0)
+                            .color(p.faint),
+                    );
                 }
                 if let Some(s) = &self.status {
                     if let Some(d) = export_done_detail(s) {
-                        ui.label(crate::kit::icon(crate::icons::CHECK, 12.0).color(p.accent_strong));
-                        ui.label(egui::RichText::new(format!("exportado · {d}")).size(10.5).color(p.accent_strong));
+                        ui.label(
+                            crate::kit::icon(crate::icons::CHECK, 12.0).color(p.accent_strong),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("exportado · {d}"))
+                                .size(10.5)
+                                .color(p.accent_strong),
+                        );
                     } else {
                         ui.label(egui::RichText::new(s).size(10.5).color(p.muted));
                     }
                 }
-                if crate::kit::icon_button(ui, crate::icons::MINUS, "menos zoom", false, p).clicked() {
+                if crate::kit::icon_button(ui, crate::icons::MINUS, "menos zoom", false, p)
+                    .clicked()
+                {
                     self.zoom = (self.zoom / 1.25).clamp(0.5, 4000.0);
                 }
-                if crate::kit::icon_button(ui, crate::icons::PLUS, "mais zoom", false, p).clicked() {
+                if crate::kit::icon_button(ui, crate::icons::PLUS, "mais zoom", false, p).clicked()
+                {
                     self.zoom = (self.zoom * 1.25).clamp(0.5, 4000.0);
                 }
                 if crate::kit::quiet(ui, Some(crate::icons::GRID_2X2), "ajustar", p).clicked() {
@@ -2141,7 +2649,10 @@ impl Audio {
 fn export_done_detail(status: &str) -> Option<String> {
     if let Some(rest) = status.strip_prefix("Mix exportado: ") {
         let path = rest.split(" · ").next().unwrap_or(rest);
-        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+        let name = Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string());
         return Some(match std::fs::metadata(path) {
             Ok(m) if m.is_file() => format!("{name} · {}", crate::update::human_size(m.len())),
             _ => name,
@@ -2149,8 +2660,15 @@ fn export_done_detail(status: &str) -> Option<String> {
     }
     let (count, dir) = status.split_once(" stems exportados em ")?;
     let dir = Path::new(dir);
-    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string());
-    Some(if folder.is_empty() { format!("{count} stems") } else { format!("{count} stems · em {folder}") })
+    let folder = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string());
+    Some(if folder.is_empty() {
+        format!("{count} stems")
+    } else {
+        format!("{count} stems · em {folder}")
+    })
 }
 
 fn snap_text(beats: f64) -> String {
@@ -2165,7 +2683,10 @@ fn snap_text(beats: f64) -> String {
 }
 
 fn common_parent(paths: &[PathBuf]) -> PathBuf {
-    let mut parent = paths[0].parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut parent = paths[0]
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
     for p in &paths[1..] {
         while !p.starts_with(&parent) && parent.pop() {}
     }
@@ -2230,7 +2751,13 @@ impl rodio::Source for ArcBuffer {
 impl App {
     pub(crate) fn audio_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
         let p = self.palette;
-        let act = header(self, st, ui, "audio studio", "arranjo, mixagem, trilha, beat, gravação");
+        let act = header(
+            self,
+            st,
+            ui,
+            "audio studio",
+            "arranjo, mixagem, trilha, beat, gravação",
+        );
         if act.back {
             if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
                 st.audio.save(&root);
@@ -2244,7 +2771,9 @@ impl App {
             }
             return false;
         }
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return true };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            return true;
+        };
         st.audio.poll(ui.ctx(), &root);
         if st.audio.trimmed {
             st.audio.trimmed = false;
@@ -2273,7 +2802,14 @@ impl App {
                 Tab::Record => 5,
             };
             if let Some(i) = crate::kit::tabs(ui, &items, sel, p) {
-                st.audio.tab = [Tab::Arrange, Tab::Mixer, Tab::Clip, Tab::Plugins, Tab::Beat, Tab::Record][i];
+                st.audio.tab = [
+                    Tab::Arrange,
+                    Tab::Mixer,
+                    Tab::Clip,
+                    Tab::Plugins,
+                    Tab::Beat,
+                    Tab::Record,
+                ][i];
             }
         }
         st.audio.project_bar(ui, &root, p);
@@ -2281,7 +2817,13 @@ impl App {
         crate::kit::hairline(ui, p);
 
         // Dropped audio becomes tracks (or a new session).
-        let dropped: Vec<PathBuf> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let dropped: Vec<PathBuf> = ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
         if !dropped.is_empty() {
             st.audio.add_audio_files(dropped);
         }
@@ -2303,7 +2845,11 @@ impl App {
                 v.rescan();
             }
             st.audio.refresh(&root);
-            if let Some(p) = downloaded.first().and_then(|p| p.strip_prefix(&root).ok()).map(|p| p.to_string_lossy().replace('\\', "/")) {
+            if let Some(p) = downloaded
+                .first()
+                .and_then(|p| p.strip_prefix(&root).ok())
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+            {
                 st.audio.select(&root, &p);
             }
         }

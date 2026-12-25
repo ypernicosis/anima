@@ -337,7 +337,7 @@ atravessam os dois modos.
 | `.tmodel` | a cena de modelagem em JSON: objetos, transforms, pilha, materiais e arrays de vértices/faces |
 | `.obj` | a cena avaliada e transformada, um grupo por objeto |
 | `.stl` | a cena triangulada, ASCII (binário pelo núcleo) |
-| `.glb` | cena avaliada em glTF 2.0 binário: malhas visíveis com modificadores aplicados, normais, UVs quando existem, materiais PBR básicos e transforms dos nós; sem câmeras, luzes, skin ou animação |
+| `.glb` | cena avaliada em glTF 2.0 binário: malhas visíveis com modificadores aplicados, normais, UVs quando existem, materiais PBR básicos e transforms dos nós; sem câmeras, luzes, skin ou animação na exportação (a importação do cinema lê skins, morph targets e animações) |
 | `.storyboard` | o documento da pintura (páginas, camadas, referências, tiles) |
 | `.renda.json` | a receita da renda |
 
@@ -358,7 +358,7 @@ O estudo é honesto sobre o limite. Ainda não há:
 - **chanfro com vários segmentos** e propagação de cantos (o chanfro é de uma passada);
 - remesh, shrinkwrap, curve modifiers e modificadores de deformação;
 - **render fisicamente baseado**: o render atual é o rasterizador de software com luz de estúdio, z-buffer, normais suaves e AA por supersampling; não há Cycles/Eevee, sombras projetadas, reflexo/refração, GI, DOF, motion blur nem render de animação;
-- **GLB** não exporta câmeras, luzes, skinning, animação nem texturas (a importação também ignora texturas e animações do glTF).
+- **GLB** não exporta câmeras, luzes, skinning, animação nem texturas na modelagem; a importação do **cinema** lê animações, skins e morph targets do glTF (texturas continuam ignoradas).
 
 A arquitetura, porém, já é a certa para crescer: `Main` + `BMesh` +
 `Modifier` + depsgraph + operadores + contexto. Um modificador novo é um

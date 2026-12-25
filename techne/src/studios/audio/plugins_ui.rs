@@ -5,12 +5,11 @@
 //! native Fruity plugins are reported but cannot be loaded outside FL, so
 //! the browser explains that instead of offering a fake slot.
 
-use super::*;
 use super::waveform;
+use super::*;
 use eframe::egui;
 use eframe::egui::Sense;
 use techne_core::daw::plugin;
-
 
 enum Act {
     Add(PluginRef),
@@ -33,55 +32,124 @@ impl Audio {
         ui.allocate_rect(full, Sense::hover());
         let left = egui::Rect::from_min_max(full.min, egui::pos2(full.left() + 360.0, full.max.y));
         let right = egui::Rect::from_min_max(egui::pos2(left.right() + 10.0, full.top()), full.max);
-        ui.painter().vline(left.right() + 4.0, full.y_range(), egui::Stroke::new(1.0, p.border));
+        ui.painter().vline(
+            left.right() + 4.0,
+            full.y_range(),
+            egui::Stroke::new(1.0, p.border),
+        );
         let mut pick: Option<usize> = None;
         let mut rescan = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(4.0, 6.0))), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("plugins do sistema").font(crate::kit::medium(12.0)).color(p.text));
-                ui.label(egui::RichText::new(format!("{}", self.plugins.len())).size(11.0).color(p.faint));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::kit::icon_button(ui, crate::icons::ROTATE_CW, "varrer de novo", false, p).clicked() {
-                        rescan = true;
-                    }
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(4.0, 6.0))),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("plugins do sistema")
+                            .font(crate::kit::medium(12.0))
+                            .color(p.text),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("{}", self.plugins.len()))
+                            .size(11.0)
+                            .color(p.faint),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::kit::icon_button(
+                            ui,
+                            crate::icons::ROTATE_CW,
+                            "varrer de novo",
+                            false,
+                            p,
+                        )
+                        .clicked()
+                        {
+                            rescan = true;
+                        }
+                    });
                 });
-            });
-            crate::kit::search_field(ui, &mut self.plugin_filter, "filtrar por nome ou fabricante", p);
-            ui.add_space(2.0);
-            let list_h = (ui.available_height() - 40.0).max(80.0);
-            let filter = self.plugin_filter.to_lowercase();
-            egui::ScrollArea::vertical().id_salt("plugin-catalog").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-                let mut shown = 0;
-                for (i, pl) in self.plugins.iter().enumerate() {
-                    if !filter.is_empty() && !format!("{} {} {}", pl.name, pl.vendor, pl.format).to_lowercase().contains(&filter) {
-                        continue;
+                crate::kit::search_field(
+                    ui,
+                    &mut self.plugin_filter,
+                    "filtrar por nome ou fabricante",
+                    p,
+                );
+                ui.add_space(2.0);
+                let list_h = (ui.available_height() - 40.0).max(80.0);
+                let filter = self.plugin_filter.to_lowercase();
+                egui::ScrollArea::vertical()
+                    .id_salt("plugin-catalog")
+                    .max_height(list_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let mut shown = 0;
+                        for (i, pl) in self.plugins.iter().enumerate() {
+                            if !filter.is_empty()
+                                && !format!("{} {} {}", pl.name, pl.vendor, pl.format)
+                                    .to_lowercase()
+                                    .contains(&filter)
+                            {
+                                continue;
+                            }
+                            shown += 1;
+                            let sel = self.plugin_selected == Some(i);
+                            let trailing = format!(
+                                "{} · {}",
+                                pl.format.to_uppercase(),
+                                if pl.category.is_empty() {
+                                    "plugin".into()
+                                } else {
+                                    pl.category.clone()
+                                }
+                            );
+                            let r = crate::kit::Row::new(&pl.name)
+                                .icon(crate::icons::PLUG)
+                                .selected(sel)
+                                .trailing(trailing)
+                                .show(ui, p);
+                            if r.clicked() {
+                                pick = Some(i);
+                            }
+                        }
+                        if shown == 0 {
+                            ui.label(
+                                egui::RichText::new(if self.plugin_scan_job.is_some() {
+                                    "varrendo…"
+                                } else {
+                                    "nada encontrado"
+                                })
+                                .size(11.0)
+                                .color(p.faint),
+                            );
+                        }
+                    });
+                ui.add_space(4.0);
+                if let Some(n) = &self.plugin_notice {
+                    if let Some(path) = n.strip_prefix("Render do FL pronto: ") {
+                        let name = Path::new(path)
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.to_string());
+                        crate::kit::done_row(
+                            ui,
+                            crate::icons::CHECK,
+                            "render do FL pronto",
+                            &name,
+                            p,
+                        );
+                    } else {
+                        ui.label(egui::RichText::new(n).size(10.0).color(p.muted));
                     }
-                    shown += 1;
-                    let sel = self.plugin_selected == Some(i);
-                    let trailing = format!("{} · {}", pl.format.to_uppercase(), if pl.category.is_empty() { "plugin".into() } else { pl.category.clone() });
-                    let r = crate::kit::Row::new(&pl.name).icon(crate::icons::PLUG).selected(sel).trailing(trailing).show(ui, p);
-                    if r.clicked() {
-                        pick = Some(i);
-                    }
                 }
-                if shown == 0 {
-                    ui.label(egui::RichText::new(if self.plugin_scan_job.is_some() { "varrendo…" } else { "nada encontrado" }).size(11.0).color(p.faint));
+                if self.plugin_scan_job.is_some() {
+                    ui.label(
+                        egui::RichText::new("procurando Audio Units e VST3…")
+                            .size(10.0)
+                            .color(p.accent_strong),
+                    );
+                    ui.ctx().request_repaint_after(Duration::from_millis(200));
                 }
-            });
-            ui.add_space(4.0);
-            if let Some(n) = &self.plugin_notice {
-                if let Some(path) = n.strip_prefix("Render do FL pronto: ") {
-                    let name = Path::new(path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
-                    crate::kit::done_row(ui, crate::icons::CHECK, "render do FL pronto", &name, p);
-                } else {
-                    ui.label(egui::RichText::new(n).size(10.0).color(p.muted));
-                }
-            }
-            if self.plugin_scan_job.is_some() {
-                ui.label(egui::RichText::new("procurando Audio Units e VST3…").size(10.0).color(p.accent_strong));
-                ui.ctx().request_repaint_after(Duration::from_millis(200));
-            }
-        });
+            },
+        );
         if rescan {
             self.plugin_scanned = false;
             self.scan_plugins(root);
@@ -89,17 +157,45 @@ impl Audio {
         if let Some(i) = pick {
             self.plugin_selected = Some(i);
         }
-        let selected = self.plugin_selected.and_then(|i| self.plugins.get(i)).cloned();
-        let Some((track_name, color, chain, instrument, note_count)) = self.session.as_ref().and_then(|s| s.tracks.get(self.selected_track).map(|t| (t.name.clone(), t.color.clone(), t.plugins.clone(), t.instrument.clone(), t.midi.len()))) else {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(4.0, 6.0))), |ui| {
-                ui.add_space(30.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(crate::kit::icon(crate::icons::PLUG, 36.0).color(p.faint));
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("Abra uma sessão para inserir plugins").font(crate::kit::medium(18.0)).color(p.text));
-                    ui.label(egui::RichText::new("Os plugins ficam na cadeia de inserts da faixa, antes do fader.").size(12.0).color(p.muted));
-                });
-            });
+        let selected = self
+            .plugin_selected
+            .and_then(|i| self.plugins.get(i))
+            .cloned();
+        let Some((track_name, color, chain, instrument, note_count)) =
+            self.session.as_ref().and_then(|s| {
+                s.tracks.get(self.selected_track).map(|t| {
+                    (
+                        t.name.clone(),
+                        t.color.clone(),
+                        t.plugins.clone(),
+                        t.instrument.clone(),
+                        t.midi.len(),
+                    )
+                })
+            })
+        else {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(4.0, 6.0))),
+                |ui| {
+                    ui.add_space(30.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(crate::kit::icon(crate::icons::PLUG, 36.0).color(p.faint));
+                        ui.add_space(10.0);
+                        ui.label(
+                            egui::RichText::new("Abra uma sessão para inserir plugins")
+                                .font(crate::kit::medium(18.0))
+                                .color(p.text),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "Os plugins ficam na cadeia de inserts da faixa, antes do fader.",
+                            )
+                            .size(12.0)
+                            .color(p.muted),
+                        );
+                    });
+                },
+            );
             return;
         };
         let mut acts: Vec<Act> = Vec::new();
@@ -253,11 +349,16 @@ impl Audio {
             match a {
                 Act::Add(pl) => {
                     if !pl.is_effect() {
-                        self.plugin_notice = Some("Instrumentos ainda não têm faixa MIDI neste host.".into());
+                        self.plugin_notice =
+                            Some("Instrumentos ainda não têm faixa MIDI neste host.".into());
                         continue;
                     }
                     self.push_undo();
-                    if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(self.selected_track)) {
+                    if let Some(t) = self
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.tracks.get_mut(self.selected_track))
+                    {
                         t.plugins.push(pl);
                     }
                     self.dirty = true;
@@ -266,7 +367,11 @@ impl Audio {
                 }
                 Act::Remove(i) => {
                     self.push_undo();
-                    if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(self.selected_track)) {
+                    if let Some(t) = self
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.tracks.get_mut(self.selected_track))
+                    {
                         if i < t.plugins.len() {
                             t.plugins.remove(i);
                         }
@@ -279,7 +384,11 @@ impl Audio {
                 }
                 Act::Bypass(i, b) => {
                     self.push_undo();
-                    if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(self.selected_track)) {
+                    if let Some(t) = self
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.tracks.get_mut(self.selected_track))
+                    {
                         if let Some(pl) = t.plugins.get_mut(i) {
                             pl.bypass = b;
                         }
@@ -293,7 +402,11 @@ impl Audio {
                         continue;
                     }
                     self.push_undo();
-                    if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(self.selected_track)) {
+                    if let Some(t) = self
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.tracks.get_mut(self.selected_track))
+                    {
                         t.plugins.swap(i, j as usize);
                     }
                     self.dirty = true;
@@ -301,16 +414,25 @@ impl Audio {
                 }
                 Act::SetInstrument(pl) => {
                     self.push_undo();
-                    if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(self.selected_track)) {
+                    if let Some(t) = self
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.tracks.get_mut(self.selected_track))
+                    {
                         t.instrument = Some(pl);
                     }
                     self.dirty = true;
                     self.invalidate(true);
-                    self.plugin_notice = Some("Instrumento definido. Importe um .mid para gerar as notas.".into());
+                    self.plugin_notice =
+                        Some("Instrumento definido. Importe um .mid para gerar as notas.".into());
                 }
                 Act::ClearInstrument => {
                     self.push_undo();
-                    if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(self.selected_track)) {
+                    if let Some(t) = self
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.tracks.get_mut(self.selected_track))
+                    {
                         t.instrument = None;
                     }
                     self.dirty = true;
@@ -336,30 +458,65 @@ impl Audio {
             .session
             .as_ref()
             .and_then(|s| s.tracks.get(ti))
-            .and_then(|t| if si == INSTRUMENT_SLOT { t.instrument.as_ref() } else { t.plugins.get(si) })
+            .and_then(|t| {
+                if si == INSTRUMENT_SLOT {
+                    t.instrument.as_ref()
+                } else {
+                    t.plugins.get(si)
+                }
+            })
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "plugin".into());
         let mut open = self.plugin_params_open;
         let mut state = false;
         let mut changed: Vec<(u32, f64)> = Vec::new();
-        egui::Window::new(egui::RichText::new(format!("parâmetros · {name}")).font(crate::kit::bold(14.0)))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(540.0)
-            .max_height(640.0)
-            .show(ctx, |ui| {
-                if self.plugin_params.is_empty() {
-                    ui.label(egui::RichText::new("Este plugin não expôs parâmetros editáveis (ou ainda está carregando).").size(11.5).color(p.muted));
-                }
-                egui::ScrollArea::vertical().id_salt("plugin-params").max_height(520.0).show(ui, |ui| {
+        egui::Window::new(
+            egui::RichText::new(format!("parâmetros · {name}")).font(crate::kit::bold(14.0)),
+        )
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(540.0)
+        .max_height(640.0)
+        .show(ctx, |ui| {
+            if self.plugin_params.is_empty() {
+                ui.label(
+                    egui::RichText::new(
+                        "Este plugin não expôs parâmetros editáveis (ou ainda está carregando).",
+                    )
+                    .size(11.5)
+                    .color(p.muted),
+                );
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("plugin-params")
+                .max_height(520.0)
+                .show(ui, |ui| {
                     for prm in &mut self.plugin_params {
                         ui.horizontal(|ui| {
-                            let label = if prm.name.is_empty() { &prm.short_name } else { &prm.name };
-                            ui.add_sized([190.0, 18.0], egui::Label::new(egui::RichText::new(label).size(10.5).color(p.muted)).truncate());
+                            let label = if prm.name.is_empty() {
+                                &prm.short_name
+                            } else {
+                                &prm.name
+                            };
+                            ui.add_sized(
+                                [190.0, 18.0],
+                                egui::Label::new(
+                                    egui::RichText::new(label).size(10.5).color(p.muted),
+                                )
+                                .truncate(),
+                            );
                             let mut v = prm.value;
                             let r = if prm.max > prm.min {
-                                ui.add(egui::Slider::new(&mut v, prm.min..=prm.max).show_value(true).suffix(if prm.unit.is_empty() { String::new() } else { format!(" {}", prm.unit) }))
+                                ui.add(
+                                    egui::Slider::new(&mut v, prm.min..=prm.max)
+                                        .show_value(true)
+                                        .suffix(if prm.unit.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" {}", prm.unit)
+                                        }),
+                                )
                             } else {
                                 ui.add(egui::DragValue::new(&mut v).speed(0.01))
                             };
@@ -370,18 +527,30 @@ impl Audio {
                         });
                     }
                 });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if crate::kit::button(ui, Some(crate::icons::SAVE), "capturar estado do plugin", p).clicked() {
-                        state = true;
-                    }
-                    ui.label(egui::RichText::new("O estado opaco é salvo no .taudio junto com os parâmetros.").size(9.5).color(p.faint));
-                });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if crate::kit::button(ui, Some(crate::icons::SAVE), "capturar estado do plugin", p)
+                    .clicked()
+                {
+                    state = true;
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "O estado opaco é salvo no .taudio junto com os parâmetros.",
+                    )
+                    .size(9.5)
+                    .color(p.faint),
+                );
             });
+        });
         self.plugin_params_open = open;
         if !changed.is_empty() {
             if let Some(t) = self.session.as_mut().and_then(|s| s.tracks.get_mut(ti)) {
-                let pl = if si == INSTRUMENT_SLOT { t.instrument.as_mut() } else { t.plugins.get_mut(si) };
+                let pl = if si == INSTRUMENT_SLOT {
+                    t.instrument.as_mut()
+                } else {
+                    t.plugins.get_mut(si)
+                };
                 if let Some(pl) = pl {
                     for (id, v) in changed {
                         pl.set_param(id, v);

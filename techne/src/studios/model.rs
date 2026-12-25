@@ -47,7 +47,17 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 9] = [Tool::Select, Tool::Move, Tool::Rotate, Tool::Scale, Tool::Extrude, Tool::Inset, Tool::LoopCut, Tool::Knife, Tool::Measure];
+    pub const ALL: [Tool; 9] = [
+        Tool::Select,
+        Tool::Move,
+        Tool::Rotate,
+        Tool::Scale,
+        Tool::Extrude,
+        Tool::Inset,
+        Tool::LoopCut,
+        Tool::Knife,
+        Tool::Measure,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -107,7 +117,15 @@ pub enum Workspace {
 }
 
 impl Workspace {
-    pub const ALL: [Workspace; 7] = [Workspace::Layout, Workspace::Model, Workspace::Sculpt, Workspace::Uv, Workspace::Shading, Workspace::Animation, Workspace::Render];
+    pub const ALL: [Workspace; 7] = [
+        Workspace::Layout,
+        Workspace::Model,
+        Workspace::Sculpt,
+        Workspace::Uv,
+        Workspace::Shading,
+        Workspace::Animation,
+        Workspace::Render,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -169,7 +187,11 @@ pub enum RenderBackground {
 }
 
 impl RenderBackground {
-    pub const ALL: [RenderBackground; 3] = [RenderBackground::Dark, RenderBackground::Light, RenderBackground::Transparent];
+    pub const ALL: [RenderBackground; 3] = [
+        RenderBackground::Dark,
+        RenderBackground::Light,
+        RenderBackground::Transparent,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -201,7 +223,12 @@ pub struct RenderSettings {
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        RenderSettings { width: 1920, height: 1080, aa: 2, background: RenderBackground::Dark }
+        RenderSettings {
+            width: 1920,
+            height: 1080,
+            aa: 2,
+            background: RenderBackground::Dark,
+        }
     }
 }
 
@@ -210,7 +237,12 @@ impl RenderSettings {
     pub const AA_CHOICES: [u8; 3] = [1, 2, 4];
 
     pub fn clamped(&self) -> RenderSettings {
-        RenderSettings { width: self.width.clamp(1, 8192), height: self.height.clamp(1, 8192), aa: self.aa.clamp(1, 4), background: self.background }
+        RenderSettings {
+            width: self.width.clamp(1, 8192),
+            height: self.height.clamp(1, 8192),
+            aa: self.aa.clamp(1, 4),
+            background: self.background,
+        }
     }
 }
 
@@ -255,9 +287,22 @@ pub struct Reference {
 }
 
 enum DragKind {
-    Transform { object: bool, elem: Element, mode: Tool, orig_verts: Vec<(u32, V3)>, orig_objs: Vec<(u32, techne_core::model::Transform)>, center: V3 },
-    Extrude { obj: u32, orig: BMesh },
-    Inset { obj: u32, orig: BMesh },
+    Transform {
+        object: bool,
+        elem: Element,
+        mode: Tool,
+        orig_verts: Vec<(u32, V3)>,
+        orig_objs: Vec<(u32, techne_core::model::Transform)>,
+        center: V3,
+    },
+    Extrude {
+        obj: u32,
+        orig: BMesh,
+    },
+    Inset {
+        obj: u32,
+        orig: BMesh,
+    },
 }
 
 struct Drag {
@@ -382,13 +427,18 @@ impl Default for Model {
         if demo {
             scene.main.delete_object(cube);
             let torus = scene.main.add_primitive(Primitive::Torus, 2.6);
-            scene.main.add_modifier(torus, Modifier::Subsurf { levels: 1 });
+            scene
+                .main
+                .add_modifier(torus, Modifier::Subsurf { levels: 1 });
             scene.main.select_only(torus);
             scene.main.clear_history();
         }
         scene.edit_object = None;
         // A screenshot/dev hook: start in edit mode with one face selected.
-        if matches!(std::env::var("TECHNE_MODEL_MODE").as_deref(), Ok("editar") | Ok("edit")) {
+        if matches!(
+            std::env::var("TECHNE_MODEL_MODE").as_deref(),
+            Ok("editar") | Ok("edit")
+        ) {
             if let Some(id) = scene.main.active_object_id() {
                 scene.enter_edit(id);
                 if let Some(bm) = scene.edit_mesh_mut() {
@@ -403,7 +453,10 @@ impl Default for Model {
             tool: Tool::Select,
             workspace: Workspace::Model,
             shade: Shade::Solid,
-            camera: Camera { distance: 7.0, ..Camera::default() },
+            camera: Camera {
+                distance: 7.0,
+                ..Camera::default()
+            },
             panel: if demo { Panel::Modifier } else { Panel::Object },
             prim_size: 2.0,
             bevel_width: 0.12,
@@ -558,8 +611,14 @@ impl Model {
     /// Applies the dialog's answer. `Ok(Some(leave))` means the screen may go;
     /// `Ok(None)` means stay (cancel); `Err` is a save failure that keeps both
     /// the work and the dialog open.
-    pub fn resolve_leave(&mut self, choice: LeaveChoice, root: Option<&Path>) -> Result<Option<Leave>, String> {
-        let Some(to) = self.pending_leave else { return Ok(None) };
+    pub fn resolve_leave(
+        &mut self,
+        choice: LeaveChoice,
+        root: Option<&Path>,
+    ) -> Result<Option<Leave>, String> {
+        let Some(to) = self.pending_leave else {
+            return Ok(None);
+        };
         match choice {
             LeaveChoice::Cancel => {
                 self.pending_leave = None;
@@ -571,9 +630,14 @@ impl Model {
                 Ok(Some(to))
             }
             LeaveChoice::Save => {
-                let Some(root) = root else { return Err("sem cofre para salvar o modelo".into()) };
+                let Some(root) = root else {
+                    return Err("sem cofre para salvar o modelo".into());
+                };
                 let Some(rel) = self.rel.clone() else {
-                    return Err("este modelo nunca foi salvo: arquivo › salvar .tmodel antes de sair".into());
+                    return Err(
+                        "este modelo nunca foi salvo: arquivo › salvar .tmodel antes de sair"
+                            .into(),
+                    );
                 };
                 self.save(&root.join(rel))?;
                 self.pending_leave = None;
@@ -592,7 +656,10 @@ impl Model {
     /// cube selected and the view framed on it.
     pub fn new_scene(&mut self) {
         self.scene = Scene::default();
-        let cube = self.scene.main.add_primitive(Primitive::Cube, self.prim_size);
+        let cube = self
+            .scene
+            .main
+            .add_primitive(Primitive::Cube, self.prim_size);
         let camera = self.add_camera_at(v3(3.6, -3.6, 2.6));
         let light = self.add_light_at(v3(-2.6, -2.2, 4.0));
         let _ = (camera, light);
@@ -669,7 +736,10 @@ impl Model {
                 self.show_side = true;
                 self.panel = Panel::Object;
                 self.scene.leave_edit();
-                self.status = format!("escultura · {} · arraste sobre a malha", self.sculpt.brush.label());
+                self.status = format!(
+                    "escultura · {} · arraste sobre a malha",
+                    self.sculpt.brush.label()
+                );
             }
             Workspace::Uv => {
                 self.show_rail = true;
@@ -734,7 +804,12 @@ impl Model {
         let ok = self.scene.main.key_object(id, t, interp);
         if ok {
             self.dirty = true;
-            self.status = format!("chave em {:.2} s · quadro {} · {}", t, self.frame, interp.label());
+            self.status = format!(
+                "chave em {:.2} s · quadro {} · {}",
+                t,
+                self.frame,
+                interp.label()
+            );
         }
         self.touch(false);
         ok
@@ -742,9 +817,16 @@ impl Model {
 
     /// Removes the key at the playhead from the active object's track.
     pub fn remove_key_active(&mut self) -> bool {
-        let Some(id) = self.active() else { return false };
+        let Some(id) = self.active() else {
+            return false;
+        };
         let t = self.frame_time();
-        if !self.scene.main.object(id).is_some_and(|o| o.anim.key_at(t).is_some()) {
+        if !self
+            .scene
+            .main
+            .object(id)
+            .is_some_and(|o| o.anim.key_at(t).is_some())
+        {
             self.status = format!("nenhuma chave em {:.2} s", t);
             return false;
         }
@@ -760,8 +842,15 @@ impl Model {
 
     /// Clears every key of the active object.
     pub fn clear_animation_active(&mut self) -> bool {
-        let Some(id) = self.active() else { return false };
-        if !self.scene.main.object(id).is_some_and(|o| !o.anim.is_empty()) {
+        let Some(id) = self.active() else {
+            return false;
+        };
+        if !self
+            .scene
+            .main
+            .object(id)
+            .is_some_and(|o| !o.anim.is_empty())
+        {
             return false;
         }
         self.edit("limpar animação");
@@ -787,9 +876,16 @@ impl Model {
         }
         self.edit("projeção uv");
         let n = if self.scene.mode == ObjectMode::Edit {
-            self.scene.edit_mesh_mut().map(|bm| bm.uv_project(proj)).unwrap_or(0)
+            self.scene
+                .edit_mesh_mut()
+                .map(|bm| bm.uv_project(proj))
+                .unwrap_or(0)
         } else {
-            self.scene.main.object_mesh_mut(id).map(|bm| bm.uv_project(proj)).unwrap_or(0)
+            self.scene
+                .main
+                .object_mesh_mut(id)
+                .map(|bm| bm.uv_project(proj))
+                .unwrap_or(0)
         };
         self.scene.main.touch_geometry();
         self.dirty = true;
@@ -815,19 +911,30 @@ impl Model {
         let inv = self.camera.view().inv_rigid();
         let right = inv.dir(v3(1.0, 0.0, 0.0)).norm();
         let up = inv.dir(v3(0.0, 1.0, 0.0)).norm();
-        let scale = 2.0 * self.camera.distance * (self.camera.fov.to_radians() * 0.5).tan() / rect.height().max(1.0);
+        let scale = 2.0 * self.camera.distance * (self.camera.fov.to_radians() * 0.5).tan()
+            / rect.height().max(1.0);
         right * (d.x * scale) + up * (-d.y * scale)
     }
 
     /// One sculpt dab under the pointer on the active mesh. `drag_world` is
     /// the pointer drag in world units (used by the grab brush); `first`
     /// opens the undo gesture for a new stroke.
-    pub fn sculpt_dab(&mut self, pos: egui::Pos2, rect: egui::Rect, drag_world: V3, first: bool) -> usize {
+    pub fn sculpt_dab(
+        &mut self,
+        pos: egui::Pos2,
+        rect: egui::Rect,
+        drag_world: V3,
+        first: bool,
+    ) -> usize {
         if self.scene.mode != ObjectMode::Object {
             return 0;
         }
-        let Some(id) = self.scene.main.active_object_id() else { return 0 };
-        let Some(obj) = self.scene.main.object(id) else { return 0 };
+        let Some(id) = self.scene.main.active_object_id() else {
+            return 0;
+        };
+        let Some(obj) = self.scene.main.object(id) else {
+            return 0;
+        };
         if obj.kind != ObjectKind::Mesh {
             self.status = "escultura: selecione um objeto de malha".into();
             return 0;
@@ -847,13 +954,27 @@ impl Model {
             self.begin_gesture("sculpt/stroke", "escultura");
         }
         let settings = self.sculpt.clone();
-        let Some(bm) = self.scene.main.object_mesh_mut(id) else { return 0 };
-        let n = sculpt::apply_brush(bm, settings.brush, center, settings.radius, settings.strength, local_drag);
+        let Some(bm) = self.scene.main.object_mesh_mut(id) else {
+            return 0;
+        };
+        let n = sculpt::apply_brush(
+            bm,
+            settings.brush,
+            center,
+            settings.radius,
+            settings.strength,
+            local_drag,
+        );
         if n > 0 {
             self.dirty = true;
             self.scene.main.touch_geometry();
             self.touch_select();
-            self.status = format!("{} · {n} vértices · raio {:.2} · força {:.2}", settings.brush.label(), settings.radius, settings.strength);
+            self.status = format!(
+                "{} · {n} vértices · raio {:.2} · força {:.2}",
+                settings.brush.label(),
+                settings.radius,
+                settings.strength
+            );
         }
         n
     }
@@ -899,12 +1020,21 @@ impl Model {
     /// Saves the active object's first material into the library (under
     /// `name` when given, otherwise under the material's own name).
     pub fn library_save_current(&mut self, name: &str) -> bool {
-        let Some(id) = self.active() else { return false };
-        let Some(mid) = self.scene.main.object(id).and_then(|o| o.materials.first().copied()) else {
+        let Some(id) = self.active() else {
+            return false;
+        };
+        let Some(mid) = self
+            .scene
+            .main
+            .object(id)
+            .and_then(|o| o.materials.first().copied())
+        else {
             self.status = "o objeto não tem material para salvar".into();
             return false;
         };
-        let Some(mat) = self.scene.main.materials.iter().find(|m| m.id == mid) else { return false };
+        let Some(mat) = self.scene.main.materials.iter().find(|m| m.id == mid) else {
+            return false;
+        };
         let mut entry = LibMaterial::from_material(mat);
         let typed = name.trim();
         if !typed.is_empty() {
@@ -921,12 +1051,19 @@ impl Model {
     }
 
     /// Creates (or replaces) a named library entry and writes the library.
-    pub fn library_create(&mut self, name: &str, color: [f32; 3], metallic: f32, roughness: f32) -> bool {
+    pub fn library_create(
+        &mut self,
+        name: &str,
+        color: [f32; 3],
+        metallic: f32,
+        roughness: f32,
+    ) -> bool {
         let name = name.trim();
         if name.is_empty() {
             return false;
         }
-        self.library.insert(LibMaterial::new(name, color).with_pbr(metallic, roughness));
+        self.library
+            .insert(LibMaterial::new(name, color).with_pbr(metallic, roughness));
         self.save_library();
         self.status = format!("biblioteca: «{name}» criado");
         true
@@ -961,7 +1098,10 @@ impl Model {
         }
         self.dirty = true;
         let mats = scene.materials.len();
-        self.status = format!("glTF: {} objeto(s) · {mats} material(is) importado(s)", ids.len());
+        self.status = format!(
+            "glTF: {} objeto(s) · {mats} material(is) importado(s)",
+            ids.len()
+        );
         self.touch(false);
         self.frame();
         Ok(ids.len())
@@ -991,7 +1131,11 @@ impl Model {
                     width: 1600,
                     height: 900,
                     aa: 1,
-                    background: if self.dark { RenderBackground::Dark } else { RenderBackground::Light },
+                    background: if self.dark {
+                        RenderBackground::Dark
+                    } else {
+                        RenderBackground::Light
+                    },
                 },
                 Shade::Solid,
             )
@@ -1037,9 +1181,20 @@ impl Model {
         }
         let views = self.build_render_views(self.shade);
         let cam = self.camera;
-        let settings = RenderSettings { width: pw, height: ph, aa: self.render.aa, background: self.render.background }.clamped();
+        let settings = RenderSettings {
+            width: pw,
+            height: ph,
+            aa: self.render.aa,
+            background: self.render.background,
+        }
+        .clamped();
         let (tx, rx) = std::sync::mpsc::channel();
-        self.preview_job = Some(PreviewJob { key, w: settings.width, h: settings.height, rx });
+        self.preview_job = Some(PreviewJob {
+            key,
+            w: settings.width,
+            h: settings.height,
+            rx,
+        });
         std::thread::spawn(move || {
             let img = render_frame_views(&views, &cam, &settings);
             let _ = tx.send(Ok(img));
@@ -1054,7 +1209,10 @@ impl Model {
                 Ok(Ok(img)) => {
                     let tex = ctx.load_texture(
                         format!("model-render-preview-{}", job.key),
-                        egui::ColorImage::from_rgba_unmultiplied([job.w as usize, job.h as usize], &img),
+                        egui::ColorImage::from_rgba_unmultiplied(
+                            [job.w as usize, job.h as usize],
+                            &img,
+                        ),
                         egui::TextureOptions::LINEAR,
                     );
                     self.render_tex = Some((job.key, tex));
@@ -1105,10 +1263,17 @@ impl Model {
         let dest = path.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         self.save_job = Some(SaveJob { rx });
-        self.status = format!("renderizando {}×{} · AA {}x → {}", settings.width, settings.height, settings.aa, dest.display());
+        self.status = format!(
+            "renderizando {}×{} · AA {}x → {}",
+            settings.width,
+            settings.height,
+            settings.aa,
+            dest.display()
+        );
         std::thread::spawn(move || {
             let img = render_frame_views(&views, &cam, &settings);
-            let res = save_png_rgba(&dest, settings.width, settings.height, &img).map(|()| dest.display().to_string());
+            let res = save_png_rgba(&dest, settings.width, settings.height, &img)
+                .map(|()| dest.display().to_string());
             let _ = tx.send(res);
         });
         true
@@ -1119,7 +1284,9 @@ impl Model {
     }
 
     fn active(&self) -> Option<u32> {
-        self.scene.edit_object.or_else(|| self.scene.main.active_object_id())
+        self.scene
+            .edit_object
+            .or_else(|| self.scene.main.active_object_id())
     }
 
     fn elem(&self) -> Element {
@@ -1151,8 +1318,15 @@ impl Model {
             let local = c * (1.0 / n as f32);
             Some((local, obj.transform.matrix().point(local)))
         } else {
-            let ids =
-                if self.scene.main.selected_objects().is_empty() { self.scene.main.active_object_id().into_iter().collect::<Vec<_>>() } else { self.scene.main.selected_objects() };
+            let ids = if self.scene.main.selected_objects().is_empty() {
+                self.scene
+                    .main
+                    .active_object_id()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            } else {
+                self.scene.main.selected_objects()
+            };
             if ids.is_empty() {
                 return None;
             }
@@ -1185,7 +1359,12 @@ impl Model {
             }
         } else if let Some(id) = self.scene.main.active_object_id() {
             if let Some(bm) = self.scene.main.eval_mesh(id) {
-                let m = self.scene.main.object(id).map(|o| o.transform.matrix()).unwrap_or_default();
+                let m = self
+                    .scene
+                    .main
+                    .object(id)
+                    .map(|o| o.transform.matrix())
+                    .unwrap_or_default();
                 let mut lo = v3(f32::MAX, f32::MAX, f32::MAX);
                 let mut hi = v3(f32::MIN, f32::MIN, f32::MIN);
                 for v in &bm.verts {
@@ -1212,7 +1391,12 @@ impl Model {
 
     pub fn enter_edit(&mut self) {
         if let Some(id) = self.scene.main.active_object_id() {
-            if self.scene.main.object(id).is_some_and(|o| o.kind == ObjectKind::Mesh) {
+            if self
+                .scene
+                .main
+                .object(id)
+                .is_some_and(|o| o.kind == ObjectKind::Mesh)
+            {
                 self.scene.enter_edit(id);
                 self.tool = Tool::Select;
                 self.touch(false);
@@ -1237,8 +1421,16 @@ impl Model {
             egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw()),
             egui::TextureOptions::LINEAR,
         );
-        self.reference =
-            Some(Reference { name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "referência".into()), path: path.to_path_buf(), tex, w, h });
+        self.reference = Some(Reference {
+            name: path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "referência".into()),
+            path: path.to_path_buf(),
+            tex,
+            w,
+            h,
+        });
         self.show_reference = true;
         self.status = format!("referência: {w} × {h}");
         Ok(())
@@ -1246,14 +1438,27 @@ impl Model {
 
     pub fn use_texture(&mut self, path: &Path) {
         let Some(id) = self.active() else { return };
-        let mat_id = self.scene.main.object(id).and_then(|o| o.materials.first().copied());
+        let mat_id = self
+            .scene
+            .main
+            .object(id)
+            .and_then(|o| o.materials.first().copied());
         let Some(mat_id) = mat_id else { return };
-        let mut name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "textura".into());
+        let mut name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "textura".into());
         if name.is_empty() {
             name = "textura".into();
         }
         self.edit("textura");
-        if let Some(m) = self.scene.main.materials.iter_mut().find(|m| m.id == mat_id) {
+        if let Some(m) = self
+            .scene
+            .main
+            .materials
+            .iter_mut()
+            .find(|m| m.id == mat_id)
+        {
             m.image = Some(path.to_string_lossy().into_owned());
             m.name = name;
         }
@@ -1279,7 +1484,12 @@ impl Model {
             };
             face_mat.push(slot);
         }
-        let verts: Vec<V3> = model.mesh.verts.iter().map(|v| v3(v.x * 0.01, v.y * 0.01, v.z * 0.01)).collect();
+        let verts: Vec<V3> = model
+            .mesh
+            .verts
+            .iter()
+            .map(|v| v3(v.x * 0.01, v.y * 0.01, v.z * 0.01))
+            .collect();
         let faces: Vec<Vec<u32>> = model.mesh.faces.to_vec();
         let mut bm = BMesh::from_parts(verts, faces, Some(face_mat));
         bm.recalc_normals();
@@ -1292,12 +1502,19 @@ impl Model {
         if mats.is_empty() {
             mats.push(self.scene.main.default_material());
         }
-        let id = self.scene.main.add_mesh_object_with_materials(name.to_string(), bm, mats);
+        let id = self
+            .scene
+            .main
+            .add_mesh_object_with_materials(name.to_string(), bm, mats);
         self.scene.main.select_only(id);
         self.scene.leave_edit();
         self.scene.mode = ObjectMode::Object;
         self.tool = Tool::Select;
-        self.status = format!("renda: {} faces · {} fios", model.mesh.faces.len(), model.spec.style.label());
+        self.status = format!(
+            "renda: {} faces · {} fios",
+            model.mesh.faces.len(),
+            model.spec.style.label()
+        );
         self.frame();
     }
 
@@ -1305,20 +1522,40 @@ impl Model {
     /// da aba renda. É a ferramenta "tecido" do modelador: o pano e os fios
     /// nascem juntos e alinhados, e o usuário pode continuar modelando.
     pub fn insert_cloth_with_lace(&mut self, doc: &LaceDoc, name: &str) {
-        let verts: Vec<V3> = doc.cloth.verts.iter().map(|v| v3(v.x * 0.01, v.y * 0.01, v.z * 0.01)).collect();
+        let verts: Vec<V3> = doc
+            .cloth
+            .verts
+            .iter()
+            .map(|v| v3(v.x * 0.01, v.y * 0.01, v.z * 0.01))
+            .collect();
         let faces: Vec<Vec<u32>> = doc.cloth.faces.iter().map(|f| f.to_vec()).collect();
         let mut bm = BMesh::from_parts(verts, faces, None);
         bm.recalc_normals();
         self.edit("tecido com renda");
         let c = doc.spec.cloth_color;
-        let mat = self.scene.main.add_material("tecido", [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0]);
-        let cloth = self.scene.main.add_mesh_object_with_materials(format!("{name} · tecido"), bm, vec![mat]);
+        let mat = self.scene.main.add_material(
+            "tecido",
+            [
+                c[0] as f32 / 255.0,
+                c[1] as f32 / 255.0,
+                c[2] as f32 / 255.0,
+            ],
+        );
+        let cloth = self.scene.main.add_mesh_object_with_materials(
+            format!("{name} · tecido"),
+            bm,
+            vec![mat],
+        );
         let mut only = doc.spec.clone();
         only.show_cloth = false;
         let only = LaceDoc::build(&only);
         self.insert_lace(&only, name);
         self.scene.main.select_only(cloth);
-        self.status = format!("tecido com renda · {} faces de pano · {}", only.model().mesh.faces.len(), doc.spec.fabric.label());
+        self.status = format!(
+            "tecido com renda · {} faces de pano · {}",
+            only.model().mesh.faces.len(),
+            doc.spec.fabric.label()
+        );
         self.frame();
     }
 
@@ -1327,14 +1564,25 @@ impl Model {
         self.scene.main.select_only(id);
         self.scene.leave_edit();
         self.dirty = true;
-        self.status = format!("{}: {} faces", kind.label(), self.scene.main.object_mesh(id).map(|m| m.faces.len()).unwrap_or(0));
+        self.status = format!(
+            "{}: {} faces",
+            kind.label(),
+            self.scene
+                .main
+                .object_mesh(id)
+                .map(|m| m.faces.len())
+                .unwrap_or(0)
+        );
         self.touch(false);
     }
 
     pub fn add_from_obj(&mut self, path: &Path) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let bm = BMesh::from_obj(&text)?;
-        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "objeto".into());
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "objeto".into());
         self.edit("importar OBJ");
         let id = self.scene.main.add_mesh_object(name, bm);
         self.scene.main.select_only(id);
@@ -1346,7 +1594,10 @@ impl Model {
 
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
         io::save(&self.scene.main, path)?;
-        self.name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "modelo".into());
+        self.name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "modelo".into());
         self.dirty = false;
         self.status = format!("salvo em {}", path.display());
         Ok(())
@@ -1354,7 +1605,10 @@ impl Model {
 
     pub fn open(&mut self, path: &Path) -> Result<(), String> {
         io::load(&mut self.scene.main, path)?;
-        self.name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "modelo".into());
+        self.name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "modelo".into());
         self.scene.leave_edit();
         self.scene.mode = ObjectMode::Object;
         self.scene.elem = Element::Face;
@@ -1370,7 +1624,20 @@ impl Model {
         self.scene
             .main
             .object(id)
-            .map(|o| o.materials.iter().map(|mid| self.scene.main.materials.iter().find(|m| m.id == *mid).map(|m| m.base_color).unwrap_or(o.color)).collect())
+            .map(|o| {
+                o.materials
+                    .iter()
+                    .map(|mid| {
+                        self.scene
+                            .main
+                            .materials
+                            .iter()
+                            .find(|m| m.id == *mid)
+                            .map(|m| m.base_color)
+                            .unwrap_or(o.color)
+                    })
+                    .collect()
+            })
             .unwrap_or_else(|| vec![[0.64, 0.68, 0.74]])
     }
 
@@ -1382,16 +1649,45 @@ impl Model {
             if !o.visible || o.kind != ObjectKind::Mesh {
                 continue;
             }
-            if self.scene.main.collections.iter().any(|c| c.id == o.collection && !c.visible) {
+            if self
+                .scene
+                .main
+                .collections
+                .iter()
+                .any(|c| c.id == o.collection && !c.visible)
+            {
                 continue;
             }
             let is_edit = edit && edit_id == Some(o.id);
-            let Some(bm) = (if is_edit { self.scene.main.object_mesh(o.id).cloned() } else { self.scene.main.eval_mesh(o.id) }) else {
+            let Some(bm) = (if is_edit {
+                self.scene.main.object_mesh(o.id).cloned()
+            } else {
+                self.scene.main.eval_mesh(o.id)
+            }) else {
                 continue;
             };
-            let palette = if self.shade == Shade::Material { self.object_palette(o.id) } else { vec![o.color] };
-            let selected: HashSet<usize> = if is_edit { bm.faces.iter().enumerate().filter(|(_, f)| f.sel).map(|(i, _)| i).collect() } else { HashSet::new() };
-            let mut v = MeshView::from_bmesh(&bm, &palette, &selected, [0.96, 0.62, 0.18], o.transform.matrix());
+            let palette = if self.shade == Shade::Material {
+                self.object_palette(o.id)
+            } else {
+                vec![o.color]
+            };
+            let selected: HashSet<usize> = if is_edit {
+                bm.faces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.sel)
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            let mut v = MeshView::from_bmesh(
+                &bm,
+                &palette,
+                &selected,
+                [0.96, 0.62, 0.18],
+                o.transform.matrix(),
+            );
             v.selected = !is_edit && o.selected;
             v.wire = is_edit || (!is_edit && o.selected);
             views.push(v);
@@ -1409,14 +1705,30 @@ impl Model {
             if !o.visible || o.kind != ObjectKind::Mesh {
                 continue;
             }
-            if self.scene.main.collections.iter().any(|c| c.id == o.collection && !c.visible) {
+            if self
+                .scene
+                .main
+                .collections
+                .iter()
+                .any(|c| c.id == o.collection && !c.visible)
+            {
                 continue;
             }
             let Some(bm) = self.scene.main.eval_mesh(o.id) else {
                 continue;
             };
-            let palette = if shade == Shade::Material { self.object_palette(o.id) } else { vec![o.color] };
-            let mut v = MeshView::from_bmesh(&bm, &palette, &empty, [0.96, 0.62, 0.18], o.transform.matrix());
+            let palette = if shade == Shade::Material {
+                self.object_palette(o.id)
+            } else {
+                vec![o.color]
+            };
+            let mut v = MeshView::from_bmesh(
+                &bm,
+                &palette,
+                &empty,
+                [0.96, 0.62, 0.18],
+                o.transform.matrix(),
+            );
             v.selected = false;
             v.wire = false;
             views.push(v);
@@ -1462,7 +1774,12 @@ impl Model {
     // ── picking and maths ───────────────────────────────────────────────
 
     fn world_on_plane(&self, pos: egui::Pos2, rect: egui::Rect, center: V3) -> V3 {
-        let (o, d) = self.camera.ray(pos.x - rect.left(), pos.y - rect.top(), rect.width(), rect.height());
+        let (o, d) = self.camera.ray(
+            pos.x - rect.left(),
+            pos.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
         let n = (self.camera.target - self.camera.eye()).norm();
         let denom = d.dot(n);
         if denom.abs() < 1e-6 {
@@ -1481,7 +1798,12 @@ impl Model {
     }
 
     fn pick_object(&self, pos: egui::Pos2, rect: egui::Rect) -> Option<(u32, usize)> {
-        let (o, d) = self.camera.ray(pos.x - rect.left(), pos.y - rect.top(), rect.width(), rect.height());
+        let (o, d) = self.camera.ray(
+            pos.x - rect.left(),
+            pos.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
         let mut best: Option<(f32, u32, usize)> = None;
         for obj in &self.scene.main.objects {
             if !obj.visible || obj.kind != ObjectKind::Mesh {
@@ -1517,7 +1839,11 @@ impl Model {
         let obj = self.scene.main.object(id)?;
         let bm = self.scene.main.object_mesh(id)?;
         let world = obj.transform.matrix();
-        let proj = |p: V3| self.camera.project(world.point(p), rect.width(), rect.height()).map(|q| egui::pos2(rect.left() + q[0], rect.top() + q[1]));
+        let proj = |p: V3| {
+            self.camera
+                .project(world.point(p), rect.width(), rect.height())
+                .map(|q| egui::pos2(rect.left() + q[0], rect.top() + q[1]))
+        };
         let elem = self.elem();
         if elem == Element::Vertex {
             let mut best: Option<(f32, u32)> = None;
@@ -1536,7 +1862,10 @@ impl Model {
         if elem == Element::Edge {
             let mut best: Option<(f32, usize)> = None;
             for (i, e) in bm.edges.iter().enumerate() {
-                if let (Some(a), Some(b)) = (proj(bm.verts[e.a as usize].co), proj(bm.verts[e.b as usize].co)) {
+                if let (Some(a), Some(b)) = (
+                    proj(bm.verts[e.a as usize].co),
+                    proj(bm.verts[e.b as usize].co),
+                ) {
                     let dd = dist_to_segment(pos, a, b);
                     if dd < 8.0 && best.is_none_or(|(bd, _)| dd < bd) {
                         best = Some((dd, i));
@@ -1548,7 +1877,12 @@ impl Model {
             }
         }
         // face by ray
-        let (o, d) = self.camera.ray(pos.x - rect.left(), pos.y - rect.top(), rect.width(), rect.height());
+        let (o, d) = self.camera.ray(
+            pos.x - rect.left(),
+            pos.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
         let inv = world.inverse();
         let lo = inv.point(o);
         let ld = inv.dir(d).norm();
@@ -1612,7 +1946,13 @@ impl Model {
         self.touch_select();
     }
 
-    fn start_transform(&mut self, tool: Tool, start: egui::Pos2, axis: Option<usize>, rect: egui::Rect) {
+    fn start_transform(
+        &mut self,
+        tool: Tool,
+        start: egui::Pos2,
+        axis: Option<usize>,
+        rect: egui::Rect,
+    ) {
         let Some((local, world)) = self.selection_center() else {
             return;
         };
@@ -1624,11 +1964,21 @@ impl Model {
             if verts.is_empty() {
                 return;
             }
-            let orig: Vec<(u32, V3)> = verts.iter().map(|v| (*v, bm.verts[*v as usize].co)).collect();
+            let orig: Vec<(u32, V3)> = verts
+                .iter()
+                .map(|v| (*v, bm.verts[*v as usize].co))
+                .collect();
             let id = self.scene.edit_object.unwrap_or(0);
             self.edit(tool.label());
             self.drag = Some(Drag {
-                kind: DragKind::Transform { object: false, elem: self.elem(), mode: tool, orig_verts: orig, orig_objs: Vec::new(), center: local },
+                kind: DragKind::Transform {
+                    object: false,
+                    elem: self.elem(),
+                    mode: tool,
+                    orig_verts: orig,
+                    orig_objs: Vec::new(),
+                    center: local,
+                },
                 start,
                 axis,
                 value: 0.0,
@@ -1640,10 +1990,25 @@ impl Model {
             if ids.is_empty() {
                 return;
             }
-            let orig: Vec<(u32, techne_core::model::Transform)> = ids.iter().filter_map(|id| self.scene.main.object(*id).map(|o| (*id, o.transform.clone()))).collect();
+            let orig: Vec<(u32, techne_core::model::Transform)> = ids
+                .iter()
+                .filter_map(|id| {
+                    self.scene
+                        .main
+                        .object(*id)
+                        .map(|o| (*id, o.transform.clone()))
+                })
+                .collect();
             self.edit(tool.label());
             self.drag = Some(Drag {
-                kind: DragKind::Transform { object: true, elem: Element::Face, mode: tool, orig_verts: Vec::new(), orig_objs: orig, center: world },
+                kind: DragKind::Transform {
+                    object: true,
+                    elem: Element::Face,
+                    mode: tool,
+                    orig_verts: Vec::new(),
+                    orig_objs: orig,
+                    center: world,
+                },
                 start,
                 axis,
                 value: 0.0,
@@ -1661,9 +2026,17 @@ impl Model {
         };
         let dx = pos.x - drag.start.x;
         let dy = pos.y - drag.start.y;
-        let scale = 2.0 * self.camera.distance * (self.camera.fov.to_radians() * 0.5).tan() / rect.height().max(1.0);
+        let scale = 2.0 * self.camera.distance * (self.camera.fov.to_radians() * 0.5).tan()
+            / rect.height().max(1.0);
         match &mut drag.kind {
-            DragKind::Transform { object, elem, mode, orig_verts, orig_objs, center } => {
+            DragKind::Transform {
+                object,
+                elem,
+                mode,
+                orig_verts,
+                orig_objs,
+                center,
+            } => {
                 match mode {
                     Tool::Move => {
                         let a = self.world_on_plane(drag.start, rect, *center);
@@ -1674,7 +2047,11 @@ impl Model {
                             delta = av * delta.dot(av);
                         }
                         if self.snap {
-                            delta = v3((delta.x * 10.0).round() / 10.0, (delta.y * 10.0).round() / 10.0, (delta.z * 10.0).round() / 10.0);
+                            delta = v3(
+                                (delta.x * 10.0).round() / 10.0,
+                                (delta.y * 10.0).round() / 10.0,
+                                (delta.z * 10.0).round() / 10.0,
+                            );
                         }
                         drag.value = delta.len();
                         if *object {
@@ -1685,7 +2062,11 @@ impl Model {
                             }
                             self.scene.main.touch_transform();
                         } else {
-                            let inv = self.scene.edit_object.and_then(|id| self.scene.main.object(id)).map(|o| o.transform.matrix().inverse());
+                            let inv = self
+                                .scene
+                                .edit_object
+                                .and_then(|id| self.scene.main.object(id))
+                                .map(|o| o.transform.matrix().inverse());
                             let local = inv.map(|m| m.dir(delta)).unwrap_or(delta);
                             if let Some(bm) = self.scene.edit_mesh_mut() {
                                 for (v, p) in orig_verts.iter() {
@@ -1699,7 +2080,11 @@ impl Model {
                     }
                     Tool::Rotate => {
                         let axis = drag.axis.unwrap_or(2);
-                        let angle = if drag.axis.is_some() { dx * 0.01 } else { (dx + dy) * 0.006 };
+                        let angle = if drag.axis.is_some() {
+                            dx * 0.01
+                        } else {
+                            (dx + dy) * 0.006
+                        };
                         drag.value = angle.to_degrees();
                         let av = Self::axis_vec(axis);
                         if *object {
@@ -1716,7 +2101,11 @@ impl Model {
                             }
                             self.scene.main.touch_transform();
                         } else {
-                            let inv = self.scene.edit_object.and_then(|id| self.scene.main.object(id)).map(|o| o.transform.matrix().inverse());
+                            let inv = self
+                                .scene
+                                .edit_object
+                                .and_then(|id| self.scene.main.object(id))
+                                .map(|o| o.transform.matrix().inverse());
                             let local_axis = inv.map(|m| m.dir(av).norm()).unwrap_or(av);
                             if let Some(bm) = self.scene.edit_mesh_mut() {
                                 for (v, p) in orig_verts.iter() {
@@ -1808,7 +2197,13 @@ impl Model {
             return;
         }
         self.edit("extrudar");
-        self.drag = Some(Drag { kind: DragKind::Extrude { obj: id, orig }, start, axis: None, value: 0.0, keyboard: false });
+        self.drag = Some(Drag {
+            kind: DragKind::Extrude { obj: id, orig },
+            start,
+            axis: None,
+            value: 0.0,
+            keyboard: false,
+        });
         let _ = rect;
     }
 
@@ -1824,14 +2219,22 @@ impl Model {
             return;
         }
         self.edit("inset");
-        self.drag = Some(Drag { kind: DragKind::Inset { obj: id, orig }, start, axis: None, value: 0.0, keyboard: false });
+        self.drag = Some(Drag {
+            kind: DragKind::Inset { obj: id, orig },
+            start,
+            axis: None,
+            value: 0.0,
+            keyboard: false,
+        });
         let _ = rect;
     }
 
     fn finish_drag(&mut self) {
         if let Some(d) = self.drag.take() {
             match &d.kind {
-                DragKind::Transform { mode, .. } => self.status = format!("{}: {:.2}", mode.label(), d.value),
+                DragKind::Transform { mode, .. } => {
+                    self.status = format!("{}: {:.2}", mode.label(), d.value)
+                }
                 DragKind::Extrude { .. } => self.status = format!("extrusão: {:.2}", d.value),
                 DragKind::Inset { .. } => self.status = format!("inset: {:.2}", d.value),
             }
@@ -1858,7 +2261,10 @@ impl Model {
         if let Some(d) = self.drag.as_mut() {
             d.keyboard = true;
             if let DragKind::Transform { mode, .. } = &d.kind {
-                self.status = format!("{} · mova o mouse · X/Y/Z eixo · Enter confirma · Esc cancela", mode.label());
+                self.status = format!(
+                    "{} · mova o mouse · X/Y/Z eixo · Enter confirma · Esc cancela",
+                    mode.label()
+                );
             }
         }
     }
@@ -1866,13 +2272,24 @@ impl Model {
     /// The nearest surface point under the cursor, in world space. Used by
     /// the measure tool; there is no snap to geometry yet.
     fn pick_world_point(&self, pos: egui::Pos2, rect: egui::Rect) -> Option<V3> {
-        let (o, d) = self.camera.ray(pos.x - rect.left(), pos.y - rect.top(), rect.width(), rect.height());
+        let (o, d) = self.camera.ray(
+            pos.x - rect.left(),
+            pos.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
         let mut best: Option<f32> = None;
         for obj in &self.scene.main.objects {
             if !obj.visible || obj.kind != ObjectKind::Mesh {
                 continue;
             }
-            if self.scene.main.collections.iter().any(|c| c.id == obj.collection && !c.visible) {
+            if self
+                .scene
+                .main
+                .collections
+                .iter()
+                .any(|c| c.id == obj.collection && !c.visible)
+            {
                 continue;
             }
             let Some(bm) = self.scene.main.eval_mesh(obj.id) else {
@@ -1935,7 +2352,12 @@ impl Model {
                 self.status = "faca: selecione um objeto de malha".into();
                 return 0;
             };
-            if self.scene.main.object(id).is_none_or(|o| o.kind != ObjectKind::Mesh) {
+            if self
+                .scene
+                .main
+                .object(id)
+                .is_none_or(|o| o.kind != ObjectKind::Mesh)
+            {
                 self.status = "faca: o objeto ativo não é uma malha".into();
                 return 0;
             }
@@ -1957,7 +2379,12 @@ impl Model {
         let inv = obj.transform.matrix().inverse();
         let point = inv.point(world_point);
         let normal = inv.dir(world_normal);
-        let probe = self.scene.main.object_mesh(id).map(|bm| bm.clone().bisect_plane(point, normal)).unwrap_or(0);
+        let probe = self
+            .scene
+            .main
+            .object_mesh(id)
+            .map(|bm| bm.clone().bisect_plane(point, normal))
+            .unwrap_or(0);
         if probe == 0 {
             self.status = "faca: nenhuma face cortada (a linha não cruza a malha)".into();
             return 0;
@@ -1968,7 +2395,12 @@ impl Model {
             self.tool = Tool::Knife;
         }
         self.begin_gesture("knife/cut", "faca");
-        let n = self.scene.main.object_mesh_mut(id).map(|bm| bm.bisect_plane(point, normal)).unwrap_or(0);
+        let n = self
+            .scene
+            .main
+            .object_mesh_mut(id)
+            .map(|bm| bm.bisect_plane(point, normal))
+            .unwrap_or(0);
         self.scene.main.touch_geometry();
         self.dirty = true;
         self.touch_select();
@@ -2021,7 +2453,10 @@ impl Model {
                 self.camera.pitch = 1.45;
             }
         }
-        self.status = format!("vista {}", ["de frente para x", "de frente para y", "de cima"][axis]);
+        self.status = format!(
+            "vista {}",
+            ["de frente para x", "de frente para y", "de cima"][axis]
+        );
         self.touch(false);
     }
 
@@ -2030,8 +2465,17 @@ impl Model {
             return;
         }
         let take = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
-        let cmd = |key| ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key)));
-        if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z))) {
+        let cmd = |key| {
+            ui.input_mut(|i| {
+                i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key))
+            })
+        };
+        if ui.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::Z,
+            ))
+        }) {
             self.scene.main.redo();
             self.touch(true);
             return;
@@ -2065,11 +2509,16 @@ impl Model {
                 if let Some(d) = self.drag.as_mut() {
                     d.axis = Some(axis);
                 }
-                self.status = format!("eixo {} · Enter confirma · Esc cancela", ["x", "y", "z"][axis].to_uppercase());
+                self.status = format!(
+                    "eixo {} · Enter confirma · Esc cancela",
+                    ["x", "y", "z"][axis].to_uppercase()
+                );
             }
             return;
         }
-        if self.knife_start.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if self.knife_start.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.knife_start = None;
             self.knife_end = None;
             self.status = "faca cancelada".into();
@@ -2077,7 +2526,10 @@ impl Model {
         let shift = ui.input(|i| i.modifiers.shift);
         // Shift+A opens the add menu, then plain A selects all.
         if shift && take(egui::Key::A) {
-            self.add_menu = Some(ui.input(|i| i.pointer.hover_pos()).unwrap_or(egui::pos2(160.0, 160.0)));
+            self.add_menu = Some(
+                ui.input(|i| i.pointer.hover_pos())
+                    .unwrap_or(egui::pos2(160.0, 160.0)),
+            );
             return;
         }
         if take(egui::Key::Tab) {
@@ -2098,7 +2550,9 @@ impl Model {
             self.status = format!("sombreamento: {}", self.shade.label());
             self.touch(false);
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::R)) && self.scene.mode == ObjectMode::Edit {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::R))
+            && self.scene.mode == ObjectMode::Edit
+        {
             self.tool = Tool::LoopCut;
             self.status = "corte em anel: clique numa aresta".into();
         }
@@ -2185,7 +2639,11 @@ impl Model {
             self.delete_objects();
             return;
         }
-        let has = self.scene.edit_mesh().map(|bm| !bm.selected_vertices_for(self.elem()).is_empty()).unwrap_or(false);
+        let has = self
+            .scene
+            .edit_mesh()
+            .map(|bm| !bm.selected_vertices_for(self.elem()).is_empty())
+            .unwrap_or(false);
         if !has {
             self.status = "nada selecionado para apagar".into();
             return;
@@ -2237,7 +2695,11 @@ impl Model {
         } else {
             false
         };
-        self.status = if ok { "face criada".into() } else { "selecione um anel de arestas fechado".into() };
+        self.status = if ok {
+            "face criada".into()
+        } else {
+            "selecione um anel de arestas fechado".into()
+        };
     }
 
     fn gizmo(&self, rect: egui::Rect) -> Option<(V3, egui::Pos2, [Option<egui::Pos2>; 3])> {
@@ -2320,27 +2782,51 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.0;
             ui.add_space(2.0);
-            crate::studios::chrome::menu(ui, "arquivo", p, |ui| self.model_file_menu(st, ui, p, &root));
+            crate::studios::chrome::menu(ui, "arquivo", p, |ui| {
+                self.model_file_menu(st, ui, p, &root)
+            });
             crate::studios::chrome::menu(ui, "editar", p, |ui| self.model_edit_menu(st, ui, p));
             crate::studios::chrome::menu(ui, "adicionar", p, |ui| {
                 self.model_add_items(st, ui, p, &root);
             });
-            crate::studios::chrome::menu(ui, "render", p, |ui| self.model_render_menu(st, ui, p, &root));
+            crate::studios::chrome::menu(ui, "render", p, |ui| {
+                self.model_render_menu(st, ui, p, &root)
+            });
             crate::studios::chrome::menu(ui, "janela", p, |ui| self.model_window_menu(st, ui, p));
             crate::studios::chrome::menu(ui, "ajuda", p, |ui| self.model_help_menu(st, ui, p));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(2.0);
-                if kit::icon_button_sized(ui, icons::REDO_2, "Refazer", false, p, 24.0, 13.0).clicked() {
+                if kit::icon_button_sized(ui, icons::REDO_2, "Refazer", false, p, 24.0, 13.0)
+                    .clicked()
+                {
                     st.model.scene.main.redo();
                     st.model.touch(true);
                 }
-                if kit::icon_button_sized(ui, icons::UNDO_2, "Desfazer (Cmd+Z)", false, p, 24.0, 13.0).clicked() {
+                if kit::icon_button_sized(
+                    ui,
+                    icons::UNDO_2,
+                    "Desfazer (Cmd+Z)",
+                    false,
+                    p,
+                    24.0,
+                    13.0,
+                )
+                .clicked()
+                {
                     st.model.scene.main.undo();
                     st.model.touch(true);
                 }
-                let title = if st.model.dirty { format!("{} *", st.model.name) } else { st.model.name.clone() };
+                let title = if st.model.dirty {
+                    format!("{} *", st.model.name)
+                } else {
+                    st.model.name.clone()
+                };
                 ui.label(RichText::new(title).size(10.5).color(p.faint))
-                    .on_hover_text(if st.model.dirty { "trabalho não salvo · arquivo › salvar .tmodel" } else { "sem mudanças desde o último save" });
+                    .on_hover_text(if st.model.dirty {
+                        "trabalho não salvo · arquivo › salvar .tmodel"
+                    } else {
+                        "sem mudanças desde o último save"
+                    });
             });
         });
 
@@ -2357,37 +2843,68 @@ impl App {
         let rail_w = if st.model.show_rail { 44.0 } else { 0.0 };
         let right_w = if st.model.show_side { 300.0 } else { 0.0 };
         let left = egui::Rect::from_min_max(full.min, egui::pos2(full.min.x + rail_w, body_bottom));
-        let right = egui::Rect::from_min_max(egui::pos2(full.max.x - right_w, full.min.y), egui::pos2(full.max.x, body_bottom));
-        let center = egui::Rect::from_min_max(egui::pos2(left.max.x, full.min.y), egui::pos2(right.min.x, body_bottom));
+        let right = egui::Rect::from_min_max(
+            egui::pos2(full.max.x - right_w, full.min.y),
+            egui::pos2(full.max.x, body_bottom),
+        );
+        let center = egui::Rect::from_min_max(
+            egui::pos2(left.max.x, full.min.y),
+            egui::pos2(right.min.x, body_bottom),
+        );
         if rail_w > 0.0 {
-            ui.painter().vline(left.max.x + 0.5, left.y_range(), egui::Stroke::new(1.0_f32, p.border));
+            ui.painter().vline(
+                left.max.x + 0.5,
+                left.y_range(),
+                egui::Stroke::new(1.0_f32, p.border),
+            );
         }
         if right_w > 0.0 {
-            ui.painter().vline(right.min.x - 0.5, right.y_range(), egui::Stroke::new(1.0_f32, p.border));
+            ui.painter().vline(
+                right.min.x - 0.5,
+                right.y_range(),
+                egui::Stroke::new(1.0_f32, p.border),
+            );
         }
         if rail_w > 0.0 {
             self.model_rail(st, ui, left, p);
         }
         if right_w > 0.0 {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(10.0, 5.0))), |ui| {
-                self.model_panels(st, ui, p, &root);
-            });
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(10.0, 5.0))),
+                |ui| {
+                    self.model_panels(st, ui, p, &root);
+                },
+            );
         }
         self.model_viewport_header(st, ui, center, p);
         let header_h = 32.0;
-        let view = egui::Rect::from_min_max(egui::pos2(center.min.x, (center.min.y + header_h).min(center.max.y - 10.0)), center.max);
+        let view = egui::Rect::from_min_max(
+            egui::pos2(
+                center.min.x,
+                (center.min.y + header_h).min(center.max.y - 10.0),
+            ),
+            center.max,
+        );
         if st.model.workspace == Workspace::Uv {
             self.model_uv_editor(st, ui, view, p);
         } else if st.model.workspace == Workspace::Render {
             self.model_render_preview(st, ui, view, p);
         } else if st.model.scene.main.objects.is_empty() {
-            let shell = ui.interact(view, egui::Id::unique("model-viewport"), Sense::click_and_drag());
+            let shell = ui.interact(
+                view,
+                egui::Id::unique("model-viewport"),
+                Sense::click_and_drag(),
+            );
             ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
                 self.model_viewport(st, ui, view, &shell, p);
             });
             self.model_empty_state(st, ui, view, p, &root);
         } else {
-            let shell = ui.interact(view, egui::Id::unique("model-viewport"), Sense::click_and_drag());
+            let shell = ui.interact(
+                view,
+                egui::Id::unique("model-viewport"),
+                Sense::click_and_drag(),
+            );
             ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
                 self.model_viewport(st, ui, view, &shell, p);
             });
@@ -2395,41 +2912,80 @@ impl App {
 
         // ── a linha do tempo ────────────────────────────────────────────
         if timeline_h > 0.0 {
-            let timeline = egui::Rect::from_min_max(egui::pos2(full.min.x, body_bottom), egui::pos2(full.max.x, full.max.y - status_h));
+            let timeline = egui::Rect::from_min_max(
+                egui::pos2(full.min.x, body_bottom),
+                egui::pos2(full.max.x, full.max.y - status_h),
+            );
             self.model_timeline(st, ui, timeline, p);
         }
 
         // ── a barra de estado ───────────────────────────────────────────
-        let status = egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - status_h), full.max);
+        let status =
+            egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - status_h), full.max);
         ui.painter().rect_filled(status, 0.0, p.bg_secondary);
-        ui.painter().hline(status.x_range(), status.top(), egui::Stroke::new(1.0_f32, p.border));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(status.shrink2(egui::vec2(8.0, 2.0))), |ui| {
-            ui.horizontal(|ui| {
-                let mode_label = if st.model.scene.mode == ObjectMode::Edit { format!("editar · {}", st.model.scene.elem.label()) } else { "objeto".to_string() };
-                ui.label(RichText::new(mode_label).size(10.5).color(p.faint));
-                if let Some(id) = st.model.active() {
-                    if let Some(obj) = st.model.scene.main.object(id) {
-                        ui.label(RichText::new(format!("· {}", obj.name)).size(10.5).color(p.muted));
+        ui.painter().hline(
+            status.x_range(),
+            status.top(),
+            egui::Stroke::new(1.0_f32, p.border),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(status.shrink2(egui::vec2(8.0, 2.0))),
+            |ui| {
+                ui.horizontal(|ui| {
+                    let mode_label = if st.model.scene.mode == ObjectMode::Edit {
+                        format!("editar · {}", st.model.scene.elem.label())
+                    } else {
+                        "objeto".to_string()
+                    };
+                    ui.label(RichText::new(mode_label).size(10.5).color(p.faint));
+                    if let Some(id) = st.model.active() {
+                        if let Some(obj) = st.model.scene.main.object(id) {
+                            ui.label(
+                                RichText::new(format!("· {}", obj.name))
+                                    .size(10.5)
+                                    .color(p.muted),
+                            );
+                        }
                     }
-                }
-                let (v, e, f) = st
-                    .model
-                    .scene
-                    .edit_mesh()
-                    .or_else(|| st.model.scene.main.active_object_id().and_then(|id| st.model.scene.main.object_mesh(id)))
-                    .map(|bm| (bm.verts.len(), bm.edges.len(), bm.faces.len()))
-                    .unwrap_or((0, 0, 0));
-                ui.label(RichText::new(format!("· {v} v · {e} a · {f} f · {}", st.model.shade.label())).size(10.5).color(p.faint));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !st.model.status.is_empty() {
-                        ui.label(RichText::new(&st.model.status).size(10.5).color(p.muted));
-                    }
-                    if st.model.scene.main.can_undo() {
-                        ui.label(RichText::new(format!("desfazer: {}", st.model.scene.main.undo_label().unwrap_or(""))).size(10.0).color(p.faint));
-                    }
+                    let (v, e, f) = st
+                        .model
+                        .scene
+                        .edit_mesh()
+                        .or_else(|| {
+                            st.model
+                                .scene
+                                .main
+                                .active_object_id()
+                                .and_then(|id| st.model.scene.main.object_mesh(id))
+                        })
+                        .map(|bm| (bm.verts.len(), bm.edges.len(), bm.faces.len()))
+                        .unwrap_or((0, 0, 0));
+                    ui.label(
+                        RichText::new(format!(
+                            "· {v} v · {e} a · {f} f · {}",
+                            st.model.shade.label()
+                        ))
+                        .size(10.5)
+                        .color(p.faint),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !st.model.status.is_empty() {
+                            ui.label(RichText::new(&st.model.status).size(10.5).color(p.muted));
+                        }
+                        if st.model.scene.main.can_undo() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "desfazer: {}",
+                                    st.model.scene.main.undo_label().unwrap_or("")
+                                ))
+                                .size(10.0)
+                                .color(p.faint),
+                            );
+                        }
+                    });
                 });
-            });
-        });
+            },
+        );
         // errors
         if let Some(e) = st.model.error.take() {
             st.toast = Some(e);
@@ -2467,13 +3023,20 @@ impl App {
         // A drag is one undo step: close the gate when the hand (and the
         // field) let go. While a slider is held or a field keeps focus, the
         // gesture stays open and no new snapshot is pushed.
-        let holding = ui.input(|i| i.pointer.any_down()) || ui.ctx().memory(|m| m.focused().is_some());
+        let holding =
+            ui.input(|i| i.pointer.any_down()) || ui.ctx().memory(|m| m.focused().is_some());
         if !holding {
             st.model.end_gesture();
         }
         // repaint while a drag is live or the playhead is running
         let touched = REPAINT.with(|r| r.replace(false));
-        if st.model.drag.is_some() || touched || st.model.playing || st.model.knife_start.is_some() || st.model.preview_job.is_some() || st.model.save_job.is_some() {
+        if st.model.drag.is_some()
+            || touched
+            || st.model.playing
+            || st.model.knife_start.is_some()
+            || st.model.preview_job.is_some()
+            || st.model.save_job.is_some()
+        {
             ui.ctx().request_repaint();
         }
     }
@@ -2490,7 +3053,11 @@ impl App {
                 let job = egui::text::LayoutJob::single_section(
                     ws.label().to_string(),
                     egui::TextFormat {
-                        font_id: if on { kit::medium(12.0) } else { egui::FontId::proportional(12.0) },
+                        font_id: if on {
+                            kit::medium(12.0)
+                        } else {
+                            egui::FontId::proportional(12.0)
+                        },
                         color: if on {
                             p.text
                         } else if available {
@@ -2502,14 +3069,40 @@ impl App {
                     },
                 );
                 let g = ui.fonts_mut(|f| f.layout_job(job));
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(g.size().x + 22.0, 30.0), if available { Sense::click() } else { Sense::hover() });
+                let (rect, r) = ui.allocate_exact_size(
+                    egui::vec2(g.size().x + 22.0, 30.0),
+                    if available {
+                        Sense::click()
+                    } else {
+                        Sense::hover()
+                    },
+                );
                 if on {
-                    ui.painter().rect_filled(egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 4.0), rect.max - egui::vec2(0.0, 4.0)), 7.0, p.bg_hover);
-                    ui.painter().hline(rect.x_range().shrink(7.0), rect.bottom() - 1.0, egui::Stroke::new(1.5_f32, p.accent));
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_max(
+                            rect.min + egui::vec2(0.0, 4.0),
+                            rect.max - egui::vec2(0.0, 4.0),
+                        ),
+                        7.0,
+                        p.bg_hover,
+                    );
+                    ui.painter().hline(
+                        rect.x_range().shrink(7.0),
+                        rect.bottom() - 1.0,
+                        egui::Stroke::new(1.5_f32, p.accent),
+                    );
                 } else if r.hovered() && available {
-                    ui.painter().rect_filled(egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 4.0), rect.max - egui::vec2(0.0, 4.0)), 7.0, p.bg_secondary);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_max(
+                            rect.min + egui::vec2(0.0, 4.0),
+                            rect.max - egui::vec2(0.0, 4.0),
+                        ),
+                        7.0,
+                        p.bg_secondary,
+                    );
                 }
-                ui.painter().galley(rect.center() - g.size() / 2.0, g, p.text);
+                ui.painter()
+                    .galley(rect.center() - g.size() / 2.0, g, p.text);
                 if !available {
                     r.on_hover_text(format!("{} · em breve", ws.label()));
                 } else if r.clicked() && !on {
@@ -2519,177 +3112,357 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
                 let n = st.model.scene.main.objects.len();
-                ui.label(RichText::new(format!("cena · {n} objeto{}", if n == 1 { "" } else { "s" })).size(10.0).color(p.faint));
+                ui.label(
+                    RichText::new(format!(
+                        "cena · {n} objeto{}",
+                        if n == 1 { "" } else { "s" }
+                    ))
+                    .size(10.0)
+                    .color(p.faint),
+                );
             });
         });
     }
 
     /// The left tool rail: Blender's working tools, including the knife
     /// (plane cut by a dragged screen line), plus the measure tool.
-    fn model_rail(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(3.0, 6.0))), |ui| {
-            ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add_space(2.0);
-                for t in Tool::ALL {
-                    let sel = st.model.tool == t;
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(36.0, 32.0), Sense::click());
-                    if sel {
-                        ui.painter().rect_filled(r, 7.0, p.bg_hover);
-                        ui.painter().rect_stroke(r, 7.0, egui::Stroke::new(1.0_f32, p.border_strong), egui::StrokeKind::Inside);
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 7.0, p.bg_secondary);
-                    }
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.glyph(), kit::icon_font(15.0), if sel { p.text } else { p.muted });
-                    if resp.on_hover_text(t.tip()).clicked() {
-                        st.model.tool = t;
-                        if t == Tool::Measure {
-                            st.model.measure = None;
-                            st.model.status = "medir: clique em dois pontos da superfície".into();
+    fn model_rail(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: crate::theme::Palette,
+    ) {
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(3.0, 6.0))),
+            |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add_space(2.0);
+                    for t in Tool::ALL {
+                        let sel = st.model.tool == t;
+                        let (r, resp) =
+                            ui.allocate_exact_size(egui::vec2(36.0, 32.0), Sense::click());
+                        if sel {
+                            ui.painter().rect_filled(r, 7.0, p.bg_hover);
+                            ui.painter().rect_stroke(
+                                r,
+                                7.0,
+                                egui::Stroke::new(1.0_f32, p.border_strong),
+                                egui::StrokeKind::Inside,
+                            );
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(r, 7.0, p.bg_secondary);
+                        }
+                        ui.painter().text(
+                            r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            t.glyph(),
+                            kit::icon_font(15.0),
+                            if sel { p.text } else { p.muted },
+                        );
+                        if resp.on_hover_text(t.tip()).clicked() {
+                            st.model.tool = t;
+                            if t == Tool::Measure {
+                                st.model.measure = None;
+                                st.model.status =
+                                    "medir: clique em dois pontos da superfície".into();
+                            }
                         }
                     }
-                }
-                ui.add_space(5.0);
-                ui.separator();
-                ui.add_space(4.0);
-                if kit::icon_button_sized(ui, icons::PLUS, "Adicionar (Shift+A)", false, p, 32.0, 15.0).clicked() {
-                    st.model.add_menu = Some(ui.next_widget_position());
-                }
-                if kit::icon_button_sized(ui, icons::TRASH_2, "Excluir (X)", false, p, 32.0, 15.0).clicked() {
-                    st.model.delete_selected();
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.add_space(5.0);
+                    ui.separator();
                     ui.add_space(4.0);
-                    if kit::icon_button_sized(ui, icons::CIRCLE_HELP, "Atalhos", false, p, 30.0, 14.0).clicked() {
-                        st.model.help = !st.model.help;
+                    if kit::icon_button_sized(
+                        ui,
+                        icons::PLUS,
+                        "Adicionar (Shift+A)",
+                        false,
+                        p,
+                        32.0,
+                        15.0,
+                    )
+                    .clicked()
+                    {
+                        st.model.add_menu = Some(ui.next_widget_position());
                     }
-                    if kit::icon_button_sized(ui, icons::FOCUS, "Enquadrar (Home)", false, p, 30.0, 14.0).clicked() {
-                        st.model.frame();
+                    if kit::icon_button_sized(
+                        ui,
+                        icons::TRASH_2,
+                        "Excluir (X)",
+                        false,
+                        p,
+                        32.0,
+                        15.0,
+                    )
+                    .clicked()
+                    {
+                        st.model.delete_selected();
                     }
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                        ui.add_space(4.0);
+                        if kit::icon_button_sized(
+                            ui,
+                            icons::CIRCLE_HELP,
+                            "Atalhos",
+                            false,
+                            p,
+                            30.0,
+                            14.0,
+                        )
+                        .clicked()
+                        {
+                            st.model.help = !st.model.help;
+                        }
+                        if kit::icon_button_sized(
+                            ui,
+                            icons::FOCUS,
+                            "Enquadrar (Home)",
+                            false,
+                            p,
+                            30.0,
+                            14.0,
+                        )
+                        .clicked()
+                        {
+                            st.model.frame();
+                        }
+                    });
                 });
-            });
-        });
+            },
+        );
     }
 
     /// The viewport strip: object/edit mode, the mesh menu, snapping, the
     /// shading selector and the camera/light shortcuts.
-    fn model_viewport_header(&mut self, st: &mut Studio, ui: &mut egui::Ui, center: egui::Rect, p: crate::theme::Palette) {
-        let header = egui::Rect::from_min_max(center.min, egui::pos2(center.max.x, (center.min.y + 32.0).min(center.max.y)));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(header.shrink2(egui::vec2(6.0, 3.0))), |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                let sel = if st.model.scene.mode == ObjectMode::Edit { 1 } else { 0 };
-                if let Some(i) = kit::segmented(ui, &[("", "objeto"), ("", "editar")], sel, p) {
-                    if i == 1 && sel == 0 {
-                        st.model.enter_edit();
-                    } else if i == 0 && sel == 1 {
-                        st.model.leave_edit();
-                    }
-                }
-                if st.model.scene.mode == ObjectMode::Edit {
-                    let elems = [("", "vértice"), ("", "aresta"), ("", "face")];
-                    let es = match st.model.scene.elem {
-                        Element::Vertex => 0,
-                        Element::Edge => 1,
-                        Element::Face => 2,
+    fn model_viewport_header(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        center: egui::Rect,
+        p: crate::theme::Palette,
+    ) {
+        let header = egui::Rect::from_min_max(
+            center.min,
+            egui::pos2(center.max.x, (center.min.y + 32.0).min(center.max.y)),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(header.shrink2(egui::vec2(6.0, 3.0))),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    let sel = if st.model.scene.mode == ObjectMode::Edit {
+                        1
+                    } else {
+                        0
                     };
-                    if let Some(i) = kit::segmented(ui, &elems, es, p) {
-                        let e = [Element::Vertex, Element::Edge, Element::Face][i];
-                        if e != st.model.scene.elem {
-                            if let Some(bm) = st.model.scene.edit_mesh_mut() {
-                                bm.promote_selection(e);
+                    if let Some(i) = kit::segmented(ui, &[("", "objeto"), ("", "editar")], sel, p) {
+                        if i == 1 && sel == 0 {
+                            st.model.enter_edit();
+                        } else if i == 0 && sel == 1 {
+                            st.model.leave_edit();
+                        }
+                    }
+                    if st.model.scene.mode == ObjectMode::Edit {
+                        let elems = [("", "vértice"), ("", "aresta"), ("", "face")];
+                        let es = match st.model.scene.elem {
+                            Element::Vertex => 0,
+                            Element::Edge => 1,
+                            Element::Face => 2,
+                        };
+                        if let Some(i) = kit::segmented(ui, &elems, es, p) {
+                            let e = [Element::Vertex, Element::Edge, Element::Face][i];
+                            if e != st.model.scene.elem {
+                                if let Some(bm) = st.model.scene.edit_mesh_mut() {
+                                    bm.promote_selection(e);
+                                }
+                                st.model.scene.elem = e;
+                                st.model.touch_select();
                             }
-                            st.model.scene.elem = e;
-                            st.model.touch_select();
                         }
                     }
-                }
-                if st.model.workspace == Workspace::Sculpt {
-                    for b in SculptBrush::ALL {
-                        if kit::chip(ui, None, b.label(), st.model.sculpt.brush == b, p).clicked() {
-                            st.model.sculpt.brush = b;
-                            st.model.status = format!("escultura · {} · raio {:.2} · força {:.2}", b.label(), st.model.sculpt.radius, st.model.sculpt.strength);
+                    if st.model.workspace == Workspace::Sculpt {
+                        for b in SculptBrush::ALL {
+                            if kit::chip(ui, None, b.label(), st.model.sculpt.brush == b, p)
+                                .clicked()
+                            {
+                                st.model.sculpt.brush = b;
+                                st.model.status = format!(
+                                    "escultura · {} · raio {:.2} · força {:.2}",
+                                    b.label(),
+                                    st.model.sculpt.radius,
+                                    st.model.sculpt.strength
+                                );
+                            }
                         }
+                        ui.add(
+                            egui::Slider::new(&mut st.model.sculpt.radius, 0.05..=3.0)
+                                .show_value(false)
+                                .text("raio"),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut st.model.sculpt.strength, 0.05..=1.0)
+                                .show_value(false)
+                                .text("força"),
+                        );
                     }
-                    ui.add(egui::Slider::new(&mut st.model.sculpt.radius, 0.05..=3.0).show_value(false).text("raio"));
-                    ui.add(egui::Slider::new(&mut st.model.sculpt.strength, 0.05..=1.0).show_value(false).text("força"));
-                }
-                crate::studios::chrome::menu(ui, "malha", p, |ui| self.model_mesh_menu(st, ui, p));
-                if kit::chip(ui, None, "snap", st.model.snap, p).clicked() {
-                    st.model.snap = !st.model.snap;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(2.0);
-                    if kit::icon_button_sized(ui, icons::SUN, "Adicionar luz", false, p, 24.0, 13.0).clicked() {
-                        st.model.add_light();
+                    crate::studios::chrome::menu(ui, "malha", p, |ui| {
+                        self.model_mesh_menu(st, ui, p)
+                    });
+                    if kit::chip(ui, None, "snap", st.model.snap, p).clicked() {
+                        st.model.snap = !st.model.snap;
                     }
-                    if kit::icon_button_sized(ui, icons::IMAGE, "Adicionar câmera", false, p, 24.0, 13.0).clicked() {
-                        st.model.add_camera();
-                    }
-                    if kit::icon_button_sized(ui, icons::GRID_2X2, "Grade", st.model.show_grid, p, 24.0, 13.0).clicked() {
-                        st.model.show_grid = !st.model.show_grid;
-                        st.model.touch(false);
-                    }
-                    let shade_sel = match st.model.shade {
-                        Shade::Solid => 0,
-                        Shade::Wire => 1,
-                        Shade::Material => 2,
-                    };
-                    // right-to-left layout reverses the row: build it
-                    // backwards so the eye reads sólido · wireframe · material.
-                    if let Some(i) = kit::segmented(ui, &[("", "material"), ("", "wireframe"), ("", "sólido")], 2 - shade_sel, p) {
-                        st.model.shade = [Shade::Material, Shade::Wire, Shade::Solid][i];
-                        st.model.touch(false);
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(2.0);
+                        if kit::icon_button_sized(
+                            ui,
+                            icons::SUN,
+                            "Adicionar luz",
+                            false,
+                            p,
+                            24.0,
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            st.model.add_light();
+                        }
+                        if kit::icon_button_sized(
+                            ui,
+                            icons::IMAGE,
+                            "Adicionar câmera",
+                            false,
+                            p,
+                            24.0,
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            st.model.add_camera();
+                        }
+                        if kit::icon_button_sized(
+                            ui,
+                            icons::GRID_2X2,
+                            "Grade",
+                            st.model.show_grid,
+                            p,
+                            24.0,
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            st.model.show_grid = !st.model.show_grid;
+                            st.model.touch(false);
+                        }
+                        let shade_sel = match st.model.shade {
+                            Shade::Solid => 0,
+                            Shade::Wire => 1,
+                            Shade::Material => 2,
+                        };
+                        // right-to-left layout reverses the row: build it
+                        // backwards so the eye reads sólido · wireframe · material.
+                        if let Some(i) = kit::segmented(
+                            ui,
+                            &[("", "material"), ("", "wireframe"), ("", "sólido")],
+                            2 - shade_sel,
+                            p,
+                        ) {
+                            st.model.shade = [Shade::Material, Shade::Wire, Shade::Solid][i];
+                            st.model.touch(false);
+                        }
+                    });
                 });
-            });
-        });
-        ui.painter().hline(header.x_range(), header.bottom() + 0.5, egui::Stroke::new(1.0_f32, p.border));
+            },
+        );
+        ui.painter().hline(
+            header.x_range(),
+            header.bottom() + 0.5,
+            egui::Stroke::new(1.0_f32, p.border),
+        );
     }
 
     /// The empty scene's start card: a real "General" (cube, camera, light),
     /// a file, and the primitives one by one.
-    fn model_empty_state(&mut self, st: &mut Studio, ui: &mut egui::Ui, view: egui::Rect, p: crate::theme::Palette, root: &Path) {
+    fn model_empty_state(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        view: egui::Rect,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) {
         let card = egui::Rect::from_center_size(view.center(), egui::vec2(500.0, 306.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
-            egui::Frame::new().fill(p.bg).stroke(egui::Stroke::new(1.0_f32, p.border_strong)).corner_radius(12.0).inner_margin(18.0).show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("nova cena").font(kit::serif(24.0)).color(p.text));
-                    ui.add_space(2.0);
-                    ui.label(RichText::new("o cubo, a câmera e a luz do começo — ou uma primitiva.").size(11.5).color(p.muted));
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        let w = 430.0;
-                        ui.add_space((ui.available_width() - w).max(0.0) * 0.5);
-                        if kit::primary(ui, "nova cena", p).clicked() {
-                            st.model.new_scene();
-                        }
-                        if kit::button(ui, Some(icons::FOLDER_OPEN), "abrir .tmodel…", p).clicked() {
-                            if let Some(f) = rfd::FileDialog::new().add_filter("techne model", &["tmodel"]).set_directory(root).pick_file() {
-                                match st.model.open(&f) {
-                                    Ok(()) => {
-                                        st.model.rel = f.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
-                                        st.toast = Some(format!("modelo aberto: {}", f.display()));
+            egui::Frame::new()
+                .fill(p.bg)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_strong))
+                .corner_radius(12.0)
+                .inner_margin(18.0)
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("nova cena")
+                                .font(kit::serif(24.0))
+                                .color(p.text),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("o cubo, a câmera e a luz do começo — ou uma primitiva.")
+                                .size(11.5)
+                                .color(p.muted),
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let w = 430.0;
+                            ui.add_space((ui.available_width() - w).max(0.0) * 0.5);
+                            if kit::primary(ui, "nova cena", p).clicked() {
+                                st.model.new_scene();
+                            }
+                            if kit::button(ui, Some(icons::FOLDER_OPEN), "abrir .tmodel…", p)
+                                .clicked()
+                            {
+                                if let Some(f) = rfd::FileDialog::new()
+                                    .add_filter("techne model", &["tmodel"])
+                                    .set_directory(root)
+                                    .pick_file()
+                                {
+                                    match st.model.open(&f) {
+                                        Ok(()) => {
+                                            st.model.rel = f
+                                                .strip_prefix(root)
+                                                .ok()
+                                                .map(|p| p.to_string_lossy().replace('\\', "/"));
+                                            st.toast =
+                                                Some(format!("modelo aberto: {}", f.display()));
+                                        }
+                                        Err(e) => st.model.error = Some(e),
                                     }
-                                    Err(e) => st.model.error = Some(e),
                                 }
                             }
-                        }
-                    });
-                    ui.add_space(12.0);
-                    kit::hairline(ui, p);
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("primitivas").size(10.5).color(p.faint));
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for prim in [Primitive::Cube, Primitive::Sphere, Primitive::Plane, Primitive::Cylinder, Primitive::Cone, Primitive::Torus] {
-                            if kit::button(ui, Some(prim_glyph(prim)), prim.label(), p).clicked() {
-                                st.model.add_primitive(prim);
+                        });
+                        ui.add_space(12.0);
+                        kit::hairline(ui, p);
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("primitivas").size(10.5).color(p.faint));
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for prim in [
+                                Primitive::Cube,
+                                Primitive::Sphere,
+                                Primitive::Plane,
+                                Primitive::Cylinder,
+                                Primitive::Cone,
+                                Primitive::Torus,
+                            ] {
+                                if kit::button(ui, Some(prim_glyph(prim)), prim.label(), p)
+                                    .clicked()
+                                {
+                                    st.model.add_primitive(prim);
+                                }
                             }
-                        }
+                        });
                     });
                 });
-            });
         });
     }
 
@@ -2700,10 +3473,20 @@ impl App {
     /// objects' keyframe tracks into their transforms. The diamond button
     /// inserts a key for the active object at the playhead; the diamonds on
     /// the ruler are its keys (click one to jump there).
-    fn model_timeline(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
+    fn model_timeline(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: crate::theme::Palette,
+    ) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, p.bg_secondary);
-        painter.hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0_f32, p.border));
+        painter.hline(
+            rect.x_range(),
+            rect.top(),
+            egui::Stroke::new(1.0_f32, p.border),
+        );
         if st.model.playing {
             let dt = ui.ctx().input(|i| i.stable_dt).min(0.1);
             st.model.play_accum += dt * FPS;
@@ -2713,36 +3496,115 @@ impl App {
                 st.model.frame = (st.model.frame - 1 + step) % LAST_FRAME + 1;
                 st.model.apply_frame();
             }
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
-        let play = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 9.0), egui::vec2(18.0, 18.0));
+        let play = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 8.0, rect.center().y - 9.0),
+            egui::vec2(18.0, 18.0),
+        );
         let pr = ui.interact(play, egui::Id::unique("model-play"), Sense::click());
-        painter.rect_filled(play, 5.0, if pr.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
-        painter.text(play.center(), egui::Align2::CENTER_CENTER, if st.model.playing { icons::PAUSE } else { icons::PLAY }, kit::icon_font(13.0), p.text);
-        if pr.on_hover_text(if st.model.playing { "Pausar" } else { "Tocar a animação (24 fps)" }).clicked() {
+        painter.rect_filled(
+            play,
+            5.0,
+            if pr.hovered() {
+                p.bg_hover
+            } else {
+                Color32::TRANSPARENT
+            },
+        );
+        painter.text(
+            play.center(),
+            egui::Align2::CENTER_CENTER,
+            if st.model.playing {
+                icons::PAUSE
+            } else {
+                icons::PLAY
+            },
+            kit::icon_font(13.0),
+            p.text,
+        );
+        if pr
+            .on_hover_text(if st.model.playing {
+                "Pausar"
+            } else {
+                "Tocar a animação (24 fps)"
+            })
+            .clicked()
+        {
             st.model.playing = !st.model.playing;
             st.model.play_accum = 0.0;
         }
-        painter.text(egui::pos2(rect.left() + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, format!("quadro {}", st.model.frame), egui::FontId::monospace(10.0), p.muted);
+        painter.text(
+            egui::pos2(rect.left() + 32.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("quadro {}", st.model.frame),
+            egui::FontId::monospace(10.0),
+            p.muted,
+        );
         // key button: insert (or replace) the active object's key at the playhead
-        let keyb = egui::Rect::from_min_size(egui::pos2(rect.left() + 102.0, rect.center().y - 9.0), egui::vec2(18.0, 18.0));
+        let keyb = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 102.0, rect.center().y - 9.0),
+            egui::vec2(18.0, 18.0),
+        );
         let kr = ui.interact(keyb, egui::Id::unique("model-key"), Sense::click());
-        let has_key = st.model.active().and_then(|id| st.model.scene.main.object(id)).is_some_and(|o| o.anim.key_at(st.model.frame_time()).is_some());
-        painter.rect_filled(keyb, 5.0, if kr.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
-        painter.text(keyb.center(), egui::Align2::CENTER_CENTER, icons::DIAMOND, kit::icon_font(11.0), if has_key { p.accent_strong } else { p.muted });
-        if kr.on_hover_text(if has_key { "chave neste quadro · clique para substituir" } else { "inserir chave do objeto ativo neste quadro" }).clicked() {
+        let has_key = st
+            .model
+            .active()
+            .and_then(|id| st.model.scene.main.object(id))
+            .is_some_and(|o| o.anim.key_at(st.model.frame_time()).is_some());
+        painter.rect_filled(
+            keyb,
+            5.0,
+            if kr.hovered() {
+                p.bg_hover
+            } else {
+                Color32::TRANSPARENT
+            },
+        );
+        painter.text(
+            keyb.center(),
+            egui::Align2::CENTER_CENTER,
+            icons::DIAMOND,
+            kit::icon_font(11.0),
+            if has_key { p.accent_strong } else { p.muted },
+        );
+        if kr
+            .on_hover_text(if has_key {
+                "chave neste quadro · clique para substituir"
+            } else {
+                "inserir chave do objeto ativo neste quadro"
+            })
+            .clicked()
+        {
             st.model.key_active();
         }
-        let ruler = egui::Rect::from_min_max(egui::pos2(rect.left() + 130.0, rect.top() + 7.0), egui::pos2(rect.right() - 168.0, rect.bottom() - 7.0));
+        let ruler = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 130.0, rect.top() + 7.0),
+            egui::pos2(rect.right() - 168.0, rect.bottom() - 7.0),
+        );
         painter.rect_filled(ruler, 3.0, p.code_bg);
         for k in 0..=10 {
             let t = k as f32 / 10.0;
             let x = egui::lerp(ruler.x_range(), t);
             let major = k % 5 == 0;
-            painter.vline(x, egui::Rangef::new(ruler.top() + 2.0, ruler.top() + if major { 8.0 } else { 5.0 }), egui::Stroke::new(1.0_f32, p.faint));
+            painter.vline(
+                x,
+                egui::Rangef::new(
+                    ruler.top() + 2.0,
+                    ruler.top() + if major { 8.0 } else { 5.0 },
+                ),
+                egui::Stroke::new(1.0_f32, p.faint),
+            );
             if major {
                 let f = 1 + (t * (LAST_FRAME - 1) as f32) as i32;
-                painter.text(egui::pos2(x + 3.0, ruler.top() + 2.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(8.0), p.faint);
+                painter.text(
+                    egui::pos2(x + 3.0, ruler.top() + 2.0),
+                    egui::Align2::LEFT_TOP,
+                    f.to_string(),
+                    egui::FontId::monospace(8.0),
+                    p.faint,
+                );
             }
         }
         let tick = |t: f32| egui::lerp(ruler.x_range(), t.clamp(0.0, 1.0));
@@ -2753,14 +3615,25 @@ impl App {
             .and_then(|id| st.model.scene.main.object(id))
             .map(|o| o.anim.keys.iter().map(|k| (k.time, k.interp)).collect())
             .unwrap_or_default();
-        let rr = ui.interact(ruler, egui::Id::unique("model-ruler"), Sense::click_and_drag());
+        let rr = ui.interact(
+            ruler,
+            egui::Id::unique("model-ruler"),
+            Sense::click_and_drag(),
+        );
         if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos()) {
             if rr.dragged() || rr.clicked() {
                 // a click near a diamond jumps to that key; a drag scrubs
-                let near = keys.iter().find(|(time, _)| (tick(to_t(*time)) - pos.x).abs() < 7.0).map(|(time, _)| *time);
+                let near = keys
+                    .iter()
+                    .find(|(time, _)| (tick(to_t(*time)) - pos.x).abs() < 7.0)
+                    .map(|(time, _)| *time);
                 let new_frame = match near {
                     Some(time) if !rr.dragged() => 1 + (time * FPS).round() as i32,
-                    _ => 1 + (((pos.x - ruler.left()) / ruler.width().max(1.0)).clamp(0.0, 1.0) * (LAST_FRAME - 1) as f32).round() as i32,
+                    _ => {
+                        1 + (((pos.x - ruler.left()) / ruler.width().max(1.0)).clamp(0.0, 1.0)
+                            * (LAST_FRAME - 1) as f32)
+                            .round() as i32
+                    }
                 };
                 let new_frame = new_frame.clamp(1, LAST_FRAME);
                 if new_frame != st.model.frame {
@@ -2770,7 +3643,9 @@ impl App {
                 }
             }
         }
-        rr.on_hover_text("a régua navega quadros e avalia as chaves; clique num losango para ir à chave");
+        rr.on_hover_text(
+            "a régua navega quadros e avalia as chaves; clique num losango para ir à chave",
+        );
         for (time, interp) in &keys {
             let c = egui::pos2(tick(to_t(*time)), ruler.center().y);
             let r = 4.0;
@@ -2780,28 +3655,68 @@ impl App {
                 Interp::Constant => p.muted,
                 Interp::Bezier => Color32::from_rgb(180, 120, 230),
             };
-            let fill = if (st.model.frame_time() - *time).abs() < 0.5 / FPS { p.text } else { col };
-            painter.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.0, -r), c + egui::vec2(r, 0.0), c + egui::vec2(0.0, r), c + egui::vec2(-r, 0.0)], fill, egui::Stroke::NONE));
+            let fill = if (st.model.frame_time() - *time).abs() < 0.5 / FPS {
+                p.text
+            } else {
+                col
+            };
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    c + egui::vec2(0.0, -r),
+                    c + egui::vec2(r, 0.0),
+                    c + egui::vec2(0.0, r),
+                    c + egui::vec2(-r, 0.0),
+                ],
+                fill,
+                egui::Stroke::NONE,
+            ));
         }
         let x = tick((st.model.frame - 1) as f32 / (LAST_FRAME - 1) as f32);
-        painter.vline(x, ruler.y_range(), egui::Stroke::new(1.5_f32, p.accent_strong));
+        painter.vline(
+            x,
+            ruler.y_range(),
+            egui::Stroke::new(1.5_f32, p.accent_strong),
+        );
         painter.circle_filled(egui::pos2(x, ruler.top()), 3.0, p.accent_strong);
         let total = st.model.scene.main.key_count();
-        let label = if keys.is_empty() { format!("24 fps · sem chaves · {total} na cena") } else { format!("24 fps · {} chave(s) · {total} na cena", keys.len()) };
-        painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, label, egui::FontId::proportional(9.5), p.faint);
+        let label = if keys.is_empty() {
+            format!("24 fps · sem chaves · {total} na cena")
+        } else {
+            format!("24 fps · {} chave(s) · {total} na cena", keys.len())
+        };
+        painter.text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            label,
+            egui::FontId::proportional(9.5),
+            p.faint,
+        );
     }
 
     // ── menus ────────────────────────────────────────────────────────────
 
-    fn model_file_menu(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
+    fn model_file_menu(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) {
         if kit::menu_item(ui, icons::FILE_PLUS, "novo modelo", p) {
             st.model.new_scene();
         }
         if kit::menu_item(ui, icons::FOLDER_OPEN, "abrir .tmodel…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("techne model", &["tmodel"]).set_directory(root).pick_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("techne model", &["tmodel"])
+                .set_directory(root)
+                .pick_file()
+            {
                 match st.model.open(&f) {
                     Ok(()) => {
-                        st.model.rel = f.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
+                        st.model.rel = f
+                            .strip_prefix(root)
+                            .ok()
+                            .map(|p| p.to_string_lossy().replace('\\', "/"));
                         st.toast = Some(format!("modelo aberto: {}", f.display()));
                     }
                     Err(e) => st.model.error = Some(e),
@@ -2809,20 +3724,32 @@ impl App {
             }
         }
         if kit::menu_item(ui, icons::UPLOAD, "importar glTF/GLB…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("glTF", &["gltf", "glb"]).set_directory(root).pick_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("glTF", &["gltf", "glb"])
+                .set_directory(root)
+                .pick_file()
+            {
                 match st.model.add_from_gltf(&f) {
-                    Ok(n) => st.toast = Some(format!("glTF importado: {n} objeto(s) · {}", f.display())),
+                    Ok(n) => {
+                        st.toast = Some(format!("glTF importado: {n} objeto(s) · {}", f.display()))
+                    }
                     Err(e) => st.model.error = Some(e),
                 }
             }
         }
         if kit::menu_item(ui, icons::SAVE, "salvar .tmodel…", p) {
-            if let Some(f) =
-                rfd::FileDialog::new().add_filter("techne model", &["tmodel"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.tmodel", st.model.name)).save_file()
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("techne model", &["tmodel"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.tmodel", st.model.name))
+                .save_file()
             {
                 match st.model.save(&f) {
                     Ok(()) => {
-                        st.model.rel = f.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
+                        st.model.rel = f
+                            .strip_prefix(root)
+                            .ok()
+                            .map(|p| p.to_string_lossy().replace('\\', "/"));
                         st.toast = Some(format!("modelo salvo: {}", f.display()));
                     }
                     Err(e) => st.model.error = Some(e),
@@ -2831,8 +3758,11 @@ impl App {
         }
         kit::menu_sep(ui, p);
         if kit::menu_item(ui, icons::DOWNLOAD, "exportar OBJ…", p) {
-            if let Some(f) =
-                rfd::FileDialog::new().add_filter("Wavefront OBJ", &["obj"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.obj", st.model.name)).save_file()
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("Wavefront OBJ", &["obj"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.obj", st.model.name))
+                .save_file()
             {
                 match io::export_obj(&st.model.scene.main, &f) {
                     Ok(()) => st.toast = Some(format!("OBJ salvo: {}", f.display())),
@@ -2841,7 +3771,12 @@ impl App {
             }
         }
         if kit::menu_item(ui, icons::DOWNLOAD, "exportar STL…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("STL", &["stl"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.stl", st.model.name)).save_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("STL", &["stl"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.stl", st.model.name))
+                .save_file()
+            {
                 match io::export_stl(&st.model.scene.main, &f, false) {
                     Ok(()) => st.toast = Some(format!("STL salvo: {}", f.display())),
                     Err(e) => st.model.error = Some(e),
@@ -2849,7 +3784,12 @@ impl App {
             }
         }
         if kit::menu_item(ui, icons::DOWNLOAD, "exportar GLB…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("glTF Binary", &["glb"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.glb", st.model.name)).save_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("glTF Binary", &["glb"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.glb", st.model.name))
+                .save_file()
+            {
                 match gltf::export_glb(&st.model.scene.main, &f) {
                     Ok(()) => st.toast = Some(format!("GLB salvo: {}", f.display())),
                     Err(e) => st.model.error = Some(e),
@@ -2859,11 +3799,27 @@ impl App {
     }
 
     fn model_edit_menu(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
-        if kit::menu_entry(ui, icons::UNDO_2, "desfazer", "Cmd+Z", st.model.scene.main.can_undo(), false, p) {
+        if kit::menu_entry(
+            ui,
+            icons::UNDO_2,
+            "desfazer",
+            "Cmd+Z",
+            st.model.scene.main.can_undo(),
+            false,
+            p,
+        ) {
             st.model.scene.main.undo();
             st.model.touch(true);
         }
-        if kit::menu_entry(ui, icons::REDO_2, "refazer", "Cmd+Shift+Z", st.model.scene.main.can_redo(), false, p) {
+        if kit::menu_entry(
+            ui,
+            icons::REDO_2,
+            "refazer",
+            "Cmd+Shift+Z",
+            st.model.scene.main.can_redo(),
+            false,
+            p,
+        ) {
             st.model.scene.main.redo();
             st.model.touch(true);
         }
@@ -2921,7 +3877,13 @@ impl App {
     }
 
     /// The add entries shared by the "adicionar" menu and the Shift+A popup.
-    fn model_add_items(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) -> bool {
+    fn model_add_items(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) -> bool {
         let mut added = false;
         for prim in Primitive::ALL {
             if kit::menu_item(ui, prim_glyph(prim), prim.label(), p) {
@@ -2945,7 +3907,11 @@ impl App {
             added = true;
         }
         if kit::menu_item(ui, icons::UPLOAD, "importar OBJ…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("Wavefront OBJ", &["obj"]).set_directory(root).pick_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("Wavefront OBJ", &["obj"])
+                .set_directory(root)
+                .pick_file()
+            {
                 match st.model.add_from_obj(&f) {
                     Ok(()) => st.toast = Some(format!("OBJ importado: {}", f.display())),
                     Err(e) => st.model.error = Some(e),
@@ -2954,16 +3920,27 @@ impl App {
             added = true;
         }
         if kit::menu_item(ui, icons::UPLOAD, "importar glTF/GLB…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("glTF", &["gltf", "glb"]).set_directory(root).pick_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("glTF", &["gltf", "glb"])
+                .set_directory(root)
+                .pick_file()
+            {
                 match st.model.add_from_gltf(&f) {
-                    Ok(n) => st.toast = Some(format!("glTF importado: {n} objeto(s) · {}", f.display())),
+                    Ok(n) => {
+                        st.toast = Some(format!("glTF importado: {n} objeto(s) · {}", f.display()))
+                    }
                     Err(e) => st.model.error = Some(e),
                 }
             }
             added = true;
         }
         kit::menu_sep(ui, p);
-        if kit::menu_item(ui, icons::SHAPES, &format!("malha de renda ({:.0} mm)", st.lace.spec.width_mm), p) {
+        if kit::menu_item(
+            ui,
+            icons::SHAPES,
+            &format!("malha de renda ({:.0} mm)", st.lace.spec.width_mm),
+            p,
+        ) {
             st.lace.ensure();
             if let Some(doc) = st.lace.doc.as_ref() {
                 let name = format!("renda {}", st.lace.spec.style.label().to_lowercase());
@@ -2974,22 +3951,32 @@ impl App {
         }
         // The cloth recipe kept from the old popover: style, fabric and drape.
         kit::menu_sep(ui, p);
-        ui.label(RichText::new("TECIDO").font(kit::medium(9.0)).color(p.faint));
+        ui.label(
+            RichText::new("TECIDO")
+                .font(kit::medium(9.0))
+                .color(p.faint),
+        );
         let mut style = st.lace.spec.style;
-        egui::ComboBox::from_id_salt("model-add-cloth-style").width(170.0).selected_text(style.label()).show_ui(ui, |ui| {
-            for s in Style::ALL {
-                ui.selectable_value(&mut style, s, s.label());
-            }
-        });
+        egui::ComboBox::from_id_salt("model-add-cloth-style")
+            .width(170.0)
+            .selected_text(style.label())
+            .show_ui(ui, |ui| {
+                for s in Style::ALL {
+                    ui.selectable_value(&mut style, s, s.label());
+                }
+            });
         if style != st.lace.spec.style {
             st.lace.spec.set_style(style);
         }
         let mut fabric = st.lace.spec.fabric;
-        egui::ComboBox::from_id_salt("model-add-cloth-fabric").width(170.0).selected_text(fabric.label()).show_ui(ui, |ui| {
-            for f in Fabric::ALL {
-                ui.selectable_value(&mut fabric, f, f.label());
-            }
-        });
+        egui::ComboBox::from_id_salt("model-add-cloth-fabric")
+            .width(170.0)
+            .selected_text(fabric.label())
+            .show_ui(ui, |ui| {
+                for f in Fabric::ALL {
+                    ui.selectable_value(&mut fabric, f, f.label());
+                }
+            });
         if fabric != st.lace.spec.fabric {
             st.lace.spec.fabric = fabric;
             st.lace.spec.apply_fabric_drape();
@@ -3007,19 +3994,35 @@ impl App {
         added
     }
 
-    fn model_add_popup(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
+    fn model_add_popup(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) {
         let Some(pos) = st.model.add_menu else { return };
         let mut chosen = false;
-        let area = egui::Area::new(egui::Id::unique("model-add-popup")).order(egui::Order::Foreground).fixed_pos(pos);
+        let area = egui::Area::new(egui::Id::unique("model-add-popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos);
         let inner = area.show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(p.bg).stroke(egui::Stroke::new(1.0_f32, p.border_strong)).corner_radius(10.0).inner_margin(8.0).show(ui, |ui| {
-                ui.set_min_width(190.0);
-                chosen = self.model_add_items(st, ui, p, root);
-            });
+            egui::Frame::new()
+                .fill(p.bg)
+                .stroke(egui::Stroke::new(1.0_f32, p.border_strong))
+                .corner_radius(10.0)
+                .inner_margin(8.0)
+                .show(ui, |ui| {
+                    ui.set_min_width(190.0);
+                    chosen = self.model_add_items(st, ui, p, root);
+                });
         });
         let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
         let click = ui.ctx().input(|i| i.pointer.any_click());
-        let inside = ui.ctx().input(|i| i.pointer.interact_pos()).is_some_and(|q| inner.response.rect.contains(q));
+        let inside = ui
+            .ctx()
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|q| inner.response.rect.contains(q));
         if chosen || esc || (click && !inside) {
             st.model.add_menu = None;
         }
@@ -3056,9 +4059,20 @@ impl App {
         }
     }
 
-    fn model_render_menu(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
+    fn model_render_menu(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) {
         if kit::menu_item(ui, icons::IMAGE, "salvar quadro (PNG)…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.png", st.model.name)).save_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("PNG", &["png"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.png", st.model.name))
+                .save_file()
+            {
                 match st.model.save_png(&f) {
                     Ok(()) => st.toast = Some(format!("quadro salvo: {}", f.display())),
                     Err(e) => st.model.error = Some(e),
@@ -3068,8 +4082,11 @@ impl App {
         kit::menu_entry(ui, icons::FILM, "renderizar animação", "", false, false, p);
         kit::menu_sep(ui, p);
         if kit::menu_item(ui, icons::DOWNLOAD, "exportar OBJ…", p) {
-            if let Some(f) =
-                rfd::FileDialog::new().add_filter("Wavefront OBJ", &["obj"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.obj", st.model.name)).save_file()
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("Wavefront OBJ", &["obj"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.obj", st.model.name))
+                .save_file()
             {
                 match io::export_obj(&st.model.scene.main, &f) {
                     Ok(()) => st.toast = Some(format!("OBJ salvo: {}", f.display())),
@@ -3078,7 +4095,12 @@ impl App {
             }
         }
         if kit::menu_item(ui, icons::DOWNLOAD, "exportar STL…", p) {
-            if let Some(f) = rfd::FileDialog::new().add_filter("STL", &["stl"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.stl", st.model.name)).save_file() {
+            if let Some(f) = rfd::FileDialog::new()
+                .add_filter("STL", &["stl"])
+                .set_directory(root.join("Modelos"))
+                .set_file_name(format!("{}.stl", st.model.name))
+                .save_file()
+            {
                 match io::export_stl(&st.model.scene.main, &f, false) {
                     Ok(()) => st.toast = Some(format!("STL salvo: {}", f.display())),
                     Err(e) => st.model.error = Some(e),
@@ -3129,7 +4151,14 @@ impl App {
         }
     }
 
-    fn model_viewport(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, p: crate::theme::Palette) {
+    fn model_viewport(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        resp: &egui::Response,
+        p: crate::theme::Palette,
+    ) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 3.0, p.code_bg);
         // reference picture behind the 3D
@@ -3137,7 +4166,10 @@ impl App {
             if let Some(r) = &st.model.reference {
                 let avail = rect.shrink(12.0);
                 let k = (avail.width() / r.w as f32).min(avail.height() / r.h as f32);
-                let dst = egui::Rect::from_center_size(avail.center(), egui::vec2(r.w as f32 * k, r.h as f32 * k));
+                let dst = egui::Rect::from_center_size(
+                    avail.center(),
+                    egui::vec2(r.w as f32 * k, r.h as f32 * k),
+                );
                 painter.image(
                     r.tex.id(),
                     dst,
@@ -3158,15 +4190,24 @@ impl App {
                 st.model.update_drag(pos, rect);
             }
         }
-        let scroll = if resp.hovered() { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        let scroll = if resp.hovered() {
+            ui.input(|i| i.smooth_scroll_delta.y)
+        } else {
+            0.0
+        };
         if scroll.abs() > 0.1 {
             let k = if scroll > 0.0 { 0.9 } else { 1.1 };
             st.model.camera.distance = (st.model.camera.distance * k).clamp(0.1, 500.0);
             st.model.touch(false);
         }
-        let sculpting = st.model.workspace == Workspace::Sculpt && st.model.scene.mode == ObjectMode::Object;
-        let knifing = st.model.tool == Tool::Knife && st.model.workspace != Workspace::Sculpt && st.model.workspace != Workspace::Render;
-        if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && alt) {
+        let sculpting =
+            st.model.workspace == Workspace::Sculpt && st.model.scene.mode == ObjectMode::Object;
+        let knifing = st.model.tool == Tool::Knife
+            && st.model.workspace != Workspace::Sculpt
+            && st.model.workspace != Workspace::Render;
+        if resp.dragged_by(egui::PointerButton::Middle)
+            || (resp.dragged_by(egui::PointerButton::Primary) && alt)
+        {
             let d = resp.drag_delta();
             if shift {
                 let inv = st.model.camera.view().inv_rigid();
@@ -3190,10 +4231,22 @@ impl App {
                         st.model.sculpt_active = true;
                     }
                 }
-            } else if resp.dragged_by(egui::PointerButton::Primary) && !alt && !modal && st.model.sculpt_active {
+            } else if resp.dragged_by(egui::PointerButton::Primary)
+                && !alt
+                && !modal
+                && st.model.sculpt_active
+            {
                 if let Some(pos) = pointer {
-                    if st.model.sculpt_last.is_none_or(|last| pos.distance(last) > 0.5) {
-                        let drag_world = if st.model.sculpt.brush == SculptBrush::Grab { st.model.screen_delta(resp.drag_delta(), rect) } else { V3::default() };
+                    if st
+                        .model
+                        .sculpt_last
+                        .is_none_or(|last| pos.distance(last) > 0.5)
+                    {
+                        let drag_world = if st.model.sculpt.brush == SculptBrush::Grab {
+                            st.model.screen_delta(resp.drag_delta(), rect)
+                        } else {
+                            V3::default()
+                        };
                         st.model.sculpt_dab(pos, rect, drag_world, false);
                         st.model.sculpt_last = Some(pos);
                     }
@@ -3216,13 +4269,18 @@ impl App {
                     st.model.status = "faca: arraste a linha sobre a malha".into();
                 }
             }
-            if resp.dragged_by(egui::PointerButton::Primary) && !alt && !modal && st.model.knife_start.is_some() {
+            if resp.dragged_by(egui::PointerButton::Primary)
+                && !alt
+                && !modal
+                && st.model.knife_start.is_some()
+            {
                 if let Some(pos) = pointer {
                     st.model.knife_end = Some(pos);
                 }
             }
             if resp.drag_stopped() {
-                if let (Some(a), Some(b)) = (st.model.knife_start.take(), st.model.knife_end.take()) {
+                if let (Some(a), Some(b)) = (st.model.knife_start.take(), st.model.knife_end.take())
+                {
                     if a.distance(b) >= 2.0 {
                         st.model.knife_cut(a, b, rect);
                     } else {
@@ -3293,11 +4351,20 @@ impl App {
                         Tool::Measure => st.model.measure_click(pos, rect),
                         Tool::LoopCut => {
                             if st.model.scene.mode == ObjectMode::Edit {
-                                let edge = st.model.hover_edge.or_else(|| st.model.near_edge(pos, rect));
+                                let edge = st
+                                    .model
+                                    .hover_edge
+                                    .or_else(|| st.model.near_edge(pos, rect));
                                 if let Some(edge) = edge {
                                     // Probe on a copy so a failed cut leaves no
                                     // empty step on the undo stack.
-                                    let ok = st.model.scene.edit_mesh().cloned().map(|mut bm| bm.loop_cut(edge)).unwrap_or(false);
+                                    let ok = st
+                                        .model
+                                        .scene
+                                        .edit_mesh()
+                                        .cloned()
+                                        .map(|mut bm| bm.loop_cut(edge))
+                                        .unwrap_or(false);
                                     if ok {
                                         st.model.edit("corte em anel");
                                         st.model.scene.edit_mesh_mut().map(|bm| bm.loop_cut(edge));
@@ -3305,7 +4372,8 @@ impl App {
                                         st.model.touch_select();
                                         st.model.status = "corte em anel".into();
                                     } else {
-                                        st.model.status = "a aresta não pertence a um anel de quads".into();
+                                        st.model.status =
+                                            "a aresta não pertence a um anel de quads".into();
                                     }
                                 }
                             }
@@ -3341,7 +4409,11 @@ impl App {
         st.model.hover_edge = None;
         if st.model.tool == Tool::LoopCut && st.model.scene.mode == ObjectMode::Edit && !modal {
             if let (Some(pos), true) = (pointer, resp.hovered()) {
-                st.model.hover_edge = st.model.pick_edit(pos, rect).and_then(|(e, _, i)| (e == Element::Edge).then_some(i)).or_else(|| st.model.near_edge(pos, rect));
+                st.model.hover_edge = st
+                    .model
+                    .pick_edit(pos, rect)
+                    .and_then(|(e, _, i)| (e == Element::Edge).then_some(i))
+                    .or_else(|| st.model.near_edge(pos, rect));
             }
         }
         // texture
@@ -3351,21 +4423,42 @@ impl App {
         let key = st.model.view_key(tw, th);
         if st.model.view_tex.as_ref().is_none_or(|(k, _)| *k != key) {
             let img = st.model.render_viewport(tw, th);
-            let tex = ui.ctx().load_texture("model-view", egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], &img), egui::TextureOptions::LINEAR);
+            let tex = ui.ctx().load_texture(
+                "model-view",
+                egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], &img),
+                egui::TextureOptions::LINEAR,
+            );
             st.model.view_tex = Some((key, tex));
         }
         if let Some((_, tex)) = &st.model.view_tex {
-            painter.image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            painter.image(
+                tex.id(),
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
         // overlays: selected points and edges, gizmo, loop preview
         st.model.draw_overlays(ui, rect, p);
         // viewport label: the active object's name in the corner
         if let Some(id) = st.model.active() {
             if let Some(o) = st.model.scene.main.object(id) {
-                painter.text(rect.min + egui::vec2(10.0, 8.0), egui::Align2::LEFT_TOP, &o.name, egui::FontId::proportional(12.5), p.muted);
+                painter.text(
+                    rect.min + egui::vec2(10.0, 8.0),
+                    egui::Align2::LEFT_TOP,
+                    &o.name,
+                    egui::FontId::proportional(12.5),
+                    p.muted,
+                );
             }
         }
-        painter.text(rect.right_bottom() + egui::vec2(-10.0, -8.0), egui::Align2::RIGHT_BOTTOM, format!("quadro {}", st.model.frame), egui::FontId::monospace(9.5), p.faint);
+        painter.text(
+            rect.right_bottom() + egui::vec2(-10.0, -8.0),
+            egui::Align2::RIGHT_BOTTOM,
+            format!("quadro {}", st.model.frame),
+            egui::FontId::monospace(9.5),
+            p.faint,
+        );
         if resp.hovered() {
             let tip = if st.model.workspace == Workspace::Sculpt {
                 "arraste sobre a malha para esculpir · Shift+meio move · Alt+arrastar orbita"
@@ -3378,7 +4471,13 @@ impl App {
                     _ => "arraste para transformar · X/Y/Z prende o eixo · Alt+arrastar orbita",
                 }
             };
-            painter.text(rect.left_bottom() + egui::vec2(10.0, -8.0), egui::Align2::LEFT_BOTTOM, tip, egui::FontId::proportional(10.0), p.faint);
+            painter.text(
+                rect.left_bottom() + egui::vec2(10.0, -8.0),
+                egui::Align2::LEFT_BOTTOM,
+                tip,
+                egui::FontId::proportional(10.0),
+                p.faint,
+            );
         }
     }
 
@@ -3386,10 +4485,19 @@ impl App {
     /// square is the 0..1 UV space; faces draw as wires and each vertex as a
     /// dot. Drag a vertex to move its UV; the projection chips refill the
     /// layer (planar x/y/z, box, sphere). One drag is one undo step.
-    fn model_uv_editor(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
+    fn model_uv_editor(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: crate::theme::Palette,
+    ) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 3.0, p.code_bg);
-        let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 8.0, rect.top() + 5.0), egui::pos2(rect.right() - 8.0, rect.top() + 31.0));
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 8.0, rect.top() + 5.0),
+            egui::pos2(rect.right() - 8.0, rect.top() + 31.0),
+        );
         let mut project: Option<UvProjection> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
             ui.horizontal(|ui| {
@@ -3401,7 +4509,11 @@ impl App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("uv 0..1 · arraste os vértices").size(9.5).color(p.faint));
+                    ui.label(
+                        RichText::new("uv 0..1 · arraste os vértices")
+                            .size(9.5)
+                            .color(p.faint),
+                    );
                 });
             });
         });
@@ -3410,33 +4522,96 @@ impl App {
         }
         let avail_h = (rect.height() - 74.0).max(80.0);
         let side = (rect.width().min(avail_h) - 48.0).max(80.0);
-        let sq = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 42.0 + avail_h * 0.5), egui::vec2(side, side));
-        let to_screen = |uv: [f32; 2]| egui::pos2(sq.left() + uv[0] * sq.width(), sq.bottom() - uv[1] * sq.height());
-        let to_uv = |q: egui::Pos2| [((q.x - sq.left()) / sq.width().max(1.0)), ((sq.bottom() - q.y) / sq.height().max(1.0))];
+        let sq = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.top() + 42.0 + avail_h * 0.5),
+            egui::vec2(side, side),
+        );
+        let to_screen = |uv: [f32; 2]| {
+            egui::pos2(
+                sq.left() + uv[0] * sq.width(),
+                sq.bottom() - uv[1] * sq.height(),
+            )
+        };
+        let to_uv = |q: egui::Pos2| {
+            [
+                ((q.x - sq.left()) / sq.width().max(1.0)),
+                ((sq.bottom() - q.y) / sq.height().max(1.0)),
+            ]
+        };
         let cells = 8i32;
         for cy in 0..cells {
             for cx in 0..cells {
                 let a = egui::Rect::from_min_max(
-                    egui::pos2(sq.left() + sq.width() * cx as f32 / cells as f32, sq.top() + sq.height() * cy as f32 / cells as f32),
-                    egui::pos2(sq.left() + sq.width() * (cx + 1) as f32 / cells as f32, sq.top() + sq.height() * (cy + 1) as f32 / cells as f32),
+                    egui::pos2(
+                        sq.left() + sq.width() * cx as f32 / cells as f32,
+                        sq.top() + sq.height() * cy as f32 / cells as f32,
+                    ),
+                    egui::pos2(
+                        sq.left() + sq.width() * (cx + 1) as f32 / cells as f32,
+                        sq.top() + sq.height() * (cy + 1) as f32 / cells as f32,
+                    ),
                 );
-                painter.rect_filled(a, 0.0, if (cx + cy) % 2 == 0 { p.bg_secondary } else { p.bg });
+                painter.rect_filled(
+                    a,
+                    0.0,
+                    if (cx + cy) % 2 == 0 {
+                        p.bg_secondary
+                    } else {
+                        p.bg
+                    },
+                );
             }
         }
-        painter.rect_stroke(sq, 2.0, egui::Stroke::new(1.0_f32, p.border_strong), egui::StrokeKind::Inside);
-        painter.text(sq.left_bottom() + egui::vec2(4.0, -3.0), egui::Align2::LEFT_BOTTOM, "0,0", egui::FontId::monospace(8.0), p.faint);
-        painter.text(sq.right_top() + egui::vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, "1,1", egui::FontId::monospace(8.0), p.faint);
+        painter.rect_stroke(
+            sq,
+            2.0,
+            egui::Stroke::new(1.0_f32, p.border_strong),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            sq.left_bottom() + egui::vec2(4.0, -3.0),
+            egui::Align2::LEFT_BOTTOM,
+            "0,0",
+            egui::FontId::monospace(8.0),
+            p.faint,
+        );
+        painter.text(
+            sq.right_top() + egui::vec2(-4.0, 3.0),
+            egui::Align2::RIGHT_TOP,
+            "1,1",
+            egui::FontId::monospace(8.0),
+            p.faint,
+        );
 
         let Some(_id) = st.model.active() else {
-            painter.text(sq.center(), egui::Align2::CENTER_CENTER, "selecione um objeto para ver o uv", egui::FontId::proportional(12.0), p.faint);
+            painter.text(
+                sq.center(),
+                egui::Align2::CENTER_CENTER,
+                "selecione um objeto para ver o uv",
+                egui::FontId::proportional(12.0),
+                p.faint,
+            );
             return;
         };
-        let Some((has_uv, nverts)) = st.model.uv_mesh().map(|bm| (bm.has_uvs(), bm.verts.len())) else {
-            painter.text(sq.center(), egui::Align2::CENTER_CENTER, "o objeto ativo não tem malha", egui::FontId::proportional(12.0), p.faint);
+        let Some((has_uv, nverts)) = st.model.uv_mesh().map(|bm| (bm.has_uvs(), bm.verts.len()))
+        else {
+            painter.text(
+                sq.center(),
+                egui::Align2::CENTER_CENTER,
+                "o objeto ativo não tem malha",
+                egui::FontId::proportional(12.0),
+                p.faint,
+            );
             return;
         };
         if !has_uv {
-            painter.text(sq.center(), egui::Align2::CENTER_CENTER, "sem camada uv · escolha uma projeção acima", egui::FontId::proportional(12.0), p.faint);
+            painter.text(
+                sq.center(),
+                egui::Align2::CENTER_CENTER,
+                "sem camada uv · escolha uma projeção acima",
+                egui::FontId::proportional(12.0),
+                p.faint,
+            );
             return;
         }
         let wires: Vec<([f32; 2], [f32; 2], bool)> = st
@@ -3456,17 +4631,46 @@ impl App {
             })
             .unwrap_or_default();
         for (a, b, selected) in &wires {
-            let col = if *selected { Color32::from_rgb(250, 165, 50) } else { p.muted };
-            painter.line_segment([to_screen(*a), to_screen(*b)], egui::Stroke::new(if *selected { 1.6_f32 } else { 1.0 }, col));
+            let col = if *selected {
+                Color32::from_rgb(250, 165, 50)
+            } else {
+                p.muted
+            };
+            painter.line_segment(
+                [to_screen(*a), to_screen(*b)],
+                egui::Stroke::new(if *selected { 1.6_f32 } else { 1.0 }, col),
+            );
         }
-        let verts: Vec<([f32; 2], bool)> = st.model.uv_mesh().map(|bm| bm.verts.iter().enumerate().map(|(i, v)| (bm.uv(i), v.sel)).collect()).unwrap_or_default();
+        let verts: Vec<([f32; 2], bool)> = st
+            .model
+            .uv_mesh()
+            .map(|bm| {
+                bm.verts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (bm.uv(i), v.sel))
+                    .collect()
+            })
+            .unwrap_or_default();
         for (uv, sel) in &verts {
             let q = to_screen(*uv);
             let r = if *sel { 3.2 } else { 2.0 };
-            painter.circle_filled(q, r, if *sel { Color32::from_rgb(250, 165, 50) } else { p.text });
+            painter.circle_filled(
+                q,
+                r,
+                if *sel {
+                    Color32::from_rgb(250, 165, 50)
+                } else {
+                    p.text
+                },
+            );
         }
         // interaction: drag the nearest vertex inside the square
-        let resp = ui.interact(sq, egui::Id::unique("model-uv-canvas"), Sense::click_and_drag());
+        let resp = ui.interact(
+            sq,
+            egui::Id::unique("model-uv-canvas"),
+            Sense::click_and_drag(),
+        );
         let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
         let down = ui.ctx().input(|i| i.pointer.primary_down());
         if resp.drag_started() || resp.clicked() {
@@ -3486,7 +4690,14 @@ impl App {
                 if let Some(pos) = pointer {
                     let uv = to_uv(pos);
                     let clamped = [uv[0].clamp(-0.5, 1.5), uv[1].clamp(-0.5, 1.5)];
-                    let changed = st.model.uv_mesh().map(|bm| (bm.uv(vi as usize)[0] - clamped[0]).abs() > 1e-5 || (bm.uv(vi as usize)[1] - clamped[1]).abs() > 1e-5).unwrap_or(false);
+                    let changed = st
+                        .model
+                        .uv_mesh()
+                        .map(|bm| {
+                            (bm.uv(vi as usize)[0] - clamped[0]).abs() > 1e-5
+                                || (bm.uv(vi as usize)[1] - clamped[1]).abs() > 1e-5
+                        })
+                        .unwrap_or(false);
                     if changed {
                         st.model.begin_gesture("uv/edit", "editar uv");
                         if let Some(bm) = st.model.uv_mesh_mut() {
@@ -3496,7 +4707,11 @@ impl App {
                         st.model.scene.main.touch_geometry();
                         st.model.touch_select();
                     }
-                    painter.circle_stroke(to_screen(clamped), 6.0, egui::Stroke::new(1.5_f32, p.accent_strong));
+                    painter.circle_stroke(
+                        to_screen(clamped),
+                        6.0,
+                        egui::Stroke::new(1.5_f32, p.accent_strong),
+                    );
                 }
             } else {
                 st.model.uv_drag = None;
@@ -3505,7 +4720,10 @@ impl App {
         painter.text(
             egui::pos2(rect.center().x, rect.bottom() - 6.0),
             egui::Align2::CENTER_BOTTOM,
-            format!("{nverts} vértices · {} segmentos uv · uv por vértice (sem costuras)", wires.len()),
+            format!(
+                "{nverts} vértices · {} segmentos uv · uv por vértice (sem costuras)",
+                wires.len()
+            ),
             egui::FontId::proportional(9.5),
             p.faint,
         );
@@ -3515,7 +4733,13 @@ impl App {
     /// configured still, fitted in the view, with a checkerboard when the
     /// background is transparent. The preview worker runs in the background;
     /// the full-resolution PNG is written on demand from the panel.
-    fn model_render_preview(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
+    fn model_render_preview(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: crate::theme::Palette,
+    ) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 3.0, p.code_bg);
         st.model.ensure_render_preview();
@@ -3523,7 +4747,13 @@ impl App {
         painter.text(
             rect.left_top() + egui::vec2(10.0, 8.0),
             egui::Align2::LEFT_TOP,
-            format!("render · {}×{} · AA {}x · fundo {}", s.width, s.height, s.aa, s.background.label()),
+            format!(
+                "render · {}×{} · AA {}x · fundo {}",
+                s.width,
+                s.height,
+                s.aa,
+                s.background.label()
+            ),
             egui::FontId::monospace(10.0),
             p.muted,
         );
@@ -3534,7 +4764,10 @@ impl App {
             egui::FontId::proportional(9.5),
             p.faint,
         );
-        let area = egui::Rect::from_min_max(egui::pos2(rect.left() + 18.0, rect.top() + 28.0), egui::pos2(rect.right() - 18.0, rect.bottom() - 26.0));
+        let area = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 18.0, rect.top() + 28.0),
+            egui::pos2(rect.right() - 18.0, rect.bottom() - 26.0),
+        );
         if area.width() <= 4.0 || area.height() <= 4.0 {
             return;
         }
@@ -3551,33 +4784,86 @@ impl App {
                     let rows = (dst.height() / cell).ceil() as i32;
                     for cy in 0..rows {
                         for cx in 0..cols {
-                            let r = egui::Rect::from_min_size(dst.min + egui::vec2(cx as f32 * cell, cy as f32 * cell), egui::vec2(cell, cell));
-                            cp.rect_filled(r, 0.0, if (cx + cy) % 2 == 0 { p.bg } else { p.bg_secondary });
+                            let r = egui::Rect::from_min_size(
+                                dst.min + egui::vec2(cx as f32 * cell, cy as f32 * cell),
+                                egui::vec2(cell, cell),
+                            );
+                            cp.rect_filled(
+                                r,
+                                0.0,
+                                if (cx + cy) % 2 == 0 {
+                                    p.bg
+                                } else {
+                                    p.bg_secondary
+                                },
+                            );
                         }
                     }
                 }
-                painter.image(tex.id(), dst, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-                painter.rect_stroke(dst, 3.0, egui::Stroke::new(1.0_f32, p.border_strong), egui::StrokeKind::Inside);
+                painter.image(
+                    tex.id(),
+                    dst,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                painter.rect_stroke(
+                    dst,
+                    3.0,
+                    egui::Stroke::new(1.0_f32, p.border_strong),
+                    egui::StrokeKind::Inside,
+                );
                 if st.model.preview_job.is_some() {
-                    let label = painter.layout_no_wrap("renderizando prévia…".into(), egui::FontId::proportional(10.5), p.text);
-                    let boxr = egui::Rect::from_center_size(dst.center(), label.size() + egui::vec2(14.0, 8.0));
+                    let label = painter.layout_no_wrap(
+                        "renderizando prévia…".into(),
+                        egui::FontId::proportional(10.5),
+                        p.text,
+                    );
+                    let boxr = egui::Rect::from_center_size(
+                        dst.center(),
+                        label.size() + egui::vec2(14.0, 8.0),
+                    );
                     painter.rect_filled(boxr, 5.0, p.bg);
-                    painter.rect_stroke(boxr, 5.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                    painter.rect_stroke(
+                        boxr,
+                        5.0,
+                        egui::Stroke::new(1.0_f32, p.border),
+                        egui::StrokeKind::Inside,
+                    );
                     painter.galley(boxr.min + egui::vec2(7.0, 4.0), label, p.text);
                 }
                 return;
             }
         }
-        let msg = if st.model.preview_job.is_some() { "renderizando prévia…" } else { "sem prévia · clique em renderizar no painel" };
-        painter.text(area.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(12.0), p.muted);
+        let msg = if st.model.preview_job.is_some() {
+            "renderizando prévia…"
+        } else {
+            "sem prévia · clique em renderizar no painel"
+        };
+        painter.text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            msg,
+            egui::FontId::proportional(12.0),
+            p.muted,
+        );
     }
 
     /// The render tab: resolution presets + custom width/height, AA 1x/2x/4x,
     /// background (dark/light/transparent), a preview refresh and the
     /// full-resolution `salvar PNG…` (background worker + atomic write).
-    fn model_render_panel(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
+    fn model_render_panel(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) {
         crate::kit::section(ui, "render", p);
-        ui.label(RichText::new("rasterizador de software · sem grade, eixos, seleção ou fio").size(9.5).color(p.faint));
+        ui.label(
+            RichText::new("rasterizador de software · sem grade, eixos, seleção ou fio")
+                .size(9.5)
+                .color(p.faint),
+        );
         ui.add_space(5.0);
         ui.label(RichText::new("resolução").size(10.5).color(p.faint));
         ui.horizontal_wrapped(|ui| {
@@ -3591,8 +4877,18 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut st.model.render.width).range(64..=8192).speed(8.0).prefix("largura "));
-            ui.add(egui::DragValue::new(&mut st.model.render.height).range(64..=8192).speed(8.0).prefix("altura "));
+            ui.add(
+                egui::DragValue::new(&mut st.model.render.width)
+                    .range(64..=8192)
+                    .speed(8.0)
+                    .prefix("largura "),
+            );
+            ui.add(
+                egui::DragValue::new(&mut st.model.render.height)
+                    .range(64..=8192)
+                    .speed(8.0)
+                    .prefix("altura "),
+            );
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -3603,7 +4899,11 @@ impl App {
                 }
             }
         });
-        ui.label(RichText::new("supersampling: renderiza em width×aa e reduz por box filter").size(9.0).color(p.faint));
+        ui.label(
+            RichText::new("supersampling: renderiza em width×aa e reduz por box filter")
+                .size(9.0)
+                .color(p.faint),
+        );
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("fundo").size(10.0).color(p.faint));
@@ -3615,36 +4915,76 @@ impl App {
         });
         ui.add_space(6.0);
         let s = st.model.render.clamped();
-        ui.label(RichText::new(format!("quadro: {}×{} · AA {}x · fundo {}", s.width, s.height, s.aa, s.background.label())).size(10.0).color(p.muted));
+        ui.label(
+            RichText::new(format!(
+                "quadro: {}×{} · AA {}x · fundo {}",
+                s.width,
+                s.height,
+                s.aa,
+                s.background.label()
+            ))
+            .size(10.0)
+            .color(p.muted),
+        );
         ui.horizontal_wrapped(|ui| {
-            if kit::primary(ui, "renderizar", p).on_hover_text("Atualiza a prévia do quadro com as configurações atuais").clicked() {
+            if kit::primary(ui, "renderizar", p)
+                .on_hover_text("Atualiza a prévia do quadro com as configurações atuais")
+                .clicked()
+            {
                 st.model.render_tex = None;
                 st.model.preview_job = None;
-                st.model.status = format!("render · renderizando prévia {}×{} · AA {}x", s.width, s.height, s.aa);
+                st.model.status = format!(
+                    "render · renderizando prévia {}×{} · AA {}x",
+                    s.width, s.height, s.aa
+                );
             }
             let busy = st.model.save_job.is_some();
-            if kit::button(ui, Some(icons::IMAGE), if busy { "salvando…" } else { "salvar PNG…" }, p)
-                .on_hover_text("Renderiza na resolução cheia num worker e grava o PNG atomicamente")
-                .clicked()
+            if kit::button(
+                ui,
+                Some(icons::IMAGE),
+                if busy { "salvando…" } else { "salvar PNG…" },
+                p,
+            )
+            .on_hover_text("Renderiza na resolução cheia num worker e grava o PNG atomicamente")
+            .clicked()
                 && !busy
             {
-                if let Some(f) =
-                    rfd::FileDialog::new().add_filter("PNG", &["png"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.png", st.model.name)).save_file()
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("PNG", &["png"])
+                    .set_directory(root.join("Modelos"))
+                    .set_file_name(format!("{}.png", st.model.name))
+                    .save_file()
                 {
                     st.model.start_save_png(&f);
                 }
             }
         });
         if st.model.save_job.is_some() {
-            ui.label(RichText::new("renderizando o PNG final em segundo plano…").size(9.5).color(p.faint));
+            ui.label(
+                RichText::new("renderizando o PNG final em segundo plano…")
+                    .size(9.5)
+                    .color(p.faint),
+            );
         }
         ui.label(RichText::new("render atual é o rasterizador de software do núcleo (luz de estúdio, normais suaves, z-buffer e AA); não é Cycles/Eevee.").size(9.0).color(p.faint));
     }
 
-    fn model_panels(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
+    fn model_panels(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        root: &Path,
+    ) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            for (i, t) in [(0, "objeto"), (1, "modificador"), (2, "material"), (3, "cena"), (4, "render")] {
+            for (i, t) in [
+                (0, "objeto"),
+                (1, "modificador"),
+                (2, "material"),
+                (3, "cena"),
+                (4, "render"),
+            ] {
                 let sel = match st.model.panel {
                     Panel::Object => i == 0,
                     Panel::Modifier => i == 1,
@@ -3669,21 +5009,29 @@ impl App {
         let outliner_h = (out.height() * 0.38).clamp(132.0, 280.0);
         let tree = egui::Rect::from_min_max(out.min, egui::pos2(out.max.x, out.min.y + outliner_h));
         ui.scope_builder(egui::UiBuilder::new().max_rect(tree), |ui| {
-            egui::ScrollArea::vertical().id_salt("model-outliner").auto_shrink([false, true]).max_height(outliner_h).show(ui, |ui| {
-                self.model_outliner(st, ui, p);
-            });
+            egui::ScrollArea::vertical()
+                .id_salt("model-outliner")
+                .auto_shrink([false, true])
+                .max_height(outliner_h)
+                .show(ui, |ui| {
+                    self.model_outliner(st, ui, p);
+                });
         });
         let sep = out.min.y + outliner_h + 2.0;
-        ui.painter().hline(out.x_range(), sep, egui::Stroke::new(1.0_f32, p.border));
+        ui.painter()
+            .hline(out.x_range(), sep, egui::Stroke::new(1.0_f32, p.border));
         let props = egui::Rect::from_min_max(egui::pos2(out.min.x, sep + 5.0), out.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(props), |ui| {
-            egui::ScrollArea::vertical().id_salt("model-props").auto_shrink([false, false]).show(ui, |ui| match st.model.panel {
-                Panel::Object => self.model_object_panel(st, ui, p),
-                Panel::Modifier => self.model_modifier_panel(st, ui, p),
-                Panel::Material => self.model_material_panel(st, ui, p),
-                Panel::Scene => self.model_scene_panel(st, ui, p),
-                Panel::Render => self.model_render_panel(st, ui, p, root),
-            });
+            egui::ScrollArea::vertical()
+                .id_salt("model-props")
+                .auto_shrink([false, false])
+                .show(ui, |ui| match st.model.panel {
+                    Panel::Object => self.model_object_panel(st, ui, p),
+                    Panel::Modifier => self.model_modifier_panel(st, ui, p),
+                    Panel::Material => self.model_material_panel(st, ui, p),
+                    Panel::Scene => self.model_scene_panel(st, ui, p),
+                    Panel::Render => self.model_render_panel(st, ui, p, root),
+                });
         });
     }
 
@@ -3696,12 +5044,20 @@ impl App {
             return;
         }
         for c in &collections {
-            let count = st.model.scene.main.objects.iter().filter(|o| o.collection == c.id).count();
+            let count = st
+                .model
+                .scene
+                .main
+                .objects
+                .iter()
+                .filter(|o| o.collection == c.id)
+                .count();
             let mut expanded = c.expanded;
             let mut visible = c.visible;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                let (eye_rect, eye) = ui.allocate_exact_size(egui::vec2(18.0, 22.0), Sense::click());
+                let (eye_rect, eye) =
+                    ui.allocate_exact_size(egui::vec2(18.0, 22.0), Sense::click());
                 ui.painter().text(
                     eye_rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -3712,15 +5068,33 @@ impl App {
                 if eye.on_hover_text("visibilidade da coleção").clicked() {
                     visible = !visible;
                     st.model.edit("visibilidade da coleção");
-                    if let Some(col) = st.model.scene.main.collections.iter_mut().find(|x| x.id == c.id) {
+                    if let Some(col) = st
+                        .model
+                        .scene
+                        .main
+                        .collections
+                        .iter_mut()
+                        .find(|x| x.id == c.id)
+                    {
                         col.visible = visible;
                     }
                     st.model.touch(false);
                 }
-                let row = kit::Row::new(&c.name).icon(icons::FOLDER).chevron(expanded).trailing(format!("{count}")).show(ui, p);
+                let row = kit::Row::new(&c.name)
+                    .icon(icons::FOLDER)
+                    .chevron(expanded)
+                    .trailing(format!("{count}"))
+                    .show(ui, p);
                 if row.clicked() {
                     expanded = !expanded;
-                    if let Some(col) = st.model.scene.main.collections.iter_mut().find(|x| x.id == c.id) {
+                    if let Some(col) = st
+                        .model
+                        .scene
+                        .main
+                        .collections
+                        .iter_mut()
+                        .find(|x| x.id == c.id)
+                    {
                         col.expanded = expanded;
                     }
                 }
@@ -3728,18 +5102,36 @@ impl App {
             if !expanded {
                 continue;
             }
-            let ids: Vec<u32> = st.model.scene.main.objects.iter().filter(|o| o.collection == c.id).map(|o| o.id).collect();
+            let ids: Vec<u32> = st
+                .model
+                .scene
+                .main
+                .objects
+                .iter()
+                .filter(|o| o.collection == c.id)
+                .map(|o| o.id)
+                .collect();
             for id in ids {
                 self.model_outliner_row(st, ui, id, p);
             }
         }
         if st.model.scene.main.objects.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new("coleção vazia · Shift+A adiciona").size(10.0).color(p.faint));
+            ui.label(
+                RichText::new("coleção vazia · Shift+A adiciona")
+                    .size(10.0)
+                    .color(p.faint),
+            );
         }
     }
 
-    fn model_outliner_row(&mut self, st: &mut Studio, ui: &mut egui::Ui, id: u32, p: crate::theme::Palette) {
+    fn model_outliner_row(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        id: u32,
+        p: crate::theme::Palette,
+    ) {
         let Some(o) = st.model.scene.main.object(id) else {
             return;
         };
@@ -3769,7 +5161,11 @@ impl App {
                 st.model.touch(false);
             }
             if st.model.renaming == Some(id) {
-                let te = ui.add(egui::TextEdit::singleline(&mut st.model.rename_buf).desired_width(150.0).font(egui::TextStyle::Small));
+                let te = ui.add(
+                    egui::TextEdit::singleline(&mut st.model.rename_buf)
+                        .desired_width(150.0)
+                        .font(egui::TextStyle::Small),
+                );
                 if st.model.rename_fresh {
                     te.request_focus();
                     st.model.rename_fresh = false;
@@ -3787,7 +5183,11 @@ impl App {
                     st.model.renaming = None;
                 }
             } else {
-                let row = kit::Row::new(&name).icon(glyph).selected(selected).depth(1).show(ui, p);
+                let row = kit::Row::new(&name)
+                    .icon(glyph)
+                    .selected(selected)
+                    .depth(1)
+                    .show(ui, p);
                 if row.clicked() {
                     st.model.scene.main.select_only(id);
                     st.model.touch_select();
@@ -3803,7 +5203,9 @@ impl App {
                         st.model.rename_fresh = true;
                         ui.close();
                     }
-                    if kind == ObjectKind::Mesh && kit::menu_item(ui, icons::FOLDER_OPEN, "editar malha", p) {
+                    if kind == ObjectKind::Mesh
+                        && kit::menu_item(ui, icons::FOLDER_OPEN, "editar malha", p)
+                    {
                         st.model.scene.main.select_only(id);
                         st.model.enter_edit();
                         ui.close();
@@ -3839,7 +5241,11 @@ impl App {
         let mut name = obj.name.clone();
         ui.label(RichText::new("objeto").size(10.5).color(p.faint));
         ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(170.0).font(egui::TextStyle::Body));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .desired_width(170.0)
+                    .font(egui::TextStyle::Body),
+            );
             if r.changed() {
                 st.model.begin_gesture(format!("rename/{id}"), "renomear");
                 st.model.scene.main.rename_object(id, name.clone());
@@ -3873,22 +5279,35 @@ impl App {
         row(ui, "posição", &mut t.location, 0.01);
         row(ui, "rotação", &mut t.rotation, 0.5);
         row(ui, "escala", &mut t.scale, 0.01);
-        if ui.add(egui::Slider::new(&mut t.scale.x, 0.01..=20.0).text("escala x")).changed() {
+        if ui
+            .add(egui::Slider::new(&mut t.scale.x, 0.01..=20.0).text("escala x"))
+            .changed()
+        {
             changed = true;
         }
-        if ui.add(egui::Slider::new(&mut t.scale.y, 0.01..=20.0).text("escala y")).changed() {
+        if ui
+            .add(egui::Slider::new(&mut t.scale.y, 0.01..=20.0).text("escala y"))
+            .changed()
+        {
             changed = true;
         }
-        if ui.add(egui::Slider::new(&mut t.scale.z, 0.01..=20.0).text("escala z")).changed() {
+        if ui
+            .add(egui::Slider::new(&mut t.scale.z, 0.01..=20.0).text("escala z"))
+            .changed()
+        {
             changed = true;
         }
-        if t.location != obj.transform.location || t.rotation != obj.transform.rotation || t.scale != obj.transform.scale {
+        if t.location != obj.transform.location
+            || t.rotation != obj.transform.rotation
+            || t.scale != obj.transform.scale
+        {
             changed = true;
         }
         if changed {
             // One snapshot for the whole drag; the next frame of the same
             // slider already finds the gesture open.
-            st.model.begin_gesture(format!("transform/{id}"), "transformar");
+            st.model
+                .begin_gesture(format!("transform/{id}"), "transformar");
             if let Some(o) = st.model.scene.main.object_mut(id) {
                 o.transform = t;
             }
@@ -3901,7 +5320,13 @@ impl App {
             st.model.edit("visibilidade");
             st.model.scene.main.set_object_visible(id, visible);
         }
-        let color = st.model.scene.main.object(id).map(|o| o.color).unwrap_or([0.6, 0.6, 0.6]);
+        let color = st
+            .model
+            .scene
+            .main
+            .object(id)
+            .map(|o| o.color)
+            .unwrap_or([0.6, 0.6, 0.6]);
         let mut c = color;
         if ui.color_edit_button_rgb(&mut c).changed() {
             st.model.begin_gesture(format!("cor/{id}"), "cor do objeto");
@@ -3910,7 +5335,11 @@ impl App {
             }
             st.model.touch(false);
         }
-        ui.label(RichText::new("cor de visualização").size(9.5).color(p.faint));
+        ui.label(
+            RichText::new("cor de visualização")
+                .size(9.5)
+                .color(p.faint),
+        );
         ui.add_space(6.0);
         let (v, e, f, tris) = st
             .model
@@ -3918,13 +5347,25 @@ impl App {
             .main
             .object_mesh(id)
             .map(|bm| {
-                let tris: usize = bm.faces.iter().map(|x| x.verts.len().saturating_sub(2)).sum();
+                let tris: usize = bm
+                    .faces
+                    .iter()
+                    .map(|x| x.verts.len().saturating_sub(2))
+                    .sum();
                 (bm.verts.len(), bm.edges.len(), bm.faces.len(), tris)
             })
             .unwrap_or((0, 0, 0, 0));
         kit::section(ui, "estatísticas", p);
-        ui.label(RichText::new(format!("{v} vértices · {e} arestas")).size(10.5).color(p.muted));
-        ui.label(RichText::new(format!("{f} faces · {tris} triângulos")).size(10.5).color(p.muted));
+        ui.label(
+            RichText::new(format!("{v} vértices · {e} arestas"))
+                .size(10.5)
+                .color(p.muted),
+        );
+        ui.label(
+            RichText::new(format!("{f} faces · {tris} triângulos"))
+                .size(10.5)
+                .color(p.muted),
+        );
         ui.add_space(6.0);
         self.model_animation_section(st, ui, p);
         self.model_character_section(st, ui, p);
@@ -3934,13 +5375,23 @@ impl App {
         }
     }
 
-    fn model_sculpt_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    fn model_sculpt_section(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+    ) {
         crate::kit::section(ui, "escultura", p);
         ui.horizontal_wrapped(|ui| {
             for b in SculptBrush::ALL {
                 if kit::chip(ui, None, b.label(), st.model.sculpt.brush == b, p).clicked() {
                     st.model.sculpt.brush = b;
-                    st.model.status = format!("escultura · {} · raio {:.2} · força {:.2}", b.label(), st.model.sculpt.radius, st.model.sculpt.strength);
+                    st.model.status = format!(
+                        "escultura · {} · raio {:.2} · força {:.2}",
+                        b.label(),
+                        st.model.sculpt.radius,
+                        st.model.sculpt.strength
+                    );
                 }
             }
         });
@@ -3950,14 +5401,35 @@ impl App {
         ui.add_space(6.0);
     }
 
-    fn model_animation_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    fn model_animation_section(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+    ) {
         let Some(id) = st.model.active() else { return };
         crate::kit::section(ui, "animação", p);
-        let keys: Vec<(f32, Interp)> = st.model.scene.main.object(id).map(|o| o.anim.keys.iter().map(|k| (k.time, k.interp)).collect()).unwrap_or_default();
+        let keys: Vec<(f32, Interp)> = st
+            .model
+            .scene
+            .main
+            .object(id)
+            .map(|o| o.anim.keys.iter().map(|k| (k.time, k.interp)).collect())
+            .unwrap_or_default();
         let t = st.model.frame_time();
         let at_key = keys.iter().any(|(kt, _)| (kt - t).abs() < 0.5 / FPS);
         ui.horizontal(|ui| {
-            if kit::primary(ui, if at_key { "substituir chave" } else { "inserir chave" }, p).clicked() {
+            if kit::primary(
+                ui,
+                if at_key {
+                    "substituir chave"
+                } else {
+                    "inserir chave"
+                },
+                p,
+            )
+            .clicked()
+            {
                 st.model.key_active();
             }
             if kit::quiet(ui, Some(icons::TRASH_2), "remover", p).clicked() {
@@ -3970,22 +5442,43 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("interpolação").size(10.0).color(p.faint));
             for interp in Interp::ALL {
-                if kit::chip(ui, None, interp.label(), st.model.anim_interp == interp, p).clicked() {
+                if kit::chip(ui, None, interp.label(), st.model.anim_interp == interp, p).clicked()
+                {
                     st.model.anim_interp = interp;
                 }
             }
         });
         if keys.is_empty() {
-            ui.label(RichText::new(format!("sem chaves · playhead em {:.2} s (quadro {})", t, st.model.frame)).size(10.0).color(p.faint));
+            ui.label(
+                RichText::new(format!(
+                    "sem chaves · playhead em {:.2} s (quadro {})",
+                    t, st.model.frame
+                ))
+                .size(10.0)
+                .color(p.faint),
+            );
         } else {
-            let list = keys.iter().map(|(kt, kip)| format!("{:.2} s ({})", kt, kip.label())).collect::<Vec<_>>().join(" · ");
-            ui.label(RichText::new(format!("{} chave(s): {list}", keys.len())).size(9.5).color(p.muted));
+            let list = keys
+                .iter()
+                .map(|(kt, kip)| format!("{:.2} s ({})", kt, kip.label()))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            ui.label(
+                RichText::new(format!("{} chave(s): {list}", keys.len()))
+                    .size(9.5)
+                    .color(p.muted),
+            );
         }
         ui.label(RichText::new("a chave grava posição, rotação e escala do objeto ativo neste quadro; a régua e o play avaliam as chaves").size(9.5).color(p.faint));
         ui.add_space(6.0);
     }
 
-    fn model_character_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    fn model_character_section(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+    ) {
         crate::kit::section(ui, "personagem low-poly", p);
         ui.horizontal(|ui| {
             if kit::quiet(ui, Some(icons::SHAPES), "cabeça base", p).clicked() {
@@ -4036,95 +5529,181 @@ impl App {
         }
     }
 
-    fn model_modifier_panel(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    fn model_modifier_panel(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+    ) {
         let Some(id) = st.model.active() else {
             ui.label(RichText::new("nenhum objeto").size(12.0).color(p.faint));
             self.model_character_section(st, ui, p);
             return;
         };
-        let count = st.model.scene.main.object(id).map(|o| o.modifiers.len()).unwrap_or(0);
-        let boolean_targets: Vec<(u32, String)> = st.model.scene.main.objects.iter().filter(|o| o.id != id && o.kind == ObjectKind::Mesh).map(|o| (o.id, o.name.clone())).collect();
+        let count = st
+            .model
+            .scene
+            .main
+            .object(id)
+            .map(|o| o.modifiers.len())
+            .unwrap_or(0);
+        let boolean_targets: Vec<(u32, String)> = st
+            .model
+            .scene
+            .main
+            .objects
+            .iter()
+            .filter(|o| o.id != id && o.kind == ObjectKind::Mesh)
+            .map(|o| (o.id, o.name.clone()))
+            .collect();
         let mut remove = None;
         let mut moveit = None;
         for i in 0..count {
-            let Some(mut md) = st.model.scene.main.object(id).and_then(|o| o.modifiers.get(i).cloned()) else {
+            let Some(mut md) = st
+                .model
+                .scene
+                .main
+                .object(id)
+                .and_then(|o| o.modifiers.get(i).cloned())
+            else {
                 break;
             };
             let label = md.label();
             let mut changed = false;
-            egui::Frame::new().fill(p.bg_secondary).corner_radius(7.0).inner_margin(7.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{}. {}", i + 1, label)).size(11.5).color(p.text));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::icon_button_sized(ui, icons::X, "Remover", false, p, 20.0, 11.0).clicked() {
-                            remove = Some(i);
-                        }
-                        if kit::icon_button_sized(ui, icons::ARROW_UP, "Subir", false, p, 20.0, 11.0).clicked() {
-                            moveit = Some((i, true));
-                        }
-                        if kit::icon_button_sized(ui, icons::ARROW_DOWN, "Descer", false, p, 20.0, 11.0).clicked() {
-                            moveit = Some((i, false));
-                        }
+            egui::Frame::new()
+                .fill(p.bg_secondary)
+                .corner_radius(7.0)
+                .inner_margin(7.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{}. {}", i + 1, label))
+                                .size(11.5)
+                                .color(p.text),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if kit::icon_button_sized(ui, icons::X, "Remover", false, p, 20.0, 11.0)
+                                .clicked()
+                            {
+                                remove = Some(i);
+                            }
+                            if kit::icon_button_sized(
+                                ui,
+                                icons::ARROW_UP,
+                                "Subir",
+                                false,
+                                p,
+                                20.0,
+                                11.0,
+                            )
+                            .clicked()
+                            {
+                                moveit = Some((i, true));
+                            }
+                            if kit::icon_button_sized(
+                                ui,
+                                icons::ARROW_DOWN,
+                                "Descer",
+                                false,
+                                p,
+                                20.0,
+                                11.0,
+                            )
+                            .clicked()
+                            {
+                                moveit = Some((i, false));
+                            }
+                        });
                     });
-                });
-                match &mut md {
-                    Modifier::Subsurf { levels } => {
-                        changed |= ui.add(egui::Slider::new(levels, 0..=4).text("níveis")).changed();
-                    }
-                    Modifier::Mirror { axis, merge } => {
-                        ui.horizontal(|ui| {
-                            for (a, l) in [(0, "X"), (1, "Y"), (2, "Z")] {
-                                if kit::chip(ui, None, l, *axis == a, p).clicked() {
-                                    *axis = a;
-                                    changed = true;
-                                }
-                            }
-                        });
-                        changed |= ui.add(egui::Slider::new(merge, 0.0..=0.5).text("juntar no plano")).changed();
-                    }
-                    Modifier::Array { count, offset } => {
-                        changed |= ui.add(egui::Slider::new(count, 1..=32).text("cópias")).changed();
-                        for (k, l) in ["x", "y", "z"].iter().enumerate() {
-                            changed |= ui.add(egui::DragValue::new(&mut offset[k]).speed(0.01).prefix(format!("{l} "))).changed();
+                    match &mut md {
+                        Modifier::Subsurf { levels } => {
+                            changed |= ui
+                                .add(egui::Slider::new(levels, 0..=4).text("níveis"))
+                                .changed();
                         }
-                    }
-                    Modifier::Solidify { thickness } => {
-                        changed |= ui.add(egui::Slider::new(thickness, 0.001..=2.0).text("espessura")).changed();
-                    }
-                    Modifier::Bevel { width } => {
-                        changed |= ui.add(egui::Slider::new(width, 0.001..=1.0).text("largura")).changed();
-                    }
-                    Modifier::Boolean { op, with } => {
-                        ui.horizontal_wrapped(|ui| {
-                            for o in BooleanOp::ALL {
-                                if kit::chip(ui, None, o.label(), *op == o, p).on_hover_text(o.icon()).clicked() {
-                                    *op = o;
-                                    changed = true;
-                                }
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("alvo").size(10.0).color(p.faint));
-                            let current = boolean_targets.iter().find(|(oid, _)| *oid == *with).map(|(_, n)| n.as_str()).unwrap_or("sem alvo");
-                            let before = *with;
-                            egui::ComboBox::from_id_salt(format!("model-bool-target/{id}/{i}")).selected_text(current).width(150.0).show_ui(ui, |ui| {
-                                ui.selectable_value(with, 0, "sem alvo");
-                                for (oid, name) in &boolean_targets {
-                                    ui.selectable_value(with, *oid, name);
+                        Modifier::Mirror { axis, merge } => {
+                            ui.horizontal(|ui| {
+                                for (a, l) in [(0, "X"), (1, "Y"), (2, "Z")] {
+                                    if kit::chip(ui, None, l, *axis == a, p).clicked() {
+                                        *axis = a;
+                                        changed = true;
+                                    }
                                 }
                             });
-                            if *with != before {
-                                changed = true;
+                            changed |= ui
+                                .add(egui::Slider::new(merge, 0.0..=0.5).text("juntar no plano"))
+                                .changed();
+                        }
+                        Modifier::Array { count, offset } => {
+                            changed |= ui
+                                .add(egui::Slider::new(count, 1..=32).text("cópias"))
+                                .changed();
+                            for (k, l) in ["x", "y", "z"].iter().enumerate() {
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut offset[k])
+                                            .speed(0.01)
+                                            .prefix(format!("{l} ")),
+                                    )
+                                    .changed();
                             }
-                        });
-                        if *with == 0 || !boolean_targets.iter().any(|(oid, _)| *oid == *with) {
-                            ui.label(RichText::new("sem alvo de malha: o modificador passa direto").size(9.0).color(p.faint));
+                        }
+                        Modifier::Solidify { thickness } => {
+                            changed |= ui
+                                .add(egui::Slider::new(thickness, 0.001..=2.0).text("espessura"))
+                                .changed();
+                        }
+                        Modifier::Bevel { width } => {
+                            changed |= ui
+                                .add(egui::Slider::new(width, 0.001..=1.0).text("largura"))
+                                .changed();
+                        }
+                        Modifier::Boolean { op, with } => {
+                            ui.horizontal_wrapped(|ui| {
+                                for o in BooleanOp::ALL {
+                                    if kit::chip(ui, None, o.label(), *op == o, p)
+                                        .on_hover_text(o.icon())
+                                        .clicked()
+                                    {
+                                        *op = o;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("alvo").size(10.0).color(p.faint));
+                                let current = boolean_targets
+                                    .iter()
+                                    .find(|(oid, _)| *oid == *with)
+                                    .map(|(_, n)| n.as_str())
+                                    .unwrap_or("sem alvo");
+                                let before = *with;
+                                egui::ComboBox::from_id_salt(format!("model-bool-target/{id}/{i}"))
+                                    .selected_text(current)
+                                    .width(150.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(with, 0, "sem alvo");
+                                        for (oid, name) in &boolean_targets {
+                                            ui.selectable_value(with, *oid, name);
+                                        }
+                                    });
+                                if *with != before {
+                                    changed = true;
+                                }
+                            });
+                            if *with == 0 || !boolean_targets.iter().any(|(oid, _)| *oid == *with) {
+                                ui.label(
+                                    RichText::new("sem alvo de malha: o modificador passa direto")
+                                        .size(9.0)
+                                        .color(p.faint),
+                                );
+                            }
                         }
                     }
-                }
-            });
+                });
             if changed {
-                st.model.begin_gesture(format!("modifier/{id}/{i}"), "modificador");
+                st.model
+                    .begin_gesture(format!("modifier/{id}/{i}"), "modificador");
                 if let Some(o) = st.model.scene.main.object_mut(id) {
                     if i < o.modifiers.len() {
                         o.modifiers[i] = md;
@@ -4147,15 +5726,33 @@ impl App {
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            for (k, l) in [(0, "subsurf"), (1, "espelho"), (2, "matriz"), (3, "espessura"), (4, "chanfro"), (5, "booleano")] {
+            for (k, l) in [
+                (0, "subsurf"),
+                (1, "espelho"),
+                (2, "matriz"),
+                (3, "espessura"),
+                (4, "chanfro"),
+                (5, "booleano"),
+            ] {
                 if kit::chip(ui, None, l, false, p).clicked() {
                     let md = match k {
                         0 => Modifier::Subsurf { levels: 1 },
-                        1 => Modifier::Mirror { axis: 0, merge: 0.001 },
-                        2 => Modifier::Array { count: 2, offset: [2.2, 0.0, 0.0] },
+                        1 => Modifier::Mirror {
+                            axis: 0,
+                            merge: 0.001,
+                        },
+                        2 => Modifier::Array {
+                            count: 2,
+                            offset: [2.2, 0.0, 0.0],
+                        },
                         3 => Modifier::Solidify { thickness: 0.05 },
-                        4 => Modifier::Bevel { width: st.model.bevel_width },
-                        _ => Modifier::Boolean { op: BooleanOp::Subtract, with: default_boolean_target(&st.model.scene.main, id) },
+                        4 => Modifier::Bevel {
+                            width: st.model.bevel_width,
+                        },
+                        _ => Modifier::Boolean {
+                            op: BooleanOp::Subtract,
+                            with: default_boolean_target(&st.model.scene.main, id),
+                        },
                     };
                     st.model.scene.main.add_modifier(id, md);
                     st.model.dirty = true;
@@ -4166,13 +5763,38 @@ impl App {
         ui.label(RichText::new("A pilha é avaliada de cima para baixo; a malha original fica intacta no modo editar.").size(9.5).color(p.faint));
     }
 
-    fn model_material_panel(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    fn model_material_panel(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+    ) {
         let Some(id) = st.model.active() else { return };
-        let slots = st.model.scene.main.object(id).map(|o| o.materials.clone()).unwrap_or_default();
+        let slots = st
+            .model
+            .scene
+            .main
+            .object(id)
+            .map(|o| o.materials.clone())
+            .unwrap_or_default();
         let mut add = false;
         for slot in &slots {
-            let Some((mat_name, mut color, mut rough, mut metal, image)) =
-                st.model.scene.main.materials.iter().find(|m| m.id == *slot).map(|m| (m.name.clone(), m.base_color, m.roughness, m.metallic, m.image.clone()))
+            let Some((mat_name, mut color, mut rough, mut metal, image)) = st
+                .model
+                .scene
+                .main
+                .materials
+                .iter()
+                .find(|m| m.id == *slot)
+                .map(|m| {
+                    (
+                        m.name.clone(),
+                        m.base_color,
+                        m.roughness,
+                        m.metallic,
+                        m.image.clone(),
+                    )
+                })
             else {
                 continue;
             };
@@ -4181,19 +5803,43 @@ impl App {
                 changed |= ui.color_edit_button_rgb(&mut color).changed();
                 ui.label(RichText::new(&mat_name).size(11.0).color(p.text));
             });
-            changed |= ui.add(egui::Slider::new(&mut rough, 0.0..=1.0).text("rugosidade")).changed();
-            changed |= ui.add(egui::Slider::new(&mut metal, 0.0..=1.0).text("metálico")).changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut rough, 0.0..=1.0).text("rugosidade"))
+                .changed();
+            changed |= ui
+                .add(egui::Slider::new(&mut metal, 0.0..=1.0).text("metálico"))
+                .changed();
             if let Some(img) = &image {
-                ui.label(RichText::new(Path::new(img).file_name().and_then(|s| s.to_str()).unwrap_or("textura")).size(9.5).color(p.faint));
+                ui.label(
+                    RichText::new(
+                        Path::new(img)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("textura"),
+                    )
+                    .size(9.5)
+                    .color(p.faint),
+                );
             }
             if ui.button("textura da biblioteca…").clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("imagens", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("imagens", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                {
                     st.model.use_texture(&f);
                 }
             }
             if changed {
-                st.model.begin_gesture(format!("material/{slot}"), "material");
-                if let Some(m) = st.model.scene.main.materials.iter_mut().find(|m| m.id == *slot) {
+                st.model
+                    .begin_gesture(format!("material/{slot}"), "material");
+                if let Some(m) = st
+                    .model
+                    .scene
+                    .main
+                    .materials
+                    .iter_mut()
+                    .find(|m| m.id == *slot)
+                {
                     m.base_color = color;
                     m.roughness = rough;
                     m.metallic = metal;
@@ -4207,14 +5853,22 @@ impl App {
         }
         if add {
             st.model.edit("novo material");
-            let idm = st.model.scene.main.add_material("material", [0.7, 0.62, 0.5]);
+            let idm = st
+                .model
+                .scene
+                .main
+                .add_material("material", [0.7, 0.62, 0.5]);
             if let Some(obj) = st.model.scene.main.object_mut(id) {
                 obj.materials.push(idm);
             }
             st.model.end_gesture();
             st.model.touch(false);
         }
-        ui.label(RichText::new("Com o modo face ativo, mostra/oculta o slot da face selecionada.").size(9.5).color(p.faint));
+        ui.label(
+            RichText::new("Com o modo face ativo, mostra/oculta o slot da face selecionada.")
+                .size(9.5)
+                .color(p.faint),
+        );
         ui.add_space(8.0);
         self.model_library_section(st, ui, p);
     }
@@ -4222,24 +5876,54 @@ impl App {
     /// The vault's named material library (`Modelos/materiais.json`): apply an
     /// entry to the active object's first slot, delete it, save the active
     /// material into the library or create a new named entry.
-    fn model_library_section(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    fn model_library_section(
+        &mut self,
+        st: &mut Studio,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+    ) {
         crate::kit::section(ui, "biblioteca de materiais", p);
-        ui.label(RichText::new("Modelos/materiais.json no cofre · nome, cor, metálico, rugosidade").size(9.0).color(p.faint));
+        ui.label(
+            RichText::new("Modelos/materiais.json no cofre · nome, cor, metálico, rugosidade")
+                .size(9.0)
+                .color(p.faint),
+        );
         let entries = st.model.library.materials.clone();
         let mut apply: Option<String> = None;
         let mut remove: Option<String> = None;
         for m in &entries {
             ui.horizontal(|ui| {
                 let (sw, _) = ui.allocate_exact_size(egui::vec2(13.0, 13.0), Sense::hover());
-                let col = Color32::from_rgb((m.base_color[0].clamp(0.0, 1.0) * 255.0) as u8, (m.base_color[1].clamp(0.0, 1.0) * 255.0) as u8, (m.base_color[2].clamp(0.0, 1.0) * 255.0) as u8);
+                let col = Color32::from_rgb(
+                    (m.base_color[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (m.base_color[1].clamp(0.0, 1.0) * 255.0) as u8,
+                    (m.base_color[2].clamp(0.0, 1.0) * 255.0) as u8,
+                );
                 ui.painter().rect_filled(sw, 3.0, col);
                 ui.label(RichText::new(&m.name).size(11.0).color(p.text));
-                ui.label(RichText::new(format!("m {:.2} · r {:.2}", m.metallic, m.roughness)).size(8.5).color(p.faint));
+                ui.label(
+                    RichText::new(format!("m {:.2} · r {:.2}", m.metallic, m.roughness))
+                        .size(8.5)
+                        .color(p.faint),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if kit::icon_button_sized(ui, icons::TRASH_2, "Excluir da biblioteca", false, p, 20.0, 11.0).clicked() {
+                    if kit::icon_button_sized(
+                        ui,
+                        icons::TRASH_2,
+                        "Excluir da biblioteca",
+                        false,
+                        p,
+                        20.0,
+                        11.0,
+                    )
+                    .clicked()
+                    {
                         remove = Some(m.name.clone());
                     }
-                    if kit::quiet(ui, Some(icons::CHECK), "aplicar", p).on_hover_text("Aplicar ao objeto ativo (primeiro slot)").clicked() {
+                    if kit::quiet(ui, Some(icons::CHECK), "aplicar", p)
+                        .on_hover_text("Aplicar ao objeto ativo (primeiro slot)")
+                        .clicked()
+                    {
                         apply = Some(m.name.clone());
                     }
                 });
@@ -4259,10 +5943,15 @@ impl App {
             st.model.library_save_current("");
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut st.model.new_lib_name).desired_width(120.0).hint_text("nome do novo material"));
+            ui.add(
+                egui::TextEdit::singleline(&mut st.model.new_lib_name)
+                    .desired_width(120.0)
+                    .hint_text("nome do novo material"),
+            );
             if ui.button("criar").clicked() {
                 let name = st.model.new_lib_name.trim().to_string();
-                if !name.is_empty() && st.model.library_create(&name, [0.7, 0.62, 0.50], 0.0, 0.55) {
+                if !name.is_empty() && st.model.library_create(&name, [0.7, 0.62, 0.50], 0.0, 0.55)
+                {
                     st.model.new_lib_name.clear();
                 }
             }
@@ -4273,7 +5962,10 @@ impl App {
         ui.label(RichText::new("referência").size(10.5).color(p.faint));
         ui.horizontal(|ui| {
             if ui.button("imagem…").clicked() {
-                if let Some(f) = rfd::FileDialog::new().add_filter("imagens", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("imagens", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                {
                     if let Err(e) = st.model.set_reference(ui.ctx(), &f) {
                         st.model.error = Some(e);
                     }
@@ -4284,7 +5976,12 @@ impl App {
             }
         });
         if let Some(r) = &st.model.reference {
-            ui.label(RichText::new(format!("{} · {} × {}", r.name, r.w, r.h)).size(10.0).color(p.muted)).on_hover_text(r.path.display().to_string());
+            ui.label(
+                RichText::new(format!("{} · {} × {}", r.name, r.w, r.h))
+                    .size(10.0)
+                    .color(p.muted),
+            )
+            .on_hover_text(r.path.display().to_string());
             ui.checkbox(&mut st.model.show_reference, "mostrar atrás do modelo");
             ui.add(egui::Slider::new(&mut st.model.ref_opacity, 0.05..=1.0).text("opacidade"));
         }
@@ -4294,13 +5991,29 @@ impl App {
         ui.checkbox(&mut st.model.show_axes, "eixos");
         ui.checkbox(&mut st.model.wire, "mostrar fios");
         ui.checkbox(&mut st.model.camera.ortho, "ortográfica");
-        ui.add(egui::Slider::new(&mut st.model.camera.fov, 18.0..=80.0).text("campo de visão").suffix("°"));
+        ui.add(
+            egui::Slider::new(&mut st.model.camera.fov, 18.0..=80.0)
+                .text("campo de visão")
+                .suffix("°"),
+        );
         ui.add_space(6.0);
         crate::kit::section(ui, "malha", p);
-        ui.add(egui::Slider::new(&mut st.model.prim_size, 0.2..=20.0).text("tamanho do novo objeto"));
+        ui.add(
+            egui::Slider::new(&mut st.model.prim_size, 0.2..=20.0).text("tamanho do novo objeto"),
+        );
         if let Some(id) = st.model.active() {
-            let (v, e, f) = st.model.scene.main.object_mesh(id).map(|bm| (bm.verts.len(), bm.edges.len(), bm.faces.len())).unwrap_or((0, 0, 0));
-            ui.label(RichText::new(format!("{v} vértices · {e} arestas · {f} faces")).size(10.5).color(p.muted));
+            let (v, e, f) = st
+                .model
+                .scene
+                .main
+                .object_mesh(id)
+                .map(|bm| (bm.verts.len(), bm.edges.len(), bm.faces.len()))
+                .unwrap_or((0, 0, 0));
+            ui.label(
+                RichText::new(format!("{v} vértices · {e} arestas · {f} faces"))
+                    .size(10.5)
+                    .color(p.muted),
+            );
         }
     }
 }
@@ -4312,10 +6025,17 @@ impl Model {
         let obj = self.scene.main.object(id)?;
         let bm = self.scene.main.object_mesh(id)?;
         let world = obj.transform.matrix();
-        let proj = |p: V3| self.camera.project(world.point(p), rect.width(), rect.height()).map(|q| egui::pos2(rect.left() + q[0], rect.top() + q[1]));
+        let proj = |p: V3| {
+            self.camera
+                .project(world.point(p), rect.width(), rect.height())
+                .map(|q| egui::pos2(rect.left() + q[0], rect.top() + q[1]))
+        };
         let mut best: Option<(f32, usize)> = None;
         for (i, e) in bm.edges.iter().enumerate() {
-            if let (Some(a), Some(b)) = (proj(bm.verts[e.a as usize].co), proj(bm.verts[e.b as usize].co)) {
+            if let (Some(a), Some(b)) = (
+                proj(bm.verts[e.a as usize].co),
+                proj(bm.verts[e.b as usize].co),
+            ) {
                 let d = dist_to_segment(pos, a, b);
                 if d < 9.0 && best.is_none_or(|(bd, _)| d < bd) {
                     best = Some((d, i));
@@ -4342,19 +6062,30 @@ impl Model {
                 Element::Face => bm.faces.get(i).is_some_and(|f| f.sel),
             }
         } else {
-            self.pick_object(pos, rect).is_some_and(|(id, _)| self.scene.main.object(id).is_some_and(|o| o.selected))
+            self.pick_object(pos, rect)
+                .is_some_and(|(id, _)| self.scene.main.object(id).is_some_and(|o| o.selected))
         }
     }
 
     fn draw_overlays(&self, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
         let painter = ui.painter_at(rect);
-        let proj = |q: V3| self.camera.project(q, rect.width(), rect.height()).map(|v| egui::pos2(rect.left() + v[0], rect.top() + v[1]));
+        let proj = |q: V3| {
+            self.camera
+                .project(q, rect.width(), rect.height())
+                .map(|v| egui::pos2(rect.left() + v[0], rect.top() + v[1]))
+        };
         // cameras, lights and empties are data, not meshes; draw their marks
         for o in &self.scene.main.objects {
             if !o.visible {
                 continue;
             }
-            if self.scene.main.collections.iter().any(|c| c.id == o.collection && !c.visible) {
+            if self
+                .scene
+                .main
+                .collections
+                .iter()
+                .any(|c| c.id == o.collection && !c.visible)
+            {
                 continue;
             }
             let Some(c) = proj(o.transform.location) else {
@@ -4363,16 +6094,39 @@ impl Model {
             match o.kind {
                 ObjectKind::Mesh => {}
                 ObjectKind::Empty => {
-                    painter.circle_stroke(c, 5.0, egui::Stroke::new(1.3_f32, if o.selected { p.accent_strong } else { p.muted }));
-                    painter.line_segment([c - egui::vec2(7.0, 0.0), c + egui::vec2(7.0, 0.0)], egui::Stroke::new(0.8_f32, p.faint));
-                    painter.line_segment([c - egui::vec2(0.0, 7.0), c + egui::vec2(0.0, 7.0)], egui::Stroke::new(0.8_f32, p.faint));
+                    painter.circle_stroke(
+                        c,
+                        5.0,
+                        egui::Stroke::new(
+                            1.3_f32,
+                            if o.selected { p.accent_strong } else { p.muted },
+                        ),
+                    );
+                    painter.line_segment(
+                        [c - egui::vec2(7.0, 0.0), c + egui::vec2(7.0, 0.0)],
+                        egui::Stroke::new(0.8_f32, p.faint),
+                    );
+                    painter.line_segment(
+                        [c - egui::vec2(0.0, 7.0), c + egui::vec2(0.0, 7.0)],
+                        egui::Stroke::new(0.8_f32, p.faint),
+                    );
                 }
                 ObjectKind::Camera => {
                     let ink = if o.selected { p.accent_strong } else { p.muted };
                     let r = egui::Rect::from_center_size(c, egui::vec2(14.0, 9.0));
-                    painter.rect_stroke(r, 1.0, egui::Stroke::new(1.2_f32, ink), egui::StrokeKind::Inside);
+                    painter.rect_stroke(
+                        r,
+                        1.0,
+                        egui::Stroke::new(1.2_f32, ink),
+                        egui::StrokeKind::Inside,
+                    );
                     painter.add(egui::Shape::convex_polygon(
-                        vec![c + egui::vec2(7.0, -3.0), c + egui::vec2(13.0, -6.0), c + egui::vec2(13.0, 6.0), c + egui::vec2(7.0, 3.0)],
+                        vec![
+                            c + egui::vec2(7.0, -3.0),
+                            c + egui::vec2(13.0, -6.0),
+                            c + egui::vec2(13.0, 6.0),
+                            c + egui::vec2(7.0, 3.0),
+                        ],
                         Color32::TRANSPARENT,
                         egui::Stroke::new(1.2_f32, ink),
                     ));
@@ -4383,7 +6137,10 @@ impl Model {
                     for k in 0..8 {
                         let a = k as f32 * std::f32::consts::TAU / 8.0;
                         let d = egui::vec2(a.cos(), a.sin());
-                        painter.line_segment([c + d * 6.5, c + d * 10.0], egui::Stroke::new(1.0_f32, ink));
+                        painter.line_segment(
+                            [c + d * 6.5, c + d * 10.0],
+                            egui::Stroke::new(1.0_f32, ink),
+                        );
                     }
                 }
             }
@@ -4398,10 +6155,19 @@ impl Model {
                         painter.line_segment([qa, qb], egui::Stroke::new(1.6_f32, p.accent_strong));
                         let mid = qa + (qb - qa) * 0.5;
                         let text = format!("{:.3} m", (b - a).len()).replace('.', ",");
-                        let galley = painter.layout_no_wrap(text, egui::FontId::monospace(10.5), p.text);
-                        let boxr = egui::Rect::from_center_size(mid - egui::vec2(0.0, 12.0), galley.size() + egui::vec2(8.0, 4.0));
+                        let galley =
+                            painter.layout_no_wrap(text, egui::FontId::monospace(10.5), p.text);
+                        let boxr = egui::Rect::from_center_size(
+                            mid - egui::vec2(0.0, 12.0),
+                            galley.size() + egui::vec2(8.0, 4.0),
+                        );
                         painter.rect_filled(boxr, 4.0, p.bg);
-                        painter.rect_stroke(boxr, 4.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                        painter.rect_stroke(
+                            boxr,
+                            4.0,
+                            egui::Stroke::new(1.0_f32, p.border),
+                            egui::StrokeKind::Inside,
+                        );
                         painter.galley(boxr.min + egui::vec2(4.0, 2.0), galley, p.text);
                     }
                 }
@@ -4411,13 +6177,25 @@ impl Model {
             if let Some(obj) = self.scene.main.object(id) {
                 if let Some(bm) = self.scene.main.object_mesh(id) {
                     let world = obj.transform.matrix();
-                    let lp = |q: V3| self.camera.project(world.point(q), rect.width(), rect.height()).map(|v| egui::pos2(rect.left() + v[0], rect.top() + v[1]));
+                    let lp = |q: V3| {
+                        self.camera
+                            .project(world.point(q), rect.width(), rect.height())
+                            .map(|v| egui::pos2(rect.left() + v[0], rect.top() + v[1]))
+                    };
                     if bm.verts.len() <= 20_000 {
                         if self.scene.elem == Element::Vertex {
                             for v in &bm.verts {
                                 if let Some(q) = lp(v.co) {
                                     let r = if v.sel { 3.2 } else { 1.5 };
-                                    painter.circle_filled(q, r, if v.sel { Color32::from_rgb(250, 165, 50) } else { p.muted });
+                                    painter.circle_filled(
+                                        q,
+                                        r,
+                                        if v.sel {
+                                            Color32::from_rgb(250, 165, 50)
+                                        } else {
+                                            p.muted
+                                        },
+                                    );
                                 }
                             }
                         }
@@ -4426,8 +6204,13 @@ impl Model {
                                 if !e.sel {
                                     continue;
                                 }
-                                if let (Some(a), Some(b)) = (lp(bm.verts[e.a as usize].co), lp(bm.verts[e.b as usize].co)) {
-                                    painter.line_segment([a, b], egui::Stroke::new(2.2_f32, Color32::from_rgb(250, 160, 45)));
+                                if let (Some(a), Some(b)) =
+                                    (lp(bm.verts[e.a as usize].co), lp(bm.verts[e.b as usize].co))
+                                {
+                                    painter.line_segment(
+                                        [a, b],
+                                        egui::Stroke::new(2.2_f32, Color32::from_rgb(250, 160, 45)),
+                                    );
                                 }
                             }
                         }
@@ -4435,8 +6218,14 @@ impl Model {
                     if self.tool == Tool::LoopCut {
                         if let Some(e) = self.hover_edge {
                             if let Some(edge) = bm.edges.get(e) {
-                                if let (Some(a), Some(b)) = (lp(bm.verts[edge.a as usize].co), lp(bm.verts[edge.b as usize].co)) {
-                                    painter.line_segment([a, b], egui::Stroke::new(2.5_f32, p.accent_strong));
+                                if let (Some(a), Some(b)) = (
+                                    lp(bm.verts[edge.a as usize].co),
+                                    lp(bm.verts[edge.b as usize].co),
+                                ) {
+                                    painter.line_segment(
+                                        [a, b],
+                                        egui::Stroke::new(2.5_f32, p.accent_strong),
+                                    );
                                 }
                             }
                         }
@@ -4465,7 +6254,13 @@ impl Model {
             painter.line_segment([origin, end], egui::Stroke::new(1.4_f32, col));
             painter.circle_filled(end, 5.0, p.bg);
             painter.circle_stroke(end, 5.0, egui::Stroke::new(1.2_f32, col));
-            painter.text(end, egui::Align2::CENTER_CENTER, ["x", "y", "z"][axis].to_uppercase(), egui::FontId::monospace(7.5), col);
+            painter.text(
+                end,
+                egui::Align2::CENTER_CENTER,
+                ["x", "y", "z"][axis].to_uppercase(),
+                egui::FontId::monospace(7.5),
+                col,
+            );
         }
         painter.circle_filled(origin, 2.6, p.faint);
         // the knife line being dragged: the cut plane passes through it and
@@ -4481,7 +6276,10 @@ impl Model {
         if self.workspace == Workspace::Sculpt && self.scene.mode == ObjectMode::Object {
             if let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) {
                 if rect.contains(pos) {
-                    let scale = rect.height() / (2.0 * self.camera.distance.max(0.05) * (self.camera.fov.to_radians() * 0.5).tan().max(0.001));
+                    let scale = rect.height()
+                        / (2.0
+                            * self.camera.distance.max(0.05)
+                            * (self.camera.fov.to_radians() * 0.5).tan().max(0.001));
                     let r = (self.sculpt.radius * scale).clamp(4.0, 400.0);
                     painter.circle_stroke(pos, r, egui::Stroke::new(1.4_f32, p.accent_strong));
                     painter.circle_filled(pos, 1.8, p.accent_strong);
@@ -4589,7 +6387,11 @@ impl Model {
 /// Default target for a new boolean modifier: the first other mesh object in
 /// the scene, or `0` ("sem alvo", a pass-through) when there is none.
 fn default_boolean_target(main: &Main, id: u32) -> u32 {
-    main.objects.iter().find(|o| o.id != id && o.kind == ObjectKind::Mesh).map(|o| o.id).unwrap_or(0)
+    main.objects
+        .iter()
+        .find(|o| o.id != id && o.kind == ObjectKind::Mesh)
+        .map(|o| o.id)
+        .unwrap_or(0)
 }
 
 /// Turns a screen-space drag line into the world cut plane `(point, normal)`.
@@ -4597,15 +6399,30 @@ fn default_boolean_target(main: &Main, id: u32) -> u32 {
 /// an orthographic camera keeps the common ray direction and uses
 /// `cross(d, o2 - o1)` through `o1`. A zero-length line or parallel rays are
 /// degenerate and return `None` (no cut).
-fn knife_plane(cam: &Camera, rect: egui::Rect, start: egui::Pos2, end: egui::Pos2) -> Option<(V3, V3)> {
+fn knife_plane(
+    cam: &Camera,
+    rect: egui::Rect,
+    start: egui::Pos2,
+    end: egui::Pos2,
+) -> Option<(V3, V3)> {
     if !start.x.is_finite() || !start.y.is_finite() || !end.x.is_finite() || !end.y.is_finite() {
         return None;
     }
     if rect.width() <= 0.0 || rect.height() <= 0.0 || start.distance(end) < 1e-3 {
         return None;
     }
-    let (o1, d1) = cam.ray(start.x - rect.left(), start.y - rect.top(), rect.width(), rect.height());
-    let (o2, d2) = cam.ray(end.x - rect.left(), end.y - rect.top(), rect.width(), rect.height());
+    let (o1, d1) = cam.ray(
+        start.x - rect.left(),
+        start.y - rect.top(),
+        rect.width(),
+        rect.height(),
+    );
+    let (o2, d2) = cam.ray(
+        end.x - rect.left(),
+        end.y - rect.top(),
+        rect.width(),
+        rect.height(),
+    );
     let (point, normal) = if cam.ortho {
         let delta = o2 - o1;
         if delta.len() < 1e-6 {
@@ -4626,7 +6443,8 @@ fn knife_plane(cam: &Camera, rect: egui::Rect, start: egui::Pos2, end: egui::Pos
     if !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
         return None;
     }
-    if !normal.x.is_finite() || !normal.y.is_finite() || !normal.z.is_finite() || normal.len() < 0.5 {
+    if !normal.x.is_finite() || !normal.y.is_finite() || !normal.z.is_finite() || normal.len() < 0.5
+    {
         return None;
     }
     Some((point, normal))
@@ -4642,7 +6460,10 @@ fn preview_size(w: u32, h: u32) -> (u32, u32) {
         (w, h)
     } else {
         let k = max_side as f32 / m as f32;
-        (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1))
+        (
+            ((w as f32 * k).round() as u32).max(1),
+            ((h as f32 * k).round() as u32).max(1),
+        )
     }
 }
 
@@ -4734,10 +6555,14 @@ pub(crate) fn downsample_rgba(src: &[u8], sw: u32, sh: u32, factor: u32) -> Vec<
 }
 
 fn encode_png_rgba(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
-    let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or_else(|| "buffer de imagem inválido".to_string())?;
+    let img = image::RgbaImage::from_raw(w, h, rgba.to_vec())
+        .ok_or_else(|| "buffer de imagem inválido".to_string())?;
     let mut bytes = Vec::new();
     image::DynamicImage::ImageRgba8(img)
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
         .map_err(|e| e.to_string())?;
     Ok(bytes)
 }
@@ -4757,11 +6582,21 @@ mod tests {
         m.new_scene();
         let kinds: Vec<ObjectKind> = m.scene.main.objects.iter().map(|o| o.kind).collect();
         assert_eq!(kinds.iter().filter(|k| **k == ObjectKind::Mesh).count(), 1);
-        assert_eq!(kinds.iter().filter(|k| **k == ObjectKind::Camera).count(), 1);
+        assert_eq!(
+            kinds.iter().filter(|k| **k == ObjectKind::Camera).count(),
+            1
+        );
         assert_eq!(kinds.iter().filter(|k| **k == ObjectKind::Light).count(), 1);
         assert_eq!(m.scene.mode, ObjectMode::Object);
-        let active = m.scene.main.active_object_id().expect("o cubo fica selecionado");
-        assert_eq!(m.scene.main.object(active).map(|o| o.kind), Some(ObjectKind::Mesh));
+        let active = m
+            .scene
+            .main
+            .active_object_id()
+            .expect("o cubo fica selecionado");
+        assert_eq!(
+            m.scene.main.object(active).map(|o| o.kind),
+            Some(ObjectKind::Mesh)
+        );
     }
 
     #[test]
@@ -4829,7 +6664,10 @@ mod tests {
         assert!(Workspace::Sculpt.available());
         assert!(Workspace::Uv.available());
         assert!(Workspace::Animation.available());
-        assert!(Workspace::Render.available(), "o render de software está disponível");
+        assert!(
+            Workspace::Render.available(),
+            "o render de software está disponível"
+        );
         m.set_workspace(Workspace::Render);
         assert_eq!(m.workspace, Workspace::Render);
         assert!(!m.status.contains("em breve"), "{}", m.status);
@@ -4853,11 +6691,21 @@ mod tests {
         assert!(m.dirty, "editar marca o documento como sujo");
 
         assert!(m.scene.main.undo(), "há um passo para desfazer");
-        assert_eq!(m.scene.main.object(id).unwrap().transform.location, before, "o gesto inteiro volta de uma vez");
-        assert!(!m.scene.main.can_undo(), "o arrasto não empilhou um passo por quadro");
+        assert_eq!(
+            m.scene.main.object(id).unwrap().transform.location,
+            before,
+            "o gesto inteiro volta de uma vez"
+        );
+        assert!(
+            !m.scene.main.can_undo(),
+            "o arrasto não empilhou um passo por quadro"
+        );
 
         assert!(m.scene.main.redo());
-        assert_eq!(m.scene.main.object(id).unwrap().transform.location, v3(3.0, 0.0, 0.0));
+        assert_eq!(
+            m.scene.main.object(id).unwrap().transform.location,
+            v3(3.0, 0.0, 0.0)
+        );
     }
 
     #[test]
@@ -4874,9 +6722,17 @@ mod tests {
         assert!(m.dirty);
 
         assert!(m.scene.main.undo());
-        assert_eq!(m.scene.main.object_mesh(id).unwrap().faces.len(), 6, "extrudar volta inteiro");
+        assert_eq!(
+            m.scene.main.object_mesh(id).unwrap().faces.len(),
+            6,
+            "extrudar volta inteiro"
+        );
         assert!(m.scene.main.redo());
-        assert_eq!(m.scene.main.object_mesh(id).unwrap().faces.len(), 10, "refazer reaplica a extrusão");
+        assert_eq!(
+            m.scene.main.object_mesh(id).unwrap().faces.len(),
+            10,
+            "refazer reaplica a extrusão"
+        );
     }
 
     #[test]
@@ -4887,7 +6743,10 @@ mod tests {
 
         m.edit("teste");
         assert!(m.dirty);
-        assert!(!m.request_leave(Leave::Hub), "documento sujo pede o diálogo");
+        assert!(
+            !m.request_leave(Leave::Hub),
+            "documento sujo pede o diálogo"
+        );
         assert_eq!(m.pending_leave, Some(Leave::Hub));
 
         // cancelar mantém o trabalho e fecha o diálogo
@@ -4897,7 +6756,10 @@ mod tests {
 
         // descartar libera a saída
         assert!(!m.request_leave(Leave::Notes));
-        assert_eq!(m.resolve_leave(LeaveChoice::Discard, None).unwrap(), Some(Leave::Notes));
+        assert_eq!(
+            m.resolve_leave(LeaveChoice::Discard, None).unwrap(),
+            Some(Leave::Notes)
+        );
         assert!(!m.dirty);
         assert!(m.pending_leave.is_none());
     }
@@ -4937,7 +6799,15 @@ mod tests {
         assert_eq!(m.workspace, Workspace::Sculpt);
         assert_eq!(m.scene.mode, ObjectMode::Object);
         m.scene.main.clear_history();
-        let before: Vec<V3> = m.scene.main.object_mesh(id).unwrap().verts.iter().map(|v| v.co).collect();
+        let before: Vec<V3> = m
+            .scene
+            .main
+            .object_mesh(id)
+            .unwrap()
+            .verts
+            .iter()
+            .map(|v| v.co)
+            .collect();
         m.sculpt.brush = SculptBrush::Inflate;
         m.sculpt.radius = 2.5;
         m.sculpt.strength = 1.0;
@@ -4945,14 +6815,37 @@ mod tests {
         let n = m.sculpt_dab(egui::pos2(400.0, 300.0), rect, V3::default(), true);
         assert!(n > 0, "o dab no centro do viewport deveria tocar o cubo");
         m.end_gesture();
-        let after: Vec<V3> = m.scene.main.object_mesh(id).unwrap().verts.iter().map(|v| v.co).collect();
-        let moved = before.iter().zip(after.iter()).filter(|(a, b)| (**a - **b).len() > 1e-5).count();
+        let after: Vec<V3> = m
+            .scene
+            .main
+            .object_mesh(id)
+            .unwrap()
+            .verts
+            .iter()
+            .map(|v| v.co)
+            .collect();
+        let moved = before
+            .iter()
+            .zip(after.iter())
+            .filter(|(a, b)| (**a - **b).len() > 1e-5)
+            .count();
         assert!(moved > 0, "inflar move vértices do cubo");
         assert!(m.dirty);
         assert!(m.scene.main.undo());
-        let back: Vec<V3> = m.scene.main.object_mesh(id).unwrap().verts.iter().map(|v| v.co).collect();
+        let back: Vec<V3> = m
+            .scene
+            .main
+            .object_mesh(id)
+            .unwrap()
+            .verts
+            .iter()
+            .map(|v| v.co)
+            .collect();
         for (a, b) in before.iter().zip(back.iter()) {
-            assert!((*a - *b).len() < 1e-6, "o traço inteiro volta de uma vez: {a:?} vs {b:?}");
+            assert!(
+                (*a - *b).len() < 1e-6,
+                "o traço inteiro volta de uma vez: {a:?} vs {b:?}"
+            );
         }
         assert!(!m.scene.main.can_undo(), "o traço é um passo só");
         // a second brush: smooth through the same entry point
@@ -4978,7 +6871,10 @@ mod tests {
         assert!(lo[0] >= 0.0 && hi[0] <= 1.0 && (hi[0] - lo[0] - 1.0).abs() < 1e-4);
         assert!(m.dirty);
         assert!(m.scene.main.undo());
-        assert!(!m.scene.main.object_mesh(id).unwrap().has_uvs(), "desfazer tira a camada uv");
+        assert!(
+            !m.scene.main.object_mesh(id).unwrap().has_uvs(),
+            "desfazer tira a camada uv"
+        );
         // every projection runs on the cube
         for proj in UvProjection::ALL {
             assert_eq!(m.uv_project_active(proj), 8, "{}", proj.label());
@@ -5022,7 +6918,19 @@ mod tests {
         let x_before = m.scene.main.object(id).unwrap().transform.location.x;
         m.scene.main.object_mut(id).unwrap().transform.location = v3(x_before, 5.0, 0.0);
         assert!(m.key_active());
-        assert!((m.scene.main.object(id).unwrap().anim.key_at(0.0).unwrap().location[1] - 5.0).abs() < 1e-4);
+        assert!(
+            (m.scene
+                .main
+                .object(id)
+                .unwrap()
+                .anim
+                .key_at(0.0)
+                .unwrap()
+                .location[1]
+                - 5.0)
+                .abs()
+                < 1e-4
+        );
         // scrubbing back to frame 25 evaluates with ease now: x stays 2 (midpoint), y = 2.5
         m.frame = 25;
         m.apply_frame();
@@ -5043,13 +6951,26 @@ mod tests {
         let root = d.path();
         let mut m = Model::default();
         m.sync_library(root);
-        assert_eq!(m.library, MaterialLibrary::builtin(), "cofre novo recebe a paleta embutida");
+        assert_eq!(
+            m.library,
+            MaterialLibrary::builtin(),
+            "cofre novo recebe a paleta embutida"
+        );
         let id = m.scene.main.active_object_id().expect("cubo");
         assert!(m.library_create("cobre", [0.80, 0.50, 0.30], 1.0, 0.30));
-        assert!(MaterialLibrary::path(root).is_file(), "a biblioteca é gravada em Modelos/materiais.json");
+        assert!(
+            MaterialLibrary::path(root).is_file(),
+            "a biblioteca é gravada em Modelos/materiais.json"
+        );
         assert!(m.library_apply("cobre"));
         let mats = m.scene.main.object(id).unwrap().materials.clone();
-        let mat = m.scene.main.materials.iter().find(|x| x.id == mats[0]).unwrap();
+        let mat = m
+            .scene
+            .main
+            .materials
+            .iter()
+            .find(|x| x.id == mats[0])
+            .unwrap();
         assert_eq!(mat.name, "cobre");
         assert_eq!(mat.base_color, [0.80, 0.50, 0.30]);
         assert_eq!(mat.metallic, 1.0);
@@ -5062,11 +6983,17 @@ mod tests {
         n.sync_library(root);
         assert!(n.library.get("cobre").is_some());
         assert!(n.library.get("cobre queimado").is_some());
-        assert_eq!(n.library.get("cobre").unwrap().base_color, [0.80, 0.50, 0.30]);
+        assert_eq!(
+            n.library.get("cobre").unwrap().base_color,
+            [0.80, 0.50, 0.30]
+        );
         assert!(n.library_remove("cobre"));
         let mut o = Model::default();
         o.sync_library(root);
-        assert!(o.library.get("cobre").is_none(), "excluir persiste no arquivo");
+        assert!(
+            o.library.get("cobre").is_none(),
+            "excluir persiste no arquivo"
+        );
         assert!(o.library.get("cobre queimado").is_some());
         assert!(!m.library_create("   ", [0.0; 3], 0.0, 0.5));
         assert!(!m.library_apply("não existe"));
@@ -5118,12 +7045,22 @@ mod tests {
         let bm = m.scene.main.object_mesh(id).unwrap();
         assert_eq!(bm.verts.len(), 3);
         assert_eq!(bm.faces.len(), 1);
-        let mat = m.scene.main.materials.iter().find(|x| x.id == obj.materials[0]).unwrap();
+        let mat = m
+            .scene
+            .main
+            .materials
+            .iter()
+            .find(|x| x.id == obj.materials[0])
+            .unwrap();
         assert_eq!(mat.name, "esmeralda");
         assert_eq!(mat.base_color, [0.2, 0.8, 0.5]);
         assert!(m.dirty);
         assert!(m.scene.main.undo());
-        assert_eq!(m.scene.main.objects.len(), before, "desfazer tira o objeto importado");
+        assert_eq!(
+            m.scene.main.objects.len(),
+            before,
+            "desfazer tira o objeto importado"
+        );
 
         // a malformed file is an error and leaves no undo step behind
         let bad = root.join("ruim.gltf");
@@ -5139,10 +7076,18 @@ mod tests {
     fn booleano_tem_alvo_padrao_entre_malhas_e_aplica_subtracao() {
         let mut m = Model::default();
         let cube = m.scene.main.active_object_id().expect("cubo");
-        assert_eq!(default_boolean_target(&m.scene.main, cube), 0, "sem outra malha o alvo padrão é sem alvo");
+        assert_eq!(
+            default_boolean_target(&m.scene.main, cube),
+            0,
+            "sem outra malha o alvo padrão é sem alvo"
+        );
         let empty = m.scene.main.add_empty("vazio", V3::default());
         m.scene.main.select_only(cube);
-        assert_eq!(default_boolean_target(&m.scene.main, cube), 0, "vazio não é alvo de booleano");
+        assert_eq!(
+            default_boolean_target(&m.scene.main, cube),
+            0,
+            "vazio não é alvo de booleano"
+        );
         let sphere = m.scene.main.add_primitive(Primitive::Sphere, 1.5);
         m.scene.main.object_mut(sphere).unwrap().transform.location = v3(1.0, 0.0, 0.0);
         assert_eq!(default_boolean_target(&m.scene.main, cube), sphere);
@@ -5153,13 +7098,34 @@ mod tests {
             assert!(!op.label().is_empty());
             assert!(!op.icon().is_empty());
         }
-        assert_eq!(Modifier::Boolean { op: BooleanOp::Subtract, with: sphere }.label(), "booleano");
+        assert_eq!(
+            Modifier::Boolean {
+                op: BooleanOp::Subtract,
+                with: sphere
+            }
+            .label(),
+            "booleano"
+        );
         let before = m.scene.main.eval_mesh(cube).unwrap();
         m.scene.main.clear_history();
-        m.scene.main.add_modifier(cube, Modifier::Boolean { op: BooleanOp::Subtract, with: sphere });
+        m.scene.main.add_modifier(
+            cube,
+            Modifier::Boolean {
+                op: BooleanOp::Subtract,
+                with: sphere,
+            },
+        );
         let after = m.scene.main.eval_mesh(cube).unwrap();
-        assert!(after.signed_volume() < before.signed_volume() - 0.1, "subtrair a esfera tira volume do cubo: {} vs {}", after.signed_volume(), before.signed_volume());
-        assert!(m.scene.main.undo(), "adicionar o modificador é um passo de desfazer");
+        assert!(
+            after.signed_volume() < before.signed_volume() - 0.1,
+            "subtrair a esfera tira volume do cubo: {} vs {}",
+            after.signed_volume(),
+            before.signed_volume()
+        );
+        assert!(
+            m.scene.main.undo(),
+            "adicionar o modificador é um passo de desfazer"
+        );
         assert_eq!(m.scene.main.object(cube).unwrap().modifiers.len(), 0);
     }
 
@@ -5174,27 +7140,69 @@ mod tests {
         let start = egui::pos2(300.0, 320.0);
         let end = egui::pos2(520.0, 320.0);
 
-        let persp = Camera { target: V3::default(), yaw: 0.4, pitch: 0.3, distance: 6.0, fov: 42.0, ortho: false };
+        let persp = Camera {
+            target: V3::default(),
+            yaw: 0.4,
+            pitch: 0.3,
+            distance: 6.0,
+            fov: 42.0,
+            ortho: false,
+        };
         let (p, n) = knife_plane(&persp, rect, start, end).expect("plano perspectiva");
-        let (o1, d1) = persp.ray(start.x - rect.left(), start.y - rect.top(), rect.width(), rect.height());
-        let (o2, d2) = persp.ray(end.x - rect.left(), end.y - rect.top(), rect.width(), rect.height());
+        let (o1, d1) = persp.ray(
+            start.x - rect.left(),
+            start.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
+        let (o2, d2) = persp.ray(
+            end.x - rect.left(),
+            end.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
         assert!((o1 - o2).len() < 1e-5, "origens iguais no olho");
         assert!((p - persp.eye()).len() < 1e-4, "o plano passa pelo olho");
         assert!((n.len() - 1.0).abs() < 1e-4);
-        assert!(n.dot(d1).abs() < 1e-4 && n.dot(d2).abs() < 1e-4, "normal perpendicular às duas direções");
+        assert!(
+            n.dot(d1).abs() < 1e-4 && n.dot(d2).abs() < 1e-4,
+            "normal perpendicular às duas direções"
+        );
 
-        let ortho = Camera { ortho: true, ..persp };
+        let ortho = Camera {
+            ortho: true,
+            ..persp
+        };
         let (p2, n2) = knife_plane(&ortho, rect, start, end).expect("plano ortográfico");
-        let (oo1, od1) = ortho.ray(start.x - rect.left(), start.y - rect.top(), rect.width(), rect.height());
-        let (oo2, od2) = ortho.ray(end.x - rect.left(), end.y - rect.top(), rect.width(), rect.height());
+        let (oo1, od1) = ortho.ray(
+            start.x - rect.left(),
+            start.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
+        let (oo2, od2) = ortho.ray(
+            end.x - rect.left(),
+            end.y - rect.top(),
+            rect.width(),
+            rect.height(),
+        );
         assert!(od1.dot(od2) > 0.9999, "direções iguais na ortográfica");
-        assert!((p2 - oo1).len() < 1e-5, "o ponto do plano é a origem do primeiro raio");
+        assert!(
+            (p2 - oo1).len() < 1e-5,
+            "o ponto do plano é a origem do primeiro raio"
+        );
         assert!((n2.len() - 1.0).abs() < 1e-4);
         assert!(n2.dot(od1).abs() < 1e-4);
         assert!(n2.dot(oo2 - oo1).abs() < 1e-4);
 
-        assert!(knife_plane(&persp, rect, start, start).is_none(), "linha nula não corta");
-        assert!(knife_plane(&ortho, rect, start, start).is_none(), "linha nula não corta");
+        assert!(
+            knife_plane(&persp, rect, start, start).is_none(),
+            "linha nula não corta"
+        );
+        assert!(
+            knife_plane(&ortho, rect, start, start).is_none(),
+            "linha nula não corta"
+        );
     }
 
     #[test]
@@ -5206,8 +7214,16 @@ mod tests {
         let before = m.scene.main.object_mesh(id).unwrap().clone();
         assert_eq!(m.scene.mode, ObjectMode::Object);
         let n = m.knife_cut(egui::pos2(300.0, 300.0), egui::pos2(500.0, 300.0), rect);
-        assert!(n > 0, "a linha pelo centro deveria cortar o cubo: {}", m.status);
-        assert_eq!(m.scene.mode, ObjectMode::Edit, "em modo objeto a faca entra em edição");
+        assert!(
+            n > 0,
+            "a linha pelo centro deveria cortar o cubo: {}",
+            m.status
+        );
+        assert_eq!(
+            m.scene.mode,
+            ObjectMode::Edit,
+            "em modo objeto a faca entra em edição"
+        );
         assert!(m.scene.edit_object == Some(id));
         assert_eq!(m.tool, Tool::Knife);
         assert!(m.status.contains("face(s) cortada(s)"), "{}", m.status);
@@ -5216,8 +7232,16 @@ mod tests {
         assert!(m.dirty);
         assert!(m.scene.main.undo());
         let back = m.scene.main.object_mesh(id).unwrap();
-        assert_eq!(back.faces.len(), before.faces.len(), "desfazer restaura as faces");
-        assert_eq!(back.verts.len(), before.verts.len(), "desfazer restaura os vértices");
+        assert_eq!(
+            back.faces.len(),
+            before.faces.len(),
+            "desfazer restaura as faces"
+        );
+        assert_eq!(
+            back.verts.len(),
+            before.verts.len(),
+            "desfazer restaura os vértices"
+        );
         assert!(!m.scene.main.can_undo(), "o corte é um passo só");
 
         // a line near the top-left corner misses the cube entirely
@@ -5225,7 +7249,11 @@ mod tests {
         let miss = m.knife_cut(egui::pos2(5.0, 5.0), egui::pos2(25.0, 6.0), rect);
         assert_eq!(miss, 0);
         assert!(!m.scene.main.can_undo(), "linha fora não empilha snapshot");
-        assert!(m.status.contains("nenhuma") || m.status.contains("não cruza"), "{}", m.status);
+        assert!(
+            m.status.contains("nenhuma") || m.status.contains("não cruza"),
+            "{}",
+            m.status
+        );
     }
 
     #[test]
@@ -5247,32 +7275,60 @@ mod tests {
     #[test]
     fn render_still_respeita_dimensoes_fundo_alpha_e_aa() {
         let m = Model::default();
-        let dark = RenderSettings { width: 160, height: 90, aa: 2, background: RenderBackground::Dark };
+        let dark = RenderSettings {
+            width: 160,
+            height: 90,
+            aa: 2,
+            background: RenderBackground::Dark,
+        };
         let img = m.render_still(&dark);
         assert_eq!(img.len(), 160 * 90 * 4);
         let corner = [img[0], img[1], img[2], img[3]];
         assert_eq!(corner[3], 255, "fundo escuro opaco");
-        assert!(corner[0] < 40 && corner[1] < 40 && corner[2] < 40, "fundo escuro: {corner:?}");
+        assert!(
+            corner[0] < 40 && corner[1] < 40 && corner[2] < 40,
+            "fundo escuro: {corner:?}"
+        );
         let ci = (45 * 160 + 80) * 4;
         let center = [img[ci], img[ci + 1], img[ci + 2], img[ci + 3]];
         assert_eq!(center[3], 255);
         assert!(center[..3] != corner[..3], "o cubo aparece no centro");
 
-        let light = RenderSettings { background: RenderBackground::Light, ..dark.clone() };
+        let light = RenderSettings {
+            background: RenderBackground::Light,
+            ..dark.clone()
+        };
         let img_light = m.render_still(&light);
         assert_eq!(img_light.len(), img.len());
-        assert!(img_light[0] > 200 && img_light[1] > 200 && img_light[2] > 200, "fundo claro");
+        assert!(
+            img_light[0] > 200 && img_light[1] > 200 && img_light[2] > 200,
+            "fundo claro"
+        );
 
-        let transparent = RenderSettings { background: RenderBackground::Transparent, ..dark.clone() };
+        let transparent = RenderSettings {
+            background: RenderBackground::Transparent,
+            ..dark.clone()
+        };
         let img_t = m.render_still(&transparent);
         assert_eq!(img_t.len(), img.len());
         assert_eq!(&img_t[3..4], &[0], "fundo transparente preserva alfa 0");
         assert_eq!(img_t[ci + 3], 255, "o cubo continua opaco");
 
-        let aa1 = RenderSettings { aa: 1, ..dark.clone() };
+        let aa1 = RenderSettings {
+            aa: 1,
+            ..dark.clone()
+        };
         let aa4 = RenderSettings { aa: 4, ..dark };
-        assert_eq!(m.render_still(&aa1).len(), 160 * 90 * 4, "AA não muda dimensões");
-        assert_eq!(m.render_still(&aa4).len(), 160 * 90 * 4, "AA não muda dimensões");
+        assert_eq!(
+            m.render_still(&aa1).len(),
+            160 * 90 * 4,
+            "AA não muda dimensões"
+        );
+        assert_eq!(
+            m.render_still(&aa4).len(),
+            160 * 90 * 4,
+            "AA não muda dimensões"
+        );
 
         // preview is capped at 960 px on the largest side, final keeps size
         assert_eq!(preview_size(1920, 1080), (960, 540));
@@ -5286,7 +7342,12 @@ mod tests {
         let path = d.path().join("Modelos/quadro.png");
         let mut m = Model::default();
         m.set_workspace(Workspace::Render);
-        m.render = RenderSettings { width: 64, height: 36, aa: 1, background: RenderBackground::Transparent };
+        m.render = RenderSettings {
+            width: 64,
+            height: 36,
+            aa: 1,
+            background: RenderBackground::Transparent,
+        };
         m.save_png(&path).unwrap();
         assert!(path.is_file());
         let img = image::open(&path).unwrap().to_rgba8();
@@ -5313,7 +7374,14 @@ mod tests {
         assert_eq!(SculptBrush::ALL.len(), 6);
         let labels: HashSet<&str> = SculptBrush::ALL.iter().map(|b| b.label()).collect();
         assert_eq!(labels.len(), 6, "cada pincel tem um rótulo");
-        for b in [SculptBrush::Inflate, SculptBrush::Smooth, SculptBrush::Grab, SculptBrush::Draw, SculptBrush::Flatten, SculptBrush::Pinch] {
+        for b in [
+            SculptBrush::Inflate,
+            SculptBrush::Smooth,
+            SculptBrush::Grab,
+            SculptBrush::Draw,
+            SculptBrush::Flatten,
+            SculptBrush::Pinch,
+        ] {
             assert!(SculptBrush::ALL.contains(&b));
         }
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
@@ -5327,7 +7395,12 @@ mod tests {
             let n = m.sculpt_dab(egui::pos2(400.0, 300.0), rect, v3(0.4, 0.0, 0.0), true);
             m.end_gesture();
             assert!(n > 0, "o pincel {} deveria tocar o cubo", brush.label());
-            let moved = m.scene.main.object_mesh(id).map(|bm| bm.verts.len()).unwrap_or(0);
+            let moved = m
+                .scene
+                .main
+                .object_mesh(id)
+                .map(|bm| bm.verts.len())
+                .unwrap_or(0);
             assert!(moved > 0);
             assert!(m.dirty, "{} marca sujo", brush.label());
         }

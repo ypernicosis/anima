@@ -1193,7 +1193,11 @@ impl App {
                             keep = false;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("esc cancelar · ↵ cria").size(9.5).color(p.faint));
+                            ui.label(
+                                RichText::new("esc cancelar · ↵ cria")
+                                    .size(9.5)
+                                    .color(p.faint),
+                            );
                         });
                     });
                 });
@@ -1219,7 +1223,11 @@ impl App {
         }
         if let Some(asset) = st.pending_asset.take() {
             let mut ordered: Vec<&Work> = st.works.items.iter().collect();
-            ordered.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.created.cmp(&a.created)));
+            ordered.sort_by(|a, b| {
+                b.updated
+                    .cmp(&a.updated)
+                    .then_with(|| b.created.cmp(&a.created))
+            });
             let mut chosen: Option<String> = st
                 .work
                 .clone()
@@ -1284,7 +1292,11 @@ impl App {
                             close = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("esc cancelar · ↵ enviar").size(9.5).color(p.faint));
+                            ui.label(
+                                RichText::new("esc cancelar · ↵ enviar")
+                                    .size(9.5)
+                                    .color(p.faint),
+                            );
                         });
                     });
                 });
@@ -1354,7 +1366,10 @@ fn obra_progresso(w: &Work) -> (f32, String) {
         } else {
             format!("faltam {}", missing.len())
         };
-        format!("etapa {feitos} de {total} · {falta}: {}", missing.join(" · "))
+        format!(
+            "etapa {feitos} de {total} · {falta}: {}",
+            missing.join(" · ")
+        )
     };
     (fraction, label)
 }

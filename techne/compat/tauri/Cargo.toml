@@ -12,3 +12,5 @@ path = "src/lib.rs"
 # The web-view Ateliet's updater runs `cargo build --release --features
 # tauri/custom-protocol`; this feature lets that command build the native app.
 custom-protocol = []
+
+[lints]

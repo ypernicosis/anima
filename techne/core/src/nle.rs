@@ -77,16 +77,18 @@ impl Default for ExportSettings {
 }
 
 impl ExportSettings {
-    pub const CODECS: [(&'static str, &'static str); 3] = [
+    pub const CODECS: [(&'static str, &'static str); 4] = [
         ("h264", "H.264 (libx264)"),
         ("h265", "H.265/HEVC (libx265)"),
         ("vp9", "VP9 (libvpx-vp9)"),
+        ("mpeg4", "MPEG-4 (mpeg4)"),
     ];
 
     pub fn codec_label(&self) -> &'static str {
         match self.codec.to_lowercase().as_str() {
             "h265" | "hevc" | "libx265" => "h265",
             "vp9" | "libvpx-vp9" => "vp9",
+            "mpeg4" | "mpeg-4" => "mpeg4",
             _ => "h264",
         }
     }
@@ -136,6 +138,14 @@ impl ExportSettings {
                 } else {
                     v.extend(["-b:v".into(), "0".into(), "-crf".into(), self.crf.clamp(0, 63).to_string()]);
                 }
+            }
+            "mpeg4" => {
+                v.push("mpeg4".into());
+                if self.bitrate_kbps > 0 {
+                    v.extend(["-b:v".into(), format!("{}k", self.bitrate_kbps)]);
+                }
+                let q = self.crf.clamp(1, 31).to_string();
+                v.extend(["-q:v".into(), q]);
             }
             _ => {
                 v.push("libx264".into());
@@ -662,6 +672,10 @@ pub struct NleCache {
     pub(crate) stage3d: HashMap<u64, StageRenderer>,
     pub(crate) images: HashMap<String, Option<image::RgbaImage>>,
     pub(crate) luts: HashMap<String, Option<Lut3D>>,
+    /// Rendered timeline frames (straight RGBA), bounded to 64 MiB. Lets
+    /// scrubbing/playback and the queue reuse already composited frames.
+    pub(crate) frames: HashMap<(i64, u32, u32), Vec<u8>>,
+    pub(crate) frames_bytes: usize,
 }
 
 impl NleCache {
@@ -670,8 +684,16 @@ impl NleCache {
         self.stage3d.clear();
         self.images.clear();
         self.luts.clear();
+        self.frames.clear();
+        self.frames_bytes = 0;
+    }
+
+    pub fn cached_frames(&self) -> usize {
+        self.frames.len()
     }
 }
+
+const FRAME_CACHE_CAP: usize = 64 * 1024 * 1024;
 
 fn resolve(root: &Path, rel: &str) -> PathBuf {
     let p = Path::new(rel);
@@ -981,6 +1003,10 @@ pub fn render_timeline_rgba(
     cache: &mut RenderCache,
 ) -> Vec<u8> {
     let (w, h) = (w.max(1), h.max(1));
+    let key = ((time.max(0.0) * 10_000.0).round() as i64, w, h);
+    if let Some(frame) = cache.nle.frames.get(&key) {
+        return frame.clone();
+    }
     let bg = comp.background;
     let bg8 = [
         (bg[0].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -1000,6 +1026,10 @@ pub fn render_timeline_rgba(
         composite_over(&mut out, &frame, track.opacity);
     }
     apply_grade_cached(&edit.master_grade, &mut out, root, cache);
+    if !out.is_empty() && cache.nle.frames_bytes + out.len() <= FRAME_CACHE_CAP {
+        cache.nle.frames_bytes += out.len();
+        cache.nle.frames.insert(key, out.clone());
+    }
     out
 }
 
@@ -1091,17 +1121,23 @@ pub fn mix_audio(comp: &Comp, edit: &NleTimeline, root: &Path, rate: u32) -> Res
     };
 
     for track in &edit.tracks {
-        if track.kind != TrackKind::Audio || !track.enabled || track.muted {
+        if !track.enabled || track.muted {
             continue;
         }
+        // Audio tracks take Audio and Video clips; Video tracks also carry
+        // the sound embedded in a video clip (like a NLE's linked audio).
         for clip in &track.clips {
             if !clip.enabled || clip.duration <= 0.0 {
                 continue;
             }
             let source = match &clip.source {
-                ClipSource::Audio { path } | ClipSource::Video { path } => path.clone(),
+                ClipSource::Audio { path } => path.clone(),
+                ClipSource::Video { path } if track.kind == TrackKind::Video || track.kind == TrackKind::Audio => path.clone(),
                 _ => continue,
             };
+            if !resolve(root, &source).is_file() {
+                continue;
+            }
             add_clip(&source, clip.start, clip.duration, clip.offset, clip.speed, clip.volume * track.volume, clip.fade_in, clip.fade_out, &mut decoded, &mut out);
             any = true;
         }
@@ -1619,4 +1655,59 @@ mod tests {
         assert_eq!(comp2.edit.unwrap().tracks[0].clips.len(), 1);
         assert_eq!(comp2.export.codec, "h265");
     }
+
+    #[test]
+    fn cache_de_timeline_reusa_quadros_e_limpa() {
+        let d = tempfile::tempdir().unwrap();
+        let mut comp = Comp::new("cache", 32, 18, 10.0, 1.0);
+        comp.background = [0.0, 0.0, 0.0, 1.0];
+        comp.add(crate::compositor::LayerKind::Solid { color: [0.8, 0.2, 0.1] });
+        let mut tl = NleTimeline::new();
+        let v = tl.add_track(TrackKind::Video, "V1");
+        tl.add_clip(v, Clip::new("motion", ClipSource::Motion, 0.0, 1.0));
+        comp.edit = Some(tl.clone());
+        let mut cache = RenderCache::default();
+        let a = render_timeline_rgba(&comp, &tl, d.path(), 0.2, 32, 18, &mut cache);
+        assert_eq!(cache.nle.cached_frames(), 1);
+        let b = render_timeline_rgba(&comp, &tl, d.path(), 0.2, 32, 18, &mut cache);
+        assert_eq!(a, b);
+        assert_eq!(cache.nle.cached_frames(), 1, "mesmo tempo+size não duplica");
+        let _ = render_timeline_rgba(&comp, &tl, d.path(), 0.4, 32, 18, &mut cache);
+        assert_eq!(cache.nle.cached_frames(), 2);
+        cache.clear();
+        assert_eq!(cache.nle.cached_frames(), 0);
+        assert!(cache.nle.frames_bytes == 0);
+    }
+
+    #[test]
+    fn audio_de_video_na_faixa_de_video_entra_na_mixagem_e_mpeg4_exporta() {
+        let Some(ff) = crate::board::export::ffmpeg_path() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let v = d.path().join("com_som.mp4");
+        let ok = crate::util::command(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=64x36:r=10:d=0.5", "-f", "lavfi", "-i", "sine=frequency=330:duration=0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .arg(&v)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "gerou vídeo com som");
+        let mut comp = Comp::new("v", 64, 36, 10.0, 0.5);
+        let mut tl = NleTimeline::new();
+        let vt = tl.add_track(TrackKind::Video, "V1");
+        tl.add_clip(vt, Clip::new("vídeo", ClipSource::Video { path: "com_som.mp4".into() }, 0.0, 0.5));
+        comp.edit = Some(tl.clone());
+        let (mix, has) = mix_audio(&comp, &tl, d.path(), 48000).unwrap();
+        assert!(has, "o áudio embutido no vídeo da faixa V1 é misturado");
+        assert!(mix.chunks_exact(2).any(|s| s[0].abs() > 0.005 || s[1].abs() > 0.005));
+        // mpeg4 codec export
+        let out = d.path().join("mpeg4.mp4");
+        let settings = ExportSettings { codec: "mpeg4".into(), bitrate_kbps: 300, crf: 4, width: Some(64), height: Some(36), audio_bitrate_kbps: 128 };
+        let mut p = 0.0;
+        export_unified_mp4(&comp, &tl, d.path(), &out, 1.0, Some(&settings), None, &mut |x| p = x).unwrap();
+        assert!(p > 0.99);
+        let info = media::video_info(&out).unwrap();
+        assert_eq!((info.width, info.height), (64, 36));
+        assert!(info.audio, "o som do vídeo também atravessa o MP4");
+    }
+
 }

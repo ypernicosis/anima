@@ -10,7 +10,7 @@ techne (hub)
 ├── visual studio       pintura (Clip Studio) e modelagem 3D (Blender)
 ├── cinema studio       motion, animação 3D, 2D quadro a quadro, edição NLE, luz, MP4
 ├── audio studio        arranjo, mixer, corte, gravação, beat
-├── dev studio          engine (jogo 3d + cidade cinemática), ide, pcb
+├── dev studio          engine (jogo 3d + cidade cinemática), ide, techne eda
 └── obras               o pipeline que junta os cinco
 ```
 
@@ -54,7 +54,15 @@ O crate `motor` é a engine própria do techne e tem dois papéis que a área
   física determinística, `render_preview` em CPU e bundle `anima.game` v2),
   editado no workspace **Jogo 3D** (veja "Dev: três áreas, três referências");
 - **cidade cinemática**: o motor cinematográfico do crate `cinematica`, no
-  workspace **Cidade cinemática** da mesma Engine;
+  workspace **Cidade cinemática** da mesma Engine. A área Engine ocupa a
+  folha inteira (o dock inferior de obras/cofre/notas/atalhos fica oculto até
+  o botão **painéis**); a aba **cena** tem a **prévia 3D ao vivo** interativa
+  (orbitar, mover a vista, zoom, selecionar e arrastar peças no chão, com
+  sombras do sol) entre o cenário e o inspetor; **câmera & luz** e **look**
+  editam com a mesma prévia ao lado, e a câmera do shot tem barra de
+  transporte (tocar/pausar/loop/slider) e leitura de `camera.json` do kit. A
+  barra do projeto usa os menus `arquivo ▾` / `kit ▾` e um só primário
+  **salvar** (veja `docs/CINEMATICA.md`);
 - **prévia de filme**: o antigo visualizador de personagem/fluidos (`.glb`,
   esqueleto, sombra e fluidos estáveis de Stam) foi acomodado como a aba
   **prévia de filme** dentro de Engine → Jogo 3D — não é mais um modo solto.
@@ -244,14 +252,30 @@ clássicos (`inicial`, `composição`, `animação`, `render`):
   `anim3d::tests::*`, `anim2d::tests::*`, `nle::tests::*`, `color::tests::*`,
   `anim::tests::*`; testes de app `o_visual_alimenta_3d_e_2d_e_a_linha_do_tempo_unificada`
   e `o_projeto_unificado_exporta_pela_fila_e_reabre` (fluxo de aceite).
-- **limites honestos**: sem skinning/armature, shape keys ou NLA completo;
-  luzes 3D são exposição/tinta (rasterizador sem sombras por luz); `.tcena` do
-  `cinematica` não entra como Stage3D; desenhar traços 2D continua na pintura;
-  GIF 2D não implementado; áudio embutido de vídeo não é extraído
-  automaticamente; transições são entrada/saída em clipes sequenciais; LUT
-  `.cube` é aplicada com cache, curvas de tom têm UI por sliders+LUT e API no
-  core (sem editor gráfico de curvas no inspetor NLE); cache de retomada é por
-  job (quadros RGBA), não semântico por clipe.
+- **rigs e shape keys (3D)**: glTF `skins`/`JOINTS_0`/`WEIGHTS_0` e morph
+  targets `POSITION` entram como ossos (`Bone`), `SkinBinding` e
+  `MorphBinding`; o render aplica linear blend skinning + morph weights por
+  quadro. O inspetor 3D lista/escolhe actions, ossos (com loc/rot/esc e
+  “chavear osso”) e shape keys (peso + “chavear”); ossos e shapes aparecem no
+  dope sheet. Autoria de armature/deltas no visual modeling fica fora (o rig
+  entra por glTF; o cinema salva, anima e renderiza).
+- **2D export/edição**: além de PNG por desenho, há **GIF** (holds viram
+  delay) e **MP4 direto** pelo mesmo `ExportSettings`; fontes `.clip`/PSD/
+  imagem podem ser convertidas numa cópia `.storyboard` editável (“converter
+  em .storyboard”) para gravar holds.
+- **cor e áudio no NLE**: o inspetor tem editor gráfico de **curvas de tom**
+  master/R/G/B (clique adiciona ponto, arrasta, clique secundário remove),
+  além de sliders e LUT `.cube`; o som embutido de clipes de vídeo entra na
+  mixagem (além de clipes de áudio e `Comp::audio`); codecs `h264`, `h265`,
+  `vp9` e `mpeg4`; `NleCache.frames` cacheia quadros da timeline (64 MiB) e o
+  cache de quadros por job continua dando retomada.
+- **limites honestos**: NLA com blend de múltiplas faixas de action fica fora
+  (actions tocam uma por vez, selecionáveis); rigs não são autorados no visual
+  modeling nem exportados no `.tmodel` (vivem no `.tcinema`/glTF); luzes 3D
+  são exposição/tinta (sem sombras por luz); `.tcena` do `cinematica` não
+  entra como Stage3D; desenhar traços 2D continua na pintura; transições são
+  entrada/saída em clipes sequenciais; legendas/multicâmera não fazem parte do
+  escopo.
 
 ## Visual: pintura e modelagem
 
@@ -392,7 +416,7 @@ obra como **renda 3D** pelo `.obj` salvo em `Modelos/Renda/`.
 ## Dev: três áreas, três referências
 
 O dev studio tem três áreas explícitas no seletor superior: **Engine**,
-**IDE** e **PCB**. O estado fica em `.anima/techne/dev.json` com
+**IDE** e **Techne EDA**. O estado fica em `.anima/techne/dev.json` com
 `mode: "engine" | "ide" | "pcb"`, `engine_workspace: "jogo3d" | "cidade"` e
 `jogo3d_project` (último `.tanima` aberto). `TECHNE_DEV_MODE` aceita as chaves
 novas e as antigas; `TECHNE_DEV_TAB` continua abrindo a aba/workspace certo e
@@ -402,7 +426,7 @@ Compatibilidade das chaves antigas de `dev.json`: `"jogo"`/`"game"`/`"godot"`
 → Engine/Jogo 3D; `"motor"`/`"cinematica"`/`"cine"`/`"cidade"`, e o antigo
 `"engine"` sem `engine_workspace`, → Engine/Cidade cinemática;
 `"codigo"`/`"code"`/`"zed"` → IDE; `"placa"`/`"board"`/`"kicad"`/`"pcb"` →
-PCB. A chave nova `"engine"` é genérica e usa `engine_workspace` (o formato
+Techne EDA. A chave nova `"engine"` é genérica e usa `engine_workspace` (o formato
 novo sempre grava `engine_workspace`; padrão Jogo 3D quando ausente). Ao
 salvar, o dev escreve sempre o formato novo. O antigo
 `Dev/jogo.json` **não é mais carregado**: se existir no cofre, fica preservado
@@ -412,7 +436,7 @@ intocado no disco e a barra da Engine mostra um aviso discreto de que o projeto
 o fluxo 2D; não sobrou ferramenta desse fluxo fora da Engine.
 
 As referências continuam as mesmas: Engine é a engine própria (`motor` +
-`cinematica`), IDE é o Zed, PCB é o KiCad.
+`cinematica`), IDE é o Zed, Techne EDA é o KiCad.
 
 ### Engine → Jogo 3D × motor
 
@@ -589,19 +613,19 @@ busca global e o LSP opcional continuam no modo IDE.
 - `Cmd/Ctrl+Shift+P` abre a paleta de comandos com ações reais: salvar, abrir
   arquivo/pasta, rodar comando do projeto (`command`), parar, fechar aba, busca
   global, terminal e trocar de área/workspace (Engine → Jogo 3D, Engine →
-  Cidade cinemática, IDE, PCB);
+  Cidade cinemática, IDE, Techne EDA);
 - `Cmd/Ctrl+F` abre a busca no arquivo, com contagem e salto para a ocorrência;
 - `Cmd/Ctrl+S` salva o buffer; não há mais ciclo automático de cena 2D nem
   criação de script pelo inspetor (scripts do Jogo 3D são só caminhos).
 
-### PCB × KiCad
+### Techne EDA × KiCad
 
 O motor de `core/src/eda.rs` (e submódulos `eda/connect`, `eda/checks`,
 `eda/kicad`, `eda/fab`, `eda/sim`, `eda/sync`) cobre o fluxo inteiro sem
 KiCad instalado: esquema com pegada atribuída, netlist, conectividade real por
 ilhas de cobre, DRC com âncoras, ERC, paridade, simulação linear derivada do
-esquema, fabricação e montagem. O estudo de UX, as decisões e as limitações
-estão em [PCB.md](PCB.md).
+esquema, fabricação e montagem. O estudo de UX, os princípios de UI/UX (seção
+8), as decisões e as limitações estão em [PCB.md](PCB.md).
 
 - **palcos**: `esquema · placa · montagem` na barra do projeto (nome, tamanho
   e estado `salvo · hh:mm` / `salvando…` / erro). `biblioteca` e `simulação`
@@ -638,15 +662,35 @@ estão em [PCB.md](PCB.md).
   B.Cu, F.Mask, B.Mask, Edge.Cuts; Excellon `furos.drl`; `.kicad_pcb` KiCad
   10 (`20260206`); `.svg`; `bom.csv`; `posicao.csv`; `manifest.json` com
   sha256; `FABRICACAO.md`. Exportações individuais ficam no menu `arquivo`.
+  `ver Gerbers` / `arquivo › visualizador Gerber…` abre o visualizador
+  (camadas + furos, pan/zoom) e a conferência geométrica independente dos
+  Gerbers/Excellon contra pads, vias e redes da placa (`veredito ok /
+  problemas / inconclusivo`, abertas, curtos, pads sem flash, avisos).
 - **montagem**: palco com placa 2D, lista frente/verso buscável, progresso
   (`kit::progress`), `↑/↓`, `Espaço` marca soldado (persistido em
-  `Dev/montagem.json`), clique destaca as pegadas no canvas.
+  `Dev/montagem.json`), clique destaca as pegadas no canvas; alternância
+  `2d | 3d` com vista isométrica em egui (órbita por arraste, zoom, pan,
+  `F` reenquadra; sem STEP/GLB).
+- **biblioteca KiCad**: importa `.kicad_mod`/`.kicad_sym` como pegadas
+  (posição/tamanho/redondez dos pads, numeração 1..n) e símbolos (glifo
+  embutido mais próximo + valor/ref/pinos em tags), com avisos de aproximação.
+- **verificação**: cada achado pode ser excluído com comentário obrigatório
+  (persistido em `Dev/drc-regras.json`, removível, undo); `exportar relatório`
+  gera `Dev/relatorio-verificacao.md`.
+- **iBOM e mudança externa**: exporta `Dev/fabricacao/<slug>/ibom.html`
+  offline (BOM + montagem + checkboxes em `localStorage`); folha avisa quando
+  esquema/placa/regras mudam no disco com recarregar (undo) ou manter.
+- **bancada e histórico**: visualização simultânea 3D + placa + esquema com
+  seleção cruzada; revisões automáticas em `Dev/historico/` com restauração
+  (undo); editor de pegada/símbolo e modelos de projeto (divisor, fonte,
+  filtro RC); `corrigir` inline em achados simples e regra `furo_furo`.
 - **busca**: `⌘K`/`⌘P` abre a paleta unificada com prefixos `>` comando,
   `@` peça, `#` rede, `!` problema, `/` menu; vazia mostra ≤5 comandos do
   palco. `⌘Z`/`⇧⌘Z` desfazem esquema+placa+regras juntos; `⌘S` salva; `Esc`
   cancela gesto/ferramenta e depois limpa a seleção.
 - **dados**: `Dev/esquema.json`, `Dev/placa.json`, `Dev/biblioteca.json`,
-  `Dev/drc-regras.json`, `Dev/circuito.json`, `Dev/montagem.json`,
+  `Dev/drc-regras.json` (limites, severidades e exclusões com comentário),
+  `Dev/relatorio-verificacao.md`, `Dev/circuito.json`, `Dev/montagem.json`,
   `Dev/backups/<data>-pcb/`; `.tsch`/`.tpcb` continuam pacotes de snapshot.
 - **testes**: `techne_core` (EDA, DRC/ERC/paridade, conectividade, sync,
   import/export KiCad 10, Gerber/Excellon/fabricação, simulação derivada) e
@@ -654,10 +698,11 @@ estão em [PCB.md](PCB.md).
   opcional: `TECHNE_PCB_CORPUS=<pasta> cargo test -p techne_core eda::kicad`
   (o `pic_programmer` importa 63 pegadas, 247 pads, 370 trilhas, 6 vias, 111
   redes e preserva 1 zona).
-- **limitações da fase 2**: sem zonas editáveis/preenchidas, arcos, >2
+- **limitações atuais**: sem zonas editáveis/preenchidas, arcos, >2
   camadas de cobre, HDI, autorouter, pares diferenciais, import `.kicad_sch`,
-  biblioteca KiCad externa, Gerber viewer ou 3D; ver a lista completa e o
-  backlog P1/P2 em [PCB.md](PCB.md).
+  biblioteca KiCad externa, 3D com STEP/GLB ou verificador formal; o 3D
+  isométrico e o visualizador/conferência Gerber estão implementados como P1.
+  ver a lista completa e o backlog P1/P2 em [PCB.md](PCB.md).
 
 ## Audio
 

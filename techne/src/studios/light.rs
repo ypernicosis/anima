@@ -144,7 +144,10 @@ impl LightTool {
         crate::kit::hairline(ui, p);
         // preview
         ui.add_space(6.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui.available_width().min(340.0) * 0.8), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), ui.available_width().min(340.0) * 0.8),
+            egui::Sense::hover(),
+        );
         ui.painter().rect_filled(rect, 6.0, p.code_bg);
         let cell = 14.0;
         let mut cy = rect.top();
@@ -154,7 +157,11 @@ impl LightTool {
             let mut col = 0;
             while cx < rect.right() {
                 if (row + col) % 2 == 0 {
-                    ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(cx, cy), egui::vec2(cell, cell)), 0.0, crate::theme::veil(p.text, 0.035));
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(cx, cy), egui::vec2(cell, cell)),
+                        0.0,
+                        crate::theme::veil(p.text, 0.035),
+                    );
                 }
                 cx += cell;
                 col += 1;
@@ -163,30 +170,65 @@ impl LightTool {
             row += 1;
         }
         if self.tex.as_ref().is_none_or(|(r, _)| *r != self.rev) {
-            let out = sprite_light::render_padded(&self.sprite, self.normal.as_ref(), &self.settings, 64);
-            let img = egui::ColorImage::from_rgba_unmultiplied([out.width as usize, out.height as usize], &out.rgba);
-            self.tex = Some((self.rev, ui.ctx().load_texture("sprite-light", img, egui::TextureOptions::LINEAR)));
+            let out =
+                sprite_light::render_padded(&self.sprite, self.normal.as_ref(), &self.settings, 64);
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [out.width as usize, out.height as usize],
+                &out.rgba,
+            );
+            self.tex = Some((
+                self.rev,
+                ui.ctx()
+                    .load_texture("sprite-light", img, egui::TextureOptions::LINEAR),
+            ));
         }
         if let Some((_, tex)) = &self.tex {
             let room = rect.shrink(12.0);
-            let k = (room.width() / tex.resolution_vec2().x).min(room.height() / tex.resolution_vec2().y).min(2.0);
+            let k = (room.width() / tex.resolution_vec2().x)
+                .min(room.height() / tex.resolution_vec2().y)
+                .min(2.0);
             let dst = egui::Rect::from_center_size(room.center(), tex.resolution_vec2() * k);
-            ui.painter().add(egui::epaint::RectShape::filled(dst, 0.0, Color32::WHITE).with_texture(tex.id(), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))));
+            ui.painter().add(
+                egui::epaint::RectShape::filled(dst, 0.0, Color32::WHITE).with_texture(
+                    tex.id(),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                ),
+            );
             let a = self.settings.angle.to_radians();
             let c = dst.center() + egui::vec2(a.cos(), -a.sin()) * (dst.width() * 0.34);
             let tip = dst.center() + egui::vec2(a.cos(), -a.sin()) * (dst.width() * 0.46);
-            ui.painter().circle_filled(c, 5.0, Color32::from_rgb(0xf0, 0xd7, 0x8a));
-            ui.painter().line_segment([c, tip], egui::Stroke::new(1.2_f32, Color32::from_rgb(0xf0, 0xd7, 0x8a)));
+            ui.painter()
+                .circle_filled(c, 5.0, Color32::from_rgb(0xf0, 0xd7, 0x8a));
+            ui.painter().line_segment(
+                [c, tip],
+                egui::Stroke::new(1.2_f32, Color32::from_rgb(0xf0, 0xd7, 0x8a)),
+            );
         }
         ui.add_space(6.0);
         let old = self.settings.clone();
         let l = &mut self.settings;
         crate::kit::section(ui, "luz", p);
-        ui.add(egui::Slider::new(&mut l.angle, 0.0..=360.0).text("ângulo").suffix("°"));
-        ui.add(egui::Slider::new(&mut l.elevation, -90.0..=90.0).text("elevação").suffix("°"));
-        ui.label(RichText::new("negativa = atrás do sprite · positiva = na frente").size(9.5).color(p.faint));
+        ui.add(
+            egui::Slider::new(&mut l.angle, 0.0..=360.0)
+                .text("ângulo")
+                .suffix("°"),
+        );
+        ui.add(
+            egui::Slider::new(&mut l.elevation, -90.0..=90.0)
+                .text("elevação")
+                .suffix("°"),
+        );
+        ui.label(
+            RichText::new("negativa = atrás do sprite · positiva = na frente")
+                .size(9.5)
+                .color(p.faint),
+        );
         crate::kit::section(ui, "rim", p);
-        ui.add(egui::Slider::new(&mut l.rim_width, 1.0..=60.0).text("largura").suffix(" px"));
+        ui.add(
+            egui::Slider::new(&mut l.rim_width, 1.0..=60.0)
+                .text("largura")
+                .suffix(" px"),
+        );
         ui.add(egui::Slider::new(&mut l.intensity, 0.0..=3.0).text("intensidade"));
         changed |= color_edit(ui, &mut l.rim_color);
         if ui.checkbox(&mut l.flip, "inverter o dot product").changed() {
@@ -197,8 +239,16 @@ impl LightTool {
         }
         crate::kit::section(ui, "sombra", p);
         ui.checkbox(&mut l.shadow, "projetar sombra");
-        ui.add(egui::Slider::new(&mut l.shadow_offset, 0.0..=60.0).text("distância").suffix(" px"));
-        ui.add(egui::Slider::new(&mut l.shadow_blur, 0.0..=40.0).text("desfoque").suffix(" px"));
+        ui.add(
+            egui::Slider::new(&mut l.shadow_offset, 0.0..=60.0)
+                .text("distância")
+                .suffix(" px"),
+        );
+        ui.add(
+            egui::Slider::new(&mut l.shadow_blur, 0.0..=40.0)
+                .text("desfoque")
+                .suffix(" px"),
+        );
         ui.add(egui::Slider::new(&mut l.shadow_opacity, 0.0..=1.0).text("opacidade"));
         if *l != old || changed {
             self.rev += 1;

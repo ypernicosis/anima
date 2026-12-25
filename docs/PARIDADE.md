@@ -21,10 +21,10 @@
 | render MP4 | sim | existe (ffmpeg, codec/bitrate/resolução) | teste |
 | fila de renderização | sim | **existe (l1)** | aba `fila de renderização`, retomada por cache |
 | projeto nativo `.tcinema` v2 unificado | sim | **existe (l1)** | round-trip de pacote + testes de aceite |
-| undo/redo e save atômico | sim | **existe (l1)** | 27 testes, `cinema-sair.png` |
+| undo/redo e save atômico | sim | **existe (l1)** | 30 testes, `cinema-sair.png` |
 | motion como clipe na timeline | sim | **existe (l1)** | `cinema-edicao.png` |
 | composição + 3D + 2D + vídeo/áudio juntos | sim | **existe (l1)** | fluxo de aceite na fila |
-| curvas de tom/LUT por clipe/projeto | sim | parcial (sliders + LUT `.cube`; UI de curvas no core) | `cinema-paridade.md` |
+| curvas de tom/LUT por clipe/projeto | sim | **existe (l1)** (sliders + LUT `.cube` + editor gráfico master/R/G/B) | `o_editor_de_curva_de_tom_adiciona_e_arrasta_pontos` |
 
 ## cinema × Blender (animação 3D)
 
@@ -36,8 +36,8 @@
 | keyframes de câmera (pos/alvo/lente) e luz | sim | **existe (l1)** (luz = exposição/tinta) | `cinema-anim3d.png` |
 | interpolação linear/suave/constante e Bézier com alças | sim | **existe (l1)** | `anim::tests`, editor de curva 3D |
 | importar animação glTF | sim | **existe (l1)** (transform; action por clipe) | `anim3d::tests::importa_animacao_gltf...` |
-| esqueleto/armature, skinning, shape keys | sim | — (lacuna) | `cinema-paridade.md` |
-| NLA/actions completo, dope sheet avançado | sim | parcial (actions + lista de canais) | `cinema-paridade.md` |
+| esqueleto/armature, skinning, shape keys | sim | **existe (l1)** (import glTF + LBS CPU + morph targets + peso animável) | `importa_skin_armature_shape_keys_e_anima_rig`, `cinema-anim3d.png` |
+| NLA/actions, dope sheet e canais | sim | actions por clipe (selecionáveis) + dope sheet com ossos/shapes; blend NLA fica fora | `anim3d::tests::*` |
 | render da animação 3D em MP4 pela fila | sim | **existe (l1)** | `o_projeto_unificado_exporta_pela_fila_e_reabre` |
 
 ## cinema × Animate/CSP/Toon Boom (animação 2D quadro a quadro)
@@ -51,7 +51,7 @@
 | reprodução no fps, avanço quadro a quadro, atalhos | sim | **existe (l1)** | atalhos `, . [ ] O L espaço` |
 | editar traço/desenho | sim | existe no visual studio (“abrir na pintura”) | visual |
 | exportar sequência PNG | sim | **existe (l1)** | `exporta_sequencia_de_pngs` |
-| exportar vídeo/GIF | sim | vídeo pela timeline/fila; GIF — | `cinema-edicao.png` |
+| exportar vídeo/GIF | sim | **existe (l1)** (sequência PNG, GIF, MP4 direto e pela timeline/fila) | `exporta_gif_e_mp4_da_animacao_e_converte_em_storyboard_editavel` |
 
 ## cinema × DaVinci Resolve/Filmcraft (edição e cinema)
 
@@ -61,11 +61,12 @@
 | cortar, aparar, mover, ripple, fatiar | sim | **existe (l1)** | `nle::tests::edicao_*`, toolbar + arrasto |
 | transições, velocidade, títulos | sim | **existe (l1)** (entrada/saída, 4 tipos) | `renderiza_clipes_e_transicoes...` |
 | áudio: trilhas, volume, fades, mixagem | sim | **existe (l1)** (decoder do DAW) | `audio_mistura_volume_fades...` |
-| cor básica, curvas de tom, LUT `.cube` | sim | **existe (l1)** no core/grade; UI sliders+LUT | `color::tests::*` |
+| cor básica, curvas de tom, LUT `.cube` | sim | **existe (l1)** (UI com curvas master/R/G/B arrastáveis + sliders + LUT) | `color::tests::*`, `o_editor_de_curva_de_tom...` |
 | proxies e preview | sim | **existe (l1)** | proxy da fila/prévia |
-| cache de render e retomada | sim | parcial (cache de quadros por job) | `cache_de_quadros_retoma_sem_redesenhar` |
-| export MP4 com codec, bitrate e resolução | sim | **existe (l1)** | `o_projeto_unificado_exporta_pela_fila_e_reabre` |
-| legendas, multicâmera, edição de áudio embutido de vídeo | sim | — (lacuna) | `cinema-paridade.md` |
+| cache de render e retomada | sim | **existe (l1)** (renderers 2D/3D + quadros da timeline + cache de quadros por job) | `cache_de_timeline_reusa_quadros_e_limpa`, `cache_de_quadros_retoma_sem_redesenhar` |
+| export MP4 com codec, bitrate e resolução | sim | **existe (l1)** (h264/h265/vp9/mpeg4) | `o_projeto_unificado_exporta_pela_fila_e_reabre` |
+| áudio embutido de vídeo na mixagem | sim | **existe (l1)** (som do clipe de vídeo entra na mixagem) | `audio_de_video_na_faixa_de_video_entra_na_mixagem_e_mpeg4_exporta` |
+| legendas, multicâmera | sim | fora do escopo pedido | `cinema-paridade.md` |
 
 ## visual/modelagem × Blender
 

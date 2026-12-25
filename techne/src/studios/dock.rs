@@ -1266,7 +1266,11 @@ pub fn show(
 
     // ── pega de altura no topo do dock ──────────────────────────────────────
     let grip = Rect::from_min_max(full.min, egui::pos2(full.max.x, full.min.y + 5.0));
-    let hresp = ui.interact(grip, ui.scope_id().with("dock-height"), Sense::click_and_drag());
+    let hresp = ui.interact(
+        grip,
+        ui.scope_id().with("dock-height"),
+        Sense::click_and_drag(),
+    );
     if hresp.hovered() || hresp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
     }
@@ -1443,8 +1447,12 @@ pub fn show(
             let xr = close.intersect(slot.rect);
             let xresp = if xr.width() > 4.0 {
                 Some(
-                    ui.interact(xr, ui.scope_id().with(("dock-close", panel)), Sense::click())
-                        .on_hover_text("Fechar a aba"),
+                    ui.interact(
+                        xr,
+                        ui.scope_id().with(("dock-close", panel)),
+                        Sense::click(),
+                    )
+                    .on_hover_text("Fechar a aba"),
                 )
             } else {
                 None
@@ -2125,6 +2133,11 @@ impl crate::app::App {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return;
         };
+        // A Engine (Jogo 3D / Cidade cinemática) trabalha em tela inteira: o dock só aparece
+        // quando o usuário pede «painéis» na barra do dev studio.
+        if st.kind == crate::studios::Kind::Dev && st.dev.engine_uses_full_screen() {
+            return;
+        }
         st.dock.sync(&root, st.kind);
         let p = self.palette;
 

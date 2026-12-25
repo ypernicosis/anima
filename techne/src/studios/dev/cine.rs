@@ -18,8 +18,10 @@ use crate::kit;
 use crate::studios::chrome;
 use crate::theme::Palette;
 use cinematica::project::{CameraKey, Grade, Haze, Look, Project, SceneEntry, Shot};
+use cinematica::viewport::{ground_hit, project_bounds, ViewCamera, ViewportScene};
 use cinematica::{Maps, Scene, Still, StillOpts};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind};
+use std::fmt::Write as FmtWrite;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -298,7 +300,10 @@ fn parse_module_params(text: &str) -> (serde_json::Value, Option<String>) {
 /// Resumo da entrada de um módulo na lista de cenário: `kind`, `módulo`, `quadro`
 /// e os demais params; sem params, diz que usa o padrão do módulo.
 fn module_summary(id: &str, v: &serde_json::Value) -> String {
-    let label = kit_module_by_id(id).map(|m| m.label).unwrap_or(id);
+    let base = match kit_module_by_id(id) {
+        Some(m) => format!("{} · {}", m.id, m.label),
+        None => id.to_string(),
+    };
     let mut bits: Vec<String> = Vec::new();
     if let Some(o) = v.as_object() {
         if let Some(k) = o.get("kind").and_then(|x| x.as_str()) {
@@ -361,7 +366,6 @@ fn module_summary(id: &str, v: &serde_json::Value) -> String {
     } else if !v.is_null() {
         bits.push(v.to_string());
     }
-    let base = format!("{id} · {label}");
     if bits.is_empty() {
         format!("{base} · params padrão do módulo")
     } else {
@@ -373,6 +377,51 @@ fn module_summary(id: &str, v: &serde_json::Value) -> String {
             format!("{base} · {joined}")
         }
     }
+}
+
+/// Valida o texto de params do inspetor: vazio ou `null` → `Value::Null`; objeto JSON → o
+/// objeto; qualquer outra coisa → erro legível (e os params atuais não mudam).
+fn parse_inspector_params(text: &str) -> Result<serde_json::Value, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    match serde_json::from_str::<serde_json::Value>(t) {
+        Ok(serde_json::Value::Null) => Ok(serde_json::Value::Null),
+        Ok(v @ serde_json::Value::Object(_)) => Ok(v),
+        Ok(_) => Err(
+            "params deve ser um objeto JSON (ex.: {\"kind\":\"tank_wood\"}) — nada foi alterado."
+                .into(),
+        ),
+        Err(e) => Err(format!("JSON inválido ({e}) — nada foi alterado.")),
+    }
+}
+
+/// Linha secundária da lista de cenário: gerador, semente e um resumo curto dos params.
+fn entry_sublabel(e: &SceneEntry) -> String {
+    let gen = e
+        .generator
+        .as_deref()
+        .filter(|g| !g.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or("modelo");
+    let mut s = format!("{gen} · semente {}", e.seed);
+    if let Some(o) = e.params.as_object() {
+        if let Some(k) = o.get("kind").and_then(|v| v.as_str()) {
+            let _ = write!(s, " · {k}");
+        }
+        if let Some(m) = o
+            .get("module")
+            .or_else(|| o.get("modulo"))
+            .and_then(|v| v.as_str())
+        {
+            let _ = write!(s, " · {m}");
+        }
+    }
+    if !e.visible() {
+        let _ = write!(s, " · escondida");
+    }
+    s
 }
 
 /// Resumo de uma construção de cena (a última).
@@ -406,6 +455,406 @@ struct RenderDone {
 struct MapDone {
     maps: Maps,
     exported: Option<Result<usize, String>>,
+}
+
+// ── prévia 3D ao vivo (viewport interativo) ─────────────────────────────────
+
+/// Se a câmera do viewport segue o shot do projeto ou orbita livremente.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CamMode {
+    Free,
+    Shot,
+}
+
+/// Câmera orbital da prévia: posição no entorno de `target` (yaw/pitch em radianos, distância em
+/// metros). O alvo fica no centro da tela; `F`/«enquadrar» recentraliza.
+#[derive(Clone, Debug)]
+struct OrbitCam {
+    target: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    dist: f32,
+}
+
+impl OrbitCam {
+    fn from_shot(project: &Project, frame: f32) -> OrbitCam {
+        let (loc, look) = project.camera_at(frame);
+        let d = [loc[0] - look[0], loc[1] - look[1], loc[2] - look[2]];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-3);
+        OrbitCam {
+            target: look,
+            yaw: d[1].atan2(d[0]),
+            pitch: (d[2] / dist).asin().clamp(-1.45, 1.45),
+            dist: dist.clamp(2.0, 4000.0),
+        }
+    }
+
+    fn loc(&self) -> [f32; 3] {
+        let cp = self.pitch.cos();
+        [
+            self.target[0] + self.dist * cp * self.yaw.cos(),
+            self.target[1] + self.dist * cp * self.yaw.sin(),
+            self.target[2] + self.dist * self.pitch.sin(),
+        ]
+    }
+
+    fn view_camera(&self, lens: f32, aspect: f32) -> ViewCamera {
+        ViewCamera {
+            loc: self.loc(),
+            look: self.target,
+            lens: lens.clamp(8.0, 300.0),
+            aspect: aspect.max(0.1),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum DragKind {
+    /// botão esquerdo no vazio: arrastar orbita; clique sem arrastar limpa a seleção
+    Orbit { moved: bool },
+    /// botão direito/médio ou shift+esquerdo: move a vista
+    Pan,
+    /// botão esquerdo sobre uma peça: arrasta no plano do chão
+    Move {
+        entry: usize,
+        plane_z: f32,
+        offset: [f32; 2],
+        moved: bool,
+    },
+}
+
+struct ViewJob {
+    generation: u64,
+    project: Project,
+    root: PathBuf,
+    struct_sig: String,
+    cam: ViewCamera,
+    w: usize,
+    h: usize,
+    frame: f32,
+}
+
+enum ViewMsg {
+    Done {
+        generation: u64,
+        frame: cinematica::ViewFrame,
+        rebuilt: bool,
+        build_ms: f32,
+        objects: usize,
+        tris: usize,
+        errors: Vec<String>,
+    },
+}
+
+struct ViewWorker {
+    tx: mpsc::Sender<ViewJob>,
+    rx: mpsc::Receiver<ViewMsg>,
+}
+
+impl ViewWorker {
+    fn spawn() -> ViewWorker {
+        let (tx, job_rx) = mpsc::channel::<ViewJob>();
+        let (out_tx, out_rx) = mpsc::channel::<ViewMsg>();
+        std::thread::spawn(move || {
+            // The preview uses neutral maps (fast start, no 15-map generation); the final render
+            // tab still uses the full procedural maps.
+            let maps = Maps::default();
+            let mut cache: Option<(String, ViewportScene)> = None;
+            while let Ok(mut job) = job_rx.recv() {
+                // coalesce pending edits: always work on the newest request
+                while let Ok(next) = job_rx.try_recv() {
+                    job = next;
+                }
+                let t0 = Instant::now();
+                let rebuilt = cache
+                    .as_ref()
+                    .map(|(s, _)| s != &job.struct_sig)
+                    .unwrap_or(true);
+                if rebuilt {
+                    let vs = ViewportScene::build(&job.project, &job.root, &maps);
+                    cache = Some((job.struct_sig.clone(), vs));
+                }
+                let Some((_, vs)) = cache.as_ref() else {
+                    continue;
+                };
+                let build_ms = t0.elapsed().as_secs_f32() * 1000.0;
+                let frame = vs.render(&job.project, &job.cam, job.w, job.h, job.frame);
+                let msg = ViewMsg::Done {
+                    generation: job.generation,
+                    frame,
+                    rebuilt,
+                    build_ms,
+                    objects: vs.objects,
+                    tris: vs.tris_total,
+                    errors: vs.errors.clone(),
+                };
+                if out_tx.send(msg).is_err() {
+                    break;
+                }
+            }
+        });
+        ViewWorker { tx, rx: out_rx }
+    }
+}
+
+struct ViewState {
+    worker: Option<ViewWorker>,
+    tex: Option<egui::TextureHandle>,
+    /// id da entrada por pixel do último quadro (u32::MAX = céu), para pick com clique
+    ids: Vec<u32>,
+    ids_w: usize,
+    ids_h: usize,
+    /// limites mundiais por entrada no último quadro (caixa de seleção e enquadramento)
+    bounds: Vec<Option<([f32; 3], [f32; 3])>>,
+    /// câmera do quadro exibido (para converter clique → pixel do buffer de ids)
+    frame_cam: Option<ViewCamera>,
+    cam_mode: CamMode,
+    orbit: OrbitCam,
+    drag: Option<DragKind>,
+    in_flight: bool,
+    dirty: bool,
+    generation: u64,
+    requested_sig: String,
+    info: String,
+    error: Option<String>,
+    warnings: Vec<String>,
+    /// último retângulo do viewport desenhado (usado pelos testes de interação)
+    last_img_area: Option<egui::Rect>,
+}
+
+impl ViewState {
+    fn new(project: &Project) -> ViewState {
+        ViewState {
+            worker: None,
+            tex: None,
+            ids: Vec::new(),
+            ids_w: 0,
+            ids_h: 0,
+            bounds: Vec::new(),
+            frame_cam: None,
+            cam_mode: CamMode::Free,
+            orbit: OrbitCam::from_shot(project, project.default_frame()),
+            drag: None,
+            in_flight: false,
+            dirty: false,
+            generation: 0,
+            requested_sig: String::new(),
+            info: String::new(),
+            error: None,
+            warnings: Vec::new(),
+            last_img_area: None,
+        }
+    }
+
+    fn reset_for_project(&mut self, project: &Project) {
+        self.orbit = OrbitCam::from_shot(project, project.default_frame());
+        self.cam_mode = CamMode::Free;
+        self.drag = None;
+        self.bounds.clear();
+        self.ids.clear();
+        self.ids_w = 0;
+        self.ids_h = 0;
+        self.frame_cam = None;
+        self.requested_sig.clear();
+        self.dirty = true;
+    }
+
+    /// Entrada sob o ponteiro (pelo buffer de ids do último quadro; `None` = céu/vazio).
+    fn pick_at(&self, pos: egui::Pos2, img_area: egui::Rect) -> Option<usize> {
+        let _cam = self.frame_cam?;
+        let (iw, ih) = (self.ids_w, self.ids_h);
+        if iw == 0 || ih == 0 || self.ids.len() != iw * ih {
+            return None;
+        }
+        let rect = fit_rect(img_area, iw as f32 / ih.max(1) as f32);
+        if !rect.contains(pos) {
+            return None;
+        }
+        let px = (((pos.x - rect.left()) / rect.width()) * iw as f32).floor() as isize;
+        let py = (((pos.y - rect.top()) / rect.height()) * ih as f32).floor() as isize;
+        if px < 0 || py < 0 {
+            return None;
+        }
+        let idx = (py as usize).min(ih - 1) * iw + (px as usize).min(iw - 1);
+        let id = *self.ids.get(idx)?;
+        if id == u32::MAX || id as usize >= self.bounds.len() {
+            None
+        } else {
+            Some(id as usize)
+        }
+    }
+}
+
+/// Retângulo do maior tamanho com o `aspecto` pedido, centrado na área.
+fn fit_rect(area: egui::Rect, aspect: f32) -> egui::Rect {
+    let a = if aspect.is_finite() {
+        aspect.clamp(0.05, 20.0)
+    } else {
+        1.0
+    };
+    let mut w = area.width();
+    let mut h = w / a;
+    if h > area.height() {
+        h = area.height();
+        w = h * a;
+    }
+    egui::Rect::from_center_size(area.center(), egui::vec2(w.max(1.0), h.max(1.0)))
+}
+
+/// Converte a posição do ponteiro em pixels do quadro `w × h` dentro do `area` exibido.
+fn pos_to_pixels(pos: egui::Pos2, area: egui::Rect, w: usize, h: usize) -> Option<(f32, f32)> {
+    if w == 0 || h == 0 || !area.contains(pos) {
+        return None;
+    }
+    Some((
+        (pos.x - area.left()) / area.width() * w as f32,
+        (pos.y - area.top()) / area.height() * h as f32,
+    ))
+}
+
+/// Nome amigável de uma entrada do cenário (nome ou rótulo do módulo).
+fn display_entry_label(e: &SceneEntry) -> String {
+    let name = e.name.trim();
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    e.generator
+        .as_deref()
+        .map(kit_module_label)
+        .or_else(|| e.model.clone())
+        .unwrap_or_else(|| "objeto".into())
+}
+
+/// Descrição curta e legível do gerador de uma entrada (para o inspetor).
+fn entry_generator_desc(e: &SceneEntry) -> String {
+    if let Some(g) = e.generator.as_deref() {
+        let low = g.trim().to_ascii_lowercase();
+        if let Some(m) = kit_module_by_id(&low) {
+            return format!("{} — {}", m.label, m.desc);
+        }
+        return match low.as_str() {
+            "cidade" => "cidade procedural: quarteirões, ruas, avenida, praça e prédios (params em JSON: colunas, filas, quarteirao, rua, andares_min, andares_max, andar, recuo, avenida, praca, semente).".into(),
+            "quarteirao" | "example_block" => "quarteirão inicial do kit (calçada, prédios de tijolo/reboco e telhado) — determinístico pela semente.".into(),
+            "pessoas" => "multidão procedural fiel (pessoas em volta da origem; params quantidade, area_x, area_y).".into(),
+            "veiculos" | "vehicles" => "veículos procedurais fiéis ao longo do eixo X (params quantidade, comprimento, faixas, largura_faixa ou kind).".into(),
+            _ => format!("gerador «{low}»"),
+        };
+    }
+    if let Some(m) = e.model.as_deref() {
+        return format!("modelo importado do modelagem: {m}");
+    }
+    "entrada sem gerador/modelo".into()
+}
+
+/// Resumo curto dos parâmetros atuais de uma entrada (usado no inspetor).
+fn entry_params_summary(e: &SceneEntry) -> String {
+    let Some(g) = e.generator.as_deref() else {
+        return e
+            .model
+            .as_ref()
+            .map(|m| format!("modelo · {m}"))
+            .unwrap_or_default();
+    };
+    match g.trim().to_ascii_lowercase().as_str() {
+        "cidade" => format!("cidade · {}", cidade_summary(&e.params)),
+        "pessoas" => format!("pessoas · {}", pessoas_summary(&e.params)),
+        "veiculos" | "vehicles" => format!("veículos · {}", veiculos_summary(&e.params)),
+        low => module_summary(low, &e.params),
+    }
+}
+
+/// Quadro efetivo: 0 = o quadro do meio do movimento; fora do intervalo fica preso em 1..=frames.
+fn effective_frame(project: &Project, field: i64) -> f32 {
+    let frames = project.shot.frames.max(1) as i64;
+    if field <= 0 {
+        project.default_frame()
+    } else {
+        field.clamp(1, frames) as f32
+    }
+}
+
+/// Assinatura da *estrutura* da cena (sem transformações): o worker só re-monta a cena quando
+/// isto muda; mover/rotacionar/escalar peças usa a transformação atual no próximo quadro.
+fn view_struct_sig(project: &Project) -> String {
+    let mut out = String::new();
+    for (i, e) in project.scene.objects.iter().enumerate() {
+        let _ = write!(
+            out,
+            "{i}:{}|{:?}|{:?}|{}|{}|{};",
+            e.name,
+            e.generator,
+            e.model,
+            e.seed,
+            if e.visible() { 1 } else { 0 },
+            e.params
+        );
+    }
+    out
+}
+
+/// Cópia do projeto para um quadro da prévia: geradores de tráfego (`traffic`/`trafego`) são
+/// avaliados no quadro atual da linha do tempo (o `frame` deles é o quadro do snapshot); o
+/// projeto salvo não é alterado.
+fn project_for_frame(project: &Project, frame: f32) -> Project {
+    let mut p = project.clone();
+    let f = frame.round() as i64;
+    for e in &mut p.scene.objects {
+        let low = e
+            .generator
+            .as_deref()
+            .map(|g| g.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(low.as_str(), "traffic" | "trafego") {
+            continue;
+        }
+        if !e.params.is_object() {
+            e.params = serde_json::json!({});
+        }
+        if let Some(o) = e.params.as_object_mut() {
+            o.insert("frame".into(), serde_json::json!(f));
+        }
+    }
+    p
+}
+
+/// Assinatura completa do que entra na prévia (cena + transforms + shot + look + câmera + tamanho).
+fn view_desired_sig(
+    project: &Project,
+    cam: &ViewCamera,
+    w: usize,
+    h: usize,
+    frame: f32,
+    mode: CamMode,
+) -> String {
+    let mut s = String::new();
+    for (i, e) in project.scene.objects.iter().enumerate() {
+        let _ = write!(
+            s,
+            "{}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{};",
+            i,
+            e.name,
+            e.generator,
+            e.model,
+            e.seed,
+            if e.visible() { 1 } else { 0 },
+            e.location,
+            e.rotation,
+            e.scale,
+            e.params
+        );
+    }
+    let _ = write!(
+        s,
+        "shot={};",
+        serde_json::to_string(&project.shot).unwrap_or_default()
+    );
+    let _ = write!(
+        s,
+        "look={};",
+        serde_json::to_string(&project.look).unwrap_or_default()
+    );
+    let _ = write!(s, "cam={:?};{}x{};f={};m={:?}", cam, w, h, frame, mode);
+    s
 }
 
 /// O estado do modo motor (vive dentro do `Dev`).
@@ -442,6 +891,21 @@ pub struct CineState {
     render_w: usize,
     render_spp: u32,
     frame: i64,
+    /// entrada selecionada no cenário / viewport 3D
+    selected: Option<usize>,
+    /// diálogo «adicionar peça» aberto
+    show_add: bool,
+    /// reprodução do movimento do shot (quadros 1..=shot.frames a shot.fps)
+    playing: bool,
+    play_loop: bool,
+    play_pos: f32,
+    play_last: Option<Instant>,
+    /// editor JSON dos params da entrada selecionada
+    params_edit: String,
+    params_edit_for: Option<usize>,
+    params_error: Option<String>,
+    /// viewport 3D ao vivo (worker, câmera orbital, seleção/drag)
+    view: ViewState,
     opt_haze: bool,
     opt_grade: bool,
     job: Option<RenderJob>,
@@ -459,8 +923,10 @@ pub struct CineState {
 
 impl Default for CineState {
     fn default() -> Self {
+        let project = starter_project();
+        let view = ViewState::new(&project);
         CineState {
-            project: starter_project(),
+            project,
             path: None,
             dirty: false,
             tab: CineTab::Cena,
@@ -492,6 +958,16 @@ impl Default for CineState {
             render_w: 960,
             render_spp: 8,
             frame: 0,
+            selected: None,
+            show_add: false,
+            playing: false,
+            play_loop: true,
+            play_pos: 0.0,
+            play_last: None,
+            params_edit: String::new(),
+            params_edit_for: None,
+            params_error: None,
+            view,
             opt_haze: true,
             opt_grade: true,
             job: None,
@@ -807,6 +1283,24 @@ impl CineState {
                 self.status = format!("TECHNE_CINE_OPEN: {} não existe", pb.display());
             }
         }
+        if std::env::var("TECHNE_CINE_ADD").is_ok() {
+            self.show_add = true;
+        }
+        if let Ok(v) = std::env::var("TECHNE_CINE_SELECT") {
+            if let Ok(i) = v.trim().parse::<usize>() {
+                if i < self.project.scene.objects.len() {
+                    self.select_entry(Some(i));
+                }
+            }
+        }
+        if std::env::var("TECHNE_CINE_SHOT").is_ok() {
+            self.view.cam_mode = CamMode::Shot;
+        }
+        if let Ok(v) = std::env::var("TECHNE_CINE_FRAME") {
+            if let Ok(f) = v.trim().parse::<i64>() {
+                self.frame = f;
+            }
+        }
         if self.build.is_none() {
             self.rebuild(root);
         }
@@ -826,6 +1320,187 @@ impl CineState {
         self.progress_label.clear();
     }
 
+    /// Reinicia seleção/inspetor/câmera livre ao trocar de projeto.
+    fn reset_editor_for_project(&mut self) {
+        self.selected = None;
+        self.params_edit.clear();
+        self.params_edit_for = None;
+        self.params_error = None;
+        self.show_add = false;
+        self.playing = false;
+        self.play_last = None;
+        self.play_pos = 0.0;
+        let proj = self.project.clone();
+        self.view.reset_for_project(&proj);
+    }
+
+    fn pause_play(&mut self) {
+        self.playing = false;
+        self.play_last = None;
+    }
+
+    fn start_play(&mut self) {
+        let frames = self.project.shot.frames.max(1);
+        let cur = effective_frame(&self.project, self.frame);
+        self.view.cam_mode = CamMode::Shot;
+        let mut f = cur;
+        if f >= frames as f32 {
+            f = 1.0;
+        }
+        self.play_pos = f;
+        self.frame = f.round().clamp(1.0, frames as f32) as i64;
+        self.playing = true;
+        self.play_last = Some(Instant::now());
+    }
+
+    /// Avança o transporte (play) do shot: a câmera segue `Project::camera_at(frame)` e a
+    /// prévia 3D re-renderiza o quadro atual; ao chegar no fim, para ou volta ao quadro 1.
+    fn advance_playback_dt(&mut self, dt: f32) {
+        if !self.playing {
+            return;
+        }
+        if self.view.cam_mode != CamMode::Shot {
+            self.view.cam_mode = CamMode::Shot;
+        }
+        let frames = self.project.shot.frames.max(1) as f32;
+        let fps = self.project.shot.fps.clamp(1.0, 60.0);
+        self.play_pos += dt.max(0.0) * fps;
+        if self.play_pos > frames {
+            if self.play_loop {
+                self.play_pos = 1.0 + (self.play_pos - frames) % frames.max(1.0);
+            } else {
+                self.play_pos = frames;
+                self.playing = false;
+                self.play_last = None;
+            }
+        }
+        let f = self.play_pos.clamp(1.0, frames).floor() as i64;
+        if self.frame != f {
+            self.frame = f;
+        }
+    }
+
+    fn advance_playback(&mut self, ctx: &egui::Context) {
+        if !self.playing {
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .play_last
+            .map(|t| now.duration_since(t).as_secs_f32().clamp(0.0, 0.25))
+            .unwrap_or(0.0);
+        self.play_last = Some(now);
+        self.advance_playback_dt(dt);
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+
+    /// Seleciona uma entrada do cenário, ressincronizando o editor de params.
+    fn select_entry(&mut self, idx: Option<usize>) {
+        let n = self.project.scene.objects.len();
+        self.selected = idx.filter(|&i| i < n);
+        self.params_edit_for = None;
+        self.params_error = None;
+    }
+
+    /// Aplica o texto JSON do editor de params à entrada `sel` (usado pelo botão do inspetor).
+    fn apply_params_edit(&mut self, sel: usize) {
+        if sel >= self.project.scene.objects.len() {
+            return;
+        }
+        match parse_inspector_params(&self.params_edit) {
+            Ok(v) => {
+                let label = display_entry_label(&self.project.scene.objects[sel]);
+                self.project.scene.objects[sel].params = v;
+                self.params_error = None;
+                self.dirty = true;
+                self.build_dirty = true;
+                self.status = format!("parâmetros de «{label}» aplicados — prévia 3D atualizando…");
+            }
+            Err(msg) => {
+                self.params_error = Some(msg.clone());
+                self.status = format!("params não aplicados: {msg}");
+            }
+        }
+    }
+
+    /// Posterioriza a câmera orbital na pose do shot (para «enquadrar»/novo projeto/preset).
+    fn orbit_from_shot(&mut self) {
+        let f = effective_frame(&self.project, self.frame);
+        self.view.orbit = OrbitCam::from_shot(&self.project, f);
+    }
+
+    /// Enquadra uma peça na câmera livre (usada pelo inspetor e pelo duplo clique).
+    fn focus_entry(&mut self, idx: usize) {
+        if let Some(Some((lo, hi))) = self.view.bounds.get(idx).copied() {
+            let center = [
+                (lo[0] + hi[0]) * 0.5,
+                (lo[1] + hi[1]) * 0.5,
+                (lo[2] + hi[2]) * 0.5,
+            ];
+            let r = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
+                .sqrt()
+                * 0.5;
+            let lens = self.project.shot.lens.clamp(8.0, 300.0);
+            let half_h = (18.0 / lens).atan();
+            let aspect = 1.6_f32;
+            let half_v = ((18.0 / lens) / aspect).atan();
+            let dist = (r.max(2.0) / half_h.sin().min(half_v.sin()) * 1.12).clamp(3.0, 3500.0);
+            self.view.orbit.target = center;
+            self.view.orbit.dist = dist;
+            self.view.cam_mode = CamMode::Free;
+        }
+    }
+
+    /// Enquadra a cena inteira (ou uma peça selecionada) na câmera livre.
+    fn frame_scene(&mut self, only: Option<usize>) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let mut any = false;
+        if let Some(i) = only {
+            if let Some(Some((a, b))) = self.view.bounds.get(i).copied() {
+                lo = a;
+                hi = b;
+                any = true;
+            }
+        } else {
+            for (a, b) in self.view.bounds.iter().flatten() {
+                any = true;
+                for c in 0..3 {
+                    lo[c] = lo[c].min(a[c]);
+                    hi[c] = hi[c].max(b[c]);
+                }
+            }
+        }
+        if !any {
+            self.orbit_from_shot();
+            self.view.cam_mode = CamMode::Free;
+            return;
+        }
+        let center = [
+            (lo[0] + hi[0]) * 0.5,
+            (lo[1] + hi[1]) * 0.5,
+            (lo[2] + hi[2]) * 0.5,
+        ];
+        let r = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
+            .sqrt()
+            * 0.5;
+        let lens = self.project.shot.lens.clamp(8.0, 300.0);
+        let half_h = (18.0 / lens).atan();
+        let aspect = 1.6_f32;
+        let half_v = ((18.0 / lens) / aspect).atan();
+        let dist = (r.max(3.0) / half_h.sin().min(half_v.sin()) * 1.05).clamp(4.0, 4000.0);
+        self.view.orbit.target = center;
+        self.view.orbit.dist = dist;
+        self.view.cam_mode = CamMode::Free;
+    }
+
+    /// Converte a câmera do shot atual em câmera livre (ao começar a orbitar/zoom no modo shot).
+    fn enter_free_from_shot(&mut self) {
+        let f = effective_frame(&self.project, self.frame);
+        self.view.orbit = OrbitCam::from_shot(&self.project, f);
+        self.view.cam_mode = CamMode::Free;
+    }
+
     fn new_quarteirao(&mut self, root: &Path) {
         self.project = starter_project();
         self.path = None;
@@ -833,6 +1508,7 @@ impl CineState {
         self.pending_open = None;
         self.pending_kit = None;
         self.reset_outputs();
+        self.reset_editor_for_project();
         self.rebuild(root);
         self.refresh_files(root);
         self.status = "novo quarteirão — dia, sol 27°, força 6.9. salve em Dev/cenas/.".into();
@@ -851,6 +1527,7 @@ impl CineState {
                 self.pending_open = None;
                 self.pending_kit = None;
                 self.reset_outputs();
+                self.reset_editor_for_project();
                 self.rebuild(root);
                 self.refresh_files(root);
                 self.status = format!("aberta {}", file_label(&path));
@@ -1003,8 +1680,8 @@ impl CineState {
         });
         self.dirty = true;
         self.build_dirty = true;
-        self.status =
-            format!("modelo importado: modelos/{fname} — construa ou renderize para ver.");
+        self.select_entry(self.project.scene.objects.len().checked_sub(1));
+        self.status = format!("modelo importado: modelos/{fname} — já aparece na prévia 3D.");
         self.refresh_files(root);
     }
 
@@ -1024,7 +1701,8 @@ impl CineState {
         });
         self.dirty = true;
         self.build_dirty = true;
-        self.status = "gerador «cidade» adicionado — clique em construir cena ou renderize.".into();
+        self.select_entry(self.project.scene.objects.len().checked_sub(1));
+        self.status = "gerador «cidade» adicionado — a prévia 3D atualiza sozinha.".into();
     }
 
     fn add_quarteirao(&mut self) {
@@ -1041,8 +1719,8 @@ impl CineState {
         });
         self.dirty = true;
         self.build_dirty = true;
-        self.status =
-            "gerador «quarteirao» adicionado — clique em construir cena ou renderize.".into();
+        self.select_entry(self.project.scene.objects.len().checked_sub(1));
+        self.status = "gerador «quarteirao» adicionado — arraste a peça na prévia 3D.".into();
         self.q_semente += 1;
     }
 
@@ -1061,7 +1739,8 @@ impl CineState {
         });
         self.dirty = true;
         self.build_dirty = true;
-        self.status = "gerador «pessoas» adicionado — construa ou renderize.".into();
+        self.select_entry(self.project.scene.objects.len().checked_sub(1));
+        self.status = "gerador «pessoas» adicionado — a prévia 3D atualiza sozinha.".into();
         self.pessoas.semente += 1;
     }
 
@@ -1080,7 +1759,8 @@ impl CineState {
         });
         self.dirty = true;
         self.build_dirty = true;
-        self.status = "gerador «veiculos» adicionado — construa ou renderize.".into();
+        self.select_entry(self.project.scene.objects.len().checked_sub(1));
+        self.status = "gerador «veiculos» adicionado — a prévia 3D atualiza sozinha.".into();
         self.veiculos.semente += 1;
     }
 
@@ -1110,6 +1790,7 @@ impl CineState {
         });
         self.dirty = true;
         self.build_dirty = true;
+        self.select_entry(self.project.scene.objects.len().checked_sub(1));
         match warn {
             Some(msg) => {
                 self.status =
@@ -1118,7 +1799,7 @@ impl CineState {
             }
             None => {
                 self.status =
-                    format!("módulo «{id}» ({label}) adicionado — construa ou renderize.");
+                    format!("módulo «{id}» ({label}) adicionado — arraste a peça na prévia 3D.");
                 Ok(())
             }
         }
@@ -1143,6 +1824,7 @@ impl CineState {
             Ok(()) => {
                 self.dirty = true;
                 self.reset_outputs();
+                self.reset_editor_for_project();
                 self.status = format!("shot+look do kit '{label}' aplicados; cena preservada");
                 true
             }
@@ -1158,6 +1840,47 @@ impl CineState {
         let shot = preset.join("shot.json");
         let look = preset.join("look.json");
         self.apply_kit_files(&name, &shot, &look)
+    }
+
+    /// Lê um `camera.json` do kit (`source/matchmove/camera.json`) e troca as chaves de câmera
+    /// e a lente do shot atual, preservando cena, sol, céu, névoa e grau. As chaves são
+    /// amostradas por quadro com o polinômio grau 2 + float do shot (port fiel de `shot.py`).
+    fn apply_camera_json(&mut self, path: &Path) -> bool {
+        match cinematica::anim::CameraJson::from_path(path) {
+            Ok(cam) => {
+                match cam.validate() {
+                    Ok(()) => {}
+                    Err(e) => {
+                        self.status = format!("camera.json inválido: {e}");
+                        return false;
+                    }
+                }
+                let frames = self.project.shot.frames.max(1);
+                let fps = self.project.shot.fps;
+                let float = self.project.shot.float;
+                let keys = cam.keys(frames, fps, float);
+                if keys.is_empty() {
+                    self.status = "camera.json sem quadros para aplicar.".into();
+                    return false;
+                }
+                self.project.shot.camera_keys = keys;
+                self.project.shot.lens = cam.lens();
+                self.dirty = true;
+                self.pause_play();
+                self.reset_outputs();
+                self.orbit_from_shot();
+                self.status = format!(
+                    "câmera do kit aplicada ({} chaves · lente {:.1} mm) — toque o movimento na prévia 3D.",
+                    self.project.shot.camera_keys.len(),
+                    self.project.shot.lens
+                );
+                true
+            }
+            Err(e) => {
+                self.status = format!("não consegui abrir camera.json: {e}");
+                false
+            }
+        }
     }
 
     /// Pede para abrir um projeto novo a partir do par do kit; se houver
@@ -1208,10 +1931,11 @@ impl CineState {
                 self.pending_open = None;
                 self.pending_kit = None;
                 self.reset_outputs();
+                self.reset_editor_for_project();
                 self.rebuild(root);
                 self.refresh_files(root);
                 self.status = format!(
-                    "projeto do kit '{name}' aberto — cena vazia; adicione geradores em «adicionar gerador»."
+                    "projeto do kit '{name}' aberto — cena vazia; abra «adicionar peça» para montar a cidade."
                 );
                 true
             }
@@ -1347,7 +2071,7 @@ impl CineState {
         let label = if is_final {
             "render final".to_string()
         } else {
-            "prévia".to_string()
+            "render de teste".to_string()
         };
         let label_t = label.clone();
         std::thread::spawn(move || {
@@ -1503,7 +2227,11 @@ impl CineState {
                         ));
                         self.render_info = format!(
                             "{} · {}×{} px · {} spp · quadro {:.0} · {:.1} s",
-                            if d.is_final { "final" } else { "prévia" },
+                            if d.is_final {
+                                "final"
+                            } else {
+                                "render de teste"
+                            },
                             still.w,
                             still.h,
                             d.spp,
@@ -1530,6 +2258,719 @@ impl CineState {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
         }
+    }
+
+    // ── viewport 3D ao vivo ─────────────────────────────────────────────────
+
+    fn poll_view(&mut self, ctx: &egui::Context) {
+        let mut msgs = Vec::new();
+        let mut disconnected = false;
+        if let Some(w) = &self.view.worker {
+            loop {
+                match w.rx.try_recv() {
+                    Ok(m) => msgs.push(m),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.view.worker = None;
+            if self.view.in_flight {
+                self.view.in_flight = false;
+                self.view.error = Some("o worker da prévia 3D terminou inesperadamente".into());
+            }
+        }
+        for msg in msgs {
+            match msg {
+                ViewMsg::Done {
+                    generation,
+                    frame,
+                    rebuilt,
+                    build_ms,
+                    objects,
+                    tris,
+                    errors,
+                } => {
+                    if generation != self.view.generation {
+                        continue;
+                    }
+                    self.view.in_flight = false;
+                    let img =
+                        egui::ColorImage::from_rgba_unmultiplied([frame.w, frame.h], &frame.rgba);
+                    self.view.tex = Some(ctx.load_texture(
+                        "cine-viewport-3d",
+                        img,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                    self.view.ids = frame.ids;
+                    self.view.ids_w = frame.w;
+                    self.view.ids_h = frame.h;
+                    self.view.bounds = frame.bounds;
+                    self.view.frame_cam = Some(frame.cam);
+                    self.view.warnings = errors;
+                    self.view.error = None;
+                    let mut info = format!(
+                        "{}×{} · {:.0} ms · {} peça{} · {} tri",
+                        frame.w,
+                        frame.h,
+                        frame.ms,
+                        objects,
+                        if objects == 1 { "" } else { "s" },
+                        mil(tris)
+                    );
+                    if rebuilt {
+                        let _ = write!(info, " · cena montada em {:.0} ms", build_ms);
+                    }
+                    self.view.info = info;
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if self.view.in_flight {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+
+    fn view_cam_and_size(&self, img_area: egui::Rect, frame: f32) -> (ViewCamera, usize, usize) {
+        let lens = self.project.shot.lens.clamp(8.0, 300.0);
+        let (cam, mut w, mut h) = match self.view.cam_mode {
+            CamMode::Shot => {
+                let aspect = self.project.shot.aspect.clamp(0.4, 4.0);
+                let w = (img_area.width().max(160.0)).clamp(280.0, 960.0) as usize;
+                let h = ((w as f32 / aspect).round() as usize).max(80);
+                let (loc, look) = self.project.camera_at(frame);
+                (
+                    ViewCamera {
+                        loc,
+                        look,
+                        lens,
+                        aspect,
+                    },
+                    w,
+                    h,
+                )
+            }
+            CamMode::Free => {
+                let aspect = (img_area.width() / img_area.height().max(1.0)).clamp(0.4, 4.0);
+                let w = (img_area.width().max(160.0)).clamp(300.0, 960.0) as usize;
+                let h = ((w as f32 / aspect).round() as usize).max(80);
+                (self.view.orbit.view_camera(lens, aspect), w, h)
+            }
+        };
+        // A prévia é um rascunho interativo: limita o total de pixels para manter o quadro
+        // responsivo mesmo com o viewport alto (a imagem é exibida ampliada).
+        const MAX_PIXELS: f32 = 240_000.0;
+        let px = (w * h) as f32;
+        if px > MAX_PIXELS {
+            let k = (MAX_PIXELS / px).sqrt();
+            w = ((w as f32 * k) as usize).max(200);
+            h = ((h as f32 * k) as usize).max(80);
+        }
+        (cam, w, h)
+    }
+
+    fn ensure_view(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+        cam: ViewCamera,
+        w: usize,
+        h: usize,
+        frame: f32,
+    ) {
+        let frame_project = project_for_frame(&self.project, frame);
+        let sig = view_desired_sig(&frame_project, &cam, w, h, frame, self.view.cam_mode);
+        if self.view.requested_sig != sig {
+            self.view.requested_sig = sig;
+            self.view.dirty = true;
+        }
+        if self.view.in_flight || !self.view.dirty {
+            return;
+        }
+        if self.view.worker.is_none() {
+            self.view.worker = Some(ViewWorker::spawn());
+        }
+        self.view.generation += 1;
+        let struct_sig = view_struct_sig(&frame_project);
+        let job = ViewJob {
+            generation: self.view.generation,
+            project: frame_project,
+            root: self.project_dir(root),
+            struct_sig,
+            cam,
+            w,
+            h,
+            frame,
+        };
+        let sent = self
+            .view
+            .worker
+            .as_ref()
+            .map(|wk| wk.tx.send(job).is_ok())
+            .unwrap_or(false);
+        if sent {
+            self.view.in_flight = true;
+            self.view.dirty = false;
+            self.view.error = None;
+            ctx.request_repaint();
+        } else {
+            self.view.worker = None;
+            self.view.error = Some("não consegui iniciar o worker da prévia 3D".into());
+        }
+    }
+
+    /// Viewport 3D interativo com o preview ao vivo da cidade. Desenha no retângulo disponível
+    /// do `ui` atual (cabeçalho + imagem + dica) e cuida de orbitar/mover/zoom/seleção.
+    fn live_viewport(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let ctx = ui.ctx().clone();
+        let frame = effective_frame(&self.project, self.frame);
+
+        // ── cabeçalho do viewport ──
+        let mut switch_mode: Option<CamMode> = None;
+        let mut frame_all = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("prévia 3D")
+                    .font(kit::medium(13.5))
+                    .color(p.text),
+            );
+            ui.add_space(2.0);
+            if self.view.in_flight {
+                let _ = ui.add(egui::Spinner::new().size(11.0));
+                ui.label(RichText::new("atualizando").size(10.5).color(p.faint));
+            } else {
+                ui.label(RichText::new("● ao vivo").size(10.0).color(p.accent_strong));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::quiet(ui, Some(icons::MAXIMIZE), "enquadrar", p)
+                    .on_hover_text("enquadrar a cena inteira na câmera livre (F)")
+                    .clicked()
+                {
+                    frame_all = true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let items = [("", "livre"), ("", "câmera do shot")];
+                    let idx = match self.view.cam_mode {
+                        CamMode::Free => 0,
+                        CamMode::Shot => 1,
+                    };
+                    if let Some(i) = kit::segmented(ui, &items, idx, p) {
+                        let m = if i == 1 { CamMode::Shot } else { CamMode::Free };
+                        if m != self.view.cam_mode {
+                            switch_mode = Some(m);
+                        }
+                    }
+                });
+            });
+        });
+        if frame_all {
+            self.frame_scene(None);
+        }
+        if let Some(m) = switch_mode {
+            match m {
+                CamMode::Free => {
+                    self.pause_play();
+                    self.enter_free_from_shot();
+                }
+                CamMode::Shot => self.view.cam_mode = CamMode::Shot,
+            }
+        }
+        ui.add_space(6.0);
+
+        let avail = ui.available_rect_before_wrap();
+        let hint_h = 22.0;
+        let transport_h = if self.view.cam_mode == CamMode::Shot {
+            34.0
+        } else {
+            0.0
+        };
+        let img_area = egui::Rect::from_min_max(
+            avail.min,
+            egui::pos2(
+                avail.max.x.max(avail.min.x + 80.0),
+                (avail.max.y - hint_h - transport_h).max(avail.min.y + 60.0),
+            ),
+        );
+        let resp = ui.allocate_rect(img_area, Sense::click_and_drag());
+        self.view.last_img_area = Some(img_area);
+        let painter = ui.painter_at(img_area);
+        let bg = Color32::from_rgb(0x17, 0x18, 0x1c);
+        painter.rect_filled(img_area, 10.0, bg);
+
+        // ── exibe o último quadro (ou mensagem de espera/erro) ──
+        let (dw, dh) = if self.view.tex.is_some() && self.view.ids_w > 0 {
+            (self.view.ids_w, self.view.ids_h)
+        } else {
+            (0, 0)
+        };
+        let disp_fit = if dw > 0 {
+            fit_rect(img_area, dw as f32 / dh.max(1) as f32)
+        } else {
+            img_area
+        };
+        if let Some(tex) = &self.view.tex {
+            if dw > 0 {
+                ui.painter()
+                    .with_clip_rect(disp_fit.intersect(img_area))
+                    .image(
+                        tex.id(),
+                        disp_fit,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+            }
+        }
+        painter.rect_stroke(
+            img_area,
+            10.0,
+            Stroke::new(1.0_f32, p.border),
+            StrokeKind::Inside,
+        );
+        if let Some(err) = &self.view.error {
+            painter.text(
+                img_area.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("Prévia 3D indisponível: {err}"),
+                egui::FontId::proportional(13.0),
+                p.error,
+            );
+        } else if self.project.scene.objects.iter().all(|e| !e.visible()) {
+            painter.text(
+                img_area.center() - egui::vec2(0.0, 8.0),
+                egui::Align2::CENTER_CENTER,
+                "Cena vazia",
+                egui::FontId::new(14.0, egui::FontFamily::Name("medium".into())),
+                Color32::from_rgb(0xE8, 0xE6, 0xE0),
+            );
+            painter.text(
+                img_area.center() + egui::vec2(0.0, 12.0),
+                egui::Align2::CENTER_CENTER,
+                "Adicione uma peça para começar.",
+                egui::FontId::proportional(11.5),
+                Color32::from_rgb(0x9A, 0x98, 0x92),
+            );
+        } else if self.view.tex.is_none() {
+            painter.text(
+                img_area.center(),
+                egui::Align2::CENTER_CENTER,
+                "Preparando a prévia 3D…",
+                egui::FontId::proportional(12.5),
+                Color32::from_rgb(0xC8, 0xC5, 0xBE),
+            );
+        }
+
+        // ── interação: orbitar / mover vista / mover peça / selecionar / zoom ──
+        let shift = ui.input(|i| i.modifiers.shift);
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let (primary_pressed, other_pressed, any_released, scroll) = ui.input(|i| {
+            (
+                i.pointer.button_pressed(egui::PointerButton::Primary),
+                i.pointer.button_pressed(egui::PointerButton::Secondary)
+                    || i.pointer.button_pressed(egui::PointerButton::Middle),
+                i.pointer.button_released(egui::PointerButton::Primary)
+                    || i.pointer.button_released(egui::PointerButton::Secondary)
+                    || i.pointer.button_released(egui::PointerButton::Middle),
+                if resp.hovered() {
+                    i.smooth_scroll_delta.y
+                } else {
+                    0.0
+                },
+            )
+        });
+        if scroll.abs() > 0.01 && resp.hovered() {
+            if self.view.cam_mode == CamMode::Shot {
+                self.enter_free_from_shot();
+            }
+            self.view.orbit.dist =
+                (self.view.orbit.dist * (-scroll * 0.0015).exp()).clamp(1.5, 3500.0);
+        }
+        if let Some(pos) = pointer {
+            if primary_pressed && img_area.contains(pos) {
+                let hit = self
+                    .view
+                    .pick_at(pos, img_area)
+                    .filter(|&i| i < self.project.scene.objects.len());
+                if let Some(entry) = hit {
+                    self.select_entry(Some(entry));
+                    let plane_z = self.project.scene.objects[entry].location[2];
+                    let (cam_now, w_now, h_now) = self.view_cam_and_size(img_area, frame);
+                    let hit_area = if self.view.cam_mode == CamMode::Free {
+                        img_area
+                    } else {
+                        fit_rect(img_area, self.project.shot.aspect.clamp(0.4, 4.0))
+                    };
+                    let offset = pos_to_pixels(pos, hit_area, w_now, h_now)
+                        .and_then(|(px, py)| {
+                            ground_hit(&cam_now, px, py, w_now as f32, h_now as f32, plane_z)
+                        })
+                        .map(|h| {
+                            let loc = self.project.scene.objects[entry].location;
+                            [loc[0] - h[0], loc[1] - h[1]]
+                        })
+                        .unwrap_or([0.0, 0.0]);
+                    self.view.drag = Some(DragKind::Move {
+                        entry,
+                        plane_z,
+                        offset,
+                        moved: false,
+                    });
+                } else if shift {
+                    // shift no vazio: move a vista; sobre uma peça o shift fixa o arrasto em 1 m
+                    if self.view.cam_mode == CamMode::Shot {
+                        self.enter_free_from_shot();
+                    }
+                    self.view.drag = Some(DragKind::Pan);
+                } else {
+                    self.view.drag = Some(DragKind::Orbit { moved: false });
+                }
+            } else if other_pressed && img_area.contains(pos) {
+                if self.view.cam_mode == CamMode::Shot {
+                    self.enter_free_from_shot();
+                }
+                self.view.drag = Some(DragKind::Pan);
+            }
+        }
+        let held = ui.input(|i| i.pointer.any_down());
+        if held {
+            let delta = ui.input(|i| i.pointer.delta());
+            if delta != egui::Vec2::ZERO {
+                match self.view.drag.as_mut() {
+                    Some(DragKind::Orbit { moved }) => {
+                        if delta.length() > 0.05 {
+                            *moved = true;
+                        }
+                        self.view.orbit.yaw -= delta.x * 0.006;
+                        self.view.orbit.pitch =
+                            (self.view.orbit.pitch + delta.y * 0.006).clamp(-1.45, 1.45);
+                    }
+                    Some(DragKind::Pan) => {
+                        let aspect =
+                            (img_area.width() / img_area.height().max(1.0)).clamp(0.4, 4.0);
+                        let lens = self.project.shot.lens.clamp(8.0, 300.0);
+                        let cam = self.view.orbit.view_camera(lens, aspect);
+                        let (right, up, _) = cam.basis();
+                        let focal = (img_area.width() * lens / 36.0).max(1.0);
+                        let wpp = self.view.orbit.dist / focal;
+                        for c in 0..3 {
+                            self.view.orbit.target[c] +=
+                                -right[c] * delta.x * wpp + up[c] * delta.y * wpp;
+                        }
+                    }
+                    Some(DragKind::Move {
+                        entry,
+                        plane_z,
+                        offset,
+                        moved: _,
+                    }) => {
+                        let entry = *entry;
+                        let plane_z = *plane_z;
+                        let offset = *offset;
+                        if entry < self.project.scene.objects.len() {
+                            if let Some(pos) = pointer {
+                                let (cam_now, w_now, h_now) =
+                                    self.view_cam_and_size(img_area, frame);
+                                let hit_area = if self.view.cam_mode == CamMode::Free {
+                                    img_area
+                                } else {
+                                    fit_rect(img_area, self.project.shot.aspect.clamp(0.4, 4.0))
+                                };
+                                if let Some((px, py)) = pos_to_pixels(pos, hit_area, w_now, h_now) {
+                                    if let Some(h) = ground_hit(
+                                        &cam_now,
+                                        px,
+                                        py,
+                                        w_now as f32,
+                                        h_now as f32,
+                                        plane_z,
+                                    ) {
+                                        let mut nx = h[0] + offset[0];
+                                        let mut ny = h[1] + offset[1];
+                                        if shift {
+                                            nx = nx.round();
+                                            ny = ny.round();
+                                        }
+                                        let e = &mut self.project.scene.objects[entry];
+                                        if (e.location[0] - nx).abs() > 1e-4
+                                            || (e.location[1] - ny).abs() > 1e-4
+                                        {
+                                            e.location[0] = nx;
+                                            e.location[1] = ny;
+                                            self.dirty = true;
+                                            if let Some(DragKind::Move { moved, .. }) =
+                                                self.view.drag.as_mut()
+                                            {
+                                                *moved = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        if any_released {
+            match self.view.drag.take() {
+                Some(DragKind::Orbit { moved: false }) => {
+                    self.select_entry(None);
+                }
+                Some(DragKind::Move {
+                    entry, moved: true, ..
+                }) => {
+                    if let Some(e) = self.project.scene.objects.get(entry) {
+                        let label = display_entry_label(e);
+                        self.status = format!(
+                            "«{}» movida para ({:.1}, {:.1})",
+                            label, e.location[0], e.location[1]
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        // duplo clique numa peça enquadra ela na câmera livre
+        if resp.double_clicked() {
+            if let Some(pos) = pointer {
+                if img_area.contains(pos) {
+                    if let Some(entry) = self.view.pick_at(pos, img_area) {
+                        self.select_entry(Some(entry));
+                        self.focus_entry(entry);
+                    }
+                }
+            }
+        }
+        if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::F)) {
+            self.frame_scene(None);
+        }
+
+        // ── câmera/tamanho atuais → pede novo quadro ao worker ──
+        let (cam, out_w, out_h) = self.view_cam_and_size(img_area, frame);
+        self.ensure_view(&ctx, root, cam, out_w, out_h, frame);
+
+        // ── overlay: estado de render, caixa da peça selecionada, avisos e medidas ──
+        if dw > 0 && self.view.error.is_none() {
+            if self.view.in_flight {
+                let txt = "atualizando…";
+                let gal = painter.layout_no_wrap(
+                    txt.to_string(),
+                    egui::FontId::proportional(10.0),
+                    Color32::from_rgb(0xF0, 0xEE, 0xE8),
+                );
+                let sz = gal.size() + egui::vec2(16.0, 8.0);
+                let r = egui::Rect::from_min_size(
+                    disp_fit.right_top() + egui::vec2(-8.0, 8.0) - egui::vec2(sz.x, 0.0),
+                    sz,
+                );
+                painter.rect_filled(r, 4.0, Color32::from_black_alpha(150));
+                painter.galley(
+                    r.min + egui::vec2(8.0, 4.0),
+                    gal,
+                    Color32::from_rgb(0xF0, 0xEE, 0xE8),
+                );
+            }
+            if !self.view.info.is_empty() {
+                let txt = fit_text(&self.view.info, (disp_fit.width() - 28.0).max(60.0), 5.7);
+                let gal = painter.layout_no_wrap(
+                    txt,
+                    egui::FontId::proportional(10.0),
+                    Color32::from_rgb(0xE8, 0xE6, 0xE0),
+                );
+                let sz = gal.size() + egui::vec2(16.0, 8.0);
+                let r = egui::Rect::from_min_size(
+                    disp_fit.right_bottom() + egui::vec2(-8.0, -8.0) - egui::vec2(sz.x, sz.y),
+                    sz,
+                );
+                painter.rect_filled(r, 4.0, Color32::from_black_alpha(130));
+                painter.galley(
+                    r.min + egui::vec2(8.0, 4.0),
+                    gal,
+                    Color32::from_rgb(0xE8, 0xE6, 0xE0),
+                );
+            }
+        }
+        if let Some(sel) = self.selected {
+            if let Some(Some((lo, hi))) = self.view.bounds.get(sel).copied() {
+                let corners = project_bounds(&cam, lo, hi, out_w, out_h);
+                // projeta no retângulo exibido (mantém a caixa certa mesmo antes do novo quadro)
+                let to_disp = |q: [f32; 2]| -> egui::Pos2 {
+                    egui::pos2(
+                        disp_fit.left() + q[0] / out_w as f32 * disp_fit.width(),
+                        disp_fit.top() + q[1] / out_h as f32 * disp_fit.height(),
+                    )
+                };
+                let edges: [(usize, usize); 12] = [
+                    (0, 1),
+                    (1, 3),
+                    (3, 2),
+                    (2, 0),
+                    (4, 5),
+                    (5, 7),
+                    (7, 6),
+                    (6, 4),
+                    (0, 4),
+                    (1, 5),
+                    (2, 6),
+                    (3, 7),
+                ];
+                let scene_clip = painter.with_clip_rect(disp_fit);
+                for (a, b) in edges {
+                    if let (Some(pa), Some(pb)) = (corners[a], corners[b]) {
+                        scene_clip.line_segment(
+                            [to_disp(pa), to_disp(pb)],
+                            Stroke::new(1.3_f32, Color32::from_rgb(0x86, 0xC6, 0xE3)),
+                        );
+                    }
+                }
+            }
+        }
+        if !self.view.warnings.is_empty() {
+            let mut y = disp_fit.bottom() - 32.0;
+            for w in self.view.warnings.iter().rev().take(3) {
+                let txt = format!("aviso: {w}");
+                painter.text(
+                    egui::pos2(disp_fit.left() + 10.0, y),
+                    egui::Align2::LEFT_CENTER,
+                    txt,
+                    egui::FontId::proportional(10.0),
+                    Color32::from_rgb(0xF6, 0xC8, 0x8C),
+                );
+                y -= 14.0;
+            }
+        }
+        // ── transporte do shot (só no modo câmera do shot) ──
+        if transport_h > 0.0 {
+            let tl = egui::Rect::from_min_max(
+                egui::pos2(img_area.left(), img_area.bottom() + 7.0),
+                egui::pos2(img_area.right(), img_area.bottom() + 7.0 + 28.0),
+            );
+            let mut toggle_play = false;
+            let mut stop = false;
+            let mut seek: Option<f32> = None;
+            let mut toggle_loop = false;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(tl), |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let icon = if self.playing {
+                        icons::PAUSE
+                    } else {
+                        icons::PLAY
+                    };
+                    if kit::icon_button_sized(
+                        ui,
+                        icon,
+                        if self.playing {
+                            "pausar o movimento"
+                        } else {
+                            "tocar o movimento do shot (quadros 1..=frames)"
+                        },
+                        self.playing,
+                        p,
+                        28.0,
+                        14.0,
+                    )
+                    .clicked()
+                    {
+                        toggle_play = true;
+                    }
+                    if kit::icon_button_sized(
+                        ui,
+                        icons::CIRCLE_STOP,
+                        "parar e voltar ao quadro 1",
+                        false,
+                        p,
+                        28.0,
+                        13.0,
+                    )
+                    .clicked()
+                    {
+                        stop = true;
+                    }
+                    let frames_f = self.project.shot.frames.max(1) as f32;
+                    let mut cur = effective_frame(&self.project, self.frame).clamp(1.0, frames_f);
+                    let label_w = 86.0;
+                    let loop_w = 28.0;
+                    let slider_w = (ui.available_width() - label_w - loop_w - 10.0).max(60.0);
+                    let slider = egui::Slider::new(&mut cur, 1.0..=frames_f)
+                        .show_value(false)
+                        .fixed_decimals(0);
+                    if ui
+                        .add_sized([slider_w, 20.0], slider)
+                        .on_hover_text("quadro do shot")
+                        .changed()
+                    {
+                        seek = Some(cur);
+                    }
+                    ui.add_sized(
+                        [label_w, 20.0],
+                        egui::Label::new(
+                            RichText::new(format!("q {:.0} / {:.0}", cur.round(), frames_f))
+                                .monospace()
+                                .size(10.5)
+                                .color(p.faint),
+                        ),
+                    );
+                    if kit::icon_button_sized(
+                        ui,
+                        icons::REFRESH_CW,
+                        "repetir ao chegar no fim",
+                        self.play_loop,
+                        p,
+                        28.0,
+                        13.0,
+                    )
+                    .clicked()
+                    {
+                        toggle_loop = true;
+                    }
+                });
+            });
+            if let Some(f) = seek {
+                self.pause_play();
+                self.frame = f.round().clamp(1.0, self.project.shot.frames.max(1) as f32) as i64;
+                self.play_pos = self.frame as f32;
+            }
+            if stop {
+                self.pause_play();
+                self.frame = 1;
+                self.play_pos = 1.0;
+            }
+            if toggle_play {
+                if self.playing {
+                    self.pause_play();
+                } else {
+                    self.start_play();
+                }
+            }
+            if toggle_loop {
+                self.play_loop = !self.play_loop;
+            }
+        }
+        // ── dica de controles ──
+        let hint = match self.view.cam_mode {
+            CamMode::Free => {
+                "arrastar: orbitar · botão direito: mover a vista · roda: zoom · clique: selecionar · arraste a peça: mover no chão"
+            }
+            CamMode::Shot => {
+                "câmera do shot · use a barra abaixo para tocar o movimento; arraste na cena para voltar à câmera livre"
+            }
+        };
+        ui.painter().text(
+            egui::pos2(
+                img_area.left() + 2.0,
+                img_area.bottom() + 12.0 + transport_h,
+            ),
+            egui::Align2::LEFT_CENTER,
+            hint,
+            egui::FontId::proportional(10.5),
+            p.faint,
+        );
+        let _ = resp;
     }
 
     // ── exportações ─────────────────────────────────────────────────────────
@@ -1599,33 +3040,45 @@ impl CineState {
     pub fn ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<CineAct> {
         let ctx = ui.ctx().clone();
         self.init(root, &ctx);
+        self.advance_playback(&ctx);
         self.poll(&ctx);
+        self.poll_view(&ctx);
         let mut act: Option<CineAct> = None;
         self.project_bar(ui, root, p);
-        ui.add_space(4.0);
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             if let Some(i) = kit::tabs(ui, &TABS, self.tab.index(), p) {
-                self.tab = CineTab::from_index(i);
+                let new_tab = CineTab::from_index(i);
+                if new_tab != self.tab {
+                    self.view.drag = None;
+                    self.tab = new_tab;
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 if !self.status.is_empty() {
-                    ui.label(RichText::new(&self.status).size(9.5).color(p.faint));
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.status).size(10.5).color(p.faint))
+                            .truncate(),
+                    );
                 }
             });
         });
         kit::hairline(ui, p);
-        ui.add_space(2.0);
+        ui.add_space(4.0);
+        self.pending_banners(ui, root, p);
         match self.tab {
             CineTab::Cena => self.tab_cena(ui, root, p),
             CineTab::Camera => self.tab_camera(ui, root, p),
-            CineTab::Look => self.tab_look(ui, p),
+            CineTab::Look => self.tab_look(ui, root, p),
             CineTab::Texturas => self.tab_texturas(ui, root, &ctx, p),
             CineTab::Render => self.tab_render(ui, root, &ctx, p),
             CineTab::Exportar => act = self.tab_exportar(ui, root, &ctx, p),
         }
+        self.add_dialog(&ctx, root, p);
         self.poll(&ctx);
+        self.poll_view(&ctx);
         act
     }
 
@@ -1634,57 +3087,88 @@ impl CineState {
         let mut do_open = false;
         let mut do_save = false;
         let mut do_save_as = false;
+        let mut do_import = false;
         let mut do_kit_apply = false;
+        let mut do_kit_cam = false;
         let mut do_kit_open = false;
         let mut do_kit_export = false;
+        let mut apply_preset: Option<PathBuf> = None;
+        let mut open_example: Option<PathBuf> = None;
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             chrome::panel_head(ui, Some(icons::LANDMARK), "cidade cinemática", p);
-            ui.add_space(6.0);
-            let r = ui.add(
+            ui.add_space(8.0);
+            let r = ui.add_sized(
+                [230.0, 30.0],
                 egui::TextEdit::singleline(&mut self.project.name)
-                    .desired_width(200.0)
+                    .font(egui::FontId::proportional(14.0))
                     .hint_text("nome da cidade"),
             );
             if r.changed() {
                 self.dirty = true;
             }
+            ui.add_space(2.0);
             if self.dirty {
                 ui.label(
-                    RichText::new("• não salvo")
-                        .size(10.0)
+                    RichText::new("● não salvo")
+                        .size(11.0)
                         .color(p.accent_strong),
                 );
             } else if let Some(path) = &self.path {
-                ui.label(
-                    RichText::new(rel_to(root, path))
-                        .monospace()
-                        .size(9.5)
-                        .color(p.faint),
-                );
+                let shown = fit_text(&rel_to(root, path), 240.0, 6.2);
+                ui.label(RichText::new(shown).monospace().size(10.5).color(p.faint));
             } else {
-                ui.label(
-                    RichText::new("novo · ainda não salvo")
-                        .size(10.0)
-                        .color(p.faint),
-                );
+                ui.label(RichText::new("novo projeto").size(11.0).color(p.faint));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::button(ui, None, "salvar como…", p).clicked() {
-                    do_save_as = true;
-                }
-                if kit::button(ui, Some(icons::SAVE), "salvar", p).clicked() {
+                ui.add_space(2.0);
+                let saved = if self.dirty {
+                    kit::primary_icon(ui, icons::SAVE, "salvar", p).clicked()
+                } else {
+                    kit::button(ui, Some(icons::SAVE), "salvar", p).clicked()
+                };
+                if saved {
                     do_save = true;
                 }
-                if kit::button(ui, Some(icons::FOLDER_OPEN), "abrir…", p).clicked() {
-                    do_open = true;
-                }
-                if kit::button(ui, Some(icons::PLUS), "novo quarteirão", p).clicked() {
-                    do_new = true;
-                }
+                ui.add_space(4.0);
                 let kit_menu = ui
-                    .menu_button(kit::icon(icons::GLOBE, 14.0).color(p.muted), |ui| {
-                        ui.set_min_width(240.0);
+                    .menu_button("kit ▾", |ui| {
+                        ui.set_min_width(320.0);
+                        kit::eyebrow(ui, "exemplos do kit", p);
+                        if self.examples.is_empty() {
+                            ui.label(
+                                RichText::new("nenhum .tcena de exemplo encontrado")
+                                    .size(11.0)
+                                    .color(p.faint),
+                            );
+                        }
+                        for f in &self.examples {
+                            if kit::menu_item(ui, icons::FOLDER_OPEN, &nice_stem(f), p) {
+                                open_example = Some(f.clone());
+                            }
+                        }
+                        kit::menu_sep(ui, p);
+                        kit::eyebrow(ui, "presets shot + look", p);
+                        ui.label(
+                            RichText::new(
+                                "trocam câmera, sol, céu, névoa e grau sem mexer na cena.",
+                            )
+                            .size(10.5)
+                            .color(p.faint),
+                        );
+                        if self.kit_presets.is_empty() {
+                            ui.label(
+                                RichText::new("nenhum preset encontrado")
+                                    .size(11.0)
+                                    .color(p.faint),
+                            );
+                        }
+                        for dir in &self.kit_presets {
+                            if kit::menu_item(ui, icons::GLOBE, &kit_preset_label(dir), p) {
+                                apply_preset = Some(dir.clone());
+                            }
+                        }
+                        kit::menu_sep(ui, p);
                         if kit::menu_item(ui, icons::SPARKLES, "aplicar shot+look do kit…", p) {
                             do_kit_apply = true;
                         }
@@ -1699,15 +3183,49 @@ impl CineState {
                         if kit::menu_item(ui, icons::FILE_DOWN, "exportar shot+look do kit…", p) {
                             do_kit_export = true;
                         }
+                        kit::menu_sep(ui, p);
+                        if kit::menu_item(ui, icons::TARGET, "usar camera.json do kit…", p) {
+                            do_kit_cam = true;
+                        }
                     })
                     .response;
                 let _ = kit_menu.on_hover_text(
-                    "kit da skill: shot.json + look.json (aplicar, abrir, exportar)",
+                    "exemplos prontos e presets de câmera/look do repo oficial (MIT)",
                 );
+                let arquivo_menu = ui
+                    .menu_button("arquivo ▾", |ui| {
+                        ui.set_min_width(240.0);
+                        if kit::menu_item(ui, icons::PLUS, "novo quarteirão", p) {
+                            do_new = true;
+                        }
+                        if kit::menu_item(ui, icons::FOLDER_OPEN, "abrir cena…", p) {
+                            do_open = true;
+                        }
+                        if kit::menu_item(ui, icons::SAVE, "salvar como…", p) {
+                            do_save_as = true;
+                        }
+                        kit::menu_sep(ui, p);
+                        if kit::menu_item(ui, icons::FILE_DOWN, "importar .tmodel…", p) {
+                            do_import = true;
+                        }
+                    })
+                    .response;
+                let _ = arquivo_menu.on_hover_text("novo, abrir, salvar como e importar modelo");
             });
         });
         if do_new {
             self.new_quarteirao(root);
+        }
+        if let Some(dir) = apply_preset {
+            self.apply_kit_preset(&dir);
+        }
+        if let Some(f) = open_example {
+            if self.dirty {
+                self.pending_kit = None;
+                self.pending_open = Some(f);
+            } else {
+                self.load_from(root, f);
+            }
         }
         if do_open {
             let dir = cenas_dir(root);
@@ -1730,6 +3248,21 @@ impl CineState {
                 } else {
                     self.load_from(root, path);
                 }
+            }
+        }
+        if do_import {
+            let dir = root.join("Modelos");
+            let start = if dir.is_dir() {
+                dir
+            } else {
+                root.to_path_buf()
+            };
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("techne model (.tmodel)", &["tmodel"])
+                .set_directory(start)
+                .pick_file()
+            {
+                self.import_model(root, &path);
             }
         }
         if do_save {
@@ -1784,6 +3317,22 @@ impl CineState {
                 self.try_open_kit(root, &shot);
             }
         }
+        if do_kit_cam {
+            let dir = cenas_dir(root);
+            let start = if dir.is_dir() {
+                dir
+            } else {
+                self.project_dir(root)
+            };
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("câmera do kit (camera.json)", &["json"])
+                .set_title("escolher camera.json (source/matchmove do kit)")
+                .set_directory(&start)
+                .pick_file()
+            {
+                self.apply_camera_json(&path);
+            }
+        }
         if do_kit_export {
             let dir = cenas_dir(root);
             let _ = std::fs::create_dir_all(&dir);
@@ -1797,171 +3346,636 @@ impl CineState {
         }
     }
 
-    // ── aba: cena ───────────────────────────────────────────────────────────
+    /// Avisos de confirmação (abrir cena/preset com mudanças não salvas) mostrados acima da aba.
+    fn pending_banners(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let mut do_load: Option<PathBuf> = None;
+        let mut confirm_kit = false;
+        let mut cancel_open = false;
+        let mut cancel_kit = false;
+        if let Some(pend) = self.pending_open.clone() {
+            egui::Frame::new()
+                .fill(p.accent_soft)
+                .corner_radius(7.0)
+                .inner_margin(7.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "abrir «{}» e descartar as mudanças não salvas do projeto atual?",
+                                nice_stem(&pend)
+                            ))
+                            .size(10.0)
+                            .color(p.text),
+                        );
+                        if kit::button(ui, None, "abrir mesmo assim", p).clicked() {
+                            do_load = Some(pend.clone());
+                        }
+                        if kit::quiet(ui, None, "cancelar", p).clicked() {
+                            cancel_open = true;
+                        }
+                    });
+                });
+            ui.add_space(3.0);
+        }
+        if let Some(pend) = self.pending_kit.clone() {
+            let pname = pend
+                .parent()
+                .map(kit_preset_name)
+                .unwrap_or_else(|| file_label(&pend));
+            egui::Frame::new()
+                .fill(p.accent_soft)
+                .corner_radius(7.0)
+                .inner_margin(7.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "abrir o projeto do kit «{pname}» e descartar as mudanças não salvas do projeto atual?"
+                            ))
+                            .size(10.0)
+                            .color(p.text),
+                        );
+                        if kit::button(ui, None, "abrir do kit mesmo assim", p).clicked() {
+                            confirm_kit = true;
+                        }
+                        if kit::quiet(ui, None, "cancelar", p).clicked() {
+                            cancel_kit = true;
+                        }
+                    });
+                });
+            ui.add_space(3.0);
+        }
+        if cancel_open {
+            self.pending_open = None;
+        }
+        if cancel_kit {
+            self.pending_kit = None;
+        }
+        if confirm_kit {
+            self.confirm_pending_kit(root);
+        }
+        if let Some(path) = do_load {
+            self.pending_open = None;
+            self.pending_kit = None;
+            self.load_from(root, path);
+        }
+    }
+
+    // ── aba: cena (cenário + prévia 3D ao vivo + inspetor) ──────────────────
 
     fn tab_cena(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let (left, right) = cols(ui, 380.0, p);
-        let mut load_path: Option<PathBuf> = None;
-        let mut rebuild_now = false;
-        let mut add_cidade = false;
-        let mut add_quarteirao = false;
-        let mut add_pessoas = false;
-        let mut add_veiculos = false;
-        let mut add_module = false;
-        let mut import_path: Option<PathBuf> = None;
-        let mut apply_preset: Option<PathBuf> = None;
-        let mut confirm_kit = false;
+        let full = fill_rect(ui);
+        let total_w = full.width().max(360.0);
+        let gap = 12.0_f32;
+        let left_w = if total_w >= 1120.0 {
+            268.0
+        } else if total_w >= 880.0 {
+            224.0
+        } else {
+            188.0
+        };
+        let right_w = if total_w >= 1120.0 {
+            332.0
+        } else if total_w >= 880.0 {
+            276.0
+        } else {
+            228.0
+        };
+        let center_w = (total_w - left_w - right_w - gap * 2.0).max(120.0);
+        let left_rect = egui::Rect::from_min_size(full.min, egui::vec2(left_w, full.height()));
+        let center_rect = egui::Rect::from_min_size(
+            full.min + egui::vec2(left_w + gap, 0.0),
+            egui::vec2(center_w, full.height()),
+        );
+        let right_rect = egui::Rect::from_min_size(
+            full.min + egui::vec2(left_w + gap + center_w + gap, 0.0),
+            egui::vec2(right_w, full.height()),
+        );
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-            egui::ScrollArea::vertical().id_salt("cine-cena-left").auto_shrink([false, false]).show(ui, |ui| {
-                // ── cenas no cofre ──
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::FOLDER_OPEN), "cenas no cofre", p);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::icon_button_sized(ui, icons::REFRESH_CW, "atualizar as listas", false, p, 22.0, 12.0).clicked() {
-                            self.refresh_files(root);
-                        }
-                        ui.label(RichText::new("Dev/cenas").monospace().size(9.0).color(p.faint));
-                    });
-                });
-                if self.files.is_empty() {
-                    ui.label(RichText::new("nenhum .tcena ainda — crie um novo quarteirão e salve.").size(10.5).color(p.faint));
-                } else {
-                    let mut pick: Option<PathBuf> = None;
-                    for f in &self.files {
-                        let cur = self.path.as_deref() == Some(f.as_path());
-                        let name = file_label(f);
-                        let r = ui.add(egui::Button::new(RichText::new(name).size(11.5).color(if cur { p.accent_strong } else { p.text })).frame(false));
-                        if r.clicked() && !cur {
-                            pick = Some(f.clone());
-                        }
-                    }
-                    if let Some(f) = pick {
-                        if self.dirty {
-                            self.pending_kit = None;
-                            self.pending_open = Some(f);
-                        } else {
-                            load_path = Some(f);
-                        }
-                    }
-                }
-                if let Some(pend) = self.pending_open.clone() {
-                    ui.add_space(3.0);
-                    egui::Frame::new().fill(p.accent_soft).corner_radius(7.0).inner_margin(8.0).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(format!("abrir «{}» e descartar as mudanças não salvas do projeto atual?", nice_stem(&pend))).size(10.5).color(p.text));
-                        ui.horizontal(|ui| {
-                            if kit::button(ui, None, "abrir mesmo assim", p).clicked() {
-                                load_path = Some(pend.clone());
-                                self.pending_open = None;
-                                self.pending_kit = None;
-                            }
-                            if kit::quiet(ui, None, "cancelar", p).clicked() {
-                                self.pending_open = None;
-                            }
+        // cartões de fundo dos dois painéis laterais (o centro é a cena)
+        for r in [left_rect, right_rect] {
+            ui.painter().rect_filled(r, 10.0, p.bg_secondary);
+            ui.painter()
+                .rect_stroke(r, 10.0, Stroke::new(1.0_f32, p.border), StrokeKind::Inside);
+        }
+
+        let mut open_add = false;
+        let mut select: Option<Option<usize>> = None;
+        let mut toggle_vis: Option<usize> = None;
+        let mut remove: Option<usize> = None;
+
+        let left_inner = left_rect.shrink(12.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left_inner), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("cine-cena-outliner")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let cw = ui.available_width();
+                    ui.horizontal(|ui| {
+                        chrome::panel_head(ui, Some(icons::LAYERS), "cenário", p);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let n = self.project.scene.objects.len();
+                            let vis = self
+                                .project
+                                .scene
+                                .objects
+                                .iter()
+                                .filter(|e| e.visible())
+                                .count();
+                            let txt = if n == 0 {
+                                "vazio".to_string()
+                            } else if vis == n {
+                                format!("{n} peça{}", if n == 1 { "" } else { "s" })
+                            } else {
+                                format!("{vis} de {n} visíveis")
+                            };
+                            ui.label(RichText::new(txt).size(11.0).color(p.faint));
                         });
                     });
-                }
-                if let Some(pend) = self.pending_kit.clone() {
-                    ui.add_space(3.0);
-                    let pname = pend
-                        .parent()
-                        .map(kit_preset_name)
-                        .unwrap_or_else(|| file_label(&pend));
-                    egui::Frame::new().fill(p.accent_soft).corner_radius(7.0).inner_margin(8.0).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(format!("abrir o projeto do kit «{pname}» e descartar as mudanças não salvas do projeto atual?")).size(10.5).color(p.text));
-                        ui.horizontal(|ui| {
-                            if kit::button(ui, None, "abrir do kit mesmo assim", p).clicked() {
-                                confirm_kit = true;
-                            }
-                            if kit::quiet(ui, None, "cancelar", p).clicked() {
-                                self.pending_kit = None;
-                            }
-                        });
-                    });
-                }
-                if !self.examples.is_empty() {
-                    ui.add_space(6.0);
-                    chrome::panel_head(ui, Some(icons::SPARKLES), "exemplos do kit", p);
-                    let mut pick: Option<PathBuf> = None;
-                    for f in &self.examples {
-                        let cur = self.path.as_deref() == Some(f.as_path());
-                        let r = ui.add(egui::Button::new(RichText::new(nice_stem(f)).size(11.0).color(if cur { p.accent_strong } else { p.muted })).frame(false));
-                        if r.clicked() && !cur {
-                            pick = Some(f.clone());
-                        }
+                    ui.add_space(8.0);
+                    if wide_button(ui, icons::PLUS, "adicionar peça", p)
+                        .on_hover_text("abrir o catálogo de geradores: cidade, quarteirão, pessoas, veículos e módulos do kit")
+                        .clicked()
+                    {
+                        open_add = true;
                     }
-                    if let Some(f) = pick {
-                        if self.dirty {
-                            self.pending_kit = None;
-                            self.pending_open = Some(f);
+                    ui.add_space(10.0);
+                    if self.project.scene.objects.is_empty() {
+                        egui::Frame::new()
+                            .fill(p.bg)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::same(14))
+                            .show(ui, |ui| {
+                                ui.set_width((cw - 28.0).max(60.0));
+                                ui.vertical_centered(|ui| {
+                                    ui.label(kit::icon(icons::LAYERS, 22.0).color(p.faint));
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new("Nenhuma peça ainda")
+                                            .font(kit::medium(12.5))
+                                            .color(p.text),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new("Adicione um quarteirão, uma cidade ou um módulo do kit para começar.")
+                                            .size(11.0)
+                                            .color(p.faint),
+                                    );
+                                });
+                            });
+                    }
+                    let n = self.project.scene.objects.len();
+                    for i in 0..n {
+                        let selected = self.selected == Some(i);
+                        let (label, sub, visible) = {
+                            let e = &self.project.scene.objects[i];
+                            (display_entry_label(e), entry_sublabel(e), e.visible())
+                        };
+                        let fill = if selected { p.accent_soft } else { p.bg };
+                        let stroke = if selected {
+                            Stroke::new(1.0_f32, p.accent_strong)
                         } else {
-                            load_path = Some(f);
+                            Stroke::new(1.0_f32, p.border)
+                        };
+                        let fr = egui::Frame::new()
+                            .fill(fill)
+                            .stroke(stroke)
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::symmetric(5, 5))
+                            .show(ui, |ui| {
+                                ui.set_width((cw - 10.0).max(60.0));
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    let eye = if visible { icons::EYE } else { icons::EYE_OFF };
+                                    let tip = if visible {
+                                        "esconder peça (sai da cena e da prévia)"
+                                    } else {
+                                        "mostrar peça"
+                                    };
+                                    if kit::icon_button_sized(ui, eye, tip, false, p, 28.0, 14.0)
+                                        .clicked()
+                                    {
+                                        toggle_vis = Some(i);
+                                    }
+                                    let trash_w = if selected { 28.0 } else { 0.0 };
+                                    let text_w =
+                                        (ui.available_width() - trash_w - 6.0).max(36.0);
+                                    let (rect, r) = ui.allocate_exact_size(
+                                        egui::vec2(text_w, 38.0),
+                                        Sense::click(),
+                                    );
+                                    let name_col = if visible { p.text } else { p.faint };
+                                    let name = fit_text(&label, text_w - 3.0, 7.2);
+                                    let sub = fit_text(&sub, text_w - 3.0, 5.9);
+                                    let paint = ui.painter().with_clip_rect(rect);
+                                    paint.text(
+                                        rect.left_top() + egui::vec2(2.0, 1.0),
+                                        egui::Align2::LEFT_TOP,
+                                        name,
+                                        egui::FontId::proportional(13.0),
+                                        name_col,
+                                    );
+                                    paint.text(
+                                        rect.left_bottom() + egui::vec2(2.0, -1.0),
+                                        egui::Align2::LEFT_BOTTOM,
+                                        sub,
+                                        egui::FontId::proportional(10.5),
+                                        p.faint,
+                                    );
+                                    if r.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if r.clicked() {
+                                        select = Some(Some(i));
+                                    }
+                                    if selected
+                                        && kit::icon_button_sized(
+                                            ui,
+                                            icons::TRASH_2,
+                                            "remover peça da cena",
+                                            false,
+                                            p,
+                                            28.0,
+                                            14.0,
+                                        )
+                                        .clicked()
+                                    {
+                                        remove = Some(i);
+                                    }
+                                });
+                            });
+                        if selected {
+                            let rr = fr.response.rect;
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(
+                                    rr.left_top() + egui::vec2(0.0, 8.0),
+                                    egui::vec2(3.0, (rr.height() - 16.0).max(6.0)),
+                                ),
+                                2.0,
+                                p.accent_strong,
+                            );
                         }
+                        ui.add_space(6.0);
                     }
-                }
-                if !self.kit_presets.is_empty() {
-                    ui.add_space(6.0);
-                    chrome::panel_head(ui, Some(icons::GLOBE), "presets do repo da skill", p);
-                    ui.label(RichText::new("shot.json + look.json oficiais do kit (MIT): trocam câmera, sol, céu, névoa e grau sem mexer na cena.").size(9.0).color(p.faint));
-                    for dir in &self.kit_presets {
-                        let r = ui
-                            .add(egui::Button::new(RichText::new(kit_preset_label(dir)).size(11.0).color(p.muted)).frame(false))
-                            .on_hover_text(format!("aplicar shot+look de {} ao projeto atual (cena preservada)", dir.display()));
-                        if r.clicked() {
-                            apply_preset = Some(dir.clone());
-                        }
-                    }
-                }
-
-                kit::hairline(ui, p);
-                ui.add_space(4.0);
-                // ── cenário ──
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::LAYERS), "cenário", p);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let total = self.project.scene.objects.len();
-                        let vis = self.project.scene.objects.iter().filter(|e| e.visible).count();
-                        ui.label(RichText::new(format!("{vis} de {total} visíveis")).monospace().size(9.0).color(p.faint));
-                    });
                 });
-                ui.label(RichText::new("o olho liga e desliga a entrada; o nome, a posição, a rotação e a escala são editáveis; módulos do kit mostram o resumo dos params (kind/módulo/quadro).").size(9.5).color(p.faint));
-                ui.add_space(3.0);
-                if self.project.scene.objects.is_empty() {
-                    ui.label(RichText::new("a cena está vazia. adicione um gerador ou importe um .tmodel ao lado.").size(10.5).color(p.faint));
-                }
-                let mut remove: Option<usize> = None;
-                let n = self.project.scene.objects.len();
-                for i in 0..n {
-                    let (changed, rm) = scene_entry_ui(ui, &mut self.project.scene.objects[i], p);
-                    if changed {
-                        self.dirty = true;
-                        self.build_dirty = true;
-                    }
-                    if rm {
-                        remove = Some(i);
-                    }
-                    ui.add_space(4.0);
-                }
-                if let Some(i) = remove {
-                    if i < self.project.scene.objects.len() {
-                        self.project.scene.objects.remove(i);
-                        self.dirty = true;
-                        self.build_dirty = true;
-                        self.status = "entrada removida da cena.".into();
-                    }
-                }
-                ui.add_space(4.0);
-            });
         });
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
-            egui::ScrollArea::vertical().id_salt("cine-cena-right").auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(620.0);
-                // ── adicionar gerador ──
-                chrome::panel_head(ui, Some(icons::PLUS), "adicionar gerador", p);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
+            self.live_viewport(ui, root, p);
+        });
+
+        let right_inner = right_rect.shrink(12.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(right_inner), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("cine-cena-inspector")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.inspector_ui(ui, p);
+                });
+        });
+
+        if open_add {
+            self.show_add = true;
+        }
+        if let Some(sel) = select {
+            self.select_entry(sel);
+        }
+        if let Some(i) = toggle_vis {
+            let mut new_status = None;
+            if let Some(e) = self.project.scene.objects.get_mut(i) {
+                e.visible = !e.visible;
+                self.dirty = true;
+                self.build_dirty = true;
+                new_status = Some(format!(
+                    "«{}» {}",
+                    display_entry_label(e),
+                    if e.visible { "visível" } else { "escondida" }
+                ));
+            }
+            if let Some(s) = new_status {
+                self.status = s;
+            }
+        }
+        if let Some(i) = remove {
+            if i < self.project.scene.objects.len() {
+                let e = self.project.scene.objects.remove(i);
+                let n = self.project.scene.objects.len();
+                self.select_entry(if n == 0 { None } else { Some(i.min(n - 1)) });
+                self.dirty = true;
+                self.build_dirty = true;
+                self.status = format!("«{}» removida da cena.", display_entry_label(&e));
+            }
+        }
+    }
+
+    fn inspector_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
+        chrome::panel_head(ui, Some(icons::SCAN_SEARCH), "inspetor", p);
+        ui.add_space(6.0);
+        let n = self.project.scene.objects.len();
+        let Some(sel) = self.selected.filter(|&i| i < n) else {
+            ui.add_space(14.0);
+            ui.vertical_centered(|ui| {
+                ui.label(kit::icon(icons::TARGET, 26.0).color(p.faint));
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Nenhuma peça selecionada")
+                        .font(kit::medium(14.0))
+                        .color(p.text),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Clique numa peça no cenário ou na cena 3D para editar posição, escala e parâmetros.",
+                    )
+                    .size(11.5)
+                    .color(p.muted),
+                );
+            });
+            ui.add_space(16.0);
+            if let Some(b) = &self.build {
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .corner_radius(8.0)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        kit::eyebrow(ui, "na cena", p);
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} peça{} · {} triângulos · {:.0} ms",
+                                b.objects,
+                                if b.objects == 1 { "" } else { "s" },
+                                mil(b.ntris),
+                                b.ms
+                            ))
+                            .size(12.0)
+                            .color(p.text),
+                        );
+                        if !b.errors.is_empty() {
+                            ui.add_space(2.0);
+                            for e in &b.errors {
+                                ui.label(RichText::new(e).size(10.5).color(p.error));
+                            }
+                        }
+                    });
+                ui.add_space(12.0);
+            }
+            kit::eyebrow(ui, "na cena 3d", p);
+            ui.add_space(4.0);
+            shortcut_row(ui, "arrastar", "orbitar a câmera livre", p);
+            shortcut_row(ui, "botão direito", "mover a vista", p);
+            shortcut_row(ui, "roda", "aproximar / afastar", p);
+            shortcut_row(ui, "clique", "selecionar uma peça", p);
+            shortcut_row(ui, "arrastar peça", "mover no chão · shift = 1 m", p);
+            shortcut_row(ui, "duplo clique", "enquadrar a peça", p);
+            return;
+        };
+        if self.params_edit_for != Some(sel) {
+            self.params_edit_for = Some(sel);
+            let params = &self.project.scene.objects[sel].params;
+            self.params_edit = if params.is_null() {
+                String::new()
+            } else {
+                serde_json::to_string_pretty(params).unwrap_or_else(|_| params.to_string())
+            };
+            self.params_error = None;
+        }
+        let (gen_id, desc, summary, has_gen) = {
+            let e = &self.project.scene.objects[sel];
+            (
+                e.generator.clone().unwrap_or_else(|| "modelo".into()),
+                entry_generator_desc(e),
+                entry_params_summary(e),
+                e.generator.is_some(),
+            )
+        };
+        let mut changed = false;
+        let mut focus = false;
+        let mut duplicate = false;
+        let mut remove = false;
+        let mut apply_params = false;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("peça {} de {}", sel + 1, n))
+                    .size(11.0)
+                    .color(p.faint),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::icon_button_sized(
+                    ui,
+                    icons::TARGET,
+                    "enquadrar peça (duplo clique na cena)",
+                    false,
+                    p,
+                    28.0,
+                    14.0,
+                )
+                .clicked()
+                {
+                    focus = true;
+                }
+                if kit::icon_button_sized(
+                    ui,
+                    icons::COPY,
+                    "duplicar peça (cópia +6 m em X)",
+                    false,
+                    p,
+                    28.0,
+                    14.0,
+                )
+                .clicked()
+                {
+                    duplicate = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        {
+            let e = &mut self.project.scene.objects[sel];
+            kit::eyebrow(ui, "nome", p);
+            ui.add_space(2.0);
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut e.name)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::FontId::proportional(13.5)),
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("semente").size(11.0).color(p.muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut e.seed)
+                            .speed(1.0)
+                            .range(0..=999_999),
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("gerador · {gen_id}"))
+                            .monospace()
+                            .size(10.5)
+                            .color(p.faint),
+                    );
+                });
+            });
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(desc).size(11.0).color(p.faint));
+        ui.add_space(2.0);
+        ui.label(RichText::new(summary).monospace().size(10.0).color(p.muted));
+        ui.add_space(8.0);
+        kit::hairline(ui, p);
+        ui.add_space(6.0);
+        kit::eyebrow(ui, "transformar", p);
+        ui.add_space(5.0);
+        {
+            let e = &mut self.project.scene.objects[sel];
+            if axis_row(ui, "posição (m)", &mut e.location, 0.5, "", p) {
+                changed = true;
+            }
+            ui.add_space(4.0);
+            if axis_row(ui, "rotação (°)", &mut e.rotation, 2.0, "°", p) {
+                changed = true;
+            }
+            ui.add_space(4.0);
+            if axis_row(ui, "escala", &mut e.scale, 0.02, "", p) {
+                changed = true;
+            }
+        }
+        ui.add_space(3.0);
+        ui.label(
+            RichText::new("arraste a peça na cena 3D para mover no chão.")
+                .size(10.5)
+                .color(p.faint),
+        );
+        if has_gen {
+            ui.add_space(8.0);
+            kit::hairline(ui, p);
+            ui.add_space(6.0);
+            kit::eyebrow(ui, "parâmetros do gerador", p);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "JSON opcional · vazio usa o padrão do gerador. ex.: {\"kind\":\"tank_wood\"} · {\"module\":\"cranes\"}.",
+                )
+                .size(10.5)
+                .color(p.faint),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::TextEdit::multiline(&mut self.params_edit)
+                    .hint_text("{}")
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace)
+                    .code_editor(),
+            );
+            if let Some(err) = &self.params_error {
                 ui.add_space(2.0);
+                ui.label(RichText::new(err).size(10.5).color(p.error));
+            }
+            ui.add_space(4.0);
+            if kit::button(ui, Some(icons::CHECK), "aplicar parâmetros", p).clicked() {
+                apply_params = true;
+            }
+        }
+        ui.add_space(8.0);
+        kit::hairline(ui, p);
+        ui.add_space(6.0);
+        if kit::danger_quiet(ui, "remover peça", p).clicked() {
+            remove = true;
+        }
+        if changed {
+            self.dirty = true;
+            self.build_dirty = true;
+        }
+        if apply_params {
+            self.apply_params_edit(sel);
+        }
+        if focus {
+            self.focus_entry(sel);
+        }
+        if duplicate {
+            if let Some(mut copy) = self.project.scene.objects.get(sel).cloned() {
+                copy.location[0] += 6.0;
+                if !copy.name.trim().is_empty() {
+                    copy.name = format!("{} cópia", copy.name.trim());
+                }
+                self.project.scene.objects.push(copy);
+                let new_i = self.project.scene.objects.len() - 1;
+                self.select_entry(Some(new_i));
+                self.dirty = true;
+                self.build_dirty = true;
+                let label = display_entry_label(&self.project.scene.objects[new_i]);
+                self.status = format!("duplicada: «{label}»");
+            }
+        }
+        if remove && sel < self.project.scene.objects.len() {
+            let e = self.project.scene.objects.remove(sel);
+            let n = self.project.scene.objects.len();
+            self.select_entry(if n == 0 { None } else { Some(sel.min(n - 1)) });
+            self.dirty = true;
+            self.build_dirty = true;
+            self.status = format!("«{}» removida da cena.", display_entry_label(&e));
+        }
+    }
+
+    /// Diálogo «adicionar peça»: cidade, quarteirão, pessoas, veículos ou um módulo do kit com
+    /// semente e params JSON. Um só lugar para criar; a cena e o inspetor ficam limpos.
+    fn add_dialog(&mut self, ctx: &egui::Context, _root: &Path, p: Palette) {
+        if !self.show_add {
+            return;
+        }
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut do_add = false;
+        egui::Window::new("adicionar peça à cidade")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .movable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .stroke(Stroke::new(1.0_f32, p.border_strong))
+                    .corner_radius(12.0)
+                    .inner_margin(egui::Margin::same(20)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(520.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Adicionar peça")
+                            .font(kit::serif(24.0))
+                            .color(p.text),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::icon_button_sized(ui, icons::X, "fechar (Esc)", false, p, 28.0, 13.0)
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.label(
+                    RichText::new("Escolha o gerador; a prévia 3D atualiza em seguida.")
+                        .size(11.5)
+                        .color(p.muted),
+                );
+                ui.add_space(10.0);
                 let kinds = [
                     ("", "cidade"),
                     ("", "quarteirão"),
@@ -1972,121 +3986,167 @@ impl CineState {
                 if let Some(i) = kit::segmented(ui, &kinds, self.add_kind, p) {
                     self.add_kind = i;
                 }
-                ui.add_space(4.0);
+                ui.add_space(14.0);
                 match self.add_kind {
                     0 => {
-                        ui.label(RichText::new("cidade — quarteirões, ruas, avenida, praça e prédios com andares; tudo determinístico pela semente.").size(10.0).color(p.faint));
-                        ui.add_space(3.0);
+                        ui.label(RichText::new("Cidade procedural: quarteirões, ruas, avenida, praça e prédios com andares. Tudo determinístico pela semente.").size(11.5).color(p.muted));
+                        ui.add_space(8.0);
                         let c = &mut self.cidade;
-                        egui::Grid::new("cine-cidade-form").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
-                            field_u32(ui, "colunas", &mut c.colunas, 1..=12, p);
-                            field_u32(ui, "filas", &mut c.filas, 1..=12, p);
-                            ui.end_row();
-                            field_f32(ui, "lado do quarteirão", &mut c.quarteirao, 0.5, 20.0..=160.0, " m", p);
-                            field_f32(ui, "rua", &mut c.rua, 0.5, 6.0..=40.0, " m", p);
-                            ui.end_row();
-                            field_u32(ui, "andares mín.", &mut c.andares_min, 1..=40, p);
-                            field_u32(ui, "andares máx.", &mut c.andares_max, 1..=60, p);
-                            ui.end_row();
-                            field_f32(ui, "altura do andar", &mut c.andar, 0.05, 2.5..=6.0, " m", p);
-                            field_f32(ui, "recuo", &mut c.recuo, 0.02, 0.0..=4.0, " m", p);
-                            ui.end_row();
-                            field_f32(ui, "avenida central", &mut c.avenida, 0.5, 0.0..=60.0, " m", p);
-                            field_i64(ui, "semente", &mut c.semente, p);
-                            ui.end_row();
-                            ui.label(RichText::new("praça central", ).size(10.5).color(p.muted));
-                            ui.checkbox(&mut c.praca, "com praça");
-                            ui.label("");
-                            ui.label("");
-                            ui.end_row();
-                        });
-                        ui.add_space(4.0);
-                        if kit::button(ui, Some(icons::PLUS), "adicionar cidade", p).clicked() {
-                            add_cidade = true;
-                        }
+                        egui::Grid::new("cine-cidade-form")
+                            .num_columns(4)
+                            .spacing([14.0, 9.0])
+                            .show(ui, |ui| {
+                                field_u32(ui, "colunas", &mut c.colunas, 1..=12, p);
+                                field_u32(ui, "filas", &mut c.filas, 1..=12, p);
+                                ui.end_row();
+                                field_f32(
+                                    ui,
+                                    "lado do quarteirão",
+                                    &mut c.quarteirao,
+                                    0.5,
+                                    20.0..=160.0,
+                                    " m",
+                                    p,
+                                );
+                                field_f32(ui, "rua", &mut c.rua, 0.5, 6.0..=40.0, " m", p);
+                                ui.end_row();
+                                field_u32(ui, "andares mín.", &mut c.andares_min, 1..=40, p);
+                                field_u32(ui, "andares máx.", &mut c.andares_max, 1..=60, p);
+                                ui.end_row();
+                                field_f32(
+                                    ui,
+                                    "altura do andar",
+                                    &mut c.andar,
+                                    0.05,
+                                    2.5..=6.0,
+                                    " m",
+                                    p,
+                                );
+                                field_f32(ui, "recuo", &mut c.recuo, 0.02, 0.0..=4.0, " m", p);
+                                ui.end_row();
+                                field_f32(
+                                    ui,
+                                    "avenida central",
+                                    &mut c.avenida,
+                                    0.5,
+                                    0.0..=60.0,
+                                    " m",
+                                    p,
+                                );
+                                field_i64(ui, "semente", &mut c.semente, p);
+                                ui.end_row();
+                                ui.label(RichText::new("praça central").size(11.5).color(p.muted));
+                                ui.checkbox(&mut c.praca, "com praça");
+                                ui.label("");
+                                ui.label("");
+                                ui.end_row();
+                            });
                     }
                     1 => {
-                        ui.label(RichText::new("quarteirão — o bloco inicial do kit (calçada, prédios de tijolo e reboco, telhado).").size(10.0).color(p.faint));
-                        ui.add_space(3.0);
+                        ui.label(RichText::new("Quarteirão: o bloco inicial do kit (calçada, prédios de tijolo e reboco, telhado).").size(11.5).color(p.muted));
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            ui.add_sized([110.0, 18.0], egui::Label::new(RichText::new("semente").size(10.5).color(p.muted)));
-                            ui.add(egui::DragValue::new(&mut self.q_semente).speed(1.0).range(0..=999_999));
-                        });
-                        ui.add_space(4.0);
-                        if kit::button(ui, Some(icons::PLUS), "adicionar quarteirão", p).clicked() {
-                            add_quarteirao = true;
-                        }
-                    }
-                    2 => {
-                        ui.label(RichText::new("pessoas — port fiel de people.py: multidão determinística (CAST, poses, acessórios, aves e papéis) sobre o plano de ruas; quantidade limita o recorte, área x/y recorta a janela do plano em torno da origem e a semente escolhe o quadro determinístico (use posição/rotação da entrada para encaixar na cidade).").size(10.0).color(p.faint));
-                        ui.add_space(3.0);
-                        let f = &mut self.pessoas;
-                        egui::Grid::new("cine-pessoas-form").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
-                            field_u32(ui, "quantidade", &mut f.quantidade, 1..=400, p);
-                            field_i64(ui, "semente", &mut f.semente, p);
-                            ui.end_row();
-                            field_f32(ui, "área x", &mut f.area_x, 0.5, 4.0..=300.0, " m", p);
-                            field_f32(ui, "área y", &mut f.area_y, 0.5, 4.0..=300.0, " m", p);
-                            ui.end_row();
-                        });
-                        ui.add_space(4.0);
-                        if kit::button(ui, Some(icons::PLUS), "adicionar pessoas", p).clicked() {
-                            add_pessoas = true;
-                        }
-                    }
-                    3 => {
-                        ui.label(RichText::new("veículos — port fiel de vehicles.py (sedan, táxi, van, pickup, caminhão e demais kinds) ao longo do eixo X em faixas de sentidos alternados, em z=0 em torno da origem (use posição/rotação da entrada para encaixar na cidade; modos kind/preview também via módulos do kit).").size(10.0).color(p.faint));
-                        ui.add_space(3.0);
-                        let f = &mut self.veiculos;
-                        egui::Grid::new("cine-veiculos-form").num_columns(4).spacing([10.0, 6.0]).show(ui, |ui| {
-                            field_u32(ui, "quantidade", &mut f.quantidade, 1..=80, p);
-                            field_u32(ui, "faixas", &mut f.faixas, 1..=6, p);
-                            ui.end_row();
-                            field_f32(ui, "comprimento (eixo x)", &mut f.comprimento, 0.5, 4.0..=300.0, " m", p);
-                            field_f32(ui, "largura da faixa", &mut f.largura_faixa, 0.05, 2.0..=5.0, " m", p);
-                            ui.end_row();
-                            field_i64(ui, "semente", &mut f.semente, p);
-                            ui.end_row();
-                        });
-                        ui.add_space(4.0);
-                        if kit::button(ui, Some(icons::PLUS), "adicionar veículos", p).clicked() {
-                            add_veiculos = true;
-                        }
-                    }
-                    _ => {
-                        ui.label(RichText::new("módulos do kit — geradores de assets portados do repositório oficial (MIT); escolha o módulo, a semente e, se quiser, params em JSON (vazio = padrão do módulo).").size(10.0).color(p.faint));
-                        ui.add_space(3.0);
-                        let selected = self.module_sel.min(KIT_MODULES.len().saturating_sub(1));
-                        self.module_sel = selected;
-                        let cur = KIT_MODULES[selected];
-                        egui::Grid::new("cine-modulo-form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                            ui.label(RichText::new("módulo").size(10.5).color(p.muted));
-                            egui::ComboBox::from_id_salt("cine-modulo-id")
-                                .width(300.0)
-                                .selected_text(format!("{} · {}", cur.id, cur.label))
-                                .show_ui(ui, |ui| {
-                                    for (i, m) in KIT_MODULES.iter().enumerate() {
-                                        ui.selectable_value(
-                                            &mut self.module_sel,
-                                            i,
-                                            format!("{} · {}", m.id, m.label),
-                                        );
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label(RichText::new("semente").size(10.5).color(p.muted));
+                            ui.label(RichText::new("semente").size(11.5).color(p.muted));
                             ui.add(
-                                egui::DragValue::new(&mut self.module_seed)
+                                egui::DragValue::new(&mut self.q_semente)
                                     .speed(1.0)
                                     .range(0..=999_999),
                             );
-                            ui.end_row();
                         });
-                        let cur = KIT_MODULES[self.module_sel.min(KIT_MODULES.len().saturating_sub(1))];
+                    }
+                    2 => {
+                        ui.label(RichText::new("Pessoas: multidão determinística sobre o plano de ruas. A quantidade limita o recorte e a área x/y recorta a janela em torno da origem.").size(11.5).color(p.muted));
+                        ui.add_space(8.0);
+                        let f = &mut self.pessoas;
+                        egui::Grid::new("cine-pessoas-form")
+                            .num_columns(4)
+                            .spacing([14.0, 9.0])
+                            .show(ui, |ui| {
+                                field_u32(ui, "quantidade", &mut f.quantidade, 1..=400, p);
+                                field_i64(ui, "semente", &mut f.semente, p);
+                                ui.end_row();
+                                field_f32(ui, "área x", &mut f.area_x, 0.5, 4.0..=300.0, " m", p);
+                                field_f32(ui, "área y", &mut f.area_y, 0.5, 4.0..=300.0, " m", p);
+                                ui.end_row();
+                            });
+                    }
+                    3 => {
+                        ui.label(RichText::new("Veículos: port fiel (sedan, táxi, van, pickup, caminhão e demais kinds) ao longo do eixo X em faixas alternadas.").size(11.5).color(p.muted));
+                        ui.add_space(8.0);
+                        let f = &mut self.veiculos;
+                        egui::Grid::new("cine-veiculos-form")
+                            .num_columns(4)
+                            .spacing([14.0, 9.0])
+                            .show(ui, |ui| {
+                                field_u32(ui, "quantidade", &mut f.quantidade, 1..=80, p);
+                                field_u32(ui, "faixas", &mut f.faixas, 1..=6, p);
+                                ui.end_row();
+                                field_f32(
+                                    ui,
+                                    "comprimento (eixo x)",
+                                    &mut f.comprimento,
+                                    0.5,
+                                    4.0..=300.0,
+                                    " m",
+                                    p,
+                                );
+                                field_f32(
+                                    ui,
+                                    "largura da faixa",
+                                    &mut f.largura_faixa,
+                                    0.05,
+                                    2.0..=5.0,
+                                    " m",
+                                    p,
+                                );
+                                ui.end_row();
+                                field_i64(ui, "semente", &mut f.semente, p);
+                                ui.end_row();
+                            });
+                    }
+                    _ => {
+                        ui.label(RichText::new("Módulos do kit: geradores de assets portados do repositório oficial (MIT). Escolha o módulo, a semente e, se quiser, os parâmetros em JSON.").size(11.5).color(p.muted));
+                        ui.add_space(8.0);
+                        let selected = self.module_sel.min(KIT_MODULES.len().saturating_sub(1));
+                        self.module_sel = selected;
+                        let cur = KIT_MODULES[selected];
+                        egui::Grid::new("cine-modulo-form")
+                            .num_columns(2)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("módulo").size(11.5).color(p.muted));
+                                egui::ComboBox::from_id_salt("cine-modulo-id")
+                                    .width(400.0)
+                                    .selected_text(format!("{} · {}", cur.id, cur.label))
+                                    .show_ui(ui, |ui| {
+                                        for (i, m) in KIT_MODULES.iter().enumerate() {
+                                            ui.selectable_value(
+                                                &mut self.module_sel,
+                                                i,
+                                                format!("{} · {}", m.id, m.label),
+                                            );
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label(RichText::new("semente").size(11.5).color(p.muted));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.module_seed)
+                                        .speed(1.0)
+                                        .range(0..=999_999),
+                                );
+                                ui.end_row();
+                            });
+                        let cur =
+                            KIT_MODULES[self.module_sel.min(KIT_MODULES.len().saturating_sub(1))];
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(cur.desc).size(11.0).color(p.muted));
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Parâmetros em JSON (opcional)")
+                                .size(11.5)
+                                .color(p.muted),
+                        );
                         ui.add_space(2.0);
-                        ui.label(RichText::new(cur.desc).size(9.5).color(p.muted));
-                        ui.add_space(3.0);
-                        ui.label(RichText::new("params JSON (opcional)").size(10.0).color(p.muted));
                         ui.add(
                             egui::TextEdit::multiline(&mut self.module_params)
                                 .hint_text("ex.: {\"kind\":\"tank_wood\"}")
@@ -2096,14 +4156,15 @@ impl CineState {
                         );
                         let trimmed = self.module_params.trim();
                         if !trimmed.is_empty() {
+                            ui.add_space(2.0);
                             match parse_module_params(&self.module_params) {
                                 (_, Some(warn)) => {
-                                    ui.label(RichText::new(warn).size(9.0).color(p.error));
+                                    ui.label(RichText::new(warn).size(10.5).color(p.error));
                                 }
                                 (serde_json::Value::Null, None) => {
                                     ui.label(
                                         RichText::new("JSON nulo — params padrão do módulo.")
-                                            .size(9.0)
+                                            .size(10.5)
                                             .color(p.faint),
                                     );
                                 }
@@ -2112,475 +4173,608 @@ impl CineState {
                                         RichText::new(
                                             "JSON válido — será enviado ao gerador como params.",
                                         )
-                                        .size(9.0)
+                                        .size(10.5)
                                         .color(p.faint),
                                     );
                                 }
                             }
                         }
-                        ui.add_space(4.0);
-                        if kit::button(ui, Some(icons::PLUS), "adicionar módulo", p).clicked() {
-                            add_module = true;
-                        }
                     }
                 }
-
+                ui.add_space(16.0);
                 kit::hairline(ui, p);
-                ui.add_space(4.0);
-                // ── importar do modelagem ──
-                chrome::panel_head(ui, Some(icons::FILE_DOWN), "importar do modelagem (.tmodel)", p);
-                ui.label(RichText::new("o .tmodel é copiado para modelos/ ao lado do .tcena e entra na cena com a posição, a rotação e a escala abaixo.").size(9.5).color(p.faint));
-                ui.add_space(3.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if kit::button(ui, Some(icons::FOLDER_OPEN), "escolher .tmodel…", p).clicked() {
-                        let dir = root.join("Modelos");
-                        let start = if dir.is_dir() { dir } else { root.to_path_buf() };
-                        if let Some(path) = rfd::FileDialog::new().add_filter("techne model (.tmodel)", &["tmodel"]).set_directory(start).pick_file() {
-                            import_path = Some(path);
-                        }
+                    if kit::quiet(ui, None, "cancelar", p).clicked() {
+                        close = true;
                     }
-                    if kit::quiet(ui, Some(icons::REFRESH_CW), "atualizar lista", p).clicked() {
-                        self.refresh_files(root);
-                    }
-                });
-                let _ = vec3_row(ui, "posição", &mut self.imp_loc, 0.5, "", p);
-                let _ = vec3_row(ui, "rotação", &mut self.imp_rot, 1.0, "°", p);
-                let _ = vec3_row(ui, "escala", &mut self.imp_scale, 0.01, "", p);
-                ui.add_space(2.0);
-                if self.model_files.is_empty() {
-                    ui.label(RichText::new("nenhum .tmodel em Modelos/ ainda — crie um no visual → modelagem ou escolha um arquivo acima.").size(10.0).color(p.faint));
-                } else {
-                    ui.label(RichText::new("modelos no cofre (clique para importar)").size(9.5).color(p.faint));
-                    let list: Vec<String> = self.model_files.iter().take(24).cloned().collect();
-                    for rel in list {
-                        let r = ui.add(egui::Button::new(RichText::new(&rel).size(10.5).color(p.muted)).frame(false));
-                        if r.clicked() {
-                            let pb = PathBuf::from(&rel);
-                            import_path = Some(if pb.is_absolute() { pb } else { root.join(&rel) });
-                        }
-                    }
-                }
-
-                kit::hairline(ui, p);
-                ui.add_space(4.0);
-                // ── construção ──
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::REFRESH_CW), "construção da cena", p);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.build_dirty {
-                            ui.label(RichText::new("• há mudanças não construídas").size(9.5).color(p.accent_strong));
+                        if kit::primary_icon(ui, icons::PLUS, "adicionar à cena", p).clicked() {
+                            do_add = true;
                         }
                     });
                 });
-                ui.add_space(2.0);
-                if kit::button(ui, Some(icons::REFRESH_CW), "construir cena", p).clicked() {
-                    rebuild_now = true;
+            });
+        if do_add {
+            match self.add_kind {
+                0 => self.add_cidade(),
+                1 => self.add_quarteirao(),
+                2 => self.add_pessoas(),
+                3 => self.add_veiculos(),
+                _ => {
+                    let _ = self.add_selected_module();
                 }
-                if let Some(b) = &self.build {
+            }
+            self.show_add = false;
+        } else if close {
+            self.show_add = false;
+        }
+    }
+
+    // ── aba: câmera & luz (controles à esquerda, prévia 3D à direita) ──────
+
+    fn tab_camera(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let full = fill_rect(ui);
+        let w = full.width();
+        let left_w = if w >= 1000.0 {
+            390.0
+        } else if w >= 760.0 {
+            330.0
+        } else {
+            (w * 0.46).max(240.0)
+        };
+        let gap = 12.0;
+        let left = egui::Rect::from_min_size(full.min, egui::vec2(left_w, full.height()));
+        let right =
+            egui::Rect::from_min_max(egui::pos2(full.min.x + left_w + gap, full.min.y), full.max);
+        ui.painter().rect_filled(left, 10.0, p.bg_secondary);
+        ui.painter().rect_stroke(
+            left,
+            10.0,
+            Stroke::new(1.0_f32, p.border),
+            StrokeKind::Inside,
+        );
+        let left_inner = left.shrink(12.0);
+        let mut changed = false;
+        let mut do_cam_json = false;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left_inner), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("cine-cam-left")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(left_inner.width().max(120.0));
+                    let project = &mut self.project;
+                    let shot = &mut project.shot;
+                    let look = &mut project.look;
+                    chrome::panel_head(ui, Some(icons::TARGET), "câmera do shot", p);
+                    ui.label(RichText::new("enquadramento do render final. no topo da prévia 3D, troque para «câmera do shot» para ver exatamente este quadro.").size(11.0).color(p.faint));
+                    ui.add_space(6.0);
+                    egui::Grid::new("cine-cam-form")
+                        .num_columns(2)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("lente").size(10.5).color(p.muted));
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut shot.lens)
+                                        .speed(0.5)
+                                        .range(8.0..=200.0)
+                                        .suffix(" mm"),
+                                )
+                                .on_hover_text("distância focal em mm (sensor de 36 mm); menor = mais grande angular")
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            ui.end_row();
+                            ui.label(RichText::new("aspecto").size(10.5).color(p.muted));
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut shot.aspect)
+                                        .speed(0.01)
+                                        .range(0.4..=4.0)
+                                        .max_decimals(3),
+                                )
+                                .on_hover_text("largura ÷ altura do quadro (2.39 é cinema scope)")
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            ui.end_row();
+                            ui.label(RichText::new("quadros").size(10.5).color(p.muted));
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut shot.frames)
+                                            .speed(1.0)
+                                            .range(1..=4800),
+                                    )
+                                    .on_hover_text("duração do movimento em quadros")
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                ui.label(RichText::new("fps").size(10.0).color(p.faint));
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut shot.fps)
+                                            .speed(0.5)
+                                            .range(1.0..=60.0),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            });
+                            ui.end_row();
+                            ui.label(RichText::new("float").size(10.5).color(p.muted));
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut shot.float)
+                                        .speed(0.1)
+                                        .range(0.0..=10.0)
+                                        .suffix(" cm"),
+                                )
+                                .on_hover_text("deriva do drone e inclinação: centímetros e centésimos de grau")
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            ui.end_row();
+                        });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("proporções:").size(9.5).color(p.faint));
+                        for (label, aspect) in [
+                            ("2.39 cinema", 2.388f32),
+                            ("1.85", 1.85),
+                            ("16:9", 16.0 / 9.0),
+                            ("4:3", 4.0 / 3.0),
+                            ("1:1", 1.0),
+                            ("9:16", 9.0 / 16.0),
+                        ] {
+                            if kit::quiet(ui, None, label, p).clicked() {
+                                shot.aspect = aspect;
+                                changed = true;
+                            }
+                        }
+                    });
+                    if ui
+                        .checkbox(&mut shot.ease, "ease (suaviza o movimento com smoothstep)")
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    kit::hairline(ui, p);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        chrome::panel_head(ui, Some(icons::FRAME), "chaves de câmera", p);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{}", shot.camera_keys.len()))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(p.faint),
+                            );
+                            if kit::quiet(ui, None, "usar camera.json…", p)
+                                .on_hover_text("carregar o camera.json do kit (source/matchmove) e recriar as chaves com o movimento fiel")
+                                .clicked()
+                            {
+                                do_cam_json = true;
+                            }
+                        });
+                    });
+                    ui.label(RichText::new("chaves de câmera · a câmera interpola da primeira à última; «at» é a posição (0..1) no movimento.").size(11.0).color(p.faint));
+                    ui.add_space(3.0);
+                    if shot.camera_keys.is_empty() {
+                        ui.label(
+                            RichText::new("sem chaves — a câmera usa a pose padrão do kit.")
+                                .size(10.5)
+                                .color(p.faint),
+                        );
+                    }
+                    let mut remove_key: Option<usize> = None;
+                    let nkeys = shot.camera_keys.len();
+                    for (i, k) in shot.camera_keys.iter_mut().enumerate() {
+                        egui::Frame::new()
+                            .fill(p.bg_secondary)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(8.0)
+                            .inner_margin(8.0)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("chave {}", i + 1))
+                                            .font(kit::medium(11.0))
+                                            .color(p.text),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(RichText::new("at").size(9.5).color(p.faint));
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut k.at)
+                                                .speed(0.01)
+                                                .range(0.0..=1.0)
+                                                .max_decimals(3),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.add_enabled_ui(nkeys > 1, |ui| {
+                                                if kit::icon_button_sized(
+                                                    ui,
+                                                    icons::TRASH_2,
+                                                    "remover chave",
+                                                    false,
+                                                    p,
+                                                    22.0,
+                                                    12.0,
+                                                )
+                                                .clicked()
+                                                {
+                                                    remove_key = Some(i);
+                                                }
+                                            });
+                                        },
+                                    );
+                                });
+                                ui.add_space(2.0);
+                                if vec3_row(ui, "posição", &mut k.loc, 1.0, " m", p) {
+                                    changed = true;
+                                }
+                                if vec3_row(ui, "alvo", &mut k.look, 1.0, " m", p) {
+                                    changed = true;
+                                }
+                            });
+                        ui.add_space(4.0);
+                    }
+                    if let Some(i) = remove_key {
+                        if i < shot.camera_keys.len() && shot.camera_keys.len() > 1 {
+                            shot.camera_keys.remove(i);
+                            changed = true;
+                        }
+                    }
+                    if kit::button(ui, Some(icons::PLUS), "adicionar chave", p).clicked() {
+                        if let Some(last) = shot.camera_keys.last().cloned() {
+                            let at = if shot.camera_keys.len() >= 2 && last.at >= 0.999 {
+                                // encaixa no meio do último trecho (a ordenação põe a chave no lugar)
+                                let prev = shot.camera_keys[shot.camera_keys.len() - 2].at;
+                                ((prev + last.at) * 0.5).clamp(0.0, 1.0)
+                            } else if shot.camera_keys.len() == 1 {
+                                1.0
+                            } else {
+                                (last.at + 0.25).clamp(0.0, 1.0)
+                            };
+                            shot.camera_keys.push(CameraKey {
+                                at,
+                                loc: last.loc,
+                                look: last.look,
+                            });
+                        } else {
+                            shot.camera_keys.push(CameraKey::default());
+                        }
+                        changed = true;
+                    }
+                    // mantém `at` crescente para a interpolação de `Project::camera_at`
+                    {
+                        let keys = &mut shot.camera_keys;
+                        if keys.windows(2).any(|w| w[0].at > w[1].at) {
+                            keys.sort_by(|a, b| {
+                                a.at.partial_cmp(&b.at)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            });
+                        }
+                    }
+
+                    kit::hairline(ui, p);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        chrome::panel_head(ui, Some(icons::SUN), "sol e céu", p);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if kit::quiet(ui, None, "hora azul", p)
+                                .on_hover_text("sol abaixo do horizonte, luz quente e céu crepuscular")
+                                .clicked()
+                            {
+                                apply_blue_hour(shot, look);
+                                changed = true;
+                            }
+                            if kit::quiet(ui, None, "dia do kit", p)
+                                .on_hover_text("restaura sol, céu, névoa e grau padrão do kit")
+                                .clicked()
+                            {
+                                shot.sun = cinematica::Sun::default();
+                                shot.sky = cinematica::Sky::default();
+                                look.haze = Haze::default();
+                                look.grade = Grade::default();
+                                changed = true;
+                            }
+                        });
+                    });
                     ui.add_space(2.0);
+                    if slider_f(
+                        ui,
+                        "elevação do sol",
+                        &mut shot.sun.elevation,
+                        -10.0..=90.0,
+                        1,
+                        "°",
+                        p,
+                    ) {
+                        changed = true;
+                    }
+                    if slider_f(
+                        ui,
+                        "direção da sombra",
+                        &mut shot.sun.shadow_direction,
+                        -180.0..=180.0,
+                        1,
+                        "°",
+                        p,
+                    ) {
+                        changed = true;
+                    }
+                    if slider_f(
+                        ui,
+                        "força do sol",
+                        &mut shot.sun.strength,
+                        0.0..=20.0,
+                        2,
+                        "",
+                        p,
+                    ) {
+                        changed = true;
+                    }
+                    if rgb_row(ui, "cor do sol", &mut shot.sun.color, p) {
+                        changed = true;
+                    }
+                    ui.label(
+                        RichText::new("elevação negativa é hora azul (sol abaixo do horizonte).")
+                            .size(9.5)
+                            .color(p.faint),
+                    );
+                    ui.add_space(6.0);
+                    if slider_f(
+                        ui,
+                        "força do céu",
+                        &mut shot.sky.strength,
+                        0.0..=1.0,
+                        3,
+                        "",
+                        p,
+                    ) {
+                        changed = true;
+                    }
+                    if slider_f(
+                        ui,
+                        "saturação do céu",
+                        &mut shot.sky.saturation,
+                        0.0..=1.0,
+                        2,
+                        "",
+                        p,
+                    ) {
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(format!(
-                            "{} peça{} · {} triângulos · {:.0} ms",
-                            mil(b.objects),
-                            if b.objects == 1 { "" } else { "s" },
-                            mil(b.ntris),
-                            b.ms
+                            "sol {:.1}° · sombra {:.1}° · força {:.2} · cor {:.2}, {:.2}, {:.2} · céu {:.3} / {:.2}",
+                            shot.sun.elevation,
+                            shot.sun.shadow_direction,
+                            shot.sun.strength,
+                            shot.sun.color[0],
+                            shot.sun.color[1],
+                            shot.sun.color[2],
+                            shot.sky.strength,
+                            shot.sky.saturation
                         ))
                         .monospace()
                         .size(9.5)
                         .color(p.muted),
                     );
-                    if b.errors.is_empty() {
-                        ui.label(RichText::new("sem erros.").size(10.0).color(p.faint));
-                    } else {
-                        ui.add_space(2.0);
-                        for e in &b.errors {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(kit::icon(icons::TRIANGLE_ALERT, 11.0).color(p.error));
-                                ui.label(RichText::new(e).size(10.0).color(p.error));
-                            });
-                        }
-                    }
-                }
-                ui.add_space(6.0);
-            });
-        });
-
-        if confirm_kit {
-            self.confirm_pending_kit(root);
-        }
-        if let Some(dir) = apply_preset {
-            self.apply_kit_preset(&dir);
-        }
-        if let Some(path) = load_path {
-            self.load_from(root, path);
-        }
-        if add_cidade {
-            self.add_cidade();
-        }
-        if add_quarteirao {
-            self.add_quarteirao();
-        }
-        if add_pessoas {
-            self.add_pessoas();
-        }
-        if add_veiculos {
-            self.add_veiculos();
-        }
-        if add_module {
-            let _ = self.add_selected_module();
-        }
-        if let Some(path) = import_path {
-            self.import_model(root, &path);
-        }
-        if rebuild_now {
-            self.rebuild(root);
-            self.status = "cena construída.".into();
-        }
-    }
-
-    // ── aba: câmera & luz ───────────────────────────────────────────────────
-
-    fn tab_camera(&mut self, ui: &mut egui::Ui, _root: &Path, p: Palette) {
-        let w = ui.available_width();
-        let (left, right) = cols(ui, (w * 0.5).max(340.0), p);
-        let mut changed = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-            egui::ScrollArea::vertical().id_salt("cine-cam-left").auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(520.0);
-                let shot = &mut self.project.shot;
-                chrome::panel_head(ui, Some(icons::TARGET), "câmera", p);
-                ui.add_space(3.0);
-                egui::Grid::new("cine-cam-form").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                    ui.label(RichText::new("lente").size(10.5).color(p.muted));
-                    if ui.add(egui::DragValue::new(&mut shot.lens).speed(0.5).range(8.0..=200.0).suffix(" mm")).changed() {
-                        changed = true;
-                    }
-                    ui.end_row();
-                    ui.label(RichText::new("aspecto").size(10.5).color(p.muted));
-                    if ui.add(egui::DragValue::new(&mut shot.aspect).speed(0.01).range(0.4..=4.0).max_decimals(3)).changed() {
-                        changed = true;
-                    }
-                    ui.end_row();
-                    ui.label(RichText::new("quadros").size(10.5).color(p.muted));
-                    ui.horizontal(|ui| {
-                        if ui.add(egui::DragValue::new(&mut shot.frames).speed(1.0).range(1..=4800)).changed() {
-                            changed = true;
-                        }
-                        ui.label(RichText::new("fps").size(10.0).color(p.faint));
-                        if ui.add(egui::DragValue::new(&mut shot.fps).speed(0.5).range(1.0..=60.0)).changed() {
-                            changed = true;
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(RichText::new("float").size(10.5).color(p.muted));
-                    if ui.add(egui::DragValue::new(&mut shot.float).speed(0.1).range(0.0..=10.0).suffix(" cm")).on_hover_text("deriva do drone e inclinação: centímetros e centésimos de grau").changed() {
-                        changed = true;
-                    }
-                    ui.end_row();
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("proporções:").size(9.5).color(p.faint));
-                    for (label, aspect) in [("2.39 cinema", 2.388f32), ("1.85", 1.85), ("16:9", 16.0 / 9.0), ("4:3", 4.0 / 3.0), ("1:1", 1.0), ("9:16", 9.0 / 16.0)] {
-                        if kit::quiet(ui, None, label, p).clicked() {
-                            shot.aspect = aspect;
-                            changed = true;
-                        }
-                    }
-                });
-                if ui.checkbox(&mut shot.ease, "ease (suaviza o movimento com smoothstep)").changed() {
-                    changed = true;
-                }
-
-                kit::hairline(ui, p);
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::FRAME), "chaves de câmera", p);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{}", shot.camera_keys.len())).monospace().size(9.5).color(p.faint));
-                    });
-                });
-                ui.label(RichText::new("a câmera vai da primeira à última chave; «at» é a posição (0..1) no movimento. chaves fora de ordem são reordenadas.").size(9.5).color(p.faint));
-                ui.add_space(3.0);
-                if shot.camera_keys.is_empty() {
-                    ui.label(RichText::new("sem chaves — a câmera usa a pose padrão do kit.").size(10.5).color(p.faint));
-                }
-                let mut remove_key: Option<usize> = None;
-                let nkeys = shot.camera_keys.len();
-                for (i, k) in shot.camera_keys.iter_mut().enumerate() {
-                    egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(8.0).inner_margin(8.0).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("chave {}", i + 1)).font(kit::medium(11.0)).color(p.text));
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("at").size(9.5).color(p.faint));
-                            if ui.add(egui::DragValue::new(&mut k.at).speed(0.01).range(0.0..=1.0).max_decimals(3)).changed() {
-                                changed = true;
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add_enabled_ui(nkeys > 1, |ui| {
-                                    if kit::icon_button_sized(ui, icons::TRASH_2, "remover chave", false, p, 22.0, 12.0).clicked() {
-                                        remove_key = Some(i);
-                                    }
-                                });
-                            });
-                        });
-                        ui.add_space(2.0);
-                        if vec3_row(ui, "posição", &mut k.loc, 1.0, " m", p) {
-                            changed = true;
-                        }
-                        if vec3_row(ui, "alvo", &mut k.look, 1.0, " m", p) {
-                            changed = true;
-                        }
-                    });
+                    let f = effective_frame(&self.project, self.frame);
+                    let (loc, look) = self.project.camera_at(f);
                     ui.add_space(4.0);
-                }
-                if let Some(i) = remove_key {
-                    if i < shot.camera_keys.len() && shot.camera_keys.len() > 1 {
-                        shot.camera_keys.remove(i);
-                        changed = true;
-                    }
-                }
-                if kit::button(ui, Some(icons::PLUS), "adicionar chave", p).clicked() {
-                    if let Some(last) = shot.camera_keys.last().cloned() {
-                        let at = if shot.camera_keys.len() >= 2 && last.at >= 0.999 {
-                            // encaixa no meio do último trecho (a ordenação põe a chave no lugar)
-                            let prev = shot.camera_keys[shot.camera_keys.len() - 2].at;
-                            ((prev + last.at) * 0.5).clamp(0.0, 1.0)
-                        } else if shot.camera_keys.len() == 1 {
-                            1.0
-                        } else {
-                            (last.at + 0.25).clamp(0.0, 1.0)
-                        };
-                        shot.camera_keys.push(CameraKey { at, loc: last.loc, look: last.look });
-                    } else {
-                        shot.camera_keys.push(CameraKey::default());
-                    }
-                    changed = true;
-                }
-                // mantém `at` crescente para a interpolação de `Project::camera_at`
-                {
-                    let keys = &mut shot.camera_keys;
-                    if keys.windows(2).any(|w| w[0].at > w[1].at) {
-                        keys.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
-                    }
-                }
-                ui.add_space(4.0);
-            });
-        });
-
-        ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
-            egui::ScrollArea::vertical().id_salt("cine-cam-right").auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(520.0);
-                let shot = &mut self.project.shot;
-                let look = &mut self.project.look;
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::SUN), "sol e céu", p);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::quiet(ui, None, "hora azul", p).clicked() {
-                            apply_blue_hour(shot, look);
-                            changed = true;
-                        }
-                        if kit::quiet(ui, None, "dia do kit", p).clicked() {
-                            shot.sun = cinematica::Sun::default();
-                            shot.sky = cinematica::Sky::default();
-                            look.haze = Haze::default();
-                            look.grade = Grade::default();
-                            changed = true;
-                        }
-                    });
+                    ui.label(
+                        RichText::new(format!(
+                            "no quadro {:.0}: câmera em ({:.0}, {:.0}, {:.0}) → alvo ({:.0}, {:.0}, {:.0})",
+                            f, loc[0], loc[1], loc[2], look[0], look[1], look[2]
+                        ))
+                        .monospace()
+                        .size(9.0)
+                        .color(p.faint),
+                    );
+                    ui.add_space(4.0);
                 });
-                ui.add_space(2.0);
-                if slider_f(ui, "elevação do sol", &mut shot.sun.elevation, -10.0..=90.0, 1, "°", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "direção da sombra", &mut shot.sun.shadow_direction, -180.0..=180.0, 1, "°", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "força do sol", &mut shot.sun.strength, 0.0..=20.0, 2, "", p) {
-                    changed = true;
-                }
-                if rgb_row(ui, "cor do sol", &mut shot.sun.color, p) {
-                    changed = true;
-                }
-                ui.add_space(2.0);
-                ui.label(RichText::new("elevação negativa é hora azul (sol abaixo do horizonte).").size(9.5).color(p.faint));
-                ui.add_space(6.0);
-                if slider_f(ui, "força do céu", &mut shot.sky.strength, 0.0..=1.0, 3, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "saturação do céu", &mut shot.sky.saturation, 0.0..=1.0, 2, "", p) {
-                    changed = true;
-                }
-                kit::hairline(ui, p);
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!(
-                        "sol {:.1}° · sombra {:.1}° · força {:.2} · cor {:.2}, {:.2}, {:.2} · céu {:.3} / {:.2}",
-                        shot.sun.elevation, shot.sun.shadow_direction, shot.sun.strength, shot.sun.color[0], shot.sun.color[1], shot.sun.color[2], shot.sky.strength, shot.sky.saturation
-                    ))
-                    .monospace()
-                    .size(9.5)
-                    .color(p.muted),
-                );
-                ui.add_space(4.0);
-                ui.label(RichText::new("o sol e o céu também iluminam a névoa (aba look: «luz do sol na névoa» e «luz do céu»).").size(9.5).color(p.faint));
-            });
         });
-
+        if do_cam_json {
+            let dir = cenas_dir(root);
+            let start = if dir.is_dir() {
+                dir
+            } else {
+                self.project_dir(root)
+            };
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("câmera do kit (camera.json)", &["json"])
+                .set_title("escolher camera.json (source/matchmove do kit)")
+                .set_directory(&start)
+                .pick_file()
+            {
+                self.apply_camera_json(&path);
+            }
+        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
+            self.live_viewport(ui, root, p);
+        });
         if changed {
             self.dirty = true;
         }
-        // resumo da pose no quadro escolhido para o render
-        let frames = self.project.shot.frames.max(1) as i64;
-        let f = if self.frame <= 0 {
-            self.project.default_frame()
-        } else {
-            self.frame.clamp(1, frames) as f32
-        };
-        let (loc, look) = self.project.camera_at(f);
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new(format!(
-                "no quadro {:.0}: câmera em ({:.0}, {:.0}, {:.0}) → alvo ({:.0}, {:.0}, {:.0})",
-                f, loc[0], loc[1], loc[2], look[0], look[1], look[2]
-            ))
-            .monospace()
-            .size(9.5)
-            .color(p.faint),
-        );
     }
 
-    // ── aba: look ───────────────────────────────────────────────────────────
+    // ── aba: look (controles à esquerda, prévia 3D à direita) ──────────────
 
-    fn tab_look(&mut self, ui: &mut egui::Ui, p: Palette) {
-        let w = ui.available_width();
-        let (left, right) = cols(ui, (w * 0.5).max(360.0), p);
+    fn tab_look(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let full = fill_rect(ui);
+        let w = full.width();
+        let left_w = if w >= 1000.0 {
+            390.0
+        } else if w >= 760.0 {
+            330.0
+        } else {
+            (w * 0.46).max(240.0)
+        };
+        let gap = 12.0;
+        let left = egui::Rect::from_min_size(full.min, egui::vec2(left_w, full.height()));
+        let right =
+            egui::Rect::from_min_max(egui::pos2(full.min.x + left_w + gap, full.min.y), full.max);
+        ui.painter().rect_filled(left, 10.0, p.bg_secondary);
+        ui.painter().rect_stroke(
+            left,
+            10.0,
+            Stroke::new(1.0_f32, p.border),
+            StrokeKind::Inside,
+        );
+        let left_inner = left.shrink(12.0);
         let mut changed = false;
-        let look = &mut self.project.look;
-
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-            egui::ScrollArea::vertical().id_salt("cine-look-left").auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(520.0);
-                let h = &mut look.haze;
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::ALIGN_JUSTIFY), "névoa", p);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::quiet(ui, Some(icons::ROTATE_CCW), "padrão", p).clicked() {
-                            *h = Haze::default();
-                            changed = true;
-                        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left_inner), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("cine-look-left")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(left_inner.width().max(120.0));
+                    let look = &mut self.project.look;
+                    let h = &mut look.haze;
+                    ui.horizontal(|ui| {
+                        chrome::panel_head(ui, Some(icons::ALIGN_JUSTIFY), "névoa volumétrica", p);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if kit::quiet(ui, Some(icons::ROTATE_CCW), "padrão", p).clicked() {
+                                *h = Haze::default();
+                                changed = true;
+                            }
+                        });
                     });
-                });
-                ui.label(RichText::new("ar volumétrico entre a câmera e a cena: densidade, altura, alcance, grumos e a luz que o acende.").size(9.5).color(p.faint));
-                ui.add_space(4.0);
-                if slider_f(ui, "dens (densidade)", &mut h.dens, 0.0..=0.008, 4, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "h0 (base)", &mut h.h0, -20.0..=80.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "hs (altura)", &mut h.hs, 4.0..=160.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "floor (piso)", &mut h.floor, 0.0..=1.0, 3, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "lo (banco)", &mut h.lo, 0.0..=1.0, 3, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "y0 (início)", &mut h.y0, -100.0..=200.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "y1 (fim)", &mut h.y1, -20.0..=400.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "near", &mut h.near, 1.0..=400.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "far", &mut h.far, 20.0..=2000.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "x_clear (clareira)", &mut h.x_clear, -200.0..=200.0, 1, " m", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "g (fase)", &mut h.g, -0.95..=0.95, 2, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "noise (grumos)", &mut h.noise, 0.0..=1.5, 2, "", p) {
-                    changed = true;
-                }
-                ui.add_space(4.0);
-                ui.label(RichText::new("luz do sol na névoa (rgb)").size(10.0).color(p.muted));
-                if rgb_row(ui, "sun", &mut h.sun, p) {
-                    changed = true;
-                }
-                if rgb_row(ui, "sky", &mut h.sky, p) {
-                    changed = true;
-                }
-                if vec3_row(ui, "cell (m)", &mut h.cell, 0.1, "", p) {
-                    changed = true;
-                }
-                ui.add_space(6.0);
-            });
-        });
+                    ui.label(RichText::new("poeira no ar entre a câmera e a cena. a prévia 3D aproxima a névoa; o render final usa os froxels completos.").size(11.0).color(p.faint));
+                    ui.add_space(6.0);
+                    if slider_f(ui, "densidade", &mut h.dens, 0.0..=0.008, 4, "", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "base (altura)", &mut h.h0, -20.0..=80.0, 1, " m", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "altura da névoa", &mut h.hs, 4.0..=160.0, 1, " m", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "início do alcance", &mut h.near, 1.0..=400.0, 1, " m", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "fim do alcance", &mut h.far, 20.0..=2000.0, 1, " m", p) {
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("luz do sol na névoa (rgb)").size(10.0).color(p.muted));
+                    if rgb_row(ui, "sol", &mut h.sun, p) {
+                        changed = true;
+                    }
+                    if rgb_row(ui, "céu", &mut h.sky, p) {
+                        changed = true;
+                    }
+                    egui::CollapsingHeader::new("ajustes avançados da névoa")
+                        .id_salt("cine-haze-adv")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            if slider_f(ui, "piso (floor)", &mut h.floor, 0.0..=1.0, 3, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "banco (lo)", &mut h.lo, 0.0..=1.0, 3, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "início y (y0)", &mut h.y0, -100.0..=200.0, 1, " m", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "fim y (y1)", &mut h.y1, -20.0..=400.0, 1, " m", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "clareira x", &mut h.x_clear, -200.0..=200.0, 1, " m", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "fase (g)", &mut h.g, -0.95..=0.95, 2, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "grumos (noise)", &mut h.noise, 0.0..=1.5, 2, "", p) {
+                                changed = true;
+                            }
+                            if vec3_row(ui, "célula (m)", &mut h.cell, 0.1, "", p) {
+                                changed = true;
+                            }
+                        });
 
+                    kit::hairline(ui, p);
+                    ui.add_space(4.0);
+                    let g = &mut look.grade;
+                    ui.horizontal(|ui| {
+                        chrome::panel_head(ui, Some(icons::CONTRAST), "grau de filme", p);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if kit::quiet(ui, Some(icons::ROTATE_CCW), "padrão", p).clicked() {
+                                *g = Grade::default();
+                                changed = true;
+                            }
+                        });
+                    });
+                    ui.label(RichText::new("O tratamento final da imagem: exposição, contraste, saturação, vinheta e grão. A prévia 3D aplica estes controles ao vivo (sem glow/grão); o render final aplica os oito passos.").size(11.0).color(p.faint));
+                    ui.add_space(4.0);
+                    if slider_f(ui, "exposição", &mut g.exposure, 0.2..=4.0, 2, "", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "contraste", &mut g.contrast, 0.5..=2.5, 2, "", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "saturação", &mut g.sat, 0.0..=2.5, 2, "", p) {
+                        changed = true;
+                    }
+                    if slider_f(ui, "vinheta", &mut g.vig, 0.0..=1.2, 2, "", p) {
+                        changed = true;
+                    }
+                    egui::CollapsingHeader::new("ajustes avançados do grau")
+                        .id_salt("cine-grade-adv")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            if slider_f(ui, "pivô do contraste", &mut g.pivot, 0.05..=0.95, 2, "", p) {
+                                changed = true;
+                            }
+                            if rgb_row(ui, "sombras (shadow)", &mut g.shadow, p) {
+                                changed = true;
+                            }
+                            if rgb_row(ui, "altas luzes (high)", &mut g.high, p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "queimar cantos (burn)", &mut g.burn, 0.0..=1.0, 2, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "grão", &mut g.grain, 0.0..=0.05, 4, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "brilho (glow)", &mut g.glow, 0.0..=0.6, 3, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "lift", &mut g.lift, 0.0..=0.03, 4, "", p) {
+                                changed = true;
+                            }
+                            if slider_f(ui, "preto (black)", &mut g.black, 0.0..=0.2, 3, "", p) {
+                                changed = true;
+                            }
+                        });
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("No render final (aba render), névoa e grau podem ser ligados ou desligados para comparar.").size(10.5).color(p.faint));
+                });
+        });
         ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
-            egui::ScrollArea::vertical().id_salt("cine-look-right").auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(520.0);
-                let g = &mut look.grade;
-                ui.horizontal(|ui| {
-                    chrome::panel_head(ui, Some(icons::CONTRAST), "grau", p);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::quiet(ui, Some(icons::ROTATE_CCW), "padrão", p).clicked() {
-                            *g = Grade::default();
-                            changed = true;
-                        }
-                    });
-                });
-                ui.label(RichText::new("o grau de filme em oito passos: brilho, vinheta, exposição, saturação, contraste, tom dividido, curva e grão.").size(9.5).color(p.faint));
-                ui.add_space(4.0);
-                if slider_f(ui, "exposure", &mut g.exposure, 0.2..=4.0, 2, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "contrast", &mut g.contrast, 0.5..=2.5, 2, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "pivot", &mut g.pivot, 0.05..=0.95, 2, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "sat", &mut g.sat, 0.0..=2.5, 2, "", p) {
-                    changed = true;
-                }
-                if rgb_row(ui, "shadow", &mut g.shadow, p) {
-                    changed = true;
-                }
-                if rgb_row(ui, "high", &mut g.high, p) {
-                    changed = true;
-                }
-                if slider_f(ui, "vig (vinheta)", &mut g.vig, 0.0..=1.2, 2, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "burn (cantos)", &mut g.burn, 0.0..=1.0, 2, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "grain", &mut g.grain, 0.0..=0.05, 4, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "glow", &mut g.glow, 0.0..=0.6, 3, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "lift", &mut g.lift, 0.0..=0.03, 4, "", p) {
-                    changed = true;
-                }
-                if slider_f(ui, "black", &mut g.black, 0.0..=0.2, 3, "", p) {
-                    changed = true;
-                }
-                ui.add_space(6.0);
-                ui.label(RichText::new("névoa e grau podem ser ligados e desligados no render (aba render) para comparar.").size(9.5).color(p.faint));
-            });
+            self.live_viewport(ui, root, p);
         });
-
         if changed {
             self.dirty = true;
         }
@@ -2676,25 +4870,41 @@ impl CineState {
     // ── aba: render ─────────────────────────────────────────────────────────
 
     fn tab_render(&mut self, ui: &mut egui::Ui, root: &Path, ctx: &egui::Context, p: Palette) {
-        let (left, right) = cols(ui, 330.0, p);
+        let full = fill_rect(ui);
+        let left_w = if full.width() >= 960.0 { 368.0 } else { 316.0 };
+        let gap = 12.0;
+        let left = egui::Rect::from_min_size(full.min, egui::vec2(left_w, full.height()));
+        let right =
+            egui::Rect::from_min_max(egui::pos2(full.min.x + left_w + gap, full.min.y), full.max);
+        ui.painter().rect_filled(left, 10.0, p.bg_secondary);
+        ui.painter().rect_stroke(
+            left,
+            10.0,
+            Stroke::new(1.0_f32, p.border),
+            StrokeKind::Inside,
+        );
+        let left_inner = left.shrink(12.0);
+        let right = right.shrink2(egui::vec2(2.0, 0.0));
         let mut start_preview = false;
         let mut start_final = false;
         let mut pick_save = false;
         let busy = self.job.is_some();
         let frames = self.project.shot.frames.max(1) as i64;
 
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left_inner), |ui| {
             egui::ScrollArea::vertical().id_salt("cine-render-left").auto_shrink([false, false]).show(ui, |ui| {
-                chrome::panel_head(ui, Some(icons::CLAPPERBOARD), "render", p);
-                ui.add_space(3.0);
-                egui::Grid::new("cine-render-form").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label(RichText::new("largura").size(10.5).color(p.muted));
+                ui.set_width(left_inner.width().max(140.0));
+                chrome::panel_head(ui, Some(icons::CLAPPERBOARD), "render final (path tracer)", p);
+                ui.label(RichText::new("O render cinematográfico de verdade: mapas procedurais, ray tracing, névoa em froxels e grau completo. Para editar a cidade ao vivo, use a prévia 3D da aba cena.").size(11.0).color(p.faint));
+                ui.add_space(6.0);
+                egui::Grid::new("cine-render-form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label(RichText::new("largura").size(11.5).color(p.muted));
                     ui.add(egui::DragValue::new(&mut self.render_w).speed(4.0).range(64..=3840).suffix(" px"));
                     ui.end_row();
-                    ui.label(RichText::new("amostras").size(10.5).color(p.muted));
+                    ui.label(RichText::new("amostras").size(11.5).color(p.muted));
                     ui.add(egui::DragValue::new(&mut self.render_spp).speed(0.5).range(1..=256).suffix(" spp"));
                     ui.end_row();
-                    ui.label(RichText::new("quadro").size(10.5).color(p.muted));
+                    ui.label(RichText::new("quadro").size(11.5).color(p.muted));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.frame).speed(1.0).range(0..=frames));
                         if kit::quiet(ui, None, "meio", p).on_hover_text("o quadro do meio do movimento (0 = automático)").clicked() {
@@ -2703,31 +4913,30 @@ impl CineState {
                     });
                     ui.end_row();
                 });
-                ui.label(RichText::new(format!("0 = quadro do meio ({}); o movimento vai de 1 a {}.", self.project.default_frame().round() as i64, frames)).size(9.5).color(p.faint));
-                ui.add_space(4.0);
+                ui.label(RichText::new(format!("0 = quadro do meio ({}); o movimento vai de 1 a {}.", self.project.default_frame().round() as i64, frames)).size(10.5).color(p.faint));
+                ui.add_space(6.0);
                 ui.checkbox(&mut self.opt_haze, "névoa volumétrica");
                 ui.checkbox(&mut self.opt_grade, "grau de filme");
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 ui.add_enabled_ui(!busy, |ui| {
-                    ui.horizontal(|ui| {
-                        if kit::primary(ui, "prévia", p).clicked() {
-                            start_preview = true;
-                        }
-                        if kit::button(ui, Some(icons::SPARKLES), "renderizar final", p).clicked() {
-                            start_final = true;
-                        }
-                    });
+                    if kit::button(ui, Some(icons::IMAGE), "render de teste", p).clicked() {
+                        start_preview = true;
+                    }
+                    ui.add_space(4.0);
+                    if kit::primary_icon(ui, icons::SPARKLES, "renderizar final", p).clicked() {
+                        start_final = true;
+                    }
                 });
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 ui.label(
                     RichText::new(format!(
-                        "prévia: {} px · {} spp (largura e amostras acima). final: {} px · {} spp (mínimo 1200 px e 48 spp).",
+                        "teste: {} px · {} spp. final: {} px · {} spp (mínimo 1200 px e 48 spp). path tracer em CPU — use a prévia 3D ao vivo para editar.",
                         self.render_w,
                         self.render_spp,
                         self.render_w.max(1200),
                         self.render_spp.max(48)
                     ))
-                    .size(9.5)
+                    .size(10.5)
                     .color(p.faint),
                 );
                 ui.add_space(8.0);
@@ -2735,23 +4944,23 @@ impl CineState {
                     progress_bar(ui, self.progress, p);
                     ui.add_space(3.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{:.0}%", self.progress * 100.0)).monospace().size(10.0).color(p.text));
-                        ui.label(RichText::new(format!("{} · {}", job.label, self.progress_label)).size(10.0).color(p.muted));
+                        ui.label(RichText::new(format!("{:.0}%", self.progress * 100.0)).monospace().size(10.5).color(p.text));
+                        ui.label(RichText::new(format!("{} · {}", job.label, self.progress_label)).size(10.5).color(p.muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{:.1} s", job.started.elapsed().as_secs_f32())).monospace().size(9.5).color(p.faint));
+                            ui.label(RichText::new(format!("{:.1} s", job.started.elapsed().as_secs_f32())).monospace().size(10.0).color(p.faint));
                         });
                     });
-                    ui.label(RichText::new("roda em segundo plano; pode trocar de aba enquanto isso.").size(9.5).color(p.faint));
+                    ui.label(RichText::new("roda em segundo plano; você pode trocar de aba enquanto isso.").size(10.5).color(p.faint));
                 } else if !self.render_info.is_empty() {
-                    ui.label(RichText::new(&self.render_info).size(10.0).color(p.muted));
+                    ui.label(RichText::new(&self.render_info).size(10.5).color(p.muted));
                 } else {
-                    ui.label(RichText::new("nenhum render ainda.").size(10.0).color(p.faint));
+                    ui.label(RichText::new("nenhum render ainda.").size(10.5).color(p.faint));
                 }
                 if let Some(e) = &self.render_error {
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(kit::icon(icons::TRIANGLE_ALERT, 11.0).color(p.error));
-                        ui.label(RichText::new(e).size(10.0).color(p.error));
+                        ui.label(kit::icon(icons::TRIANGLE_ALERT, 12.0).color(p.error));
+                        ui.label(RichText::new(e).size(10.5).color(p.error));
                     });
                 }
                 ui.add_space(8.0);
@@ -2760,9 +4969,9 @@ impl CineState {
                         pick_save = true;
                     }
                 });
-                ui.label(RichText::new(format!("padrão: Dev/cenas/saidas/{}_render.png", self.slug())).monospace().size(9.0).color(p.faint));
+                ui.label(RichText::new(format!("padrão: Dev/cenas/saidas/{}_render.png", self.slug())).monospace().size(10.0).color(p.faint));
                 if let Some(last) = &self.last_png {
-                    ui.label(RichText::new(format!("último salvo: {}", rel_to(root, last))).monospace().size(9.0).color(p.faint));
+                    ui.label(RichText::new(format!("último salvo: {}", rel_to(root, last))).monospace().size(10.0).color(p.faint));
                 }
                 ui.add_space(8.0);
             });
@@ -2790,13 +4999,13 @@ impl CineState {
                     ui.vertical_centered(|ui| {
                         egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(12.0).inner_margin(18.0).show(ui, |ui| {
                             ui.set_width(360.0);
-                            ui.label(RichText::new(if busy { "renderizando…" } else { "nenhuma prévia ainda" }).font(kit::serif(22.0)).color(p.text));
+                            ui.label(RichText::new(if busy { "renderizando…" } else { "nenhum render de teste ainda" }).font(kit::serif(22.0)).color(p.text));
                             ui.add_space(4.0);
                             ui.label(
                                 RichText::new(if busy {
-                                    "o render roda em segundo plano; a imagem aparece aqui quando fica pronta."
+                                    "o path tracer roda em segundo plano; a imagem aparece aqui quando fica pronta."
                                 } else {
-                                    "escolha a largura e as amostras à esquerda e clique em prévia. a imagem aparece aqui ao terminar."
+                                    "escolha a largura e as amostras à esquerda e clique em «render de teste». a imagem aparece aqui ao terminar."
                                 })
                                 .size(11.0)
                                 .color(p.muted),
@@ -2855,7 +5064,7 @@ impl CineState {
                     if let Some(still) = &self.still {
                         ui.label(RichText::new(format!("último render na memória: {}×{} px — {}", still.w, still.h, self.render_info)).size(10.5).color(p.muted));
                     } else {
-                        ui.label(RichText::new("nenhum render na memória ainda — faça uma prévia ou o final na aba render.").size(10.5).color(p.faint));
+                        ui.label(RichText::new("nenhum render de teste ainda — faça um render de teste ou o final na aba render.").size(10.5).color(p.faint));
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -3013,23 +5222,6 @@ fn fill_rect(ui: &egui::Ui) -> egui::Rect {
     r
 }
 
-/// Duas colunas com um fio entre elas: a esquerda com a largura pedida, a
-/// direita com o resto. Devolve os dois retângulos já com margem interna.
-fn cols(ui: &mut egui::Ui, left_w: f32, p: Palette) -> (egui::Rect, egui::Rect) {
-    let full = fill_rect(ui);
-    let w = full.width();
-    let lw = left_w.clamp(120.0, (w - 120.0).max(120.0));
-    let left = egui::Rect::from_min_max(full.min, egui::pos2(full.min.x + lw, full.max.y));
-    let right = egui::Rect::from_min_max(egui::pos2(left.max.x + 1.0, full.min.y), full.max);
-    ui.painter()
-        .vline(left.max.x, left.y_range(), Stroke::new(1.0_f32, p.border));
-    ui.allocate_rect(full, Sense::hover());
-    (
-        left.shrink2(egui::vec2(10.0, 8.0)),
-        right.shrink2(egui::vec2(14.0, 8.0)),
-    )
-}
-
 fn card(ui: &mut egui::Ui, p: Palette, glyph: &str, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(p.bg_secondary)
@@ -3044,6 +5236,94 @@ fn card(ui: &mut egui::Ui, p: Palette, glyph: &str, title: &str, add: impl FnOnc
         });
 }
 
+/// Botão largo de ação secundária (usado em «adicionar peça»): 36 px de altura, ícone de acento.
+fn wide_button(ui: &mut egui::Ui, glyph: &str, label: &str, p: Palette) -> egui::Response {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        glyph,
+        0.0,
+        egui::TextFormat {
+            font_id: kit::icon_font(15.0),
+            color: p.accent_strong,
+            valign: egui::Align::Center,
+            ..Default::default()
+        },
+    );
+    job.append(
+        label,
+        8.0,
+        egui::TextFormat {
+            font_id: kit::medium(13.0),
+            color: p.text,
+            valign: egui::Align::Center,
+            ..Default::default()
+        },
+    );
+    let r = ui.add(
+        egui::Button::new(job)
+            .frame(true)
+            .corner_radius(8.0)
+            .min_size(egui::vec2(ui.available_width(), 36.0)),
+    );
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+/// Texto truncado por largura aproximada (caracteres por px), sem quebrar linha.
+fn fit_text(s: &str, width: f32, char_w: f32) -> String {
+    let max = ((width / char_w).floor() as usize).max(1);
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max.saturating_sub(1)).collect();
+        format!("{cut}…")
+    }
+}
+
+/// Linha de atalho do inspetor: tecla/ação à esquerda, descrição à direita.
+fn shortcut_row(ui: &mut egui::Ui, key: &str, desc: &str, p: Palette) {
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [104.0, 22.0],
+            egui::Label::new(RichText::new(key).font(kit::medium(11.0)).color(p.muted)),
+        );
+        ui.label(RichText::new(desc).size(11.0).color(p.faint));
+    });
+}
+
+/// Campo vetorial empilhado do inspetor (rótulo acima, X/Y/Z com 28 px de altura).
+fn axis_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut [f32; 3],
+    speed: f64,
+    suffix: &'static str,
+    p: Palette,
+) -> bool {
+    let mut changed = false;
+    ui.label(RichText::new(label).size(11.0).color(p.muted));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let total = ui.available_width().max(90.0);
+        let w = ((total - 8.0) / 3.0).max(28.0);
+        for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+            let mut dv = egui::DragValue::new(&mut v[k])
+                .speed(speed)
+                .prefix(format!("{axis} "))
+                .max_decimals(2);
+            if !suffix.is_empty() {
+                dv = dv.suffix(suffix);
+            }
+            if ui.add_sized([w, 28.0], dv).changed() {
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 fn slider_f(
     ui: &mut egui::Ui,
     label: &str,
@@ -3056,15 +5336,15 @@ fn slider_f(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.add_sized(
-            [140.0, 18.0],
-            egui::Label::new(RichText::new(label).size(10.5).color(p.muted)),
+            [132.0, 20.0],
+            egui::Label::new(RichText::new(label).size(11.5).color(p.muted)),
         );
-        let avail = (ui.available_width() - 6.0).clamp(130.0, 300.0);
+        let avail = (ui.available_width() - 6.0).clamp(110.0, 320.0);
         let mut s = egui::Slider::new(v, range).fixed_decimals(decimals);
         if !suffix.is_empty() {
             s = s.suffix(suffix);
         }
-        if ui.add_sized([avail, 18.0], s).changed() {
+        if ui.add_sized([avail, 20.0], s).changed() {
             changed = true;
         }
     });
@@ -3075,20 +5355,20 @@ fn rgb_row(ui: &mut egui::Ui, label: &str, c: &mut [f32; 3], p: Palette) -> bool
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.add_sized(
-            [140.0, 18.0],
-            egui::Label::new(RichText::new(label).size(10.5).color(p.muted)),
+            [132.0, 22.0],
+            egui::Label::new(RichText::new(label).size(11.5).color(p.muted)),
         );
         if ui.color_edit_button_rgb(c).changed() {
             changed = true;
         }
         let sw = Color32::from_rgb(f2u8(c[0] / 1.5), f2u8(c[1] / 1.5), f2u8(c[2] / 1.5));
-        let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 10.0), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 10.0), Sense::hover());
         ui.painter().rect_filled(r, 2.0, sw);
         ui.label(
             RichText::new(format!("{:.2}, {:.2}, {:.2}", c[0], c[1], c[2]))
                 .monospace()
-                .size(9.5)
-                .color(p.faint),
+                .size(10.0)
+                .color(p.muted),
         );
     });
     changed
@@ -3106,8 +5386,8 @@ fn vec3_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.add_sized(
-            [54.0, 18.0],
-            egui::Label::new(RichText::new(label).size(9.5).color(p.faint)),
+            [66.0, 20.0],
+            egui::Label::new(RichText::new(label).size(11.0).color(p.muted)),
         );
         for (k, axis) in ["x ", "y ", "z "].iter().enumerate() {
             let mut dv = egui::DragValue::new(&mut v[k])
@@ -3132,12 +5412,12 @@ fn field_u32(
     range: std::ops::RangeInclusive<u32>,
     p: Palette,
 ) {
-    ui.label(RichText::new(label).size(10.5).color(p.muted));
+    ui.label(RichText::new(label).size(11.5).color(p.muted));
     ui.add(egui::DragValue::new(v).speed(0.15).range(range));
 }
 
 fn field_i64(ui: &mut egui::Ui, label: &str, v: &mut i64, p: Palette) {
-    ui.label(RichText::new(label).size(10.5).color(p.muted));
+    ui.label(RichText::new(label).size(11.5).color(p.muted));
     ui.add(egui::DragValue::new(v).speed(1.0).range(0..=999_999));
 }
 
@@ -3150,7 +5430,7 @@ fn field_f32(
     suffix: &'static str,
     p: Palette,
 ) {
-    ui.label(RichText::new(label).size(10.5).color(p.muted));
+    ui.label(RichText::new(label).size(11.5).color(p.muted));
     let mut dv = egui::DragValue::new(v)
         .speed(speed)
         .range(range)
@@ -3159,138 +5439,6 @@ fn field_f32(
         dv = dv.suffix(suffix);
     }
     ui.add(dv);
-}
-
-/// Uma entrada do cenário: olho, nome, gerador/modelo, semente, posição, rotação e
-/// escala. Devolve (mudou, remover).
-fn scene_entry_ui(ui: &mut egui::Ui, e: &mut SceneEntry, p: Palette) -> (bool, bool) {
-    let mut changed = false;
-    let mut remove = false;
-    egui::Frame::new()
-        .fill(p.bg_secondary)
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .corner_radius(8.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                if chrome::eye(ui, e.visible, p).clicked() {
-                    e.visible = !e.visible;
-                    changed = true;
-                }
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut e.name)
-                        .desired_width(150.0)
-                        .hint_text("nome"),
-                );
-                if r.changed() {
-                    changed = true;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if kit::icon_button_sized(
-                        ui,
-                        icons::TRASH_2,
-                        "remover da cena",
-                        false,
-                        p,
-                        22.0,
-                        12.0,
-                    )
-                    .clicked()
-                    {
-                        remove = true;
-                    }
-                });
-            });
-            let kind = match (e.generator.as_deref(), e.model.as_deref()) {
-                (Some(g), _) if !g.is_empty() => format!("gerador · {g}"),
-                (_, Some(m)) if !m.is_empty() => format!("modelo · {m}"),
-                _ => "sem gerador nem modelo".to_string(),
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&kind).monospace().size(9.0).color(
-                    if e.generator.is_some() || e.model.is_some() {
-                        p.faint
-                    } else {
-                        p.error
-                    },
-                ));
-                if e.generator.is_some() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut e.seed)
-                                    .speed(1.0)
-                                    .range(0..=999_999)
-                                    .prefix("semente "),
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                    });
-                }
-            });
-            match e.generator.as_deref() {
-                Some("cidade") => {
-                    ui.label(
-                        RichText::new(cidade_summary(&e.params))
-                            .size(9.0)
-                            .color(p.faint),
-                    );
-                }
-                Some("pessoas") => {
-                    ui.label(
-                        RichText::new(pessoas_summary(&e.params))
-                            .size(9.0)
-                            .color(p.faint),
-                    );
-                }
-                Some("veiculos") => {
-                    let module_mode = ["kind", "tipo", "preview"]
-                        .iter()
-                        .any(|k| e.params.get(*k).is_some());
-                    let text = if module_mode {
-                        module_summary("veiculos", &e.params)
-                    } else {
-                        veiculos_summary(&e.params)
-                    };
-                    ui.label(RichText::new(text).size(9.0).color(p.faint))
-                        .on_hover_text(
-                            "posição, rotação e escala editáveis como nas demais entradas.",
-                        );
-                }
-                Some(g) if kit_module_by_id(g).is_some() => {
-                    ui.label(
-                        RichText::new(module_summary(g, &e.params))
-                            .size(9.0)
-                            .color(p.faint),
-                    )
-                    .on_hover_text("posição, rotação e escala editáveis como nas demais entradas.");
-                }
-                Some(_) if !e.params.is_null() => {
-                    let raw = e.params.to_string();
-                    let cut: String = raw.chars().take(120).collect();
-                    ui.label(
-                        RichText::new(format!("params {cut}"))
-                            .size(9.0)
-                            .color(p.faint),
-                    );
-                }
-                _ => {}
-            }
-            ui.add_space(2.0);
-            if vec3_row(ui, "posição", &mut e.location, 0.5, "", p) {
-                changed = true;
-            }
-            if vec3_row(ui, "rotação", &mut e.rotation, 1.0, "°", p) {
-                changed = true;
-            }
-            if vec3_row(ui, "escala", &mut e.scale, 0.01, "", p) {
-                changed = true;
-            }
-        });
-    (changed, remove)
 }
 
 fn progress_bar(ui: &mut egui::Ui, frac: f32, p: Palette) {
@@ -3832,6 +5980,46 @@ mod tests {
     }
 
     #[test]
+    fn camera_json_do_kit_troca_chaves_e_lente() {
+        let cam_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("cinematica/exemplos/kit/camera.json");
+        assert!(cam_path.is_file(), "{}", cam_path.display());
+        let mut s = CineState::default();
+        assert!(s.apply_camera_json(&cam_path));
+        assert_eq!(
+            s.project.shot.camera_keys.len(),
+            s.project.shot.frames as usize
+        );
+        assert!((s.project.shot.lens - 31.880_937).abs() < 1e-3);
+        assert!(s.dirty);
+        assert!(s.status.contains("câmera do kit aplicada"));
+        let keys = &s.project.shot.camera_keys;
+        let k0 = &keys[0];
+        let km = &keys[keys.len() / 2];
+        assert!(k0.loc.iter().chain(k0.look.iter()).all(|v| v.is_finite()));
+        assert!(
+            (k0.loc[1] - km.loc[1]).abs() > 1.0,
+            "o movimento do camera.json deveria deslocar a câmera: {:?} vs {:?}",
+            k0.loc,
+            km.loc
+        );
+        // determinístico
+        let first = s.project.shot.camera_keys[0].loc;
+        assert!(s.apply_camera_json(&cam_path));
+        assert!((s.project.shot.camera_keys[0].loc[1] - first[1]).abs() < 1e-6);
+        // inválido não destrói as chaves/lente atuais
+        let d = tempfile::tempdir().unwrap();
+        let bad = d.path().join("camera.json");
+        std::fs::write(&bad, "{ não é json").unwrap();
+        let n = s.project.shot.camera_keys.len();
+        let lens = s.project.shot.lens;
+        assert!(!s.apply_camera_json(&bad));
+        assert_eq!(s.project.shot.camera_keys.len(), n);
+        assert_eq!(s.project.shot.lens, lens);
+        assert!(s.status.contains("não consegui abrir camera.json"));
+    }
+
+    #[test]
     fn add_selected_module_usa_estado_selecionado() {
         let mut s = CineState::default();
         assert_eq!(s.module_seed, 7);
@@ -3846,5 +6034,414 @@ mod tests {
         assert_eq!(e.generator.as_deref(), Some("harbour"));
         assert_eq!(e.seed, 13);
         assert_eq!(e.params["module"], "cranes");
+    }
+
+    #[test]
+    fn inspetor_valida_e_aplica_params_sem_quebrar() {
+        let mut s = CineState::default();
+        s.add_module("kit_roof", 3, r#"{"kind":"tank_wood"}"#)
+            .unwrap();
+        let idx = s.project.scene.objects.len() - 1;
+        s.select_entry(Some(idx));
+        assert_eq!(s.selected, Some(idx));
+        assert_eq!(s.params_edit_for, None);
+        s.params_edit = r#"{"kind":"vent_stack","x":1}"#.into();
+        s.apply_params_edit(idx);
+        assert_eq!(s.project.scene.objects[idx].params["kind"], "vent_stack");
+        assert_eq!(s.project.scene.objects[idx].params["x"], 1);
+        assert!(s.params_error.is_none());
+        assert!(s.dirty && s.build_dirty);
+        // inválido: os params atuais ficam intactos e o erro aparece no inspetor
+        s.params_edit = "{ isto não é json".into();
+        s.apply_params_edit(idx);
+        assert_eq!(s.project.scene.objects[idx].params["kind"], "vent_stack");
+        assert!(s
+            .params_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("JSON inválido"));
+        // não-objeto também é rejeitado
+        s.params_edit = "[1, 2, 3]".into();
+        s.apply_params_edit(idx);
+        assert!(s.params_error.as_deref().unwrap_or("").contains("objeto"));
+        assert_eq!(s.project.scene.objects[idx].params["kind"], "vent_stack");
+        // vazio vira Null (padrão do gerador)
+        s.params_edit = "   ".into();
+        s.apply_params_edit(idx);
+        assert!(s.project.scene.objects[idx].params.is_null());
+        assert!(s.params_error.is_none());
+        // parse direto
+        assert!(parse_inspector_params("null").unwrap().is_null());
+        assert!(parse_inspector_params(r#"{"a":1}"#).unwrap().is_object());
+        // índice fora do intervalo não entra em pânico
+        s.apply_params_edit(999);
+    }
+
+    #[test]
+    fn viewport_pick_at_mapeia_pixels_do_quadro_para_entradas() {
+        let proj = starter_project();
+        let mut v = ViewState::new(&proj);
+        v.ids_w = 2;
+        v.ids_h = 2;
+        v.ids = vec![0, u32::MAX, 1, u32::MAX];
+        v.bounds = vec![None, None];
+        v.frame_cam = Some(ViewCamera {
+            loc: [0.0, -5.0, 0.0],
+            look: [0.0; 3],
+            lens: 32.0,
+            aspect: 1.0,
+        });
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        assert_eq!(v.pick_at(egui::pos2(25.0, 25.0), area), Some(0));
+        assert_eq!(v.pick_at(egui::pos2(25.0, 75.0), area), Some(1));
+        assert_eq!(v.pick_at(egui::pos2(75.0, 25.0), area), None);
+        assert_eq!(v.pick_at(egui::pos2(150.0, 25.0), area), None);
+        // sem quadro/câmera não há pick
+        v.frame_cam = None;
+        assert_eq!(v.pick_at(egui::pos2(25.0, 25.0), area), None);
+    }
+
+    #[test]
+    fn camera_livre_orbita_e_enquadra_pela_caixa() {
+        let mut s = CineState::default();
+        let cam0 = OrbitCam::from_shot(&s.project, s.project.default_frame());
+        let vc = cam0.view_camera(32.0, 1.5);
+        assert_eq!(vc.look, cam0.target);
+        let d = (vc.loc[0] - cam0.target[0]).powi(2)
+            + (vc.loc[1] - cam0.target[1]).powi(2)
+            + (vc.loc[2] - cam0.target[2]).powi(2);
+        assert!((d.sqrt() - cam0.dist).abs() < 1e-2, "{d}");
+        s.view.bounds = vec![Some(([-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]))];
+        s.select_entry(Some(0));
+        s.focus_entry(0);
+        assert_eq!(s.view.cam_mode, CamMode::Free);
+        assert!(s.view.orbit.target[0].abs() < 1e-3);
+        assert!((s.view.orbit.target[2] - 10.0).abs() < 1e-3);
+        assert!(s.view.orbit.dist > 10.0);
+        s.frame_scene(None);
+        assert!(s.view.orbit.dist > 10.0);
+        // sem bounds não quebra e volta ao enquadramento do shot
+        s.view.bounds.clear();
+        s.frame_scene(Some(0));
+        assert_eq!(s.view.cam_mode, CamMode::Free);
+    }
+
+    #[test]
+    fn transporte_do_shot_toca_avanca_e_respeita_loop() {
+        let mut s = CineState::default();
+        s.project.shot.frames = 10;
+        s.project.shot.fps = 10.0;
+        s.frame = 1;
+        s.view.cam_mode = CamMode::Free;
+        s.start_play();
+        assert!(s.playing);
+        assert_eq!(s.view.cam_mode, CamMode::Shot);
+        assert_eq!(s.frame, 1);
+        s.advance_playback_dt(0.5); // +5 quadros a 10 fps
+        assert_eq!(s.frame, 6);
+        // com loop, passa do fim e volta ao começo
+        s.advance_playback_dt(0.5); // 11 → 1 + 1 = 2
+        assert_eq!(s.frame, 2);
+        assert!(s.playing);
+        // sem loop, para no último quadro
+        s.play_loop = false;
+        s.play_pos = 9.5;
+        s.advance_playback_dt(0.2); // 11.5 → 10
+        assert_eq!(s.frame, 10);
+        assert!(!s.playing);
+        assert!(s.play_last.is_none());
+        // tocar de novo a partir do fim recomeça do quadro 1
+        s.start_play();
+        assert!(s.playing);
+        assert_eq!(s.frame, 1);
+        s.pause_play();
+        assert!(!s.playing);
+        // pausado não avança
+        s.advance_playback_dt(1.0);
+        assert_eq!(s.frame, 1);
+    }
+
+    #[test]
+    fn previa_injeta_o_quadro_no_trafego_sem_sujar_o_projeto() {
+        let mut s = CineState::default();
+        s.add_module("traffic", 7, r#"{"quantidade":4,"estacionados":false}"#)
+            .unwrap();
+        let idx = s.project.scene.objects.len() - 1;
+        let p0 = project_for_frame(&s.project, 42.0);
+        assert_eq!(p0.scene.objects[idx].params["frame"], 42);
+        assert!(
+            s.project.scene.objects[idx].params.get("frame").is_none(),
+            "o projeto salvo não recebe o frame da prévia"
+        );
+        let p1 = project_for_frame(&s.project, 43.0);
+        assert_eq!(p1.scene.objects[idx].params["frame"], 43);
+        assert_ne!(view_struct_sig(&p0), view_struct_sig(&p1));
+        assert_eq!(
+            view_struct_sig(&p0),
+            view_struct_sig(&project_for_frame(&s.project, 42.0))
+        );
+    }
+
+    #[test]
+    fn dialogo_adicionar_peca_e_abas_com_previa_desenham_sem_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Palette::new(&Default::default());
+        for tab in [CineTab::Cena, CineTab::Camera, CineTab::Look] {
+            for kind in 0..5usize {
+                let ctx = egui::Context::default();
+                let mut s = CineState {
+                    init: true,
+                    tab,
+                    selected: Some(0),
+                    show_add: tab == CineTab::Cena,
+                    add_kind: kind,
+                    ..Default::default()
+                };
+                if kind == 4 {
+                    s.module_params = "{ quebrado".into();
+                }
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                    let _ = s.ui(ui, d.path(), p);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn previa_3d_ao_vivo_gera_quadro_e_reage_a_camera_sem_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let p = Palette::new(&Default::default());
+        let ctx = egui::Context::default();
+        let mut s = CineState {
+            init: true,
+            tab: CineTab::Cena,
+            ..Default::default()
+        };
+        let pump = |s: &mut CineState, cond: &dyn Fn(&CineState) -> bool| -> bool {
+            for _ in 0..200 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                    let _ = s.ui(ui, root, p);
+                });
+                if cond(s) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            cond(s)
+        };
+        assert!(
+            pump(&mut s, &|s| s.view.tex.is_some() && !s.view.in_flight),
+            "a prévia 3D não gerou quadro: erro={:?} info={}",
+            s.view.error,
+            s.view.info
+        );
+        assert_eq!(s.view.ids.len(), s.view.ids_w * s.view.ids_h);
+        assert!(
+            s.view.ids.contains(&0),
+            "o quarteirão deveria aparecer no quadro da prévia"
+        );
+        assert!(s.view.bounds.first().is_some_and(|b| b.is_some()));
+        assert!(s.view.info.contains("tri"), "info: {}", s.view.info);
+        // orbitar muda a câmera e re-renderiza no worker (sem reconstruir a cena)
+        let old_ids = s.view.ids.clone();
+        let gen0 = s.view.generation;
+        s.view.orbit.yaw += 0.9;
+        assert!(
+            pump(&mut s, &|s| {
+                s.view.generation > gen0 && !s.view.in_flight && s.view.ids != old_ids
+            }),
+            "a prévia não reagiu à câmera: gen {} info {}",
+            s.view.generation,
+            s.view.info
+        );
+        assert!(s.view.error.is_none(), "{:?}", s.view.error);
+        // mudar a cena (adicionar peça) refaz a cena no worker e mantém a prévia
+        s.add_module(
+            "street",
+            3,
+            r#"{"ground":true,"plaza":false,"furnish":false}"#,
+        )
+        .unwrap();
+        let gen1 = s.view.generation;
+        assert!(
+            pump(&mut s, &|s| {
+                s.view.generation > gen1 && !s.view.in_flight && s.view.tex.is_some()
+            }),
+            "a prévia não reagiu à cena nova: gen {} info {}",
+            s.view.generation,
+            s.view.info
+        );
+        assert!(s.view.bounds.get(1).is_some_and(|b| b.is_some()));
+    }
+
+    #[test]
+    fn previa_3d_interage_com_ponteiro_seleciona_move_e_move_a_vista() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let p = Palette::new(&Default::default());
+        let ctx = egui::Context::default();
+        let mut s = CineState {
+            init: true,
+            tab: CineTab::Cena,
+            ..Default::default()
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let pass = |s: &mut CineState, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                let _ = s.ui(ui, root, p);
+            });
+        };
+        for _ in 0..200 {
+            pass(&mut s, Vec::new());
+            if s.view.ids_w > 0 && !s.view.in_flight && s.view.tex.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(s.view.ids.contains(&0));
+        let area = s.view.last_img_area.expect("viewport desenhado");
+        let fit = fit_rect(area, s.view.ids_w as f32 / s.view.ids_h.max(1) as f32);
+        // um pixel do quarteirão perto do centro do quadro
+        let (px, py) = {
+            let (iw, ih) = (s.view.ids_w, s.view.ids_h);
+            let mut found = None;
+            'out: for yy in (ih / 4..ih * 3 / 4).step_by(3) {
+                for xx in (iw / 4..iw * 3 / 4).step_by(3) {
+                    if s.view.ids[yy * iw + xx] == 0 {
+                        found = Some((xx, yy));
+                        break 'out;
+                    }
+                }
+            }
+            found.expect("o quarteirão deveria estar no centro do quadro")
+        };
+        let pos = egui::pos2(
+            fit.left() + (px as f32 + 0.5) / s.view.ids_w as f32 * fit.width(),
+            fit.top() + (py as f32 + 0.5) / s.view.ids_h as f32 * fit.height(),
+        );
+        let modifiers = egui::Modifiers::default();
+        // clique seleciona o quarteirão
+        pass(&mut s, vec![egui::Event::PointerMoved(pos)]);
+        pass(
+            &mut s,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            }],
+        );
+        pass(
+            &mut s,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers,
+            }],
+        );
+        assert_eq!(
+            s.selected,
+            Some(0),
+            "clique no viewport deveria selecionar a peça (status: {})",
+            s.status
+        );
+        // arrastar move a peça no plano do chão
+        let before = s.project.scene.objects[0].location;
+        let pos2 = pos + egui::vec2(30.0, 10.0);
+        pass(&mut s, vec![egui::Event::PointerMoved(pos)]);
+        pass(
+            &mut s,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            }],
+        );
+        pass(&mut s, vec![egui::Event::PointerMoved(pos2)]);
+        pass(
+            &mut s,
+            vec![egui::Event::PointerButton {
+                pos: pos2,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers,
+            }],
+        );
+        let after = s.project.scene.objects[0].location;
+        assert!(
+            (after[0] - before[0]).abs() + (after[1] - before[1]).abs() > 0.01,
+            "arrastar deveria mover a peça: {before:?} -> {after:?}"
+        );
+        assert!(s.dirty);
+        // botão direito arrasta a vista (pan)
+        let tgt = s.view.orbit.target;
+        let p0 = area.center();
+        let p1 = p0 + egui::vec2(40.0, 0.0);
+        pass(&mut s, vec![egui::Event::PointerMoved(p0)]);
+        pass(
+            &mut s,
+            vec![egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers,
+            }],
+        );
+        pass(&mut s, vec![egui::Event::PointerMoved(p1)]);
+        pass(
+            &mut s,
+            vec![egui::Event::PointerButton {
+                pos: p1,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers,
+            }],
+        );
+        assert!(
+            (s.view.orbit.target[0] - tgt[0]).abs() + (s.view.orbit.target[1] - tgt[1]).abs() > 0.1,
+            "pan deveria mover o alvo: {tgt:?} -> {:?}",
+            s.view.orbit.target
+        );
+        // roda do mouse aproxima/afasta
+        let dist = s.view.orbit.dist;
+        pass(&mut s, vec![egui::Event::PointerMoved(p0)]);
+        pass(&mut s, vec![egui::Event::PointerMoved(p0)]);
+        pass(
+            &mut s,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 120.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers,
+            }],
+        );
+        assert!(
+            s.view.orbit.dist < dist,
+            "a roda deveria aproximar: {dist} -> {}",
+            s.view.orbit.dist
+        );
     }
 }

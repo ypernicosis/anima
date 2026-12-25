@@ -21,7 +21,7 @@ uma cidade cinemática pelo estúdio **dev**, importe modelos do modo **modelage
 | `templates/shot.json`, `templates/look.json`, `templates/shot.py` | `project.rs` (lead + `from_kit`/`apply_kit`/`save_kit`), `render.rs: sky/Camera` |
 | `templates/assets/example_block.py`, `assets/kit_roof.py` | `city.rs` (`quarteirao`, `cidade`), `assets/kit_roof*.rs` (kit de telhado) |
 | `source/assets/{backdrop,blockout,casters,mid,r1,r1_roof,r2,r2_roof,signs,street,tower,tower_roof,traffic,trees,triple}.py` + `lib/mats/*.py` | `assets/*.rs` (um arquivo por módulo; `assets/mod.rs::build(id, &params, seed)`), expostos na UI *módulos do kit* |
-| `examples/harbour/**`, `examples/village/**` | `assets/harbour*.rs`, `assets/village.rs` (em andamento), presets `shot`/`look` em `cinematica/exemplos/kit/` |
+| `examples/harbour/**`, `examples/village/**` | `assets/harbour*.rs`, `assets/village*.rs` (ports completos); presets `shot`/`look` em `cinematica/exemplos/kit/` e exemplos `.tcena` em `cinematica/exemplos/` |
 | `source/assets/people.py` + `lib/mats/people.py` | `city.rs` (`pessoas` — port fiel: CAST/poses/acessórios/crowd/aves/papel, materiais `ppl_*`/`bird_*`/`litter_*`; `street.py` também em `assets/street.rs`) |
 | `source/assets/vehicles.py` + `lib/mats/vehicles.py` | `assets/vehicles.rs` (`veiculos`/`vehicles` — port fiel: biblioteca, faixas legadas e `kind`; card `veículos` e módulo `veiculos` na UI) |
 | `source/assets/traffic.py` | `assets/traffic.rs` (`traffic`/`trafego` — snapshot por quadro com caminhos/IDM; módulo `tráfego` na UI) |
@@ -127,44 +127,42 @@ seed) -> Option<Vec<Part>>` despacha por id (aliases PT aceitos):
 | `trees` | `trees.py` | `trees`/`hedges` (bool, padrão true) |
 | `triple` | `triple.py` | — |
 | `veiculos`/`vehicles` | `vehicles.py` | faixas legadas (`quantidade`, `comprimento`, `faixas`, `largura_faixa`) ou `kind` único (`kind`/`tipo`, `variant`, `x`/`y`/`z`/`rot`/`escala`) ou `preview` |
-| `village` | `examples/village` | port em andamento (módulo já listado na UI) |
+| `village` | `examples/village` | `module`/`modules`/`only`/`apenas`, flags por módulo, `greybox` |
 
-### UI: *adicionar gerador → módulos do kit*
+### UI: *adicionar peça → módulos do kit*
 
-Na aba **cena**, o segmento *módulos do kit* (ao lado de cidade/quarteirão/pessoas/veículos)
-tem um `ComboBox` com todos os ids acima (nome amigável + descrição curta), campo de semente
-(padrão 7), campo opcional de **params JSON** (TextEdit multilinha; objeto JSON) e o botão
-*adicionar módulo*. O JSON é validado sem panic: vazio/`null` → `Value::Null` (padrão do
-módulo); inválido ou não-objeto → `Value::Null` + aviso claro no status (a entrada entra com
-params vazios). Exemplos:
+O botão **«+ adicionar peça…»** (painel *cenário* da aba **cena**) abre o diálogo
+*adicionar peça à cidade*, com o seletor `cidade | quarteirão | pessoas | veículos | módulos do
+kit` (o antigo formulário gigante sempre aberto saiu da aba):
 
-- kit_roof: `{"kind":"tank_wood"}` (caixa-d'água de cedro) ou `{"all":true}` (prancha de preview);
-- harbour: `{"module":"cranes"}` (só gruas) ou `{"modules":["ship","quay"]}`; `{"greybox":true}` inclui greybox;
-- traffic: `{"frame":120,"quantidade":8,"estacionados":true}`;
-- street: `{"furnish":false}`.
+- `cidade`: colunas, filas, lado do quarteirão, rua, andares mín/máx, altura do andar, recuo,
+  avenida, semente e praça;
+- `quarteirão`: semente (o bloco inicial do kit);
+- `pessoas`: quantidade (1..=400), área x/y em m, semente — gera a multidão fiel recortada;
+- `veículos`: quantidade (1..=80), comprimento no eixo X, faixas, largura da faixa, semente —
+  port fiel `assets/vehicles.rs` via `scene.rs`;
+- `módulos do kit`: `ComboBox` com nome amigável + descrição de cada gerador de assets
+  (`backdrop`, `blockout`, `casters`, `kit_roof`, `harbour`, `mid`, `r1`, `r1_roof`, `r2`,
+  `r2_roof`, `signs`, `street`, `tower`, `tower_roof`, `traffic`, `veiculos`, `trees`,
+  `triple`, `village`), semente (padrão 7) e **params JSON** opcional (TextEdit; vazio/`null` →
+  `Value::Null`; inválido ou não-objeto → `Value::Null` + aviso claro no status, sem panic).
 
 Cada adição cria `SceneEntry { name: id, generator: Some(id), model: None, seed,
-location: [0,0,0], rotation: [0,0,0], scale: [1,1,1], visible: true, params }`, marca o projeto
-como não salvo e a construção como pendente; o status confirma o módulo (ou o aviso de JSON).
-Na lista de cenário, cada módulo mostra resumo de `kind`/`módulo`/`módulos`/`quadro` e dos
-demais params (ou “params padrão do módulo”); posição, rotação e escala continuam editáveis
-como nas demais entradas, e o olho liga/desliga.
+location: [0,0,0], rotation: [0,0,0], scale: [1,1,1], visible: true, params }`, seleciona a
+peça nova e marca o projeto como não salvo. Exemplos de params:
 
-O card **veículos** mantém os campos quantidade/comprimento/faixas/largura da faixa e o
-gerador `veiculos` agora aponta para o port fiel `assets/vehicles.rs` via `scene.rs`; o módulo
-**tráfego** (`traffic`) acrescenta os veículos de `traffic.py` no quadro escolhido (snapshot
-animado/estático, incluindo estacionados). O card **pessoas** segue o port fiel de `city.rs`.
+- kit_roof: `{"kind":"tank_wood"}` (caixa-d'água de cedro) ou `{"all":true}` (prancha de preview);
+- harbour: `{"module":"cranes"}` (só gruas), `{"modules":["ship","quay"]}`, `{"greybox":true}`;
+- traffic: `{"frame":120,"quantidade":8,"estacionados":true}`;
+- street: `{"furnish":false}`;
+- village: `{"module":"church"}` ou `{"modules":["terrain","houses"]}`.
 
-**Honestidade sobre os ports:** `pessoas` é port fiel da geometria, poses, acessórios, zonas,
-regras de colocação e materiais de `people.py`/`mats/people.py`; `veiculos` é o port fiel de
-`vehicles.py` e `traffic` o snapshot fiel de `traffic.py` por quadro. Limitações conhecidas: a
-cena é estática (snapshots de quadro — pessoas no quadro 120, tráfego no `frame` pedido —, sem
-steering/animação/motion blur em tempo real), as instâncias são assadas em malhas (sem
-Geometry Nodes/instancing no runtime) e os atributos de cor por cópia (`c_out`, `c_in`,
-`c_bot`, `c_shoe`, `c_hair`, `c_skin`, `c_acc`) não existem no `Mesh`/`Material` atuais — os
-materiais usam os nomes originais `ppl_*`/`vehicle_*` e o `rnd` por face/objeto. `village`
-completo, animação por quadro/`camera.json`, Cycles-Rust e Mantaflow-Rust continuam pendentes
-(ver `CINEMATICA_PARIDADE.md`); não há pipeline de fumaça/steam/VDB (`.vdb`) ainda.
+O card **veículos** mantém quantidade/comprimento/faixas/largura da faixa e aponta para o port
+fiel `assets/vehicles.rs` via `scene.rs`; o módulo **tráfego** (`traffic`) usa o snapshot fiel de
+`traffic.py` por quadro. `pessoas` segue o port fiel de `city.rs`. Modelos `.tmodel` do modo
+modelagem continuam entrando por **importar .tmodel…** no painel *cenário* (copiados para
+`modelos/` ao lado do `.tcena`; posição/rotação/escala editáveis no inspetor ou arrastando na
+prévia).
 
 ## Donos (um dono por arquivo; ninguém edita arquivo de outro)
 
@@ -172,9 +170,9 @@ completo, animação por quadro/`camera.json`, Cycles-Rust e Mantaflow-Rust cont
 |---|---|---|
 | **lead** | `cinematica/src/{lib,math,project}.rs`, `cinematica/Cargo.toml`, `docs/CINEMATICA.md`, `Cargo.toml` da raiz | esqueleto, contratos, integração, revisão |
 | **GEOMETRIA** | `cinematica/src/{mesh,scene,city,io}.rs` | MB completo, cena, kit da cidade, importa/exporta `.tmodel` e `.obj` |
-| **SUPERFÍCIES** | `cinematica/src/{texture,material}.rs` | 15 mapas procedurais, 49 + 13 materiais procedurais |
+| **SUPERFÍCIES** | `cinematica/src/{texture,material}.rs` | 15 mapas procedurais, 337 materiais procedurais |
 | **IMAGEM** | `cinematica/src/{render,atmos,grade,still}.rs` | renderizador BVH em CPU, céu analítico, névoa, grau, still |
-| **ESTÚDIO** | `src/studios/dev/cine.rs` (novo), edições mínimas em `src/studios/dev.rs`, `cinematica/examples/*.rs` | modo **motor** no estúdio dev (UI, threads), CLI, exemplos `.tcena` |
+| **ESTÚDIO** | `src/studios/dev/cine.rs`, `cinematica/src/viewport.rs` (viewport 3D interativo), edições mínimas em `src/studios/dev.rs`, `cinematica/examples/*.rs` | modo **motor** no estúdio dev (UI, threads, prévia 3D ao vivo), CLI, exemplos `.tcena` |
 | **FAXINEIRO** | — (só apaga `target/` e temporários) | limpeza das pastas `target` de build ao final |
 
 ## Regras (todas valem)
@@ -189,12 +187,13 @@ completo, animação por quadro/`camera.json`, Cycles-Rust e Mantaflow-Rust cont
    sementes explícitas (`math::Rng`, `rng(seed)`).
 6. **Sempre compile antes de terminar:** `cargo check -p cinematica` (e `cargo test -p cinematica`
    quando houver testes). O ESTÚDIO roda também `cargo check -p techne`. Rode do diretório
-   `/Users/omena/Documents/Projeto Padrão/techne`. Builds podem demorar (o `target/` é grande): use
+   `/Users/omena/anima/techne`. Builds podem demorar (o `target/` é grande): use
    timeout generoso; não rode `cargo` dentro de outro `cargo`.
 7. **Testes** ficam dentro dos seus próprios módulos (`#[cfg(test)] mod tests`), sem criar arquivos
    em `tests/` de outros.
 8. **Orçamento:** gerar a cidade exemplo + mapas + render de prévia (960 px, 8 spp) em release
-   deve ficar em segundos a poucos minutos; cidade ≤ ~900 mil triângulos únicos; build da cena < 5 s.
+   deve ficar em segundos a poucos minutos; cidade ≤ ~900 mil triângulos únicos; build da cena < 5 s;
+   a prévia 3D interativa deve ficar abaixo de ~150 ms por quadro em dev (opt-level 2 em `cinematica`).
 9. **Relatório final** (≤ 200 palavras): o que implementou, resultados de `cargo check/test`,
    o que ficou de fora ou simplificado, honestamente.
 
@@ -204,21 +203,63 @@ completo, animação por quadro/`camera.json`, Cycles-Rust e Mantaflow-Rust cont
   faces, slots }`, `Face { v, uv, mat, rnd, smooth }`, `Part { name, mesh, rnd }`, `box_uv`.
   Acréscimos esperados: `ibeam`, `angle`, `cyl`, `ring`, `tube`, `prism`, `grid` com `fn` de
   deslocamento, `stamp(&Mesh, &[Mat4])`.
-- `scene.rs`: `build(&Project, root: &Path, progress) -> Scene`; `Scene { objects, errors }`;
-  `Object { name, mesh: Arc<Mesh>, matrix, obj_rnd }`. Cada `Part` de um gerador/importação é um
-  `Object` com a matriz da entrada (`trs(location, rotation, scale)`).
+- `scene.rs`: `build(&Project, root: &Path, progress) -> Scene`, `build_grouped(...) -> (Scene,
+  Vec<EntrySpan>)`; `Scene { objects, errors }`; `Object { name, mesh: Arc<Mesh>, matrix, obj_rnd }`.
+  Cada `Part` de um gerador/importação é um `Object` com a matriz da entrada (`trs(location,
+  rotation, scale)`).
 - `io.rs`: `import_tmodel(path, seed) -> Result<Vec<Part>, String>`,
   `export_tmodel(&Scene, path) -> Result<(), String>`, `export_obj(&Scene, path) -> Result<(), String>`,
   `yup_to_zup/zup_to_yup`.
 - `texture.rs`: `NAMES`, `tile(name)`, `Map { w, h, px }` com `sample(u,v)` e `write_png(path)`,
   `Maps { generate(), get(name), lookup(name, p, tile_m, aspect, shift, rot), write_pngs(dir) }`.
 - `material.rs`: `ShadeCtx { uv, pos, normal, rnd, obj_rnd, flat, maps }`, `Shade { col, rough,
-  metal, emit, emit_s, bump, bump_s, spec }`, `shade(name, &ShadeCtx) -> Shade`, `has(name)`,
-  `names()`, `BUILTIN`. Nomes `__const:r,g,b` (cor constante vinda de `.tmodel` sem material do kit)
-  são entendidos por `shade`. Material desconhecido → stub cinza determinístico.
+  metal, emit, emit_s, bump, bump_s, spec, ... }`, `shade(name, &ShadeCtx) -> Shade`,
+  `shade_with(name, &ShadeCtx, &ShadeAttrs) -> Shade`, `has(name)`, `names()`, `BUILTIN`.
+  Nomes `__const:r,g,b` (cor constante vinda de `.tmodel` sem material do kit) são entendidos por
+  `shade`. Material desconhecido → stub cinza determinístico.
 - `render.rs`: `Camera { loc, fwd, right, up, lens, aspect }` (`from_pose`, `from_shot`, `ray`),
   `sky(dir, &Shot) -> [f32;3]` (radiância HDR analítica), `Frame { w, h, rgb, depth, cam, frame }`,
-  `render(&Scene, &Shot, &Project, &Maps, frame, width, spp, progress) -> Frame`.
+  `render(&Scene, &Shot, &Project, &Maps, frame, width, spp, progress) -> Frame`,
+  `render_passes(...) -> RenderPasses { beauty, depth, mist, sunmap }`,
+  `render_adaptive(..., &AdaptiveOpts, &DenoiseOpts, progress) -> AdaptiveOutput` (C6, determinístico)
+  e `denoise`/`denoise_rgb` (À-Trous determinístico cor+profundidade).
+- `viewport.rs`: `ViewCamera { loc, look, lens, aspect }` (`basis`, `ray`, `project`),
+  `ViewportScene::build/from_scene/render -> ViewFrame { w, h, rgba, ids, bounds, cam, ms }`,
+  `ground_hit(...)`, `project_bounds(...)` — rasterizador rápido do editor com sombras do sol
+  (shadow map + PCF, cache interno), céu analítico, névoa aproximada e grau rápido (não é o
+  render final).
+- `anim.rs`: `CameraJson { lens, states }` (`from_str`, `from_path`, `validate`, `lens`, `pose_at`,
+  `keys`), `Timeline { frames, fps }` (`frame_at`, `u_at`, `clamp`), `ref_frame`, `polyfit_quadratic`,
+  `polyval2`, `forward_from_euler_deg`, `pose_from_loc_euler` — port de `matchmove/camera.json` +
+  `setup_camera`/`ref_frame` de `shot.py` (polyfit grau 2 + float do shot).
+- `agx.rs` (Cycles-Rust C5): `AgxLook` (`None` é o default do Blender 5.3/`shot.py`; `BaseContrast`,
+  `MediumLow/Low/VeryLow/MediumHigh/High/VeryHighContrast`, `Punchy`), `agx_display(rgb, exposure,
+  look)`, `agx_display_fast`, `agx_display_slice(&mut [[f32;3]], w, h, exposure, look)` (rayon),
+  `srgb_encode/decode`, `quantize_srgb8/16`, `DEFAULT_EXPOSURE = 0.35` — view transform AgX fiel ao
+  OCIO/Blender (exposição em stops lineares `2^exposure`; LUT 57³ por interpolação tetraédrica) com
+  tabela de referência offline do Blender; looks com erro até ~2 níveis 8-bit em cores típicas
+  (em primárias puras `MediumHighContrast` até ~1.9; `Punchy` até ~12 níveis em azul puro por
+  omitir o LUT 37³ de compensação de luminância — documentado).
+- `smoke.rs`: solver de fumaça Mantaflow-Rust (M1–M5 + fogo M7): `SmokeConfig`/`FireConfig`/`EmitterConfig`/`Boundaries`,
+  `SmokeSim::{new, step, advance_to, project_velocity, fields, sample_*, stats, snapshot,
+  load_frame, render_volume}`, `SmokeFrame`, `SmokeCache::{capture, write, read, to_bytes,
+  from_bytes, render_frame}`, `bake_frames(config, frames, fps, progress, cancel)`,
+  `VolumeRenderOpts`/`VolumeImage`/`render_volume` (ray marching trilinear, Beer-Lambert, HG
+  0.45, glow/emissão por temperatura, sombra solar, erode por ruído), `VolumeImage::{composite_over,
+  display_rgb, save_preview_png}` — grade MAC 3D, advecção semi-Lagrangiana/MacCormack, projeção
+  de pressão (CG Jacobi), buoyancy, vorticidade, turbulência/vento, emissor elipsoide com ruído
+  *boiling*/flicker e cache `.tsteam` v1 com checksum (ver docs/CINEMATICA_PARIDADE.md §5; falta
+  ligar o bake/preview na UI e validar contra o Mantaflow offline).
+- `smoke_mesh.rs` (M7): `extract_smoke_surface`/`extract_smoke_surface_from_cache` (marching
+  tetrahedra determinístico), `SmokeMesh::{to_mesh, to_part, to_obj_string, save_obj}`,
+  `adaptive_bounds`, `crop_config`, `crop_frame`, `crop_smoke`.
+- `liquid.rs` (M7): `LiquidConfig`/`LiquidSim` FLIP/PIC 3D determinístico (grade MAC, P2G/G2P
+  trilinear, projeção CG com superfície livre, colisão, snapshot serde) — núcleo simplificado.
+- `smoke_validate.rs` (M6): fixtures `MANTAFLOW_GAS_CONTROLADO`/`MANTAFLOW_VILLAGE` extraídas
+  offline do Blender 5.3.1/Mantaflow; `run_reference_checks`, `run_benchmarks` (step/bake/render).
+- `steam_ref.rs`: referências reais do `steam_sim.py` (Blender 5.3.1, resolution 32, 16 frames,
+  variantes 0/1/2) — `STEAM_REF_V0/V1/V2` com massa/centroide/energias/`density_noise` por frame,
+  keyframes Bézier exatas; `SmokeConfig::steam_sim_frames` + `PyRandom` (MT19937) em `smoke.rs`.
 - `atmos.rs`: `apply(&mut Frame, &Shot, &Haze, &Scene, &Project, &Maps)`.
 - `grade.rs`: `filmic(f32)`, `grade(&mut [[f32;3]], w, h, &Grade, frame_index)`, `save_png(path, w,
   h, rgb, bits)`.
@@ -233,82 +274,119 @@ completo, animação por quadro/`camera.json`, Cycles-Rust e Mantaflow-Rust cont
 
 ## O workspace "cidade cinemática" na Engine do estúdio dev (ESTÚDIO)
 
-Workspace da área **Engine** do estúdio dev (ao lado de *jogo 3d*, dentro do
-seletor `engine | ide | pcb`): `TECHNE_DEV_MODE=cidade` (ou a chave antiga
-`TECHNE_DEV_MODE=motor`, também traduzida), ou `mode: "engine"` +
-`engine_workspace: "cidade"` no `dev.json`. Abas:
+Workspace da área **Engine** do estúdio dev (ao lado de *jogo 3d*, dentro do seletor
+`engine | ide | techne eda`): `TECHNE_DEV_MODE=cidade` (ou a chave antiga `TECHNE_DEV_MODE=motor`),
+`mode: "engine"` + `engine_workspace: "cidade"` no `dev.json`, ou `TECHNE_DEV_TAB=cidade`.
 
-1. **cena** — projeto aberto/salvo em `<cofre>/Dev/cenas/<slug>.tcena`; barra do projeto com
-   *novo quarteirão* (exemplo do kit), *abrir…*, *salvar*, *salvar como…* e o menu **kit**
-   (`icons::GLOBE`): *aplicar shot+look do kit…*, *abrir projeto do kit (shot+look)…* e
-   *exportar shot+look do kit…*; painel esquerdo com as cenas do cofre, os exemplos
-   (`cidade`, `cidade_hora_azul`, `cidade_viva`, `quarteirao`) e os **presets do repo da skill**
-   (`harbour — amanhecer`, `village — crepúsculo`, achados em `cinematica/exemplos/kit/` ou
-   `TECHNE_CINE_KIT`); painel direito *adicionar gerador* com o seletor segmentado
-   `cidade | quarteirão | pessoas | veículos | módulos do kit`:
-   - `cidade` (colunas, filas, lado do quarteirão, rua, andares mín/máx, altura do andar, recuo,
-     avenida, semente, praça) e `quarteirão` (semente) como antes;
-   - `pessoas` (quantidade 1..=400, área x/y em m, semente 11+): cria uma entrada com gerador
-     `pessoas` e params `{quantidade, area_x, area_y}` (o seed vai em `SceneEntry.seed`) — na
-     nova implementação `quantidade` limita o número de pessoas e `area_x/area_y` recortam a
-     janela do plano de ruas em torno da origem; sem params o gerador reproduz a multidão
-     completa do script `people.py`;
-   - `veículos` (quantidade 1..=80, comprimento em x, faixas 1..=6, largura da faixa, semente
-     12+): cria entrada com gerador `veiculos` (port fiel `assets/vehicles.rs` via `scene.rs`)
-     e params `{quantidade, comprimento, faixas, largura_faixa}`; os veículos ficam em z=0 em
-     torno da origem e as pessoas seguem o `ground_z` do plano (use posição/rotação da entrada
-     na lista de cenário para encaixar na cidade), marcam o projeto como não salvo e a
-     construção como pendente;
-   - `módulos do kit`: `ComboBox` com nome amigável + descrição de cada gerador de assets
-     (`backdrop`, `blockout`, `casters`, `kit_roof`, `harbour`, `mid`, `r1`, `r1_roof`, `r2`,
-     `r2_roof`, `signs`, `street`, `tower`, `tower_roof`, `traffic`, `veiculos`, `trees`,
-     `triple`, `village`), campo de semente (padrão 7), campo opcional de **params JSON**
-     (vazio/`null`/inválido → `Value::Null`, com aviso claro no status ou validação ao vivo; sem
-     panic) e botão *adicionar módulo* — cria a entrada com `generator: Some(id)`, `seed` e
-     `params`, e o resumo na lista mostra `kind`/`módulo`/`quadro`/demais params; exemplos
-     `{"kind":"tank_wood"}` (kit_roof), `{"module":"cranes"}` (harbour) e
-     `{"frame":120,"quantidade":8}` (traffic);
-   lista de entradas da cena (nome, gerador/modelo, visível, semente, resumo dos params, remover,
-   posição/rotação/escala editáveis), *importar do modelagem (.tmodel)…* e *construir cena*.
-2. **câmera & luz** — lente, posição/alvo da câmera, elevação/direção/força/cor do sol, força e
-   saturação do céu, aspecto.
-3. **look** — névoa (dens, hs, floor, lo, y0, y1, near, far, g, noise, sun, sky) e grau (exposure,
-   contrast, pivot, sat, shadow, high, vig, glow, grain, lift, burn).
-4. **texturas** — *gerar mapas procedurais* (15 mapas em thread), miniaturas, *exportar PNGs*.
-5. **render** — largura, spp, frame; *prévia* (rápida) e *renderizar final* em thread de fundo
-   com barra de progresso; imagem de prévia na aba; *salvar PNG 16-bit*.
-6. **exportar** — PNG 16-bit; `.tmodel` (para abrir no modo modelagem do visual); `.obj` (+ `.mtl`);
-   mapas PNG; *abrir no modelagem* (se simples de integrar pelo `App`).
+### Prévia 3D ao vivo (editor manual)
 
-**Uso da UI do kit e geradores novos:** clicar num preset da lista esquerda chama
-`Project::apply_kit` e troca só câmera/sol/céu/névoa/grau, preservando nome, cena e entradas
-(fica *não salvo* e os renders antigos são limpos; status `shot+look do kit '<nome>' aplicados;
-cena preservada`; o botão *construir cena* não é necessário porque a geometria não mudou). O menu
-**kit** da barra do projeto:
-- *aplicar shot+look do kit…* pede um `shot.json` e usa o `look.json` irmão (mesma pasta); sem o
-  irmão, status de erro claro e nada muda;
-- *abrir projeto do kit (shot+look)…* pede `shot.json` + `look.json` irmão, chama
-  `Project::from_kit` e abre um projeto novo em memória (`dirty`, sem `.tcena` salvo), com o nome
-  da pasta do preset (`harbour`, `village`), cena vazia e os extras preservados em `meta["kit"]`;
-  se houver edições não salvas, pede confirmação na lista à esquerda antes de descartar;
-- *exportar shot+look do kit…* escolhe uma pasta e chama `Project::save_kit`, gravando
-  `shot.json` + `look.json` do projeto atual (funciona sem o `.tcena` salvo; nada é escrito fora
-  da pasta escolhida; status mostra os dois caminhos ou o erro).
+A aba **cena** tem três colunas em cartões: **cenário** (esquerda), **prévia 3D ao vivo**
+(centro, dominante) e **inspetor** (direita). A prévia é um viewport 3D interativo de verdade,
+renderizado em CPU pelo rasterizador rápido `cinematica/src/viewport.rs` numa thread de fundo:
+ele projeta as malhas com cores de material, sombras do sol por shadow map ortográfico (depth
+map adaptativo 1024²/768², PCF 3x3, bias por normal/profundidade, cache invalidado por
+transformação/sol), luz hemisférica ambiente, céu analítico reaproveitado (`SkyModel`), névoa
+aproximada pelo depth buffer e o grau de filme rápido (sem glow/grão). As transformações atuais
+das entradas são aplicadas no quadro (sem remontar a cena) e o render devolve um buffer de ids
+por pixel para picking exato (as sombras não alteram os ids). Não é o render final: a aba
+**render** continua com o path tracer completo (`render_still` + froxels + grau de oito passos).
 
-Os cards `pessoas` e `veículos` criam entradas com os params em português (`quantidade`,
-`area_x`, `area_y` / `quantidade`, `comprimento`, `faixas`, `largura_faixa`) e o painel
-**módulos do kit** cria qualquer gerador de `assets` com a semente e os params JSON validados
-(`add_module`/`add_selected_module` em `CineState`); o card de veículos e o módulo `traffic`
-usam os ports fiéis (`vehicles.py`/`traffic.py`). Cada adição avança a semente dos cards em 1
-(como o quarteirão) e o resumo na lista de cenário mostra quantidade, área/faixas, `kind`,
-`módulo` ou `quadro`, além de o fato de as pessoas seguirem o relevo do plano (`ground_z`) e os
-veículos ficarem em z=0. O exemplo `cidade_viva.tcena` já traz os geradores de pessoas e dois
-fluxos de veículos.
+- A prévia aparece automaticamente ao abrir a cidade e **atualiza sozinha** depois de qualquer
+  edição (adicionar/remover/esconder peça, arrastar, semente, params JSON, câmera, lente, sol,
+  céu, névoa ou grau), com debounce natural pelo worker (só um quadro em voo; a cena só é
+  remontada quando a estrutura/params mudam, nunca ao orbitar ou mover).
+- **Câmera livre** (padrão, enquadrada na pose do shot): arrastar no vazio orbita; botão
+  direito, botão do meio ou shift+arrastar no vazio move a vista; roda do mouse aproxima/afasta;
+  `F` ou **enquadrar** enquadra a cena inteira; duplo clique numa peça enquadra a peça.
+- **Câmera do shot**: o seletor `livre | câmera do shot` troca para a câmera das chaves no
+  quadro atual. Nesse modo aparece a **barra de transporte** abaixo da imagem: tocar/pausar,
+  parar (volta ao quadro 1), slider de quadros, contador `q N / total` e repetir (loop). O play
+  avança a `shot.fps` e a cada quadro a câmera segue `Project::camera_at(frame)`. Começar a
+  orbitar/zoom converte automaticamente para a câmera livre (e pausa o play). O menu **kit ▾**
+  e o cabeçalho de *chaves de câmera* têm **usar camera.json…**: lê `source/matchmove/camera.json`
+  do kit (cópia MIT em `cinematica/exemplos/kit/camera.json`), faz o fit polinomial grau 2 dos
+  estados + helicopter float de `shot.py` e recria as chaves por quadro (e a lente), numa
+  implementação em `cinematica/src/anim.rs` (também expõe `Timeline`, `ref_frame`, `pose_at`,
+  `keys` e `CameraJson`).
+- **Selecionar e mover**, como num editor de cidade: clique numa peça na prévia (picking pelo
+  buffer de ids) ou na lista *cenário* para selecionar (a caixa 3D da peça é desenhada sobre a
+  imagem); arrastar uma peça selecionada move a entrada no plano do chão (`z = location.z`;
+  shift fixa em metros inteiros). Clique no vazio limpa a seleção.
 
-Os frutos do motor precisam circular para os outros estúdios (jogos, filmes, artes 2D): PNGs e
-mapas vão para a mídia do cofre (aparecem no cinema/visual), `.tmodel`/`.obj` vão para
-`Modelos/` (modelagem e jogo), e o `.tcena` fica em `Dev/cenas/`. Reutilize o que o estúdio dev
-já tem (chrome, palette, rfd, mpsc, botão de obra) em vez de inventar.
+O **inspetor** edita a peça selecionada: nome, semente, posição/rotação/escala (além do arrasto
+na prévia), um resumo dos params atuais e o editor **parâmetros do gerador (JSON)** com
+**aplicar parâmetros** (JSON inválido/não-objeto mostra o erro e não altera nada; vazio/`null`
+→ `Value::Null` = padrão do gerador). Botões: **enquadrar**, **duplicar** (cópia deslocada +6 m
+em X) e **remover**. Sem seleção, o inspetor mostra os atalhos do viewport e o resumo da última
+construção.
+
+O painel **cenário** lista as entradas (nome, gerador/modelo, semente e resumo curto; olho
+liga/desliga, lixeira remove), com os botões **adicionar peça…** e **importar .tmodel…**.
+
+### Abas e barra do projeto
+
+**Layout (redesenho de UX, leis aplicadas):** a área **Engine** (Jogo 3D e Cidade cinemática)
+trabalha em tela inteira — o dock inferior de obras/cofre/notas/atalhos fica **oculto por
+padrão** e só aparece pelo botão **painéis** (ou pelo menu de painéis do topo, que o reabre).
+O seletor `engine | ide | techne eda` e o seletor `jogo 3d | cidade cinemática` dividem a mesma linha.
+Na Cidade cinemática: barra do projeto enxuta (nome + estado de salvamento à esquerda; menus
+`arquivo ▾` e `kit ▾` + um único botão primário **salvar** à direita); cartões laterais com
+fundo próprio; tipografia 11–13 px (nada de parágrafos em 8–9 px); alvos de clique 28–32 px;
+um primário por tela (salvar quando sujo, adicionar no diálogo, renderizar final na aba render,
+enviar para obra no exportar); ações destrutivas afastadas e separadas no inspetor; ajustes
+avançados recolhidos em *avançados* nas abas look/render; estados vazios explicam o próximo
+passo; o inspetor sem seleção mostra o resumo da cena e os atalhos em tabela em vez de texto
+corrido; o diálogo *adicionar peça* é centralizado, com cabeçalho, cancelar/fechar (Esc) e uma
+única ação primária.
+
+Barra do projeto: nome editável + `não salvo`/caminho curto; menu **arquivo ▾** (*novo
+quarteirão*, *abrir cena…*, *salvar como…*, *importar .tmodel…*); menu **kit ▾** (exemplos
+`.tcena` do kit, presets `shot.json`+`look.json` de `cinematica/exemplos/kit/` ou
+`TECHNE_CINE_KIT`, *aplicar shot+look do kit…*, *abrir projeto do kit (shot+look)…*, *exportar
+shot+look do kit…*, *usar camera.json do kit…*); botão **salvar** (preenchido só quando há
+mudanças). Aplicar um preset troca só câmera/sol/céu/névoa/grau preservando nome/cena; abrir
+com mudanças não salvas mostra uma faixa de confirmação acima das abas (nunca descarta sozinho).
+O menu **kit** pede o `shot.json` e usa o `look.json` irmão; sem o irmão, status de erro claro e
+nada muda. *exportar shot+look do kit…* escolhe uma pasta e chama `Project::save_kit` (funciona
+sem `.tcena` salvo).
+
+1. **cena** — descrita acima (cenário + prévia 3D + inspetor).
+2. **câmera & luz** — à esquerda: lente, aspecto (proporções), quadros/fps, float, ease, chaves
+   de câmera (`at`, posição, alvo, adicionar/remover), sol (elevação, direção da sombra, força,
+   cor; botões *hora azul* e *dia do kit*), céu (força, saturação); à direita: a prévia 3D ao
+   vivo (mudanças aparecem enquanto se arrasta).
+3. **look** — à esquerda: névoa volumétrica (densidade, base, altura, início/fim do alcance,
+   luz do sol/céu; *ajustes avançados da névoa* colapsáveis com floor/lo/y0/y1/x_clear/g/noise/
+   célula) e grau de filme (exposição, contraste, saturação, vinheta; *ajustes avançados do
+   grau* com pivô/shadow/high/burn/grão/glow/lift/black); à direita: a prévia 3D ao vivo (a
+   prévia aproxima a névoa e aplica o grau rápido; o render final usa os oito passos completos).
+4. **texturas** — *gerar mapas procedurais* (15 mapas em thread), miniaturas e *exportar PNGs*.
+5. **render** — render final (path tracer): largura, spp, quadro, ligar/desligar névoa e grau;
+   **render de teste** e **renderizar final** em thread de fundo com barra de progresso e imagem
+   do último render; *salvar PNG 16-bit*. (O render final é lento em comparação com a prévia 3D;
+   use a aba cena para editar.)
+6. **exportar** — PNG 16-bit; `.tmodel` (abre no modo modelagem do visual); `.obj` (+ `.mtl`);
+   mapas PNG; *abrir no modelagem*; projeto/obra e *enviar para obra*.
+
+Variáveis de desenvolvimento da UI: `TECHNE_CINE_TAB` (`cena`, `camera`, `look`, `texturas`,
+`render`, `exportar`), `TECHNE_CINE_OPEN` (`.tcena` a abrir), `TECHNE_CINE_SELECT` (índice da
+entrada a selecionar), `TECHNE_CINE_ADD=1` (abre o diálogo *adicionar peça*),
+`TECHNE_CINE_SHOT=1` (abre na câmera do shot) e `TECHNE_CINE_FRAME=N` (quadro inicial).
+
+### Honestidade sobre os ports e a prévia
+
+`pessoas`, `veiculos`/`vehicles` e `traffic` são ports fiéis de `people.py`, `vehicles.py` e
+`traffic.py`; os demais geradores de `assets/` e os exemplos `harbour`/`village` também foram
+portados. Limitações conhecidas: a cena é estática (pessoas no quadro 120, tráfego no `frame`
+pedido; sem steering/animação/motion blur em tempo real), as instâncias são assadas em malhas
+(sem Geometry Nodes no runtime) e os atributos de cor por cópia (`c_out`, `c_in`, `c_bot`,
+`c_shoe`, `c_hair`, `c_skin`, `c_acc`) não existem no `Mesh`/`Material` atuais. A prévia 3D é um
+rascunho interativo (iluminação flat/sun-lit com sombras rasterizadas por shadow map, ambiente
+hemisférico aproximado, sem GI/reflexos reais; névoa aproximada; grau rápido sem glow/grão) — a
+fidelidade visual completa é do render final/Cycles-Rust. Animação de câmera (`camera.json`,
+chaves, transporte/play) já roda; animação de objetos/instâncias (fans, tráfego por quadro,
+steering), Cycles-Rust e Mantaflow-Rust (solver M1–M3 pronto, UI M5 pendente) continuam em
+andamento (ver `CINEMATICA_PARIDADE.md`); não há pipeline de fumaça/steam/VDB no render ainda.
 
 ## Limpeza de `target/`
 
@@ -360,18 +438,23 @@ a quadro e edição NLE, reaproveitando os motores existentes:
   suave, constante e Bézier com alças `x1,y1,x2,y2`); `model/anim.rs` reexporta
   para o `.tmodel`, e `anim3d` usa `Track<T>`/`AnimTrack` no palco 3D.
 - **3D**: `core/src/anim3d.rs` carrega `.tmodel`/`.glb`/`.gltf`/OBJ, importa
-  animações de transform do glTF como actions, mantém trilhas de objeto,
-  câmera e luz, e renderiza com o rasterizador do `model` (`StageRenderer`).
+  animações de transform e de pesos, **skins/armature** (`JOINTS_0`/`WEIGHTS_0`
+  + inverse bind) e **shape keys** (morph targets), mantém trilhas de objeto,
+  câmera, luz, ossos e pesos, actions selecionáveis, e renderiza com o
+  rasterizador do `model` (`StageRenderer`) aplicando skinning CPU e morphs.
   O crate `cinematica` (cidade cinemática em CPU, `.tcena`, `still`) continua
   independente: o palco 3D do cinema **não** lê `.tcena` hoje; a ponte é
   exportar `.tmodel`/`.obj` do gerador ou usar o modelo direto no visual.
 - **2D**: `core/src/anim2d.rs` lê `.storyboard`, `.clip`, PSD/PSB e imagens
   como folha de exposição (holds, loop A/B, papéis de camada, onion/light
-  table) e renderiza com o compositor do `board`.
+  table), renderiza com o compositor do `board` e exporta sequência PNG, GIF
+  e MP4; fontes importadas podem virar `.storyboard` editável.
 - **NLE/cor**: `core/src/nle.rs` e `core/src/color.rs` montam a linha do tempo
   unificada (motion + 3D + 2D + vídeo + áudio + títulos), fazem corte/trim/
-  ripple/velocidade/transições, cor/curvas/LUT `.cube`, mixagem de áudio pelo
-  decoder do DAW e export MP4 configurável pela fila persistente.
+  ripple/velocidade/transições, cor/curvas (editor gráfico master/R/G/B)/LUT
+  `.cube`, mixagem de áudio pelo decoder do DAW (inclusive som de clipes de
+  vídeo), cache de quadros da timeline e export MP4 configurável
+  (h264/h265/vp9/mpeg4) pela fila persistente com retomada.
 - **formato**: `.tcinema` v2 (`techne.tcinema/2`) no pacote `.t*`; ver
   [FORMATOS.md](FORMATOS.md), [ESTUDIOS.md](ESTUDIOS.md) e
   `evidencia/cinema-paridade.md` para provas e lacunas.

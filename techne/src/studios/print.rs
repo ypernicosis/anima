@@ -57,10 +57,20 @@ impl Default for PrintRoom {
         PrintRoom {
             source: None,
             filters: vec![
-                Filter { on: true, print: Print::Halftone { settings: Halftone::default() } },
+                Filter {
+                    on: true,
+                    print: Print::Halftone {
+                        settings: Halftone::default(),
+                    },
+                },
                 // the analog pass of the reference sheet: it roughens the
                 // screen's boundary but is off until the user asks for it
-                Filter { on: false, print: Print::TornEdges { settings: TornEdges::default() } },
+                Filter {
+                    on: false,
+                    print: Print::TornEdges {
+                        settings: TornEdges::default(),
+                    },
+                },
             ],
             sel: 0,
             name: String::new(),
@@ -84,7 +94,11 @@ impl PrintRoom {
     }
 
     fn prints(&self) -> Vec<Print> {
-        self.filters.iter().filter(|f| f.on).map(|f| f.print.clone()).collect()
+        self.filters
+            .iter()
+            .filter(|f| f.on)
+            .map(|f| f.print.clone())
+            .collect()
     }
 
     /// The picture, decoded once at preview size.
@@ -103,10 +117,21 @@ impl PrintRoom {
         match images::open_oriented(Path::new(&entry.abs)) {
             Ok(img) => {
                 let (full_w, full_h) = (img.width().max(1), img.height().max(1));
-                let img = if full_w.max(full_h) > PREVIEW_MAX { img.thumbnail(PREVIEW_MAX, PREVIEW_MAX) } else { img };
+                let img = if full_w.max(full_h) > PREVIEW_MAX {
+                    img.thumbnail(PREVIEW_MAX, PREVIEW_MAX)
+                } else {
+                    img
+                };
                 let rgba = img.to_rgba8();
                 let (w, h) = (rgba.width() as usize, rgba.height() as usize);
-                self.base = Some(Base { key, w, h, full_w, full_h, rgba: rgba.into_raw() });
+                self.base = Some(Base {
+                    key,
+                    w,
+                    h,
+                    full_w,
+                    full_h,
+                    rgba: rgba.into_raw(),
+                });
                 self.rev += 1;
             }
             Err(e) => {
@@ -132,7 +157,11 @@ impl PrintRoom {
         let prints = self.prints();
         halftone::apply_stack(&mut px, base.w, base.h, &prints, scale);
         let ci = egui::ColorImage::from_rgba_unmultiplied([base.w, base.h], &px);
-        self.tex = Some(ctx.load_texture(format!("print-preview-{}", self.rev), ci, egui::TextureOptions::LINEAR));
+        self.tex = Some(ctx.load_texture(
+            format!("print-preview-{}", self.rev),
+            ci,
+            egui::TextureOptions::LINEAR,
+        ));
     }
 
     /// Draws the gallery and, when **aplicar e salvar** is pressed, writes the
@@ -151,7 +180,11 @@ impl PrintRoom {
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             ui.label(kit::icon(icons::FILTER, 15.0).color(p.muted));
-            ui.label(RichText::new("retícula e bordas rasgadas").font(kit::medium(13.5)).color(p.text));
+            ui.label(
+                RichText::new("retícula e bordas rasgadas")
+                    .font(kit::medium(13.5))
+                    .color(p.text),
+            );
             ui.add_space(10.0);
             let current = self
                 .source
@@ -159,25 +192,38 @@ impl PrintRoom {
                 .and_then(|k| entries.iter().find(|e| e.key == k))
                 .map(|e| e.name.clone())
                 .unwrap_or_else(|| "escolha uma imagem".into());
-            egui::ComboBox::from_id_salt("print-source").width(220.0).selected_text(truncate(&current, 28)).show_ui(ui, |ui| {
-                let mut shown = 0;
-                for e in entries.iter() {
-                    if ui.selectable_label(self.source.as_deref() == Some(e.key.as_str()), truncate(&e.name, 48)).clicked() {
-                        pick = Some(e.key.clone());
-                        ui.close();
+            egui::ComboBox::from_id_salt("print-source")
+                .width(220.0)
+                .selected_text(truncate(&current, 28))
+                .show_ui(ui, |ui| {
+                    let mut shown = 0;
+                    for e in entries.iter() {
+                        if ui
+                            .selectable_label(
+                                self.source.as_deref() == Some(e.key.as_str()),
+                                truncate(&e.name, 48),
+                            )
+                            .clicked()
+                        {
+                            pick = Some(e.key.clone());
+                            ui.close();
+                        }
+                        shown += 1;
+                        if shown >= 300 {
+                            break;
+                        }
                     }
-                    shown += 1;
-                    if shown >= 300 {
-                        break;
-                    }
-                }
-            });
+                });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if kit::primary_icon(ui, icons::SAVE, "aplicar e salvar", p).clicked() {
                     do_save = true;
                 }
                 ui.add_space(6.0);
-                let name = ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("nome do arquivo").desired_width(190.0));
+                let name = ui.add(
+                    egui::TextEdit::singleline(&mut self.name)
+                        .hint_text("nome do arquivo")
+                        .desired_width(190.0),
+                );
                 if name.changed() {
                     self.status.clear();
                 }
@@ -198,7 +244,13 @@ impl PrintRoom {
                 ui.label(kit::icon(icons::IMAGE, 30.0).color(p.faint));
                 ui.add_space(10.0);
                 if self.status.is_empty() {
-                    ui.label(RichText::new("Nenhuma imagem na biblioteca. Salve uma no cofre para começar.").size(12.5).color(p.faint));
+                    ui.label(
+                        RichText::new(
+                            "Nenhuma imagem na biblioteca. Salve uma no cofre para começar.",
+                        )
+                        .size(12.5)
+                        .color(p.faint),
+                    );
                 } else {
                     ui.label(RichText::new(&self.status).size(12.0).color(p.muted));
                 }
@@ -210,7 +262,13 @@ impl PrintRoom {
         ui.add_space(8.0);
         let full = ui.available_rect_before_wrap();
         let panel_w = 322.0_f32.min(full.width() * 0.42);
-        let stage = egui::Rect::from_min_max(full.min, egui::pos2((full.max.x - panel_w - 10.0).max(full.min.x + 80.0), full.max.y));
+        let stage = egui::Rect::from_min_max(
+            full.min,
+            egui::pos2(
+                (full.max.x - panel_w - 10.0).max(full.min.x + 80.0),
+                full.max.y,
+            ),
+        );
         let panel = egui::Rect::from_min_max(egui::pos2(stage.max.x + 10.0, full.min.y), full.max);
         ui.painter().rect_filled(stage, 10.0, p.bg_secondary);
         if let Some(tex) = &self.tex {
@@ -218,18 +276,34 @@ impl PrintRoom {
             let room = stage.shrink(16.0);
             let fit = (room.width() / size.x).min(room.height() / size.y);
             let dst = egui::Rect::from_center_size(room.center(), size * fit);
-            ui.painter().image(tex.id(), dst, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            ui.painter().image(
+                tex.id(),
+                dst,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
         // a quiet label with the preview's resolution and the picture's own
         if let Some(b) = &self.base {
-            let saved_txt = format!("prévia {} × {} · original {} × {}", b.w, b.h, b.full_w, b.full_h);
-            ui.painter().text(egui::pos2(stage.left() + 12.0, stage.bottom() - 8.0), egui::Align2::LEFT_BOTTOM, saved_txt, egui::FontId::proportional(10.0), p.faint);
+            let saved_txt = format!(
+                "prévia {} × {} · original {} × {}",
+                b.w, b.h, b.full_w, b.full_h
+            );
+            ui.painter().text(
+                egui::pos2(stage.left() + 12.0, stage.bottom() - 8.0),
+                egui::Align2::LEFT_BOTTOM,
+                saved_txt,
+                egui::FontId::proportional(10.0),
+                p.faint,
+            );
         }
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                self.panel_ui(ui, p);
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.panel_ui(ui, p);
+                });
         });
         saved
     }
@@ -241,26 +315,57 @@ impl PrintRoom {
         let mut move_down = None;
         for (i, f) in self.filters.iter_mut().enumerate() {
             let selected = self.sel == i;
-            let row = egui::Frame::new().fill(if selected { p.accent_soft } else { Color32::TRANSPARENT }).corner_radius(5.0).inner_margin(egui::Margin { left: 4, right: 4, top: 2, bottom: 2 });
+            let row = egui::Frame::new()
+                .fill(if selected {
+                    p.accent_soft
+                } else {
+                    Color32::TRANSPARENT
+                })
+                .corner_radius(5.0)
+                .inner_margin(egui::Margin {
+                    left: 4,
+                    right: 4,
+                    top: 2,
+                    bottom: 2,
+                });
             row.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let eye = if f.on { icons::EYE } else { icons::EYE_OFF };
-                    if kit::quiet(ui, Some(eye), "", p).on_hover_text(if f.on { "Desligar" } else { "Ligar" }).clicked() {
+                    if kit::quiet(ui, Some(eye), "", p)
+                        .on_hover_text(if f.on { "Desligar" } else { "Ligar" })
+                        .clicked()
+                    {
                         f.on = !f.on;
                         self.rev += 1;
                     }
-                    let name = ui.add(egui::Label::new(RichText::new(truncate(f.print.label(), 18)).size(11.5).color(if f.on { p.text } else { p.faint })).sense(egui::Sense::click()));
+                    let name = ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate(f.print.label(), 18))
+                                .size(11.5)
+                                .color(if f.on { p.text } else { p.faint }),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
                     if name.clicked() {
                         self.sel = i;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if kit::quiet(ui, Some(icons::X), "", p).on_hover_text("Tirar da galeria").clicked() {
+                        if kit::quiet(ui, Some(icons::X), "", p)
+                            .on_hover_text("Tirar da galeria")
+                            .clicked()
+                        {
                             remove = Some(i);
                         }
-                        if kit::quiet(ui, Some(icons::ARROW_DOWN), "", p).on_hover_text("Descer").clicked() {
+                        if kit::quiet(ui, Some(icons::ARROW_DOWN), "", p)
+                            .on_hover_text("Descer")
+                            .clicked()
+                        {
                             move_down = Some(i);
                         }
-                        if kit::quiet(ui, Some(icons::ARROW_UP), "", p).on_hover_text("Subir").clicked() {
+                        if kit::quiet(ui, Some(icons::ARROW_UP), "", p)
+                            .on_hover_text("Subir")
+                            .clicked()
+                        {
                             move_up = Some(i);
                         }
                     });
@@ -294,7 +399,10 @@ impl PrintRoom {
                     h.ink = ink;
                     h.paper = paper;
                 }
-                self.filters.push(Filter { on: true, print: Print::Halftone { settings: h } });
+                self.filters.push(Filter {
+                    on: true,
+                    print: Print::Halftone { settings: h },
+                });
                 self.sel = self.filters.len() - 1;
                 self.rev += 1;
             }
@@ -304,7 +412,10 @@ impl PrintRoom {
                     t.ink = ink;
                     t.paper = paper;
                 }
-                self.filters.push(Filter { on: true, print: Print::TornEdges { settings: t } });
+                self.filters.push(Filter {
+                    on: true,
+                    print: Print::TornEdges { settings: t },
+                });
                 self.sel = self.filters.len() - 1;
                 self.rev += 1;
             }
@@ -320,7 +431,9 @@ impl PrintRoom {
                 ui.label(RichText::new("tipo de padrão").size(10.5).color(p.faint));
                 ui.horizontal_wrapped(|ui| {
                     for pattern in Pattern::ALL {
-                        if kit::chip(ui, None, pattern.label(), settings.pattern == pattern, p).clicked() {
+                        if kit::chip(ui, None, pattern.label(), settings.pattern == pattern, p)
+                            .clicked()
+                        {
                             settings.pattern = pattern;
                             self.rev += 1;
                         }
@@ -330,14 +443,20 @@ impl PrintRoom {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("tamanho").size(11.0).color(p.muted));
                     ui.spacing_mut().slider_width = 150.0;
-                    if ui.add(egui::Slider::new(&mut settings.size, 1.0..=64.0)).changed() {
+                    if ui
+                        .add(egui::Slider::new(&mut settings.size, 1.0..=64.0))
+                        .changed()
+                    {
                         self.rev += 1;
                     }
                 });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("contraste").size(11.0).color(p.muted));
                     ui.spacing_mut().slider_width = 150.0;
-                    if ui.add(egui::Slider::new(&mut settings.contrast, 0.0..=100.0)).changed() {
+                    if ui
+                        .add(egui::Slider::new(&mut settings.contrast, 0.0..=100.0))
+                        .changed()
+                    {
                         self.rev += 1;
                     }
                 });
@@ -351,17 +470,23 @@ impl PrintRoom {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("equilíbrio").size(11.0).color(p.muted));
                     ui.spacing_mut().slider_width = 142.0;
-                    changed |= ui.add(egui::Slider::new(&mut settings.balance, 0.0..=100.0)).changed();
+                    changed |= ui
+                        .add(egui::Slider::new(&mut settings.balance, 0.0..=100.0))
+                        .changed();
                 });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("suavidade").size(11.0).color(p.muted));
                     ui.spacing_mut().slider_width = 142.0;
-                    changed |= ui.add(egui::Slider::new(&mut settings.smoothness, 0.0..=50.0)).changed();
+                    changed |= ui
+                        .add(egui::Slider::new(&mut settings.smoothness, 0.0..=50.0))
+                        .changed();
                 });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("contraste").size(11.0).color(p.muted));
                     ui.spacing_mut().slider_width = 142.0;
-                    changed |= ui.add(egui::Slider::new(&mut settings.contrast, 0.0..=50.0)).changed();
+                    changed |= ui
+                        .add(egui::Slider::new(&mut settings.contrast, 0.0..=50.0))
+                        .changed();
                 });
                 changed |= colors_ui(ui, p, &mut settings.ink, &mut settings.paper);
                 if changed {
@@ -374,7 +499,11 @@ impl PrintRoom {
             ui.label(RichText::new(&self.status).size(10.5).color(p.faint));
         }
         if self.filters.iter().all(|f| !f.on) {
-            ui.label(RichText::new("todos os filtros estão desligados: a prévia é a imagem original.").size(10.5).color(p.faint));
+            ui.label(
+                RichText::new("todos os filtros estão desligados: a prévia é a imagem original.")
+                    .size(10.5)
+                    .color(p.faint),
+            );
         }
     }
 
@@ -401,7 +530,10 @@ impl PrintRoom {
         let dir = src.parent()?;
         let mut stem = self.name.trim().trim_end_matches(".png").trim().to_string();
         if stem.is_empty() {
-            stem = format!("{} retícula", src.file_stem().and_then(|s| s.to_str()).unwrap_or("imagem"));
+            stem = format!(
+                "{} retícula",
+                src.file_stem().and_then(|s| s.to_str()).unwrap_or("imagem")
+            );
         }
         stem = stem.replace(['/', '\\', ':'], "-");
         let mut path = dir.join(format!("{stem}.png"));
@@ -424,7 +556,10 @@ impl PrintRoom {
 }
 
 fn default_name(key: &str) -> String {
-    let stem = Path::new(key).file_stem().and_then(|s| s.to_str()).unwrap_or("imagem");
+    let stem = Path::new(key)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("imagem");
     format!("{stem} retícula")
 }
 
@@ -434,18 +569,38 @@ fn colors_ui(ui: &mut egui::Ui, p: Palette, ink: &mut [f32; 4], paper: &mut [f32
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("tinta").size(11.0).color(p.muted));
-        let mut c = egui::Color32::from_rgba_unmultiplied((ink[0] * 255.0) as u8, (ink[1] * 255.0) as u8, (ink[2] * 255.0) as u8, 255);
+        let mut c = egui::Color32::from_rgba_unmultiplied(
+            (ink[0] * 255.0) as u8,
+            (ink[1] * 255.0) as u8,
+            (ink[2] * 255.0) as u8,
+            255,
+        );
         if ui.color_edit_button_srgba(&mut c).changed() {
             let v = c.to_srgba_unmultiplied();
-            *ink = [v[0] as f32 / 255.0, v[1] as f32 / 255.0, v[2] as f32 / 255.0, 1.0];
+            *ink = [
+                v[0] as f32 / 255.0,
+                v[1] as f32 / 255.0,
+                v[2] as f32 / 255.0,
+                1.0,
+            ];
             changed = true;
         }
         ui.add_space(12.0);
         ui.label(RichText::new("papel").size(11.0).color(p.muted));
-        let mut c = egui::Color32::from_rgba_unmultiplied((paper[0] * 255.0) as u8, (paper[1] * 255.0) as u8, (paper[2] * 255.0) as u8, 255);
+        let mut c = egui::Color32::from_rgba_unmultiplied(
+            (paper[0] * 255.0) as u8,
+            (paper[1] * 255.0) as u8,
+            (paper[2] * 255.0) as u8,
+            255,
+        );
         if ui.color_edit_button_srgba(&mut c).changed() {
             let v = c.to_srgba_unmultiplied();
-            *paper = [v[0] as f32 / 255.0, v[1] as f32 / 255.0, v[2] as f32 / 255.0, 1.0];
+            *paper = [
+                v[0] as f32 / 255.0,
+                v[1] as f32 / 255.0,
+                v[2] as f32 / 255.0,
+                1.0,
+            ];
             changed = true;
         }
     });
@@ -471,7 +626,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.png"));
-        image::RgbaImage::from_fn(64, 48, |x, y| image::Rgba([(x * 4) as u8, (y * 5) as u8, 80, 255])).save(&path).unwrap();
+        image::RgbaImage::from_fn(64, 48, |x, y| {
+            image::Rgba([(x * 4) as u8, (y * 5) as u8, 80, 255])
+        })
+        .save(&path)
+        .unwrap();
         let entry = ImageEntry {
             key: format!("{name}.png"),
             abs: path.to_string_lossy().into_owned(),
@@ -498,11 +657,18 @@ mod tests {
         room.filters[1].on = true;
         let out = room.save(&entries).expect("the print should be saved");
         assert!(out.exists(), "{}", out.display());
-        assert_eq!(out.file_name().and_then(|n| n.to_str()), Some("retícula de teste.png"));
+        assert_eq!(
+            out.file_name().and_then(|n| n.to_str()),
+            Some("retícula de teste.png")
+        );
         let printed = image::open(&out).unwrap().to_rgba8();
         assert_eq!(printed.dimensions(), (64, 48));
         let source = image::open(&entry.abs).unwrap().to_rgba8();
-        assert_ne!(printed.as_raw(), source.as_raw(), "the print must change the picture");
+        assert_ne!(
+            printed.as_raw(),
+            source.as_raw(),
+            "the print must change the picture"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -515,9 +681,16 @@ mod tests {
         let ctx = egui::Context::default();
         let p = crate::theme::Palette::new(&crate::config::Appearance::default());
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 760.0));
-        crate::testutil::run_ui(&ctx, egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
-            let _ = room.ui(ui, p, &entries);
-        });
+        crate::testutil::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = room.ui(ui, p, &entries);
+            },
+        );
         assert!(room.base.is_some());
         assert!(room.tex.is_some());
         let _ = std::fs::remove_dir_all(&dir);

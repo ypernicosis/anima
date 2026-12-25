@@ -182,16 +182,54 @@ Principled Volume + erode/glow do `steam.py`.
 
 ## 8. Status do port (24/12/2026)
 
-- **F1 — Builder/instancing (parcial)**: `mesh.rs` já traz o MB completo (`_chamfer`, `ibeam`,
-  `angle`, `cyl`, `ring`, `tube`/`_round`, `prism`, `quad`, `grid` com deslocamento, `stamp`) e
-  `Collection`/instâncias são usados pelos módulos de assets (expandidos em `Part`/malhas no
-  build). Pendente: animação real de objetos/instâncias em runtime (Geometry Nodes, keyframes,
-  steering) e reprodução por quadro.
+- **F1 — Builder/instancing + animação de câmera (parcial)**: `mesh.rs` já traz o MB completo
+  (`_chamfer`, `ibeam`, `angle`, `cyl`, `ring`, `tube`/`_round`, `prism`, `quad`, `grid` com
+  deslocamento, `stamp`) e `Collection`/instâncias são usados pelos módulos de assets (expandidos
+  em `Part`/malhas no build). Animação de câmera feita em `cinematica/src/anim.rs`: leitura fiel
+  de `source/matchmove/camera.json` (polyfit grau 2 por componente + helicóptero float de
+  `shot.py`), `ref_frame`, `Timeline`, `pose_at`, `keys` por quadro; a UI tem transporte
+  tocar/pausar/parar/loop/slider e aplica o `camera.json` do kit (cópia MIT em
+  `exemplos/kit/camera.json`); na prévia, o `frame` da linha do tempo é injetado nos geradores
+  `traffic`/`trafego` (o tráfego se move com o tempo; o projeto salvo não é alterado), e o
+  render final usa o quadro escolhido. Pendente: animação real de objetos/instâncias em runtime
+  (Geometry Nodes, keyframes de peças/rotores, steering), pessoas por quadro e reprodução em
+  vídeo/sequência.
 - **F2 — Materiais/texturas (feito o subconjunto do repo; pendências)**: 337 nomes `@material`
   registrados (base, kit_roof, backdrop, props, signs, street, tower, vehicles, people e
   exemplos) + os 15 mapas procedurais, `__const` e stub cinza determinístico. Pendente: PNGs de
   `source/textures/signs` (`letters.json`), decalques/UV de imagem e o grafo completo de shader
   exigido pelo Cycles-Rust (F7).
+- **C5 — Color management AgX (feito em `agx.rs`)**: `agx_display`/`agx_display_slice` com
+  exposição em stops lineares (`2^exposure`; default 0.35), pipeline AgX do Blender 5.3
+  (Rec.709→E-Gamut, log2 25 stops, LUT 57³ tetraédrico, sigmoid, hue mix, outset, guard rail,
+  OETF sRGB), 10 looks (`AgxLook`), `agx_display_fast`, helpers sRGB/quantização 8/16-bit e 10
+  testes com tabela de referência extraída offline do OCIO/Blender (erro máx. 0.004 nível 8-bit no
+  look default `None`; em cores típicas looks ≤0,01 nível; em primárias puras
+  `MediumHighContrast` até ~1.9 níveis e `Punchy` até ~12 níveis em azul por omitir o LUT 37³ de
+  compensação de luminância, documentado). Ainda não está ligado como opção de saída na UI/render
+  final (o look de filme do kit continua no `grade.rs`).
+- **M1–M5 — Solver + cache + render volumétrico + bake (API; UI pendente)**: `cinematica/src/smoke.rs` implementa
+  grade MAC 3D não uniforme (+Z cima, `i` mais lento), advecção semi-Lagrangiana RK2 para
+  velocidade e SL/MacCormack com limitador para escalares, projeção de pressão por CG
+  pré-condicionado (Jacobi; Dirichlet nas faces abertas, Neumann nas fechadas, gauge zerado),
+  buoyancy (alpha/beta), confinamento de vorticidade, turbulência por curl de ruído,
+  dissolve/resfriamento, CFL com subpassos; emissor elipsoide com ruído *boiling*, flicker e
+  rajadas de vento determinísticas (seed/frame), 3 variantes `SmokeConfig::village(variant)`,
+  campos/estatísticas (`mass`, `centroid`, `energy`, `rms_divergence`, amostragem trilinear),
+  snapshot por quadro e `SmokeCache` em `.tsteam` v1 (magic+versão+meta JSON+payload f32 LE de
+  densidade/temperatura+checksum FNV-1a 64; só densidade/temp). 15 testes (estabilidade,
+  projeção reduz divergência, empuxo, dissolve, vorticidade, determinismo bit a bit, roundtrip do
+  cache). **M4/M5 (API)**: `VolumeRenderOpts`/`VolumeImage` e `render_volume` fazem ray marching
+  trilinear com passo por célula, jitter determinístico, múltiplas amostras (`spp`), Beer-Lambert,
+  single-scattering com fase HG 0.45, sombra solar marchada, luz ambiente por `SkyModel`/`Shot`,
+  erode por `noise3` (densidade limitada) e glow térmico aproximado; helpers `composite_over`,
+  `display_rgb` e `save_preview_png` (8/16 bits). `bake_frames(config, frames, fps, progress,
+  cancel)` roda o solver e captura um `SmokeCache` com progresso e cancelamento
+  (`SmokeError::Cancelled`), e `SmokeCache::render_frame`/`SmokeSim::render_volume` geram a prévia
+  de um quadro. 25 testes em `smoke::` (10 novos: transmitância analítica `exp(-σ·L)`, vazio,
+  emissão, nuvem/determinismo, sombra solar, erode sem NaN, composição/preview, bake/progresso/
+  cancelamento). Pendente: ligar o bake/preview na UI (card de vapor no estúdio), **M6** validação
+  contra estatísticas/frames offline do Mantaflow + benchmarks e **M7** fogo/FLIP/VDB.
 - **F3/F4 — Assets base + exemplos (feito)**: todos os módulos de `source/assets/*.py` do kit e
   os dois exemplos do repo foram portados para `cinematica/src/assets/`: `backdrop`, `blockout`,
   `casters`, `kit_roof`, `harbour` (7 módulos), `village` (terrain/valley/houses/church/forest/
@@ -201,10 +239,67 @@ Principled Volume + erode/glow do `steam.py`.
   segue fiel em `city.rs`; o card `veículos` e o módulo `traffic` usam os ports fiéis de
   `vehicles.py`/`traffic.py`. O renderer passou a consumir alpha/transmission/coat/sheen/
   subsurface/translucency e imagens PNG do repo (ver `render.rs`/`assets/textures`). A UI de
-  `cine.rs` expõe *módulos do kit* (seletor com nomes amigáveis/descrição, semente padrão 7,
-  params JSON validados sem panic com fallback `Value::Null`, resumo `kind`/`módulo`/`quadro` na
-  lista de cenário e posição/rotação/escala editáveis). **Suíte verde**: 177 testes em
-  `cinematica` (2 ignorados) + 347 em `techne` + 612 em `techne_core` + motor/godot/cinemática.
-  Pendente: **animação** (câmera `camera.json`, instâncias/keyframes, steering, sequência e
-  vídeo), **Cycles-Rust** (F7), **Mantaflow-Rust** (F8), paridade visual offline e UI completa
-  de animação/undo (F5/F6/F9).
+  `cine.rs` foi **redesenhada seguindo `docs/UX/LEIS.md` e `design/TOKENS.md`**: a área Engine
+  ocupa a folha inteira (dock inferior oculto por padrão; botão **painéis** e o menu de painéis
+  o reabrem), seletor de área e de workspace na mesma linha, barra do projeto enxuta com menus
+  `arquivo ▾`/`kit ▾` e um único primário **salvar**, cartões de cenário e inspetor, tipografia
+  11–13 px, alvos 28–32 px, ajustes avançados recolhidos, tabela de atalhos no inspetor vazio e
+  diálogo *adicionar peça* centralizado (cidade, quarteirão, pessoas, veículos e *módulos do
+  kit* com params JSON validados). A **prévia 3D ao vivo** (`cinematica/src/viewport.rs`) tem
+  câmera livre orbital (orbitar/mover/zoom/enquadrar), câmera do shot com barra de transporte
+  (tocar/pausar/parar/loop/slider), sombras do sol por shadow map ortográfico com PCF e cache,
+  ambiente hemisférico, céu analítico reaproveitado, névoa aproximada, grau rápido, picking por
+  buffer de ids, arrasto de peças no chão, caixa de seleção projetada, olho/remover/duplicar e
+  inspetor de nome/semente/posição/rotação/escala/params JSON; atualiza sozinha em thread de
+  fundo (a cena só é remontada quando a estrutura/params mudam; transformações são aplicadas no
+  quadro). **Animação**: `cinematica/src/anim.rs` lê `camera.json` do kit (polyfit grau 2 +
+  helicóptero float de `shot.py`), expõe `Timeline`/`ref_frame`/`pose_at`/`keys`; o menu *kit ▾*
+  e a aba câmera aplicam `exemplos/kit/camera.json` (cópia MIT); o transporte toca o movimento
+  e o quadro é injetado nos geradores `traffic`/`trafego` na prévia. **Mantaflow-Rust M1–M7**:
+  `smoke.rs` tem o solver de grade MAC (advecção SL/MacCormack, CG, buoyancy, vorticidade,
+  turbulência/vento, emissor boiling/flicker, cache `.tsteam` v1/v2), fogo/combustão opcional,
+  render volumétrico CPU M4 (ray marching trilinear, Beer-Lambert, HG 0.45, sombra solar, erode,
+  glow, `steam_style` do `steam.py`), `bake_frames`, `SmokeConfig::steam_sim_frames` com
+  `resolution_max` real, `PyRandom` MT19937 do CPython, keyframes exatas de emissor/vento e
+  `density_noise` 2× procedural; `smoke_mesh.rs` faz superfície iso (marching tetrahedra), OBJ/Mesh
+  e domínio adaptativo; `liquid.rs` traz um núcleo FLIP/PIC 3D determinístico; `steam_ref.rs`
+  embute as referências **reais** do `steam_sim.py`/Blender 5.3.1 (resolution 32, 16 frames, as 3
+  variantes, `density` e `density_noise`, keyframes Bézier); `smoke_validate.rs` tem fixtures M6
+  (gás controlado + village) e benchmarks. **Paridade medida contra o `steam_ref` real**: rodada 2
+  portou F-curves Bézier auto-clamped do Blender e a textura CLOUDS original (validada contra
+  amostras offline), inflow Mantaflow com mesh UV-sphere/subframes e empuxo 9.81; no frame 1
+  massa/pico/temperatura/térmica ficaram em 0,993–1,001×, `dz` do centroide ≤0,014 m e V2 X f1
+  exato (−0,664 m). Resíduos: massa/térmica tardias (V0 f16 0,665/0,754; V2 f16 0,762/0,800),
+  pico V1 f16 1,317×, cinética convertida 0,746–1,200×, centroides X/Y 0,04–0,18 m,
+  `density_noise` ainda procedural 2× (não wavelet advectado).
+  **Cycles-Rust**: `render.rs` tem path tracing multi-bounce (total 6 / diffuse 3 / glossy 3 /
+  transmission 4), GGX por importância, Russian roulette, clamp indireto 8, caustics off,
+  NEE+MIS (sol em disco 0,53° + emissores CDF), `render_passes` (beauty/depth/mist/sunmap),
+  **C6** `AdaptiveOpts`/`render_adaptive` (determinístico; ~52% do orçamento com erro menor que
+  fixo equivalente no teste) e `DenoiseOpts`/`denoise` (À-Trous cor+profundidade; variância ~48×
+  menor, borda ~99% preservada; não é OIDN); `agx.rs` implementa AgX fiel ao OCIO/Blender 5.3
+  (10 looks, erro ≤0.004 nível 8-bit no look padrão). `cycles_validate.rs` (**C8**) valida offline
+  contra Blender 5.3.1/Cycles em 5 cenas controladas + sondas de céu: após a rodada 2 de
+  paridade (correção do bug de auto-oclusão do NEE de emissores, novo `SkyModel` calibrado,
+  céu difuso por BSDF com `sky()`, GGX/F0/budget e tint de vidro), os erros de luminância caíram
+  para ~0,02–4,5% nos patches (céu 1,2–2,8%; S2 furnace 0,3%; vidro 0,67%) e ficam 8,5%/17,7%
+  no `veh_chrome` (poeira procedural vs nominal do Blender); passes/sunmap/silhueta coerentes
+  (IoU 0,9888) e adaptive/denoise com erro 0,046 vs Cycles/0,030 vs fixo Rust. `agx`,
+  `render_adaptive`, `render_passes`, `cycles_validate` e volumes ainda não estão ligados à UI/
+  render final. **Suíte verde nesta rodada**: **305** testes em `cinematica` (3 ignorados;
+  smoke 41, smoke_validate 12, smoke_mesh 8, liquid 15, agx 10, render 26, steam_ref 6,
+  cycles_validate 5, anim 14, viewport 6) + doctest ok; `cargo check -p cinematica
+  --all-targets` ok; `cargo fmt -p cinematica -- --check` ok. (A suíte `techne` estava 370
+  verdes; a última tentativa esbarrou em erro de compilação externo em `vendor/kelvin` de outra
+  sessão, não tocado por mim.) **Pendente / honestidade**: **não há paridade 100% com o
+  Mantaflow/Cycles/Blender original** — os números acima mostram o que ainda difere (Mantaflow:
+  massa/térmica tardias, pico V1, centroides X/Y, density_noise procedural, solver/forças não
+  idênticos, turbulent noise determinístico diferente; M7 FLIP é núcleo simplificado sem tensão
+  superficial/spray/foam/obstáculos/VDB; falta ligar bake/preview de vapor na UI e validar
+  frames visualmente). Cycles-Rust ainda falta C2 completo (grafo de shader/UVs finos),
+  `veh_chrome`/poeira, denoise neural/temporal/AOVs (C6 completo), C7 SIMD/GPU, validação visual
+  em cenas complexas e integração UI/render final; também pendentes: animação de
+  objetos/instâncias (fans/rotores, steering, keyframes de peças, pessoas por quadro, vídeo
+  MP4), undo/redo global e ajuda com o método. A prévia 3D é rascunho interativo (flat/sun-lit
+  + sombras rasterizadas, névoa aproximada, grau rápido sem glow/grão), não o render final;
+  animação de câmera e tráfego por quadro já rodam.

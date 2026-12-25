@@ -535,6 +535,132 @@ impl Animation2D {
     }
 }
 
+
+impl Animation2D {
+    /// Makes an editable `.storyboard` copy of this animation (used when the
+    /// source was a `.clip`/PSD/image) and returns the updated record.
+    pub fn to_storyboard(&self, root: &Path, rel: &str) -> Result<Animation2D, String> {
+        let (mut doc, _) = load_board(root, &self.source, self.fps.max(1))?;
+        let abs = resolve(root, rel);
+        if let Some(parent) = abs.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        Animation2D::save_board(&mut doc, &abs)?;
+        let mut out = self.clone();
+        out.source = rel.to_string();
+        out.loop_end = doc.frame_count().saturating_sub(1);
+        Ok(out)
+    }
+
+    /// Exports the exposure sheet as an animated GIF (one image per drawing,
+    /// its hold as the frame delay).
+    pub fn export_gif(&self, root: &Path, out: &Path, max_width: u32) -> Result<usize, String> {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        use image::{Delay, Frame};
+        let mut r = Renderer2D::open(root, self)?;
+        let sheet = r.sheet();
+        if sheet.cells.is_empty() {
+            return Err("a animação não tem desenhos".into());
+        }
+        let (dw, dh) = (r.doc.width().max(1), r.doc.height().max(1));
+        let scale = if max_width == 0 || max_width >= dw {
+            1.0
+        } else {
+            max_width as f32 / dw as f32
+        };
+        let w = ((dw as f32 * scale).round() as u32).max(1);
+        let h = ((dh as f32 * scale).round() as u32).max(1);
+        if let Some(dir) = out.parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+        }
+        let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+        let mut enc = GifEncoder::new(file);
+        enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
+        let fps = self.fps.max(1) as f64;
+        let mut count = 0;
+        for cell in &sheet.cells {
+            let rgba = r
+                .render_drawing(cell.drawing, w, h, false, true)
+                .ok_or_else(|| "não consegui desenhar o quadro 2D".to_string())?;
+            let img = image::RgbaImage::from_raw(w, h, rgba).ok_or_else(|| "quadro 2D inválido".to_string())?;
+            let delay_ms = ((cell.hold_frames as f64 * 1000.0 / fps).round() as u32).max(10);
+            let frame = Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(delay_ms, 1));
+            enc.encode_frame(frame).map_err(|e| e.to_string())?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// Exports the animation directly to MP4 with ffmpeg (same encoder and
+    /// settings as the cinema exporter, holds expanded to video frames).
+    pub fn export_mp4(
+        &self,
+        root: &Path,
+        out: &Path,
+        scale: f32,
+        settings: Option<&crate::nle::ExportSettings>,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<std::path::PathBuf, String> {
+        use std::io::Write as _;
+        let ff = crate::board::export::ffmpeg_path().ok_or_else(|| {
+            let hint = if cfg!(windows) { "winget install Gyan.FFmpeg" } else if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "sudo apt install ffmpeg" };
+            format!("Para exportar o filme, instale o ffmpeg ({hint}).")
+        })?;
+        let mut r = Renderer2D::open(root, self)?;
+        let sheet = r.sheet();
+        if sheet.cells.is_empty() {
+            return Err("a animação não tem desenhos".into());
+        }
+        let settings = settings.cloned().unwrap_or_default();
+        let (w, h) = settings.dims(r.doc.width(), r.doc.height(), scale.clamp(0.05, 4.0));
+        let fps = self.fps.max(1) as f64;
+        let total_frames = sheet.total_frames.max(1);
+        if let Some(dir) = out.parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+        }
+        let mut cmd = crate::util::command(&ff);
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &format!("{fps:.3}"), "-i", "-"]);
+        for a in settings.ffmpeg_codec_args() {
+            cmd.arg(a);
+        }
+        if out.extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| e == "mp4" || e == "mov") {
+            cmd.args(["-movflags", "+faststart"]);
+        }
+        cmd.arg(out);
+        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let mut stdin = child.stdin.take().ok_or("ffmpeg sem stdin")?;
+        let mut done = 0u32;
+        for cell in &sheet.cells {
+            let rgba = r
+                .render_drawing(cell.drawing, w, h, false, true)
+                .ok_or_else(|| "não consegui desenhar o quadro 2D".to_string())?;
+            let copies = cell.hold_frames.max(1).min(total_frames.saturating_sub(done).max(1));
+            for _ in 0..copies {
+                stdin.write_all(&rgba).map_err(|e| format!("ffmpeg fechou: {e}"))?;
+                done += 1;
+                progress((done as f32 / total_frames as f32).min(1.0));
+                if done >= total_frames {
+                    break;
+                }
+            }
+            if done >= total_frames {
+                break;
+            }
+        }
+        drop(stdin);
+        let o = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("o ffmpeg falhou").trim().to_string());
+        }
+        Ok(out.to_path_buf())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,4 +809,42 @@ mod tests {
         let e = Animation2D::from_source(d.path(), 1, "x", "x.svg").unwrap_err();
         assert!(e.contains(".storyboard") && e.contains(".clip"), "{e}");
     }
+
+    #[test]
+    fn exporta_gif_e_mp4_da_animacao_e_converte_em_storyboard_editavel() {
+        let d = tempfile::tempdir().unwrap();
+        let src = storyboard_with_two_drawings(d.path());
+        let anim = Animation2D::from_source(d.path(), 1, "anim", &src).unwrap();
+        let gif = d.path().join("anim.gif");
+        let n = anim.export_gif(d.path(), &gif, 96).unwrap();
+        assert_eq!(n, 2);
+        let bytes = std::fs::read(&gif).unwrap();
+        assert!(bytes.starts_with(b"GIF89a"), "cabeçalho GIF");
+        assert!(bytes.len() > 64);
+        let decoded = image::open(&gif).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (96, 54));
+
+        if crate::board::export::ffmpeg_path().is_some() {
+            let mp4 = d.path().join("anim.mp4");
+            let mut last = 0.0;
+            anim.export_mp4(d.path(), &mp4, 0.5, None, &mut |p| last = p).unwrap();
+            assert!(last > 0.99);
+            let info = crate::media::video_info(&mp4).unwrap();
+            assert_eq!((info.width, info.height), (80, 44), "{info:?}");
+            assert!(info.seconds > 0.8, "{info:?}");
+        }
+
+        // an image source materialized into a .storyboard becomes editable
+        let img = image::RgbaImage::from_pixel(32, 20, image::Rgba([90, 40, 200, 255]));
+        img.save(d.path().join("quadro.png")).unwrap();
+        let from_img = Animation2D::from_source(d.path(), 2, "quadro", "quadro.png").unwrap();
+        let converted = from_img.to_storyboard(d.path(), "Storyboard/quadro.storyboard").unwrap();
+        assert!(converted.source.ends_with(".storyboard"));
+        assert!(d.path().join("Storyboard/quadro.storyboard").is_file());
+        let (doc, _) = load_board(d.path(), &converted.source, 24).unwrap();
+        assert_eq!(doc.width(), 32);
+        let reloaded = Animation2D::from_source(d.path(), 3, "quadro", &converted.source).unwrap();
+        assert!(reloaded.source.ends_with(".storyboard"));
+    }
+
 }

@@ -683,7 +683,11 @@ impl Studio {
             (Origin::Cinema, String::new(), self.cinema.history.probe()),
             (Origin::Audio, String::new(), self.audio.history.probe()),
             (Origin::Model, String::new(), self.model.history_probe()),
-            (Origin::Jogo, String::new(), self.dev.jogo3d.scene_history.probe()),
+            (
+                Origin::Jogo,
+                String::new(),
+                self.dev.jogo3d.scene_history.probe(),
+            ),
             (Origin::Placa, String::new(), self.dev.pcb_history.probe()),
         ];
         if let Some(board) = self.visual.board.as_ref() {

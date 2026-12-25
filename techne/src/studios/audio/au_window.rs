@@ -17,12 +17,28 @@ pub struct AuWindow {
 
 impl AuWindow {
     /// Create a window and return it with the `NSView*` to use as parent.
-    pub fn create(title: &str, width: f32, height: f32) -> Option<(AuWindow, *mut std::ffi::c_void)> {
+    pub fn create(
+        title: &str,
+        width: f32,
+        height: f32,
+    ) -> Option<(AuWindow, *mut std::ffi::c_void)> {
         let mtm = MainThreadMarker::new()?;
-        let rect = NSRect::new(NSPoint::new(140.0, 140.0), NSSize::new(width as f64, height as f64));
-        let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable | NSWindowStyleMask::Miniaturizable;
+        let rect = NSRect::new(
+            NSPoint::new(140.0, 140.0),
+            NSSize::new(width as f64, height as f64),
+        );
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::Miniaturizable;
         let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false)
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                rect,
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            )
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
@@ -36,7 +52,8 @@ impl AuWindow {
     }
 
     pub fn set_size(&self, width: f32, height: f32) {
-        self.window.setContentSize(NSSize::new(width as f64, height as f64));
+        self.window
+            .setContentSize(NSSize::new(width as f64, height as f64));
     }
 
     pub fn show(&self) {

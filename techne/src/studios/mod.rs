@@ -153,7 +153,9 @@ impl Recent {
     }
 
     fn path(root: &Path) -> std::path::PathBuf {
-        techne_core::vault::config_dir(root).join("techne").join("hub.json")
+        techne_core::vault::config_dir(root)
+            .join("techne")
+            .join("hub.json")
     }
 
     pub(crate) fn load(root: &Path) -> Recent {
@@ -650,6 +652,10 @@ pub fn header(
         // The dock's workspace menu: panels to open/close, presets, restore.
         if crate::studios::chrome::workspace_menu(ui, p, &mut st.dock.ws) {
             st.dock.dirty = true;
+            // Pedir um painel no menu traz o dock de volta na área Engine.
+            if st.kind == Kind::Dev && st.dev.mode == dev::Mode::Engine {
+                st.dev.engine_dock_open = true;
+            }
         }
     });
     ui.painter().hline(

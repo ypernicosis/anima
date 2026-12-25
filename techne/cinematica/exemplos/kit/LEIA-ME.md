@@ -1,9 +1,10 @@
 # Presets do kit `cinematic-city-blender`
 
-Os arquivos `harbour/shot.json`, `harbour/look.json`, `village/shot.json` e
-`village/look.json` são cópias **sem alterações** dos exemplos do repositório
+Os arquivos `harbour/shot.json`, `harbour/look.json`, `village/shot.json`,
+`village/look.json` e `camera.json` são cópias **sem alterações** do repositório
 [0xGoldTooth/cinematic-city-blender](https://github.com/0xGoldTooth/cinematic-city-blender)
-(`examples/harbour` e `examples/village`), distribuído sob a Licença MIT.
+(`examples/harbour`, `examples/village` e `source/matchmove/camera.json`),
+distribuído sob a Licença MIT.
 
 Eles servem de presets reais de câmera, sol, céu, névoa e grau para testar a
 compatibilidade do `.tcena` com o formato do kit e para inspirar cenas novas.

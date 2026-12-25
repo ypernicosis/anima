@@ -6,15 +6,20 @@
 //!   `roughnessFactor`, `doubleSided` and `emissiveFactor`;
 //! - **meshes** — triangle primitives (mode 4), POSITION + optional indices
 //!   (u8/u16/u32), per primitive material;
-//! - **nodes** — TRS or matrix local transforms, children and the world
+//! - **nodes** — TRS or matrix local transforms, children, skin and the world
 //!   transform accumulated down the hierarchy (converted to techne's Euler
-//!   degrees, XYZ order).
+//!   degrees, XYZ order);
+//! - **animations** — transform channels (translation/rotation/scale) and
+//!   morph `weights`, imported as clip actions by `anim3d`;
+//! - **skins** — joint list and inverse bind matrices (`skins`), with
+//!   `JOINTS_0`/`WEIGHTS_0` per primitive for CPU linear-blend skinning;
+//! - **morph targets** — position deltas (`primitives[].targets[].POSITION`).
 //!
 //! Buffers are resolved in this order: the GLB BIN chunk (when the buffer has
 //! no `uri`), `data:` URIs (base64 or percent-encoded), and external files
-//! relative to the `.gltf` directory. Textures and animations in the file are
-//! ignored, not an error. No external crate is needed: `serde_json` reads the
-//! JSON and the binary chunks are decoded by hand.
+//! relative to the `.gltf` directory. Textures are ignored, not an error. No
+//! external crate is needed: `serde_json` reads the JSON and the binary
+//! chunks are decoded by hand.
 
 use super::bmesh::BMesh;
 use super::io::write_atomic;
@@ -70,6 +75,12 @@ pub struct GltfPrimitive {
     /// Triangle index list (length divisible by 3) into `positions`.
     pub indices: Vec<u32>,
     pub material: Option<usize>,
+    /// `JOINTS_0` per vertex (empty when the primitive is not skinned).
+    pub joints: Vec<[u16; 4]>,
+    /// `WEIGHTS_0` per vertex, normalized to sum ~1.
+    pub weights: Vec<[f32; 4]>,
+    /// Morph targets: each target has one position delta per vertex.
+    pub morph_targets: Vec<Vec<V3>>,
 }
 
 impl GltfPrimitive {
@@ -88,11 +99,14 @@ pub struct GltfMesh {
 pub struct GltfNode {
     pub name: String,
     pub mesh: Option<usize>,
+    pub skin: Option<usize>,
     pub children: Vec<usize>,
     /// Local transform as written in the file.
     pub local: Transform,
     /// Transform accumulated from the scene roots down to this node.
     pub world: Transform,
+    /// Initial morph target weights (`node.weights`).
+    pub weights: Vec<f32>,
 }
 
 impl Default for GltfNode {
@@ -100,11 +114,23 @@ impl Default for GltfNode {
         GltfNode {
             name: String::new(),
             mesh: None,
+            skin: None,
             children: Vec::new(),
             local: Transform::default(),
             world: Transform::default(),
+            weights: Vec::new(),
         }
     }
+}
+
+/// A glTF skin: joints (node indices) and the inverse bind matrix of each
+/// joint, stored row-major as `[f32; 16]` (motor `M4` layout).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GltfSkin {
+    pub name: String,
+    pub joints: Vec<usize>,
+    pub inverse_bind: Vec<[f32; 16]>,
+    pub skeleton: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -113,8 +139,9 @@ pub struct GltfScene {
     pub materials: Vec<GltfMaterial>,
     pub meshes: Vec<GltfMesh>,
     pub nodes: Vec<GltfNode>,
-    /// Transform animation clips (`glTF.animations`). Skins and morph
-    /// targets are still ignored on import.
+    /// Skins (`glTF.skins`): joints + inverse bind matrices.
+    pub skins: Vec<GltfSkin>,
+    /// Animation clips (`glTF.animations`): transforms and morph weights.
     pub animations: Vec<GltfAnimation>,
 }
 
@@ -481,10 +508,83 @@ fn parse_meshes(
                 .as_u64()
                 .map(|x| x as usize)
                 .filter(|x| *x < material_count);
+            // JOINTS_0 / WEIGHTS_0 (optional)
+            let vertex_count = positions.len();
+            let mut joints: Vec<[u16; 4]> = Vec::new();
+            let mut weights: Vec<[f32; 4]> = Vec::new();
+            if let (Some(ji), Some(wi)) = (
+                p["attributes"]["JOINTS_0"].as_u64(),
+                p["attributes"]["WEIGHTS_0"].as_u64(),
+            ) {
+                if let (Ok((jf, jc, _)), Ok((wf, wc, _))) = (
+                    read_accessor(doc, buffers, ji as usize),
+                    read_accessor(doc, buffers, wi as usize),
+                ) {
+                    if jc == 4 && wc == 4 && jf.len() == vertex_count * 4 && wf.len() == vertex_count * 4 {
+                        let wct = doc["accessors"]
+                            .get(wi as usize)
+                            .and_then(|a| a["componentType"].as_u64())
+                            .unwrap_or(COMPONENT_FLOAT);
+                        let wdiv = match wct {
+                            COMPONENT_UBYTE => 255.0,
+                            COMPONENT_USHORT => 65535.0,
+                            _ => 1.0,
+                        };
+                        for i in 0..vertex_count {
+                            let mut j4 = [0u16; 4];
+                            for c in 0..4 {
+                                j4[c] = jf[i * 4 + c].round().clamp(0.0, 65535.0) as u16;
+                            }
+                            let mut w4 = [0.0f32; 4];
+                            let mut sum = 0.0f32;
+                            for c in 0..4 {
+                                w4[c] = (wf[i * 4 + c] / wdiv).max(0.0);
+                                sum += w4[c];
+                            }
+                            if sum > 1e-6 {
+                                for c in 0..4 {
+                                    w4[c] /= sum;
+                                }
+                            } else {
+                                w4 = [1.0, 0.0, 0.0, 0.0];
+                            }
+                            joints.push(j4);
+                            weights.push(w4);
+                        }
+                    }
+                }
+            }
+            // morph targets (position deltas only)
+            let mut morph_targets: Vec<Vec<V3>> = Vec::new();
+            if let Some(targets) = p["targets"].as_array() {
+                for t in targets {
+                    let Some(pos_idx) = t["POSITION"].as_u64() else {
+                        morph_targets.push(vec![V3::default(); vertex_count]);
+                        continue;
+                    };
+                    let Ok((flat, comps, ct)) = read_accessor(doc, buffers, pos_idx as usize) else {
+                        morph_targets.push(vec![V3::default(); vertex_count]);
+                        continue;
+                    };
+                    if comps != 3 || ct != COMPONENT_FLOAT || flat.len() < vertex_count * 3 {
+                        morph_targets.push(vec![V3::default(); vertex_count]);
+                        continue;
+                    }
+                    morph_targets.push(
+                        flat[..vertex_count * 3]
+                            .chunks_exact(3)
+                            .map(|c| v3(c[0], c[1], c[2]))
+                            .collect(),
+                    );
+                }
+            }
             mesh.primitives.push(GltfPrimitive {
                 positions,
                 indices: indices[..n].to_vec(),
                 material,
+                joints,
+                weights,
+                morph_targets,
             });
         }
         out.push(mesh);
@@ -516,9 +616,14 @@ fn parse_nodes(doc: &Value) -> Vec<GltfNode> {
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("nó {i}")),
                 mesh: n["mesh"].as_u64().map(|x| x as usize),
+                skin: n["skin"].as_u64().map(|x| x as usize),
                 children,
                 local: local.clone(),
                 world: local,
+                weights: n["weights"]
+                    .as_array()
+                    .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect())
+                    .unwrap_or_default(),
             }
         })
         .collect();
@@ -562,6 +667,55 @@ fn parse_nodes(doc: &Value) -> Vec<GltfNode> {
     nodes
 }
 
+fn parse_skins(doc: &Value, buffers: &[Vec<u8>]) -> Vec<GltfSkin> {
+    let mut out = Vec::new();
+    let Some(arr) = doc["skins"].as_array() else { return out };
+    for (si, sk) in arr.iter().enumerate() {
+        let name = sk["name"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("skin {si}"));
+        let joints: Vec<usize> = sk["joints"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_u64().map(|v| v as usize))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut inverse_bind: Vec<[f32; 16]> = Vec::new();
+        if let Some(ibm) = sk["inverseBindMatrices"].as_u64() {
+            if let Ok((flat, comps, _)) = read_accessor(doc, buffers, ibm as usize) {
+                if comps == 16 {
+                    for chunk in flat.chunks_exact(16) {
+                        // accessor stores 16 floats per matrix; glTF matrices
+                        // are column-major, motor M4 is row-major.
+                        let cols = [
+                            [chunk[0], chunk[1], chunk[2], chunk[3]],
+                            [chunk[4], chunk[5], chunk[6], chunk[7]],
+                            [chunk[8], chunk[9], chunk[10], chunk[11]],
+                            [chunk[12], chunk[13], chunk[14], chunk[15]],
+                        ];
+                        let m = M4::from_cols(cols);
+                        inverse_bind.push(m.m);
+                    }
+                }
+            }
+        }
+        while inverse_bind.len() < joints.len() {
+            inverse_bind.push(M4::identity().m);
+        }
+        inverse_bind.truncate(joints.len());
+        out.push(GltfSkin {
+            name,
+            joints,
+            inverse_bind,
+            skeleton: sk["skeleton"].as_u64().map(|x| x as usize),
+        });
+    }
+    out
+}
+
 fn parse_animations(doc: &Value, buffers: &[Vec<u8>]) -> Vec<GltfAnimation> {
     let mut out = Vec::new();
     let Some(arr) = doc["animations"].as_array() else { return out };
@@ -575,7 +729,7 @@ fn parse_animations(doc: &Value, buffers: &[Vec<u8>]) -> Vec<GltfAnimation> {
         let mut clip = GltfAnimation { name, channels: Vec::new() };
         for ch in channels {
             let path = ch["target"]["path"].as_str().unwrap_or("").to_string();
-            if !matches!(path.as_str(), "translation" | "rotation" | "scale") {
+            if !matches!(path.as_str(), "translation" | "rotation" | "scale" | "weights") {
                 continue;
             }
             let Some(node) = ch["target"]["node"].as_u64() else { continue };
@@ -583,14 +737,41 @@ fn parse_animations(doc: &Value, buffers: &[Vec<u8>]) -> Vec<GltfAnimation> {
             let (Some(input), Some(output)) = (si["input"].as_u64(), si["output"].as_u64()) else { continue };
             let Ok((times, _, _)) = read_accessor(doc, buffers, input as usize) else { continue };
             let Ok((raw, comps, _)) = read_accessor(doc, buffers, output as usize) else { continue };
+            let interp = si["interpolation"].as_str().unwrap_or("LINEAR");
+            let cubic = interp == "CUBICSPLINE";
+            if path == "weights" {
+                // SCALAR accessor with times.len() * target_count values; a
+                // CUBICSPLINE accessor repeats that triple per key.
+                let n = times.len();
+                if n == 0 {
+                    continue;
+                }
+                let per_key = raw.len() / if cubic { n * 3 } else { n };
+                if per_key == 0 || raw.len() < per_key * n * if cubic { 3 } else { 1 } {
+                    continue;
+                }
+                let mut values = Vec::with_capacity(per_key * n);
+                for k in 0..n {
+                    let base = if cubic { (k * 3 + 1) * per_key } else { k * per_key };
+                    values.extend_from_slice(&raw[base..base + per_key]);
+                }
+                clip.channels.push(GltfChannel {
+                    node: node as usize,
+                    path,
+                    times: times.clone(),
+                    values,
+                    components: per_key,
+                    step: interp == "STEP",
+                });
+                continue;
+            }
             let want = if path == "rotation" { 4 } else { 3 };
             if comps != want {
                 continue;
             }
-            let interp = si["interpolation"].as_str().unwrap_or("LINEAR");
             // CUBICSPLINE stores [in_tangent, value, out_tangent] per key;
             // this importer keeps the key value (a linear clip at the keys).
-            let values: Vec<f32> = if interp == "CUBICSPLINE" {
+            let values: Vec<f32> = if cubic {
                 raw.chunks(comps * 3)
                     .flat_map(|chunk| chunk.get(comps..comps * 2).unwrap_or(&[]).iter().copied())
                     .collect()
@@ -622,12 +803,14 @@ fn parse_document(doc: &Value, buffers: Vec<Vec<u8>>) -> Result<GltfScene, Strin
     let materials = parse_materials(doc);
     let meshes = parse_meshes(doc, &buffers, materials.len())?;
     let nodes = parse_nodes(doc);
+    let skins = parse_skins(doc, &buffers);
     let animations = parse_animations(doc, &buffers);
     Ok(GltfScene {
         generator: doc["asset"]["generator"].as_str().unwrap_or("").to_string(),
         materials,
         meshes,
         nodes,
+        skins,
         animations,
     })
 }
@@ -695,6 +878,9 @@ pub fn animation_tracks(scene: &GltfScene, anim_index: usize) -> Vec<(usize, cra
     let Some(anim) = scene.animations.get(anim_index) else { return Vec::new() };
     let mut by_node: BTreeMap<usize, Vec<&GltfChannel>> = BTreeMap::new();
     for ch in &anim.channels {
+        if ch.path == "weights" {
+            continue;
+        }
         if ch.node < scene.nodes.len() && ch.times.len() >= 1 {
             by_node.entry(ch.node).or_default().push(ch);
         }
@@ -724,6 +910,43 @@ pub fn animation_tracks(scene: &GltfScene, anim_index: usize) -> Vec<(usize, cra
             track.insert(Keyframe::from_transform(t, &tf, interp));
         }
         out.push((node, track));
+    }
+    out
+}
+
+/// The clip's morph `weights` channels baked into scalar `Track<f32>` per
+/// target, grouped by node index. Used by `anim3d` for shape-key animation.
+pub fn morph_tracks(scene: &GltfScene, anim_index: usize) -> Vec<(usize, Vec<crate::anim::Track<f32>>)> {
+    use crate::anim::{Interp as TInterp, Track, TrackKey};
+    use std::collections::BTreeMap;
+    let Some(anim) = scene.animations.get(anim_index) else { return Vec::new() };
+    let mut by_node: BTreeMap<usize, Vec<&GltfChannel>> = BTreeMap::new();
+    for ch in &anim.channels {
+        if ch.path == "weights" && ch.node < scene.nodes.len() && !ch.times.is_empty() {
+            by_node.entry(ch.node).or_default().push(ch);
+        }
+    }
+    let mut out = Vec::new();
+    for (node, channels) in by_node {
+        let mut times: Vec<f32> = channels.iter().flat_map(|c| c.times.iter().copied()).collect();
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        times.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        let n_targets = channels.iter().map(|c| c.components).max().unwrap_or(0);
+        if n_targets == 0 {
+            continue;
+        }
+        let mut tracks: Vec<Track<f32>> = (0..n_targets).map(|_| Track::new()).collect();
+        for t in times {
+            for ch in &channels {
+                let v = channel_at(ch, t);
+                for i in 0..n_targets {
+                    let val = v.get(i).copied().unwrap_or(0.0);
+                    let interp = if ch.step { TInterp::Constant } else { TInterp::Linear };
+                    tracks[i].insert(TrackKey::new(t, val, interp));
+                }
+            }
+        }
+        out.push((node, tracks));
     }
     out
 }
@@ -811,10 +1034,18 @@ pub fn parse_bytes(bytes: &[u8], base_dir: Option<&Path>) -> Result<GltfScene, S
     }
 }
 
-/// Adds every imported mesh node to `main` as an object (one merged BMesh per
-/// node, one material slot per primitive) with its world transform. Returns
-/// the new object ids; the caller pushes undo and marks the document dirty.
-pub fn import_scene(main: &mut Main, scene: &GltfScene) -> Vec<Id> {
+/// One mesh node imported into `Main` (the node index in the glTF scene and
+/// the data-block id created).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportedNode {
+    pub node: usize,
+    pub id: Id,
+    pub name: String,
+}
+
+/// Adds every imported mesh node to `main` as an object and returns the
+/// node/id/name mapping (used by `anim3d` to attach skins and morph targets).
+pub fn import_scene_rich(main: &mut Main, scene: &GltfScene) -> Vec<ImportedNode> {
     // glTF materials become techne materials (one data-block each)
     let mut gltf_mats: Vec<Id> = Vec::new();
     for m in &scene.materials {
@@ -826,8 +1057,8 @@ pub fn import_scene(main: &mut Main, scene: &GltfScene) -> Vec<Id> {
         gltf_mats.push(id);
     }
     let fallback = main.default_material();
-    let mut ids = Vec::new();
-    for node in &scene.nodes {
+    let mut ids: Vec<ImportedNode> = Vec::new();
+    for (node_idx, node) in scene.nodes.iter().enumerate() {
         let Some(mi) = node.mesh else { continue };
         let Some(mesh) = scene.meshes.get(mi) else {
             continue;
@@ -869,18 +1100,25 @@ pub fn import_scene(main: &mut Main, scene: &GltfScene) -> Vec<Id> {
         if mats.is_empty() {
             mats.push(fallback);
         }
-        let id = main.add_mesh_object_with_materials(name, bm, mats);
+        let id = main.add_mesh_object_with_materials(name.clone(), bm, mats);
         if let Some(o) = main.object_mut(id) {
             o.kind = ObjectKind::Mesh;
             o.transform = node.world.clone();
         }
-        ids.push(id);
+        ids.push(ImportedNode { node: node_idx, id, name });
     }
     if let Some(last) = ids.last() {
-        main.select_only(*last);
+        main.select_only(last.id);
     }
     main.touch_geometry();
     ids
+}
+
+/// Adds every imported mesh node to `main` as an object (one merged BMesh per
+/// node, one material slot per primitive) with its world transform. Returns
+/// the new object ids; the caller pushes undo and marks the document dirty.
+pub fn import_scene(main: &mut Main, scene: &GltfScene) -> Vec<Id> {
+    import_scene_rich(main, scene).into_iter().map(|n| n.id).collect()
 }
 
 /// Reads a `.gltf` or `.glb` file and imports its meshes and materials.

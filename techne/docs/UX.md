@@ -161,7 +161,7 @@ observações honestas:
 - **áudio**: render FL (pgrep/preparo de pastas) dentro da thread; parada de
   gravação assíncrona (`StopJob` + `try_wait` no poll, deadline 2 s);
   `done_row` «render do FL pronto» em `plugins_ui.rs`.
-- **dev**: esquema (PCB) com 6 chips fixos + `glyph_menu` «mais símbolos…»
+- **dev**: esquema (Techne EDA) com 6 chips fixos + `glyph_menu` «mais símbolos…»
   (12 no total), contadores no tooltip; a antiga aba de luz de sprite saiu do
   dev (segue no cinema); testes dos 6 símbolos e do novo Jogo 3D (`.tanima`/
   `.tcena`/`.tmat`, preview CPU, play e bundle `anima.game` v2).
@@ -176,7 +176,7 @@ observações honestas:
   etapa»).
 - **vault core**: `write_atomic_bytes` com `sync_all` + `sync_dir`.
 
-## 7. pcb (fase 2)
+## 7. Techne EDA (fase 2)
 
 - **três palcos, quatro abas**: `esquema · placa · montagem` na barra do
   projeto; inspetor com `objeto · redes · camadas · verificação`; biblioteca
@@ -194,8 +194,8 @@ observações honestas:
   `Espaço` marca soldado.
 - **revisão antes de aplicar**: `atualizar placa` (F8), importar KiCad e novo
   projeto mostram folha com o que muda; `Enter` aplica, `Esc` cancela;
-  pegadas fora do esquema são mantidas. Novo/importar copiam o PCB atual para
-  `Dev/backups/<data>-pcb/` antes de substituir.
+  pegadas fora do esquema são mantidas. Novo/importar copiam o projeto atual do
+  Techne EDA para `Dev/backups/<data>-pcb/` antes de substituir.
 - **autosave e undo**: cada edição aplicada agenda autosave atômico (300 ms)
   com indicador `salvo/salvando…/não salvou`; campos do inspetor confirmam no
   blur/Enter e viram um passo de undo; cancelar rota/fio restaura o estado
@@ -204,7 +204,43 @@ observações honestas:
   verificação distingue `desatualizado`, `sem resultados`, `tudo em ordem` e
   `relatório parcial` (zonas preservadas); simulação lista o que não suporta
   e mostra o motivo do erro; fabricação mostra pré-voo e `done_row` com
-  `abrir pasta`.
-- **dados**: ver [PCB.md](PCB.md) e [FORMATOS.md](FORMATOS.md). Limitações da
-  fase 2 (sem zonas editáveis, arcos, >2 camadas, autorouter, import
-  `.kicad_sch`, Gerber viewer ou 3D) estão declaradas em [PCB.md](PCB.md).
+  `abrir pasta`; depois de exportar, `ver Gerbers` abre o visualizador.
+- **visualizador Gerber e conferência**: janela sobre o palco com camadas
+  Gerber + furos ligáveis, pan/zoom e recarregar do disco; abaixo, a
+  conferência independente dos Gerbers + `.drl` contra pads/redes/vias da
+  placa (`✓ OK`, `✕ PROBLEMAS`, `? INCONCLUSIVO`, contagens e listas de
+  abertas/curtos/pads sem flash/avisos).
+- **verificação**: cada achado tem `excluir` (exige comentário); exclusões
+  ativas ficam em `regras drc` com `remover`; `exportar relatório` grava
+  `Dev/relatorio-verificacao.md`. severidade e exclusões persistem em
+  `Dev/drc-regras.json` e entram no undo.
+- **montagem 3D**: chip `2d | 3d` no palco montagem; arraste orbita, roda faz
+  zoom, botão do meio faz pan, `F` reenquadra; preferência persiste.
+- **biblioteca KiCad**: `importar KiCad (.kicad_mod/.kicad_sym)…` no drawer
+  (e `arquivo › importar biblioteca KiCad…` / `⌘K`) acrescenta pegadas e
+  símbolos aproximados a `Dev/biblioteca.json`, avisando o que foi aproximado.
+- **iBOM**: menu `arquivo › exportar iBOM HTML`, `⌘K` ou botão na folha de
+  fabricação grava `Dev/fabricacao/<slug>/ibom.html` offline com BOM,
+  busca/filtros e checkboxes de soldado persistentes no navegador.
+- **mudança externa**: se `Dev/esquema.json`, o arquivo da placa ou
+  `Dev/drc-regras.json` mudarem fora do app, uma folha avisa com resumo e
+  `[recarregar do disco]` (entra no undo) ou `[manter o meu]` (`Esc`); JSON
+  inválido mostra o erro e bloqueia o reload.
+- **bancada multipainel**: chip `bancada` (ou `⌘K › abrir bancada`) mostra 3D,
+  placa e esquema ao mesmo tempo, com câmeras independentes e seleção cruzada
+  (clicar numa peça destaca nos três painéis).
+- **histórico**: `arquivo › histórico…` lista revisões automáticas em
+  `Dev/historico/` (até 40), mostra contagens da revisão e restaura com undo.
+- **editor de peça**: `nova pegada`/`novo símbolo` no drawer da biblioteca ou
+  `⌘K` criam entradas em `Dev/biblioteca.json`; `novo projeto` oferece os
+  modelos `vazio`, `divisor`, `fonte` e `filtro RC`.
+- **correção e teclado**: achados com correção segura mostram `corrigir`
+  (largura de trilha, via, tamanho de pad); `⌥C` abre verificação; `⌘K`
+  navega com ↑↓/PgUp/PgDn/Home/End e rola até o item; a busca da biblioteca
+  recebe foco ao abrir; folhas esmaecem e bloqueiam o fundo (scrim).
+- **dados**: ver [PCB.md](PCB.md) e [FORMATOS.md](FORMATOS.md). Limitações
+  atuais (sem zonas editáveis, arcos, >2 camadas, autorouter, import
+  `.kicad_sch`, 3D com STEP/GLB, verificador formal) estão declaradas em
+  [PCB.md](PCB.md).
+- **princípios de UI/UX**: diretrizes e checklist de pré-entrega do Techne EDA
+  na seção 8 de [PCB.md](PCB.md).
