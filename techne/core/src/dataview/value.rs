@@ -34,7 +34,7 @@ impl Link {
         }
     }
 
-    /// The text Obsidian would resolve: `path#subpath`.
+    /// The text Anima would resolve: `path#subpath`.
     pub fn target(&self) -> String {
         match &self.subpath {
             Some(s) => format!("{}#{}", self.path, s),

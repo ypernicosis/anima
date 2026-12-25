@@ -33,7 +33,7 @@ cargo test -p techne --bin techne         317 passed, 9 ignored
 
 - **dock** (`techne/src/studios/dock.rs`): layout serializável com grupos de abas,
   splits redimensionáveis, arrastar para reordenar/dividir, fechar, menu de
-  painéis, workspace por estúdio em `.obsidian/techne/workspaces/<estúdio>.json`
+  painéis, workspace por estúdio em `.anima/techne/workspaces/<estúdio>.json`
   (escrita atômica + fallback). Painéis compartilhados: obras, notas, cofre,
   atalhos. Lacuna: os painéis internos fixos de cinema/model/dev/audio ainda não
   foram migrados para o dock.
@@ -43,10 +43,10 @@ cargo test -p techne --bin techne         317 passed, 9 ignored
   `anima --history [--vault]` / `--history-clear`. O ateliet (outro binário)
   ainda mantém undo próprio.
 - **cinema** (`techne/core/src/cinema.rs` + `motion.rs` + `compositor.rs`):
-  `RenderQueue` persistida em `.obsidian/techne/cinema-queue.json` (retomada,
+  `RenderQueue` persistida em `.anima/techne/cinema-queue.json` (retomada,
   reordenar, reexecutar), `ProxyMode` 1/2 e 1/4 na prévia/saída, `ValueCurve`
   com alças bezier editáveis no editor de curva, `EffectLibrary`/presets
-  nomeados em `.obsidian/techne/cinema.json`. ffmpeg real não é exercitado em
+  nomeados em `.anima/techne/cinema.json`. ffmpeg real não é exercitado em
   teste; curva escalar (opacidade/rotação).
 - **visual** (`techne/core/src/model/{uv,sculpt,anim,materials,gltf}.rs`):
   UV planar/caixa/esfera com editor 2D e roundtrip no `.tmodel`, pincéis

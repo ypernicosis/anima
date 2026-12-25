@@ -147,11 +147,11 @@ FROM "Cadernos/Natureza" WHERE journal = "página" SORT pagina
 ```
 ~~~
 
-A ordem das páginas vem do campo `pagina`, não do nome do arquivo; o número no nome é só para a pasta ficar em ordem no Obsidian, e o Ateliet o ajusta ao reordenar. O título da página é opcional: uma página sem título é só um número, como num caderno.
+A ordem das páginas vem do campo `pagina`, não do nome do arquivo; o número no nome é só para a pasta ficar em ordem no Anima, e o Ateliet o ajusta ao reordenar. O título da página é opcional: uma página sem título é só um número, como num caderno.
 
 ### 6.2 A página
 
-Uma página é uma nota Markdown comum, com `journal: página` no frontmatter, para que o Obsidian, a busca, os backlinks e o Dataview a leiam sem saber nada do Journal. O texto mora no corpo da nota; a geometria mora num bloco escondido no fim, como o Quadro faz com o Kanban e o Excalidraw.
+Uma página é uma nota Markdown comum, com `journal: página` no frontmatter, para que o Anima, a busca, os backlinks e o Dataview a leiam sem saber nada do Journal. O texto mora no corpo da nota; a geometria mora num bloco escondido no fim, como o Quadro faz com o Kanban e o Excalidraw.
 
 ```markdown
 ---
@@ -191,13 +191,13 @@ Hubert Salentin, 1882. *Betendes Mädchen mit einem Kranz aus Rosen*.
 
 O papel, o tamanho e as colunas vêm do caderno; uma página só os guarda se forem diferentes (uma página pautada num caderno quadriculado, por exemplo). Cada item com conteúdo tem uma seção, aberta por um comentário com o id do item (`%% j:…%%`, escondido na leitura). O JSON só guarda o que não é texto: posição, tamanho, rotação, camada, máscara, filtros, borda, ligação entre legenda e imagem. Por isso:
 
-- no Obsidian, a página abre como uma nota legível, na ordem de leitura, com as imagens e as transcrições;
+- no Anima, a página abre como uma nota legível, na ordem de leitura, com as imagens e as transcrições;
 - a busca do Ateliet e o Dataview encontram o texto dos trechos, dos comentários e das transcrições;
 - os grifos são `==realce==` do Markdown, e um grifo pode virar campo inline (`[grifo:: …]`) para ser consultado;
 - links e tags escritos no Journal são links e tags de verdade, com backlinks;
-- se alguém editar o texto no Obsidian, o Ateliet relê a seção pelo id e mantém a geometria. Uma seção apagada no Obsidian vira um item sem conteúdo, que o Ateliet mostra marcado em vez de apagar.
+- se alguém editar o texto no Anima, o Ateliet relê a seção pelo id e mantém a geometria. Uma seção apagada no Anima vira um item sem conteúdo, que o Ateliet mostra marcado em vez de apagar.
 
-O bloco JSON segue as regras do bloco do Quadro: `` ` `` e `%` escapados, chaves desconhecidas preservadas (`extra` com `serde(flatten)`), gravação atômica e releitura do disco antes de gravar. Uma cópia do bloco vai para `.obsidian/ateliet/journal/` para sobreviver a um plugin que reescreva a nota. Um item que atravessa a lombada fica na página da esquerda, marcado como `ambas`.
+O bloco JSON segue as regras do bloco do Quadro: `` ` `` e `%` escapados, chaves desconhecidas preservadas (`extra` com `serde(flatten)`), gravação atômica e releitura do disco antes de gravar. Uma cópia do bloco vai para `.anima/ateliet/journal/` para sobreviver a um plugin que reescreva a nota. Um item que atravessa a lombada fica na página da esquerda, marcado como `ambas`.
 
 ### 6.3 Os itens (`core/src/journal/mod.rs`)
 
@@ -246,7 +246,7 @@ pub enum Kind {
 
 A geometria (caixas, rotação, guias de encaixe, alinhar) vem do `moodboard.rs`, que já resolve tudo isso. Vale extrair essas funções para um módulo comum (`core/src/canvas.rs`) usado pelos dois, em vez de copiá-las. A diferença é que no Journal as guias de encaixe incluem as margens, as colunas e as linhas da pauta.
 
-`ImageRef` aceita os dois jeitos de apontar uma imagem que o Ateliet já usa: caminho no vault, ou o id do Pictogrep (SHA-256 do caminho absoluto) para imagens da biblioteca compartilhada. Como no modo imagens, uma imagem de fora do vault usada numa página é copiada para o vault na hora de gravar, para que a nota funcione no Obsidian.
+`ImageRef` aceita os dois jeitos de apontar uma imagem que o Ateliet já usa: caminho no vault, ou o id do Pictogrep (SHA-256 do caminho absoluto) para imagens da biblioteca compartilhada. Como no modo imagens, uma imagem de fora do vault usada numa página é copiada para o vault na hora de gravar, para que a nota funcione no Anima.
 
 ## 7. As ferramentas de imagem
 
@@ -315,7 +315,7 @@ Cada trecho vira uma nota curta em `Trechos/` (pasta configurável), com o texto
 
 **A caixa de entrada** (`core/src/capture/inbox.rs`, `src/capture.rs`) recebe o que vem de fora do app:
 
-- **Pasta**: `.obsidian/ateliet/inbox/`. Qualquer arquivo `.json` ali com o formato de `Snippet`, um `.txt` ou `.md` simples, ou uma imagem, é importado e apagado. Com o vault sincronizado (iCloud Drive, Syncthing), é por aqui que chegam as fotos de páginas manuscritas tiradas no celular (seção 9).
+- **Pasta**: `.anima/ateliet/inbox/`. Qualquer arquivo `.json` ali com o formato de `Snippet`, um `.txt` ou `.md` simples, ou uma imagem, é importado e apagado. Com o vault sincronizado (iCloud Drive, Syncthing), é por aqui que chegam as fotos de páginas manuscritas tiradas no celular (seção 9).
 - **Esquema de URL**: `ateliet://capture?text=…&title=…&url=…`, registrado no `Info.plist` (`CFBundleURLTypes`) no macOS e num arquivo `.desktop` no Linux, para levar uma seleção do navegador por um favorito.
 - Cada trecho que chega mostra um aviso discreto com "Pôr na página aberta" e "Guardar". O painel **Trechos** do Journal lista os que ainda não foram usados.
 
@@ -348,13 +348,13 @@ pub struct Line { pub text: String, pub bbox: [f32; 4], pub confidence: f32, pub
 - **Modelo ONNX local (Linux e Windows)**: detecção de linhas mais um reconhecedor de linha manuscrita (da família TrOCR), baixado na primeira vez. É o mais fraco em português e em letra cursiva; serve para busca, não para transcrição fiel.
 - **Claude pela API (opcional, desligado por padrão)**: a página é enviada a um modelo com visão, que transcreve mantendo a disposição das linhas. É o melhor para letra difícil e para páginas mistas com desenho. Exige chave de API e manda a imagem para fora do computador, então só roda quando o usuário pede, página por página.
 
-O resultado vai para o corpo da nota como um callout `[!transcricao]` dobrado sob a imagem (6.2). Assim a transcrição é pesquisável no Ateliet, no Obsidian e no Dataview, enquanto a página mostra a letra original. As caixas de cada palavra ficam no JSON, o que permite três coisas: a busca destaca a palavra na imagem; o usuário corrige a transcrição clicando na linha errada; e uma linha manuscrita pode ser convertida em texto digitado na pauta, no mesmo lugar, se ele quiser.
+O resultado vai para o corpo da nota como um callout `[!transcricao]` dobrado sob a imagem (6.2). Assim a transcrição é pesquisável no Ateliet, no Anima e no Dataview, enquanto a página mostra a letra original. As caixas de cada palavra ficam no JSON, o que permite três coisas: a busca destaca a palavra na imagem; o usuário corrige a transcrição clicando na linha errada; e uma linha manuscrita pode ser convertida em texto digitado na pauta, no mesmo lugar, se ele quiser.
 
 ## 10. Convivência com os plugins
 
-O Ateliet não roda plugins da comunidade; os "plugins" com que o Journal precisa conviver são os que ele traz embutidos e os que o Obsidian continua rodando no mesmo vault. O formato da seção 6 foi escolhido para isso, e cada um ganha uma ligação concreta:
+O Ateliet não roda plugins da comunidade; os "plugins" com que o Journal precisa conviver são os que ele traz embutidos e os que o Anima continua rodando no mesmo vault. O formato da seção 6 foi escolhido para isso, e cada um ganha uma ligação concreta:
 
-- **Obsidian**: o caderno é uma pasta de notas Markdown legíveis, em ordem; imagens são embeds `![[…]]`; o bloco `%% … %%` é um comentário que o Obsidian esconde. Nenhum plugin do Obsidian é necessário para ler um caderno.
+- **Anima**: o caderno é uma pasta de notas Markdown legíveis, em ordem; imagens são embeds `![[…]]`; o bloco `%% … %%` é um comentário que o Anima esconde. Nenhum plugin do Anima é necessário para ler um caderno.
 - **Dataview**: o frontmatter (`journal`, `caderno`, `pagina`, `data`, `fontes`, `tags`) e os campos inline nos grifos permitem consultas como "páginas deste caderno", "trechos de tal livro ainda sem página", "páginas com imagens de tal coleção". A nota-índice do caderno já traz o sumário como uma consulta. Uma consulta pode também virar um item de texto vivo numa página.
 - **Templater**: um modelo de página é uma página de Journal comum numa pasta de modelos. Ao criar uma página a partir dele, o Templater roda no texto (datas, prompts) e a geometria é copiada. Um caderno inteiro pode ter um modelo padrão para as páginas novas.
 - **Notas diárias e Calendário**: um caderno pode ser marcado como diário; "Página de hoje" acrescenta a página com a data no fim do caderno (ou abre a de hoje, se já existir), e o calendário mostra os dias que têm página.
@@ -399,7 +399,7 @@ Cada fase entrega algo usável sozinho e prepara a próxima. O Leitor ([LEITOR.m
 
 - **Crates**: `objc2-vision` ou um auxiliar em Swift no macOS, para o recorte automático e a transcrição. Os modelos ONNX de recorte e de escrita são baixados na primeira vez, como o CLIP, e entram pela feature `vision`, para que um build sem ela continue funcionando, só sem os recursos automáticos. As dependências do Leitor estão no documento dele.
 - **Pressão da caneta**: o egui não a fornece no macOS hoje. O traço usa velocidade; ler a pressão exigiria tratar os eventos do `winit` diretamente.
-- **Edição dos dois lados**: uma página pode ser editada no Obsidian enquanto o Ateliet a tem aberta. A releitura pelo watcher e a gravação que relê o disco antes (como no Quadro) resolvem o caso comum; um conflito na mesma seção fica com a versão do disco e avisa. Reordenar páginas renomeia arquivos, e o `relink.rs` já atualiza os links para eles.
+- **Edição dos dois lados**: uma página pode ser editada no Anima enquanto o Ateliet a tem aberta. A releitura pelo watcher e a gravação que relê o disco antes (como no Quadro) resolvem o caso comum; um conflito na mesma seção fica com a versão do disco e avisa. Reordenar páginas renomeia arquivos, e o `relink.rs` já atualiza os links para eles.
 - **Texto que continua**: a ligação entre caixas de páginas diferentes é a parte mais delicada do modelo, porque cada página é um arquivo. A sequência fica guardada nas duas pontas (`flow` com o id da caixa seguinte e da anterior) e é refeita pela ordem das páginas quando uma delas some.
 - **Transcrição**: a qualidade em letra cursiva em português é o maior risco técnico do projeto, e ele é contido pelo desenho: a imagem é sempre o original, e a transcrição só serve para busca e para quem quiser corrigi-la.
 
@@ -410,7 +410,7 @@ O que já está no código, fase por fase, e o que falta. O núcleo está em `co
 1. **O caderno: feito.** Nota-índice e páginas no formato da seção 6, com testes de ida e volta byte a byte, de junção com mudanças feitas no disco e de restauração do bloco perdido. Papéis (liso, pautado, quadriculado, pontilhado), colunas (Cornell nas quatro posições, duas colunas), tamanhos. Estante com capas, caderno novo com folha de rosto, página dupla com lombada e volume, virar páginas (setas, `PageUp`/`PageDown`, deslize no trackpad, `Ctrl/Cmd+G`), marcador, miniaturas com reordenação (os arquivos são renomeados e os links seguem), página nova no fim ou depois da atual, apagar página, a barra que some. Falta: marcadores extras em lingueta, a vista de uma página só, virar clicando no canto, escolher a imagem da capa pela interface (`capa-imagem` no frontmatter já é lida).
 2. **Escrever e colar: feito.** Texto na pauta, com continuação na página seguinte na coluna de mesmo papel; imagens do painel de Imagens; notas ao vivo e cópia com `Alt` pelo painel de Notas; mover, girar, redimensionar, encaixe nas linhas da página e nos outros itens, camadas, travar, duplicar, desfazer; itens que passam para a outra página ou atravessam a lombada; legenda presa à imagem. Diferente do plano: o texto é editado como Markdown puro num campo no lugar e exibido com negrito, itálico, grifo, links e tags formatados, e não pelo editor Live Preview do modo escrita. Falta: a lista de camadas sob demanda.
 3. **Trechos: em parte.** Feitos o modelo `Snippet`, as notas em `Trechos/`, a caixa de entrada por pasta, o painel Trechos (com os já usados marcados) e "Journal: Mandar a seleção ao Journal". O Leitor agora existe ([LEITOR.md](LEITOR.md), seção 10): trechos e recortes de região vão para `Trechos/` com o `Locator`, "Ler ao lado" põe o livro numa metade da janela e os trechos entram na página aberta ou onde forem soltos, e o balão de um item vindo do Leitor o reabre no ponto de origem. Falta o esquema `ateliet://`.
-4. **Aparência: em parte.** Feitos o recorte retangular, as formas de molde, a borda de adesivo com sombra, a fita adesiva, os quatro filtros novos no compositor e a gaveta de adesivos (o recorte vira um PNG com transparência em `Adesivos/`, e a forma dele fica em `.obsidian/ateliet/journal/adesivos.json` para a borda seguir o contorno). "Deixar a pauta aparecer" deixa a imagem um pouco translúcida, em vez de um modo de mistura de verdade. Faltam o laço e o pincel de máscara e a borda rasgada.
+4. **Aparência: em parte.** Feitos o recorte retangular, as formas de molde, a borda de adesivo com sombra, a fita adesiva, os quatro filtros novos no compositor e a gaveta de adesivos (o recorte vira um PNG com transparência em `Adesivos/`, e a forma dele fica em `.anima/ateliet/journal/adesivos.json` para a borda seguir o contorno). "Deixar a pauta aparecer" deixa a imagem um pouco translúcida, em vez de um modo de mistura de verdade. Faltam o laço e o pincel de máscara e a borda rasgada.
 5. **Texto contornando imagens: não feito**, a não ser as fontes manuscritas (Caveat, embutida). O campo `wrap` já existe no formato.
 6. **Digitalização: não feita.** As fotos que chegam pela caixa de entrada viram trechos com imagem, que podem ser postos na página, mas sem perspectiva, limpeza, separação da tinta nem transcrição.
 7. **Recorte automático: não feito.**
@@ -434,11 +434,11 @@ Ficaram de fora, para depois: som de escrita, papel com textura no modo imersivo
 
 ## 16. Notas e Journal sincronizados
 
-Uma página do Journal é uma nota, e deve ler-se como nota no modo notas e no Obsidian, sem nada que só faça sentido para o Journal. O que se viu ao abrir uma página como nota foram as marcas de seção (`## ^j-txt…`), que o Markdown mostra como títulos entre cada texto. A forma de manter os dois lados iguais, sem que um atrapalhe o outro:
+Uma página do Journal é uma nota, e deve ler-se como nota no modo notas e no Anima, sem nada que só faça sentido para o Journal. O que se viu ao abrir uma página como nota foram as marcas de seção (`## ^j-txt…`), que o Markdown mostra como títulos entre cada texto. A forma de manter os dois lados iguais, sem que um atrapalhe o outro:
 
-- **As marcas são comentários.** Cada seção começa com `%% j:<id> %%`. Comentários `%% %%` são escondidos pelo Obsidian (leitura e Live Preview) e pelo Ateliet, e não entram na busca nem no Dataview; o texto entre eles é Markdown comum. As páginas antigas são lidas e regravadas no formato novo ao abrir.
+- **As marcas são comentários.** Cada seção começa com `%% j:<id> %%`. Comentários `%% %%` são escondidos pelo Anima (leitura e Live Preview) e pelo Ateliet, e não entram na busca nem no Dataview; o texto entre eles é Markdown comum. As páginas antigas são lidas e regravadas no formato novo ao abrir.
 - **A nota segue a página.** Quando a página muda, as seções são gravadas na ordem em que se lê a página: de cima para baixo e, na mesma altura, da esquerda para a direita (a margem Cornell ao lado do texto a que responde). No modo notas a página vira um texto corrido na ordem certa.
-- **O que se escreve na nota entra na página.** Texto escrito no modo notas ou no Obsidian fora de qualquer seção (no começo da nota) ou numa seção sem item vira um texto da página, nas primeiras linhas livres depois do que já está na coluna, em vez de ficar invisível no Journal. Editar o texto de uma seção muda o item correspondente.
+- **O que se escreve na nota entra na página.** Texto escrito no modo notas ou no Anima fora de qualquer seção (no começo da nota) ou numa seção sem item vira um texto da página, nas primeiras linhas livres depois do que já está na coluna, em vez de ficar invisível no Journal. Editar o texto de uma seção muda o item correspondente.
 - **Os dois lados ao mesmo tempo.** O Journal relê uma página que mudou no disco quando não há nada seu por gravar; quando há, junta as mudanças (cada lado fica com o que mudou; na mesma seção, fica a do disco e há um aviso). O modo notas relê a nota quando o Journal a grava, se ela não tem mudanças suas.
 - **Imagens e animações são arquivos do cofre.** Embeds `![[…]]` comuns, que aparecem na nota; os storyboards entram como PNG animado, que toca nos dois.
 
@@ -486,7 +486,7 @@ Não há mais campo de edição por cima da página. O que se digita entra diret
 - **Listas.** `Enter` numa linha de lista começa outro item; num item vazio, encerra a lista.
 - **Acentos e métodos de entrada.** O que o método de entrada está compondo (o `´` antes do `á`) entra no lugar do cursor, sublinhado, e é trocado pelo resultado. O app informa ao sistema onde está o cursor, para a janela de sugestões aparecer ao lado dele.
 - **Desfazer.** Uma pausa de mais de 1,2 s começa um passo novo de desfazer; `Ctrl/Cmd+Z` dentro do texto desfaz e continua a digitação onde estava.
-- **Marcas só onde se digita.** `**`, `==`, `#`, `[[ ]]` e `- ` ficam escondidos, como na leitura, exceto na linha onde está o cursor, onde aparecem esmaecidos (como na pré-visualização ao vivo do Obsidian). Cada caractere desenhado sabe de que caractere do texto veio, então clicar num texto formatado põe o cursor no lugar certo.
+- **Marcas só onde se digita.** `**`, `==`, `#`, `[[ ]]` e `- ` ficam escondidos, como na leitura, exceto na linha onde está o cursor, onde aparecem esmaecidos (como na pré-visualização ao vivo do Anima). Cada caractere desenhado sabe de que caractere do texto veio, então clicar num texto formatado põe o cursor no lugar certo.
 - **Clicar é escrever.** Clicar nas letras (até 1 mm em volta delas) põe o cursor ali. Clicar no papel começa um texto naquele ponto, mesmo um quadrado depois de outro texto, com a medida até as letras seguintes na linha (com 1 mm de folga), até uma imagem (3 mm) ou até o fim da coluna. Num vão estreito entre duas palavras, o texto novo tem o vão como medida e quebra dentro dele. Só onde não cabem nem 2 mm o clique vai para a borda mais próxima de uma linha. No papel quadriculado e pontilhado, todo quadrado inteiro dentro da página recebe texto, inclusive a primeira linha e a primeira coluna; só a faixa do número da página, embaixo, fica livre. Um clique demorado (o egui o trata como arrasto depois de 0,8 s) também é papel.
 - **Arrastar sobre letras seleciona, não move.** Apertar sobre as letras de um texto põe o cursor ali e começa uma seleção, esteja ele em edição ou não. Um texto se move quando foi escolhido antes (`Esc`, ou junto com outros itens) ou com `Alt`.
 - **Nada flutua sobre a escrita.** Enquanto se digita, a barra e o balão somem. Quando o ponteiro se mexe, a barra volta e mostra a fonte, o tamanho, a margem, as linhas, o alinhamento e a cor do texto em edição. O balão fica para o que está selecionado (`Esc` termina a digitação e seleciona o texto), ancorado nas letras e não na caixa. Não há moldura em volta de texto nenhum: um texto selecionado aparece com as letras lavadas.

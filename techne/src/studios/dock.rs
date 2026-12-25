@@ -4,7 +4,7 @@
 //! (`tabs` + aba `active`), cada nó interno é uma divisão com `ratio` (lado a
 //! lado ou empilhado), e o layout guarda o `focus` (o painel ativo do grupo em
 //! foco). Em cima dele vem a persistência do workspace por estúdio no cofre
-//! (`.obsidian/techne/workspaces/<estúdio>.json`, com fallback seguro quando o
+//! (`.anima/techne/workspaces/<estúdio>.json`, com fallback seguro quando o
 //! arquivo está corrompido) e o desenho/interação em egui: arrastar aba para
 //! reordenar, soltar sobre outro grupo ou sobre a borda de um painel para
 //! dividir, arrastar o divisor para redimensionar e fechar a aba.
@@ -872,7 +872,7 @@ impl Workspace {
 
     /// Onde o workspace de um estúdio mora dentro do cofre.
     pub fn path(root: &Path, studio: &str) -> PathBuf {
-        root.join(".obsidian")
+        techne_core::vault::config_dir(root)
             .join("techne")
             .join("workspaces")
             .join(format!("{studio}.json"))
@@ -2032,7 +2032,7 @@ fn panel_vault(app: &crate::app::App, st: &crate::studios::Studio, ui: &mut Ui, 
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "{} · workspace em .obsidian/techne/workspaces/{}.json",
+                    "{} · workspace em .anima/techne/workspaces/{}.json",
                     st.kind.label(),
                     st.kind.id()
                 ))

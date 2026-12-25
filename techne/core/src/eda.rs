@@ -6,6 +6,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
+pub mod checks;
+pub mod connect;
+pub mod fab;
+pub mod kicad;
+pub mod sim;
+pub mod sync;
+
+pub use checks::{CheckSummary, ErcReport};
+pub use sync::{FootprintTemplate, PadTemplate, SyncChange, SyncKind, SyncReport};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Symbol {
@@ -45,20 +55,41 @@ impl Symbol {
     /// Pin local positions in mm, before the component rotation.
     pub fn pins(self) -> &'static [(u8, f32, f32)] {
         match self {
-            Symbol::Resistor | Symbol::Capacitor | Symbol::Inductor | Symbol::Diode | Symbol::Led | Symbol::Crystal | Symbol::Connector => &[(1, -5.0, 0.0), (2, 5.0, 0.0)],
+            Symbol::Resistor
+            | Symbol::Capacitor
+            | Symbol::Inductor
+            | Symbol::Diode
+            | Symbol::Led
+            | Symbol::Crystal
+            | Symbol::Connector => &[(1, -5.0, 0.0), (2, 5.0, 0.0)],
             Symbol::Source => &[(1, 0.0, -6.0), (2, 0.0, 6.0)],
             Symbol::Ground => &[(1, 0.0, 0.0)],
-            Symbol::Ic => &[(1, -10.0, -5.0), (2, -10.0, 5.0), (3, 10.0, -5.0), (4, 10.0, 5.0)],
+            Symbol::Ic => &[
+                (1, -10.0, -5.0),
+                (2, -10.0, 5.0),
+                (3, 10.0, -5.0),
+                (4, 10.0, 5.0),
+            ],
             Symbol::Transistor | Symbol::Pnp => &[(1, 0.0, -6.0), (2, -6.0, 0.0), (3, 0.0, 6.0)],
         }
     }
 
     pub fn two_pin(self) -> bool {
-        matches!(self, Symbol::Resistor | Symbol::Capacitor | Symbol::Inductor | Symbol::Diode | Symbol::Led | Symbol::Source | Symbol::Crystal | Symbol::Connector)
+        matches!(
+            self,
+            Symbol::Resistor
+                | Symbol::Capacitor
+                | Symbol::Inductor
+                | Symbol::Diode
+                | Symbol::Led
+                | Symbol::Source
+                | Symbol::Crystal
+                | Symbol::Connector
+        )
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comp {
     pub reference: String,
     pub value: String,
@@ -68,6 +99,24 @@ pub struct Comp {
     /// 0, 90, 180 or 270 degrees.
     #[serde(default)]
     pub rotation: i32,
+    /// Footprint assigned in the library (name, e.g. "0805", "DIP-8"). Empty
+    /// means the schematic pin layout creates a generic footprint.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub footprint: String,
+}
+
+impl Default for Comp {
+    fn default() -> Self {
+        Comp {
+            reference: String::new(),
+            value: String::new(),
+            symbol: Symbol::Resistor,
+            x: 0.0,
+            y: 0.0,
+            rotation: 0,
+            footprint: String::new(),
+        }
+    }
 }
 
 impl Comp {
@@ -77,7 +126,14 @@ impl Comp {
     }
 
     pub fn pins(&self) -> Vec<(u8, f32, f32)> {
-        self.symbol.pins().iter().map(|(n, x, y)| { let (x, y) = self.pin_world(*x, *y); (*n, x, y) }).collect()
+        self.symbol
+            .pins()
+            .iter()
+            .map(|(n, x, y)| {
+                let (x, y) = self.pin_world(*x, *y);
+                (*n, x, y)
+            })
+            .collect()
     }
 }
 
@@ -90,24 +146,27 @@ fn rotate(x: f32, y: f32, deg: i32) -> (f32, f32) {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Wire {
     pub a: (f32, f32),
     pub b: (f32, f32),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Label {
     pub text: String,
     pub x: f32,
     pub y: f32,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Schematic {
     pub comps: Vec<Comp>,
     pub wires: Vec<Wire>,
     pub labels: Vec<Label>,
+    /// Unknown JSON fields are kept so newer files survive an older reader.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,11 +184,45 @@ pub struct Netlist {
 impl Schematic {
     pub fn add(&mut self, symbol: Symbol, x: f32, y: f32) -> usize {
         // same prefix shares the numbering: NPN and PNP are both Q1, Q2...
+        // pick the smallest free number so deleting R2 and adding another
+        // resistor does not create a second R2.
         let label = symbol.label();
-        let n = self.comps.iter().filter(|c| c.symbol.label() == label).count() + 1;
-        let reference = format!("{label}{n}");
-        self.comps.push(Comp { reference, value: default_value(symbol).into(), symbol, x, y, rotation: 0 });
+        let mut n = 1;
+        let reference = loop {
+            let candidate = format!("{label}{n}");
+            if !self.comps.iter().any(|c| c.reference == candidate) {
+                break candidate;
+            }
+            n += 1;
+        };
+        self.comps.push(Comp {
+            reference,
+            value: default_value(symbol).into(),
+            symbol,
+            x,
+            y,
+            rotation: 0,
+            footprint: String::new(),
+        });
         self.comps.len() - 1
+    }
+
+    /// Removes a component by index.
+    pub fn remove(&mut self, index: usize) -> Option<Comp> {
+        if index < self.comps.len() {
+            Some(self.comps.remove(index))
+        } else {
+            None
+        }
+    }
+
+    /// The display name of a footprint assignment, if any.
+    pub fn footprint_of(&self, reference: &str) -> Option<&str> {
+        self.comps
+            .iter()
+            .find(|c| c.reference == reference)
+            .map(|c| c.footprint.as_str())
+            .filter(|f| !f.is_empty())
     }
 
     pub fn add_demo() -> Schematic {
@@ -148,11 +241,27 @@ impl Schematic {
         let r1p = s.comps[r1].pins();
         let r2p = s.comps[r2].pins();
         let gp = s.comps[g].pins();
-        s.wires.push(Wire { a: (vp[0].1, vp[0].2), b: (r1p[0].1, r1p[0].2) });
-        s.wires.push(Wire { a: (r1p[1].1, r1p[1].2), b: (r2p[0].1, r2p[0].2) });
-        s.wires.push(Wire { a: (vp[1].1, vp[1].2), b: (r2p[1].1, r2p[1].2) });
-        s.wires.push(Wire { a: (r2p[1].1, r2p[1].2), b: (gp[0].1, gp[0].2) });
-        s.labels.push(Label { text: "GND".into(), x: gp[0].1, y: gp[0].2 });
+        s.wires.push(Wire {
+            a: (vp[0].1, vp[0].2),
+            b: (r1p[0].1, r1p[0].2),
+        });
+        s.wires.push(Wire {
+            a: (r1p[1].1, r1p[1].2),
+            b: (r2p[0].1, r2p[0].2),
+        });
+        s.wires.push(Wire {
+            a: (vp[1].1, vp[1].2),
+            b: (r2p[1].1, r2p[1].2),
+        });
+        s.wires.push(Wire {
+            a: (r2p[1].1, r2p[1].2),
+            b: (gp[0].1, gp[0].2),
+        });
+        s.labels.push(Label {
+            text: "GND".into(),
+            x: gp[0].1,
+            y: gp[0].2,
+        });
         s
     }
 
@@ -160,10 +269,21 @@ impl Schematic {
     pub fn netlist(&self) -> Netlist {
         let mut uf = Union::default();
         let mut points: Vec<(f32, f32)> = Vec::new();
-        for w in &self.wires { points.push(w.a); points.push(w.b); }
-        for c in &self.comps { for (_, x, y) in c.pins() { points.push((x, y)); } }
-        for l in &self.labels { points.push((l.x, l.y)); }
-        for p in &points { uf.add(key(*p)); }
+        for w in &self.wires {
+            points.push(w.a);
+            points.push(w.b);
+        }
+        for c in &self.comps {
+            for (_, x, y) in c.pins() {
+                points.push((x, y));
+            }
+        }
+        for l in &self.labels {
+            points.push((l.x, l.y));
+        }
+        for p in &points {
+            uf.add(key(*p));
+        }
         for w in &self.wires {
             let a = key(w.a);
             let b = key(w.b);
@@ -175,13 +295,32 @@ impl Schematic {
                 }
             }
         }
+        // Labels with the same text are one net, wherever they sit (KiCad's
+        // rule for local labels). Two separate "GND" labels must join, not
+        // create two different nets with the same name.
+        {
+            let mut by_text: HashMap<&str, Key> = HashMap::new();
+            for l in &self.labels {
+                let k = key((l.x, l.y));
+                if let Some(&first) = by_text.get(l.text.as_str()) {
+                    uf.union(first, k);
+                } else {
+                    by_text.insert(l.text.as_str(), k);
+                }
+            }
+        }
         // labels name the net at their point
         let mut names: HashMap<Key, String> = HashMap::new();
-        for l in &self.labels { names.insert(uf.find(key((l.x, l.y))), l.text.clone()); }
+        for l in &self.labels {
+            names.insert(uf.find(key((l.x, l.y))), l.text.clone());
+        }
         let mut groups: BTreeMap<Key, Vec<(String, u8)>> = BTreeMap::new();
         for c in &self.comps {
             for (pin, x, y) in c.pins() {
-                groups.entry(uf.find(key((x, y)))).or_default().push((c.reference.clone(), pin));
+                groups
+                    .entry(uf.find(key((x, y))))
+                    .or_default()
+                    .push((c.reference.clone(), pin));
             }
         }
         let mut nets: Vec<Net> = Vec::new();
@@ -218,39 +357,113 @@ impl Schematic {
         let mut n = 1;
         for net in &nets {
             if net.name != "GND" {
-                ids.entry(net.name.clone()).or_insert_with(|| { let x = n; n += 1; x });
+                ids.entry(net.name.clone()).or_insert_with(|| {
+                    let x = n;
+                    n += 1;
+                    x
+                });
             }
         }
         let node = |c: &Comp, pin: u8| -> usize {
-            pin_nets.get(&(c.reference.clone(), pin)).and_then(|name| ids.get(name)).copied().unwrap_or(0)
+            pin_nets
+                .get(&(c.reference.clone(), pin))
+                .and_then(|name| ids.get(name))
+                .copied()
+                .unwrap_or(0)
         };
         let mut out = String::from("* techne schematic\n");
         let mut has_npn = false;
         let mut has_pnp = false;
         for c in &self.comps {
             match c.symbol {
-                Symbol::Resistor => { let _ = writeln!(out, "R{} {} {} {}", c.reference, node(c, 1), node(c, 2), c.value); }
-                Symbol::Capacitor => { let _ = writeln!(out, "C{} {} {} {}", c.reference, node(c, 1), node(c, 2), c.value); }
-                Symbol::Inductor => { let _ = writeln!(out, "L{} {} {} {}", c.reference, node(c, 1), node(c, 2), c.value); }
-                Symbol::Diode => { let _ = writeln!(out, "D{} {} {} DMOD", c.reference, node(c, 1), node(c, 2)); }
-                Symbol::Led => { let _ = writeln!(out, "D{} {} {} LED", c.reference, node(c, 1), node(c, 2)); }
-                Symbol::Source => { let _ = writeln!(out, "V{} {} {} {}", c.reference, node(c, 1), node(c, 2), c.value); }
+                Symbol::Resistor => {
+                    let _ = writeln!(
+                        out,
+                        "R{} {} {} {}",
+                        c.reference,
+                        node(c, 1),
+                        node(c, 2),
+                        c.value
+                    );
+                }
+                Symbol::Capacitor => {
+                    let _ = writeln!(
+                        out,
+                        "C{} {} {} {}",
+                        c.reference,
+                        node(c, 1),
+                        node(c, 2),
+                        c.value
+                    );
+                }
+                Symbol::Inductor => {
+                    let _ = writeln!(
+                        out,
+                        "L{} {} {} {}",
+                        c.reference,
+                        node(c, 1),
+                        node(c, 2),
+                        c.value
+                    );
+                }
+                Symbol::Diode => {
+                    let _ = writeln!(out, "D{} {} {} DMOD", c.reference, node(c, 1), node(c, 2));
+                }
+                Symbol::Led => {
+                    let _ = writeln!(out, "D{} {} {} LED", c.reference, node(c, 1), node(c, 2));
+                }
+                Symbol::Source => {
+                    let _ = writeln!(
+                        out,
+                        "V{} {} {} {}",
+                        c.reference,
+                        node(c, 1),
+                        node(c, 2),
+                        c.value
+                    );
+                }
                 Symbol::Transistor => {
                     has_npn = true;
-                    let _ = writeln!(out, "Q{} {} {} {} QNPN", c.reference, node(c, 1), node(c, 2), node(c, 3));
+                    let _ = writeln!(
+                        out,
+                        "Q{} {} {} {} QNPN",
+                        c.reference,
+                        node(c, 1),
+                        node(c, 2),
+                        node(c, 3)
+                    );
                 }
                 Symbol::Pnp => {
                     has_pnp = true;
-                    let _ = writeln!(out, "Q{} {} {} {} QPNP", c.reference, node(c, 1), node(c, 2), node(c, 3));
+                    let _ = writeln!(
+                        out,
+                        "Q{} {} {} {} QPNP",
+                        c.reference,
+                        node(c, 1),
+                        node(c, 2),
+                        node(c, 3)
+                    );
                 }
                 Symbol::Ground | Symbol::Ic => {}
-                Symbol::Crystal => { let _ = writeln!(out, "* {} cristal (subcircuito xtal nao embutido)", c.reference); }
-                Symbol::Connector => { let _ = writeln!(out, "* {} conector (sem modelo eletrico)", c.reference); }
+                Symbol::Crystal => {
+                    let _ = writeln!(
+                        out,
+                        "* {} cristal (subcircuito xtal nao embutido)",
+                        c.reference
+                    );
+                }
+                Symbol::Connector => {
+                    let _ = writeln!(out, "* {} conector (sem modelo eletrico)", c.reference);
+                }
             }
         }
         out.push_str(".model DMOD D\n.model LED D\n");
-        if has_npn { out.push_str(".model QNPN NPN\n"); }
-        if has_pnp { out.push_str(".model QPNP PNP\n"); }
+        if has_npn {
+            out.push_str(".model QNPN NPN\n");
+        }
+        if has_pnp {
+            out.push_str(".model QPNP PNP\n");
+        }
         out.push_str(".end\n");
         out
     }
@@ -259,7 +472,9 @@ impl Schematic {
     pub fn pin_nets(&self) -> HashMap<(String, u8), String> {
         let mut m = HashMap::new();
         for net in self.netlist().nets {
-            for (r, p) in net.pins { m.insert((r, p), net.name.clone()); }
+            for (r, p) in net.pins {
+                m.insert((r, p), net.name.clone());
+            }
         }
         m
     }
@@ -291,7 +506,9 @@ fn on_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32), tol: f32) -> bool {
     let ab = (b.0 - a.0, b.1 - a.1);
     let ap = (p.0 - a.0, p.1 - a.1);
     let len2 = ab.0 * ab.0 + ab.1 * ab.1;
-    if len2 < 1e-9 { return dist(p, a) <= tol; }
+    if len2 < 1e-9 {
+        return dist(p, a) <= tol;
+    }
     let t = ((ap.0 * ab.0 + ap.1 * ab.1) / len2).clamp(0.0, 1.0);
     dist(p, (a.0 + ab.0 * t, a.1 + ab.1 * t)) <= tol
 }
@@ -305,14 +522,24 @@ struct Union {
     parent: HashMap<Key, Key>,
 }
 impl Union {
-    fn add(&mut self, k: Key) { self.parent.entry(k).or_insert(k); }
+    fn add(&mut self, k: Key) {
+        self.parent.entry(k).or_insert(k);
+    }
     fn find(&mut self, k: Key) -> Key {
         let p = *self.parent.get(&k).unwrap_or(&k);
-        if p == k { k } else { let r = self.find(p); self.parent.insert(k, r); r }
+        if p == k {
+            k
+        } else {
+            let r = self.find(p);
+            self.parent.insert(k, r);
+            r
+        }
     }
     fn union(&mut self, a: Key, b: Key) {
         let (ra, rb) = (self.find(a), self.find(b));
-        if ra != rb { self.parent.insert(rb, ra); }
+        if ra != rb {
+            self.parent.insert(rb, ra);
+        }
     }
 }
 
@@ -328,8 +555,21 @@ pub enum Layer {
 
 impl Layer {
     pub fn kicad(self) -> &'static str {
-        match self { Layer::Top => "F.Cu", Layer::Bottom => "B.Cu" }
+        match self {
+            Layer::Top => "F.Cu",
+            Layer::Bottom => "B.Cu",
+        }
     }
+}
+
+/// How a pad is made on the board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PadKind {
+    #[default]
+    Smd,
+    ThruHole,
+    NpThruHole,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -346,10 +586,94 @@ pub struct Pad {
     pub h: f32,
     #[serde(default)]
     pub round: bool,
+    /// Pad rotation in degrees relative to the footprint (KiCad stores it in
+    /// the pad's own frame).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub rotation: f32,
+    #[serde(default, skip_serializing_if = "is_smd")]
+    pub kind: PadKind,
+    /// Drill diameter for through-hole pads, in mm.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub drill: f32,
 }
 
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_smd(k: &PadKind) -> bool {
+    *k == PadKind::Smd
+}
 fn pad_size() -> f32 {
     1.8
+}
+
+impl Default for Pad {
+    fn default() -> Self {
+        Pad {
+            number: String::new(),
+            net: String::new(),
+            x: 0.0,
+            y: 0.0,
+            w: pad_size(),
+            h: pad_size(),
+            round: false,
+            rotation: 0.0,
+            kind: PadKind::Smd,
+            drill: 0.0,
+        }
+    }
+}
+
+impl Pad {
+    /// A surface-mount pad with the usual defaults.
+    #[allow(clippy::too_many_arguments)]
+    pub fn smd(number: &str, net: &str, x: f32, y: f32, w: f32, h: f32, round: bool) -> Pad {
+        Pad {
+            number: number.into(),
+            net: net.into(),
+            x,
+            y,
+            w,
+            h,
+            round,
+            ..Pad::default()
+        }
+    }
+}
+
+/// Extra per-footprint data kept beside the original KiCad model so a board
+/// imported from KiCad can be inspected and exported without pretending the
+/// anima edits silk, courtyards or 3D models yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FpMeta {
+    /// Which side of the board the footprint sits on (Top = F.Cu).
+    #[serde(default)]
+    pub side: Layer,
+    /// Original library id (e.g. "Resistor_SMD:R_0805").
+    #[serde(default)]
+    pub library_id: String,
+    /// "esquema" (generated from the schematic), "placa" (placed or library
+    /// footprint) or "importada" (came from a KiCad board).
+    #[serde(default)]
+    pub origin: String,
+    /// Raw S-expression nodes from KiCad (silk, fab, courtyard, model, texts)
+    /// re-emitted on export while the footprint exists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uuid: String,
+}
+
+impl Default for FpMeta {
+    fn default() -> Self {
+        FpMeta {
+            side: Layer::Top,
+            library_id: String::new(),
+            origin: "placa".into(),
+            preserved: Vec::new(),
+            uuid: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -399,8 +723,12 @@ pub struct Via {
     #[serde(default)]
     pub net: String,
 }
-fn via_size() -> f32 { 0.8 }
-fn via_drill() -> f32 { 0.4 }
+fn via_size() -> f32 {
+    0.8
+}
+fn via_drill() -> f32 {
+    0.4
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pcb {
@@ -413,77 +741,126 @@ pub struct Pcb {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub vias: Vec<Via>,
+    /// Board-space origin of the imported file (mm). The model works in
+    /// `[0..width] × [0..height]`; export adds the origin back.
+    #[serde(default, skip_serializing_if = "is_zero_pt")]
+    pub origin: (f32, f32),
+    /// Closed board outline in model coordinates. Empty means the rectangle
+    /// `(0,0)..(width,height)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outline: Vec<(f32, f32)>,
+    /// Side, library id, origin and preserved KiCad nodes per footprint ref.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: BTreeMap<String, FpMeta>,
+    /// Raw KiCad nodes kept verbatim (zones, graphics, texts, dimensions,
+    /// groups, setup) and re-emitted when the board is exported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserved: Vec<String>,
+    /// Which KiCad board version the imported data came from (0 if native).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub kicad_version: u32,
+    /// Path of the original imported file (informational, untouched).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin_path: String,
+    /// Unknown JSON fields are kept for forward compatibility.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+fn is_zero_pt(v: &(f32, f32)) -> bool {
+    v.0 == 0.0 && v.1 == 0.0
+}
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 impl Default for Pcb {
     fn default() -> Self {
-        Pcb { name: "placa".into(), width: 100.0, height: 80.0, footprints: Vec::new(), tracks: Vec::new(), vias: Vec::new() }
+        Pcb::new("placa", 100.0, 80.0)
     }
 }
 
 impl Pcb {
     pub fn new(name: &str, w: f32, h: f32) -> Pcb {
-        Pcb { name: name.into(), width: w.max(10.0), height: h.max(10.0), footprints: Vec::new(), tracks: Vec::new(), vias: Vec::new() }
+        Pcb {
+            name: name.into(),
+            width: w.max(10.0),
+            height: h.max(10.0),
+            footprints: Vec::new(),
+            tracks: Vec::new(),
+            vias: Vec::new(),
+            origin: (0.0, 0.0),
+            outline: Vec::new(),
+            meta: BTreeMap::new(),
+            preserved: Vec::new(),
+            kicad_version: 0,
+            origin_path: String::new(),
+            extra: BTreeMap::new(),
+        }
     }
 
-    /// Creates/updates footprints from the schematic, preserving positions.
-    pub fn update_from_schematic(&mut self, s: &Schematic) {
-        let nets = s.pin_nets();
-        let mut keep: HashSet<String> = HashSet::new();
-        for c in &s.comps {
-            keep.insert(c.reference.clone());
-            let existing = self.footprints.iter().position(|f| f.reference == c.reference);
-            let pos = existing.map(|i| (self.footprints[i].x, self.footprints[i].y)).unwrap_or((c.x, c.y));
-            let mut pads = Vec::new();
-            for (pin, _, _) in c.symbol.pins() {
-                let net = nets.get(&(c.reference.clone(), *pin)).cloned().unwrap_or_default();
-                let (x, y) = if c.symbol.two_pin() {
-                    if *pin == 1 { (-3.75, 0.0) } else { (3.75, 0.0) }
-                } else if c.symbol == Symbol::Ground {
-                    (0.0, 0.0)
-                } else {
-                    let (_, px, py) = c.symbol.pins().iter().find(|(n, _, _)| n == pin).copied().unwrap_or((0, 0.0, 0.0));
-                    (px, py)
-                };
-                pads.push(Pad { number: pin.to_string(), net, x, y, w: if c.symbol == Symbol::Ground { 2.4 } else { 1.8 }, h: if c.symbol == Symbol::Ground { 2.4 } else { 1.8 }, round: c.symbol == Symbol::Ground });
-            }
-            let fp = Footprint { reference: c.reference.clone(), value: c.value.clone(), x: pos.0, y: pos.1, rotation: c.rotation, pads };
-            if let Some(i) = existing { self.footprints[i] = fp; } else { self.footprints.push(fp); }
+    /// Side of a footprint in the board (default Top).
+    pub fn footprint_side(&self, reference: &str) -> Layer {
+        self.meta
+            .get(reference)
+            .map(|m| m.side)
+            .unwrap_or(Layer::Top)
+    }
+
+    /// Origin tag of a footprint ("esquema", "placa" or "importada").
+    pub fn footprint_origin(&self, reference: &str) -> &str {
+        self.meta
+            .get(reference)
+            .map(|m| m.origin.as_str())
+            .unwrap_or("placa")
+    }
+
+    /// Sets a footprint's side, creating its meta record if needed.
+    pub fn set_footprint_side(&mut self, reference: &str, side: Layer) {
+        self.meta.entry(reference.to_string()).or_default().side = side;
+    }
+
+    /// Marks a footprint as placed/owned by the board (survives sync).
+    pub fn mark_board_footprint(&mut self, reference: &str, origin: &str) {
+        self.meta.entry(reference.to_string()).or_default().origin = origin.to_string();
+    }
+
+    /// Closed outline polygon in board coordinates (falls back to the
+    /// rectangle when no explicit outline was imported).
+    pub fn outline_points(&self) -> Vec<(f32, f32)> {
+        if self.outline.len() >= 3 {
+            return self.outline.clone();
         }
-        self.footprints.retain(|f| keep.contains(&f.reference));
+        vec![
+            (0.0, 0.0),
+            (self.width, 0.0),
+            (self.width, self.height),
+            (0.0, self.height),
+        ]
+    }
+
+    /// Creates/updates footprints from the schematic, preserving positions and
+    /// board-only footprints. Kept for callers that do not pass a library;
+    /// `sync_from_schematic` is the full version with footprint assignments.
+    pub fn update_from_schematic(&mut self, s: &Schematic) {
+        let _ = self.sync_from_schematic(s, &BTreeMap::new());
     }
 
     pub fn pad_worlds(&self) -> Vec<(f32, f32, &Pad, &Footprint)> {
         let mut out = Vec::new();
-        for f in &self.footprints { for p in &f.pads { let (x, y) = f.pad_world(p); out.push((x, y, p, f)); } }
-        out
-    }
-
-    /// Airwires for each net with more than one pad.
-    pub fn ratsnest(&self) -> Vec<((f32, f32), (f32, f32), String)> {
-        let pads = self.pad_worlds();
-        let mut by_net: HashMap<String, Vec<(f32, f32)>> = HashMap::new();
-        for (x, y, p, _) in &pads { if !p.net.is_empty() { by_net.entry(p.net.clone()).or_default().push((*x, *y)); } }
-        let mut out = Vec::new();
-        for (net, mut pts) in by_net {
-            if pts.len() < 2 { continue; }
-            // a small Prim tree, enough to show what still needs a track
-            let mut used = vec![pts.remove(0)];
-            while !pts.is_empty() {
-                let mut best = (0usize, 0usize, f32::MAX);
-                for (ui, u) in used.iter().enumerate() {
-                    for (pi, p) in pts.iter().enumerate() {
-                        let d = dist(*u, *p);
-                        if d < best.2 { best = (ui, pi, d); }
-                    }
-                }
-                if best.1 < pts.len() {
-                    out.push((used[best.0], pts[best.1], net.clone()));
-                    used.push(pts.remove(best.1));
-                }
+        for f in &self.footprints {
+            for p in &f.pads {
+                let (x, y) = f.pad_world(p);
+                out.push((x, y, p, f));
             }
         }
         out
+    }
+
+    /// Airwires between copper islands that are not yet connected by tracks,
+    /// vias or pads of the same net. Empty for a fully routed board.
+    pub fn ratsnest(&self) -> Vec<((f32, f32), (f32, f32), String)> {
+        connect::ratsnest(self)
     }
 
     /// Runs the DRC with the default rules (clearance 0.2 mm etc.).
@@ -493,116 +870,12 @@ impl Pcb {
 
     /// Runs the DRC with the given rules.
     pub fn drc_with(&self, rules: &DrcRules) -> Vec<DrcError> {
-        self.drc_report(rules).violations
+        checks::drc(self, rules)
     }
 
     /// Runs the DRC and groups the violations by rule id.
     pub fn drc_report(&self, rules: &DrcRules) -> DrcReport {
-        let mut e = Vec::new();
-        let pads = self.pad_worlds();
-        let clearance = rules.clearance.max(0.0);
-        let edge = rules.edge_clearance.max(0.0);
-        let push = |e: &mut Vec<DrcError>, rule: &'static str, error: bool, text: String| {
-            e.push(DrcError { error, text, rule });
-        };
-        for (x, y, p, f) in &pads {
-            if *x < 0.0 || *y < 0.0 || *x > self.width || *y > self.height {
-                push(&mut e, "fora_da_placa", true, format!("{}: pad {} fora da placa", f.reference, p.number));
-            }
-            let (hw, hh) = pad_half_extents(p, f.rotation);
-            if p.w.min(p.h) < rules.min_pad_size {
-                push(&mut e, "pad_tamanho", true, format!("{}: pad {} menor que o mínimo ({:.2} mm < {:.2} mm)", f.reference, p.number, p.w.min(p.h), rules.min_pad_size));
-            }
-            if edge > 0.0 && *x >= 0.0 && *y >= 0.0 && *x <= self.width && *y <= self.height {
-                let d = (x - hw).min(self.width - (x + hw)).min(y - hh).min(self.height - (y + hh));
-                if d < edge {
-                    push(&mut e, "borda", true, format!("{}: pad {} a {:.2} mm da borda (mínimo {:.2} mm)", f.reference, p.number, d.max(0.0), edge));
-                }
-            }
-        }
-        // pad-pad clearance between pads of different nets
-        for i in 0..pads.len() {
-            for j in i + 1..pads.len() {
-                let (xa, ya, pa, fa) = &pads[i];
-                let (xb, yb, pb, fb) = &pads[j];
-                if !pa.net.is_empty() && pa.net == pb.net {
-                    continue;
-                }
-                if pa.net.is_empty() && pb.net.is_empty() {
-                    continue;
-                }
-                let (hwa, hha) = pad_half_extents(pa, fa.rotation);
-                let (hwb, hhb) = pad_half_extents(pb, fb.rotation);
-                let dx = ((xa - xb).abs() - (hwa + hwb)).max(0.0);
-                let dy = ((ya - yb).abs() - (hha + hhb)).max(0.0);
-                let d = (dx * dx + dy * dy).sqrt();
-                if d < clearance {
-                    push(&mut e, "clearance_pad_pad", true, format!("pads {} de {} e {} de {} perto demais ({d:.2} mm)", pa.number, fa.reference, pb.number, fb.reference));
-                }
-            }
-        }
-        for (i, a) in self.tracks.iter().enumerate() {
-            if a.width < rules.min_track_width {
-                push(&mut e, "largura_trilha", true, format!("trilha {} mais estreita que o mínimo ({:.2} mm < {:.2} mm)", i + 1, a.width, rules.min_track_width));
-            }
-            for (j, b) in self.tracks.iter().enumerate().skip(i + 1) {
-                if a.layer != b.layer || (!a.net.is_empty() && a.net == b.net) {
-                    continue;
-                }
-                let d = seg_seg(a.a, a.b, b.a, b.b);
-                if d < (a.width + b.width) / 2.0 + clearance {
-                    push(&mut e, "clearance_trilha_trilha", true, format!("trilhas {} e {} perto demais ({d:.2} mm)", i + 1, j + 1));
-                }
-            }
-            for (x, y, p, f) in &pads {
-                if !a.net.is_empty() && a.net == p.net {
-                    continue;
-                }
-                let d = seg_point(a.a, a.b, (*x, *y));
-                let r = a.width / 2.0 + p.w.max(p.h) / 2.0 + clearance;
-                if d < r {
-                    push(&mut e, "clearance_trilha_pad", true, format!("trilha {} perto do pad {} de {} ({d:.2} mm)", i + 1, p.number, f.reference));
-                }
-            }
-            if a.a.0 < 0.0 || a.a.1 < 0.0 || a.b.0 < 0.0 || a.b.1 < 0.0 || a.a.0 > self.width || a.a.1 > self.height || a.b.0 > self.width || a.b.1 > self.height {
-                push(&mut e, "fora_da_placa", true, format!("trilha {} fora da placa", i + 1));
-            } else if edge > 0.0 {
-                let d = a.a.0.min(a.a.1).min(a.b.0).min(a.b.1)
-                    .min(self.width - a.a.0).min(self.width - a.b.0)
-                    .min(self.height - a.a.1).min(self.height - a.b.1)
-                    - a.width / 2.0;
-                if d < edge {
-                    push(&mut e, "borda", true, format!("trilha {} a {:.2} mm da borda (mínimo {:.2} mm)", i + 1, d.max(0.0), edge));
-                }
-            }
-        }
-        for (i, v) in self.vias.iter().enumerate() {
-            if v.x < 0.0 || v.y < 0.0 || v.x > self.width || v.y > self.height {
-                push(&mut e, "fora_da_placa", true, format!("via {} fora da placa", i + 1));
-            }
-            if v.size < rules.min_via_size {
-                push(&mut e, "via_tamanho", true, format!("via {} menor que o mínimo ({:.2} mm < {:.2} mm)", i + 1, v.size, rules.min_via_size));
-            }
-            if v.drill < rules.min_via_drill {
-                push(&mut e, "via_furo", true, format!("via {} com furo menor que o mínimo ({:.2} mm < {:.2} mm)", i + 1, v.drill, rules.min_via_drill));
-            }
-            let ring = (v.size - v.drill) / 2.0;
-            if ring < rules.min_annular_ring || v.drill >= v.size {
-                push(&mut e, "via_anel", true, format!("via {} com anel insuficiente ({:.2} mm < {:.2} mm)", i + 1, ring.max(0.0), rules.min_annular_ring));
-            }
-            if edge > 0.0 && v.x >= 0.0 && v.y >= 0.0 && v.x <= self.width && v.y <= self.height {
-                let d = (v.x - v.size / 2.0).min(self.width - v.x - v.size / 2.0)
-                    .min(v.y - v.size / 2.0).min(self.height - v.y - v.size / 2.0);
-                if d < edge {
-                    push(&mut e, "borda", true, format!("via {} a {:.2} mm da borda (mínimo {:.2} mm)", i + 1, d.max(0.0), edge));
-                }
-            }
-        }
-        let air = self.ratsnest();
-        if !air.is_empty() {
-            push(&mut e, "ratsnest", false, format!("{} conexões ainda sem trilha (ratsnest)", air.len()));
-        }
-        DrcReport::from_violations(e)
+        DrcReport::from_violations(self.drc_with(rules))
     }
 
     pub fn rel(name: &str) -> String {
@@ -622,116 +895,59 @@ impl Pcb {
         crate::vault::write_atomic(&p, &text).map_err(|e| e.to_string())
     }
 
-    /// A KiCad 8-compatible board: footprints, pads, segments, vias and the
-    /// Edge.Cuts rectangle. KiCad can open it and finish the manufacturing.
+    /// A KiCad 10-compatible board (footprints, pads, segments, vias,
+    /// outline, preserved nodes). KiCad can open it and finish manufacturing.
     pub fn to_kicad_pcb(&self) -> String {
-        let mut s = String::new();
-        let _ = writeln!(s, "(kicad_pcb (version 20240108) (generator techne) (generator_version \"8.0\")");
-        let _ = writeln!(s, "  (general (thickness 1.6)) (paper \"A4\")");
-        let _ = writeln!(s, "  (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (36 \"B.Mask\" user) (37 \"F.Mask\" user) (38 \"B.SilkS\" user) (39 \"F.SilkS\" user) (44 \"Edge.Cuts\" user))");
-        let _ = writeln!(s, "  (setup (pad_to_mask_clearance 0))");
-        let mut nets: Vec<String> = Vec::new();
-        for f in &self.footprints { for p in &f.pads { if !p.net.is_empty() && !nets.contains(&p.net) { nets.push(p.net.clone()); } } }
-        for t in &self.tracks { if !t.net.is_empty() && !nets.contains(&t.net) { nets.push(t.net.clone()); } }
-        nets.sort();
-        let _ = writeln!(s, "  (net 0 \"\")");
-        for (i, n) in nets.iter().enumerate() { let _ = writeln!(s, "  (net {} \"{}\")", i + 1, n); }
-        let net_id = |n: &str| nets.iter().position(|x| x == n).map(|i| i + 1).unwrap_or(0);
-        let mut uid = 1u64;
-        for f in &self.footprints {
-            let _ = writeln!(s, "  (footprint \"techne:{}\" (layer \"F.Cu\") (at {} {} {}) (uuid \"techne-fp-{}\" )", f.reference, f.x, f.y, f.rotation, uid);
-            let _ = writeln!(s, "    (fp_text reference \"{}\" (at 0 -3) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))", f.reference);
-            let _ = writeln!(s, "    (fp_text value \"{}\" (at 0 3) (layer \"F.Fab\") hide (effects (font (size 1 1) (thickness 0.15))))", f.value);
-            for p in &f.pads {
-                let shape = if p.round { "circle" } else { "roundrect" };
-                let _ = writeln!(s, "    (pad \"{}\" smd {} (at {} {} 0) (size {} {}) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (net {} \"{}\") (uuid \"techne-pad-{}\"))", p.number, shape, p.x, p.y, p.w, p.h, net_id(&p.net), p.net, uid);
-                uid += 1;
-            }
-            let _ = writeln!(s, "  )");
-        }
-        for t in &self.tracks {
-            let _ = writeln!(s, "  (segment (start {} {}) (end {} {}) (width {}) (layer \"{}\") (net {}))", t.a.0, t.a.1, t.b.0, t.b.1, t.width, t.layer.kicad(), net_id(&t.net));
-        }
-        for v in &self.vias {
-            let _ = writeln!(s, "  (via (at {} {}) (size {}) (drill {}) (layers \"F.Cu\" \"B.Cu\") (net {}))", v.x, v.y, v.size, v.drill, net_id(&v.net));
-        }
-        let _ = writeln!(s, "  (gr_rect (start 0 0) (end {} {}) (stroke (width 0.1) (type solid)) (fill none) (layer \"Edge.Cuts\") (uuid \"techne-edge\"))", self.width, self.height);
-        let _ = writeln!(s, ")");
-        s
+        kicad::export_pcb(self)
     }
 
-    /// A two-layer Gerber pair: (top, bottom).
+    /// A Gerber X2 file for one copper layer (top or bottom).
     pub fn to_gerber(&self, layer: Layer) -> String {
-        #[derive(Clone, PartialEq)]
-        enum Ap { Circle(f32), Rect(f32, f32) }
-        let mut aps: Vec<Ap> = Vec::new();
-        let mut pads: Vec<(f32, f32, Ap)> = Vec::new();
-        for f in &self.footprints {
-            for p in &f.pads {
-                let (x, y) = f.pad_world(p);
-                let ap = if p.round || (p.w - p.h).abs() < 1e-6 { Ap::Circle(p.w) } else { Ap::Rect(p.w, p.h) };
-                pads.push((x, y, ap));
-            }
-        }
-        let mut tracks: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
-        for t in &self.tracks {
-            if t.layer == layer { tracks.push((t.a.0, t.a.1, t.b.0, t.b.1, t.width)); }
-        }
-        for (_, _, ap) in &pads { if !aps.contains(ap) { aps.push(ap.clone()); } }
-        for (_, _, _, _, w) in &tracks { let ap = Ap::Circle(*w); if !aps.contains(&ap) { aps.push(ap); } }
-        for v in &self.vias { let ap = Ap::Circle(v.size); if !aps.contains(&ap) { aps.push(ap); } }
-        let mut s = String::new();
-        s.push_str("G04 techne PCB*\n%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\n");
-        for (i, ap) in aps.iter().enumerate() {
-            let code = 10 + i;
-            match ap {
-                Ap::Circle(d) => { let _ = writeln!(s, "%ADD{code}C,{d:.4}*%"); }
-                Ap::Rect(w, h) => { let _ = writeln!(s, "%ADD{code}R,{w:.4}X{h:.4}*%"); }
-            }
-        }
-        s.push_str("G01*\n");
-        let gx = |v: f32| (v * 1_000_000.0).round() as i64;
-        for (x, y, ap) in &pads {
-            let Some(i) = aps.iter().position(|a| a == ap) else { continue };
-            let _ = writeln!(s, "D{:02}*\nX{}Y{}D03*", 10 + i, gx(*x), gx(*y));
-        }
-        for (x1, y1, x2, y2, w) in &tracks {
-            let ap = Ap::Circle(*w);
-            let Some(i) = aps.iter().position(|a| a == &ap) else { continue };
-            let _ = writeln!(s, "D{:02}*\nX{}Y{}D02*\nX{}Y{}D01*", 10 + i, gx(*x1), gx(*y1), gx(*x2), gx(*y2));
-        }
-        for v in &self.vias {
-            let ap = Ap::Circle(v.size);
-            if let Some(i) = aps.iter().position(|a| a == &ap) {
-                let _ = writeln!(s, "D{:02}*\nX{}Y{}D03*", 10 + i, gx(v.x), gx(v.y));
-            }
-        }
-        s.push_str("M02*\n");
-        s
+        fab::gerber_layer(self, layer)
     }
 
+    /// An SVG preview of the board (top and bottom copper, pads, vias, refs).
     pub fn to_svg(&self) -> String {
-        let mut s = String::new();
-        let _ = writeln!(s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\">", self.width, self.height, self.width, self.height);
-        let _ = writeln!(s, "<rect x=\"0\" y=\"0\" width=\"{}\" height=\"{}\" fill=\"#0f3d2e\" stroke=\"#9BD3EA\" stroke-width=\"0.2\"/>", self.width, self.height);
-        for f in &self.footprints { for p in &f.pads { let (x, y) = f.pad_world(p); let _ = writeln!(s, "<rect x=\"{:.3}\" y=\"{:.3}\" width=\"{:.3}\" height=\"{:.3}\" rx=\"{:.3}\" fill=\"#d9d4c5\" stroke=\"#18181C\" stroke-width=\"0.1\"/>", x - p.w / 2.0, y - p.h / 2.0, p.w, p.h, p.w.min(p.h) * 0.25); } }
-        for t in &self.tracks { let _ = writeln!(s, "<line x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\" stroke=\"#c9a227\" stroke-width=\"{:.3}\" stroke-linecap=\"round\"/>", t.a.0, t.a.1, t.b.0, t.b.1, t.width); }
-        for f in &self.footprints { let _ = writeln!(s, "<text x=\"{:.3}\" y=\"{:.3}\" font-size=\"2\" fill=\"#F4F2EC\" font-family=\"monospace\">{}</text>", f.x, f.y, f.reference); }
-        s.push_str("</svg>\n");
-        s
+        fab::svg(self)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct DrcError {
     pub error: bool,
     pub text: String,
     /// Machine-readable rule id (e.g. "clearance_trilha_trilha", "borda").
-    pub rule: &'static str,
+    pub rule: String,
+    /// Anchor on the canvas, in mm (0,0 when the finding has no place).
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    /// References involved (first one is selected when jumping to the issue).
+    #[serde(default)]
+    pub refs: Vec<String>,
+    #[serde(default)]
+    pub net: String,
+    #[serde(default)]
+    pub layer: String,
+    /// "placa", "esquema" or "paridade".
+    #[serde(default)]
+    pub side: String,
 }
 
 /// Configurable DRC rules, persisted as JSON in the project
 /// (`Dev/drc-regras.json`). All distances are millimetres.
+/// Severity of a rule in DRC/ERC/parity. Absent from `DrcRules.severity`
+/// means the rule's built-in default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleSeverity {
+    #[default]
+    Error,
+    Warning,
+    Off,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DrcRules {
@@ -749,6 +965,9 @@ pub struct DrcRules {
     pub min_pad_size: f32,
     /// Minimum distance from copper to the board edge (0 disables the rule).
     pub edge_clearance: f32,
+    /// Per-rule overrides (`erro`, `aviso`, `off`). Empty = defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub severity: BTreeMap<String, RuleSeverity>,
 }
 
 impl Default for DrcRules {
@@ -761,6 +980,7 @@ impl Default for DrcRules {
             min_annular_ring: 0.15,
             min_pad_size: 0.5,
             edge_clearance: 0.0,
+            severity: BTreeMap::new(),
         }
     }
 }
@@ -791,7 +1011,7 @@ impl DrcRules {
 }
 
 /// DRC result grouped by rule id for the report panel.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrcReport {
     pub violations: Vec<DrcError>,
     pub by_rule: BTreeMap<String, usize>,
@@ -803,7 +1023,10 @@ impl DrcReport {
         for v in &violations {
             *by_rule.entry(v.rule.to_string()).or_insert(0) += 1;
         }
-        DrcReport { violations, by_rule }
+        DrcReport {
+            violations,
+            by_rule,
+        }
     }
 
     pub fn errors(&self) -> usize {
@@ -817,36 +1040,6 @@ impl DrcReport {
     pub fn count(&self, rule: &str) -> usize {
         self.by_rule.get(rule).copied().unwrap_or(0)
     }
-}
-
-fn pad_half_extents(p: &Pad, rotation: i32) -> (f32, f32) {
-    match ((rotation % 360) + 360) % 360 {
-        90 | 270 => (p.h / 2.0, p.w / 2.0),
-        _ => (p.w / 2.0, p.h / 2.0),
-    }
-}
-
-fn seg_point(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
-    let ab = (b.0 - a.0, b.1 - a.1);
-    let ap = (p.0 - a.0, p.1 - a.1);
-    let l = ab.0 * ab.0 + ab.1 * ab.1;
-    if l < 1e-9 { return dist(p, a); }
-    let t = ((ap.0 * ab.0 + ap.1 * ab.1) / l).clamp(0.0, 1.0);
-    dist(p, (a.0 + ab.0 * t, a.1 + ab.1 * t))
-}
-
-fn seg_seg(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> f32 {
-    let mut m = seg_point(a, b, c).min(seg_point(a, b, d)).min(seg_point(c, d, a)).min(seg_point(c, d, b));
-    if intersect(a, b, c, d) { m = 0.0; }
-    m
-}
-
-fn intersect(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> bool {
-    let d1 = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-    let d2 = (b.0 - a.0) * (d.1 - a.1) - (b.1 - a.1) * (d.0 - a.0);
-    let d3 = (d.0 - c.0) * (a.1 - c.1) - (d.1 - c.1) * (a.0 - c.0);
-    let d4 = (d.0 - c.0) * (b.1 - c.1) - (d.1 - c.1) * (b.0 - c.0);
-    ((d1 > 0.0) != (d2 > 0.0)) && ((d3 > 0.0) != (d4 > 0.0))
 }
 
 #[cfg(test)]
@@ -867,8 +1060,19 @@ mod tests {
         let s = Schematic::add_demo();
         let mut p = Pcb::new("demo", 100.0, 80.0);
         p.update_from_schematic(&s);
-        let pad = p.pad_worlds().iter().find(|(_, _, p, _)| !p.net.is_empty()).map(|(x, y, _, _)| (*x, *y)).unwrap();
-        p.tracks.push(Track { a: pad, b: (pad.0 + 5.0, pad.1), width: 0.25, layer: Layer::Top, net: "GND".into() });
+        let pad = p
+            .pad_worlds()
+            .iter()
+            .find(|(_, _, p, _)| !p.net.is_empty())
+            .map(|(x, y, _, _)| (*x, *y))
+            .unwrap();
+        p.tracks.push(Track {
+            a: pad,
+            b: (pad.0 + 5.0, pad.1),
+            width: 0.25,
+            layer: Layer::Top,
+            net: "GND".into(),
+        });
         assert_eq!(p.footprints.len(), s.comps.len());
         assert!(p.pad_worlds().iter().any(|(_, _, pad, _)| pad.net == "GND"));
         let k = p.to_kicad_pcb();
@@ -896,7 +1100,13 @@ mod tests {
     #[test]
     fn o_drc_acha_uma_trilha_fora_da_placa() {
         let mut p = Pcb::new("d", 50.0, 50.0);
-        p.tracks.push(Track { a: (10.0, 10.0), b: (10.0, 70.0), width: 0.25, layer: Layer::Top, net: "X".into() });
+        p.tracks.push(Track {
+            a: (10.0, 10.0),
+            b: (10.0, 70.0),
+            width: 0.25,
+            layer: Layer::Top,
+            net: "X".into(),
+        });
         let e = p.drc();
         assert!(e.iter().any(|x| x.text.contains("fora da placa")), "{e:?}");
     }
@@ -910,8 +1120,8 @@ mod tests {
             y: 20.0,
             rotation: 0,
             pads: vec![
-                Pad { number: "1".into(), net: "A".into(), x: -2.0, y: 0.0, w: 1.2, h: 1.2, round: false },
-                Pad { number: "2".into(), net: "B".into(), x: 2.0, y: 0.0, w: 1.2, h: 1.2, round: false },
+                Pad::smd("1", "A", -2.0, 0.0, 1.2, 1.2, false),
+                Pad::smd("2", "B", 2.0, 0.0, 1.2, 1.2, false),
             ],
         });
         p
@@ -930,15 +1140,30 @@ mod tests {
     #[test]
     fn a_regra_de_clearance_entre_trilhas_aceita_e_reprova() {
         let mut p = pad_board();
-        p.tracks.push(Track { a: (5.0, 40.0), b: (40.0, 40.0), width: 0.3, layer: Layer::Top, net: "A".into() });
-        p.tracks.push(Track { a: (5.0, 40.5), b: (40.0, 40.5), width: 0.3, layer: Layer::Top, net: "B".into() });
+        p.tracks.push(Track {
+            a: (5.0, 40.0),
+            b: (40.0, 40.0),
+            width: 0.3,
+            layer: Layer::Top,
+            net: "A".into(),
+        });
+        p.tracks.push(Track {
+            a: (5.0, 40.5),
+            b: (40.0, 40.5),
+            width: 0.3,
+            layer: Layer::Top,
+            net: "B".into(),
+        });
         let mut rules = DrcRules::default();
         rules.clearance = 0.1;
         assert_eq!(p.drc_report(&rules).count("clearance_trilha_trilha"), 0);
         rules.clearance = 0.3;
         let report = p.drc_report(&rules);
         assert_eq!(report.count("clearance_trilha_trilha"), 1);
-        assert!(report.violations.iter().any(|v| v.text.contains("perto demais")));
+        assert!(report
+            .violations
+            .iter()
+            .any(|v| v.text.contains("perto demais")));
         // same net is not a violation even when touching
         p.tracks[1].net = "A".into();
         assert_eq!(p.drc_report(&rules).count("clearance_trilha_trilha"), 0);
@@ -947,15 +1172,34 @@ mod tests {
     #[test]
     fn a_regra_de_clearance_trilha_pad_aceita_e_reprova() {
         let mut p = pad_board();
-        p.tracks.push(Track { a: (18.0, 22.0), b: (19.5, 22.0), width: 0.3, layer: Layer::Top, net: "C".into() });
-        assert_eq!(p.drc_report(&DrcRules::default()).count("clearance_trilha_pad"), 0);
+        p.tracks.push(Track {
+            a: (18.0, 22.0),
+            b: (19.5, 22.0),
+            width: 0.3,
+            layer: Layer::Top,
+            net: "C".into(),
+        });
+        assert_eq!(
+            p.drc_report(&DrcRules::default())
+                .count("clearance_trilha_pad"),
+            0
+        );
         p.tracks[0].a = (18.0, 20.9);
         p.tracks[0].b = (19.5, 20.9);
         let report = p.drc_report(&DrcRules::default());
-        assert_eq!(report.count("clearance_trilha_pad"), 1, "{:?}", report.violations);
+        assert_eq!(
+            report.count("clearance_trilha_pad"),
+            1,
+            "{:?}",
+            report.violations
+        );
         // same net is skipped
         p.tracks[0].net = "A".into();
-        assert_eq!(p.drc_report(&DrcRules::default()).count("clearance_trilha_pad"), 0);
+        assert_eq!(
+            p.drc_report(&DrcRules::default())
+                .count("clearance_trilha_pad"),
+            0
+        );
     }
 
     #[test]
@@ -968,8 +1212,8 @@ mod tests {
             y: 20.0,
             rotation: 0,
             pads: vec![
-                Pad { number: "1".into(), net: "A".into(), x: -0.45, y: 0.0, w: 0.6, h: 0.6, round: false },
-                Pad { number: "2".into(), net: "B".into(), x: 0.45, y: 0.0, w: 0.6, h: 0.6, round: false },
+                Pad::smd("1", "A", -0.45, 0.0, 0.6, 0.6, false),
+                Pad::smd("2", "B", 0.45, 0.0, 0.6, 0.6, false),
             ],
         });
         let mut rules = DrcRules::default();
@@ -986,7 +1230,13 @@ mod tests {
     #[test]
     fn a_regra_de_largura_minima_de_trilha_aceita_e_reprova() {
         let mut p = pad_board();
-        p.tracks.push(Track { a: (5.0, 40.0), b: (40.0, 40.0), width: 0.15, layer: Layer::Top, net: "A".into() });
+        p.tracks.push(Track {
+            a: (5.0, 40.0),
+            b: (40.0, 40.0),
+            width: 0.15,
+            layer: Layer::Top,
+            net: "A".into(),
+        });
         let mut rules = DrcRules::default();
         rules.min_track_width = 0.1;
         assert_eq!(p.drc_report(&rules).count("largura_trilha"), 0);
@@ -999,12 +1249,22 @@ mod tests {
     #[test]
     fn as_regras_de_via_reprovam_tamanho_furo_e_anel() {
         let mut p = pad_board();
-        p.vias.push(Via { x: 30.0, y: 30.0, size: 0.6, drill: 0.4, net: "A".into() });
+        p.vias.push(Via {
+            x: 30.0,
+            y: 30.0,
+            size: 0.6,
+            drill: 0.4,
+            net: "A".into(),
+        });
         let mut rules = DrcRules::default();
         rules.min_via_size = 0.5;
         rules.min_via_drill = 0.2;
         rules.min_annular_ring = 0.04;
-        assert!(p.drc_report(&rules).violations.is_empty(), "{:?}", p.drc_report(&rules).violations);
+        assert!(
+            p.drc_report(&rules).violations.is_empty(),
+            "{:?}",
+            p.drc_report(&rules).violations
+        );
         // too small outer diameter
         p.vias[0].size = 0.45;
         p.vias[0].drill = 0.35;
@@ -1053,13 +1313,25 @@ mod tests {
         assert_eq!(report.count("borda"), 1, "{:?}", report.violations);
         p.footprints[0].x = 20.0;
         // track close to the bottom edge
-        p.tracks.push(Track { a: (20.0, 0.5), b: (40.0, 0.5), width: 0.3, layer: Layer::Top, net: "A".into() });
+        p.tracks.push(Track {
+            a: (20.0, 0.5),
+            b: (40.0, 0.5),
+            width: 0.3,
+            layer: Layer::Top,
+            net: "A".into(),
+        });
         assert_eq!(p.drc_report(&rules).count("borda"), 1);
         p.tracks[0].a.1 = 5.0;
         p.tracks[0].b.1 = 5.0;
         assert_eq!(p.drc_report(&rules).count("borda"), 0);
         // via near the right edge
-        p.vias.push(Via { x: 59.6, y: 30.0, size: 0.8, drill: 0.4, net: "A".into() });
+        p.vias.push(Via {
+            x: 59.6,
+            y: 30.0,
+            size: 0.8,
+            drill: 0.4,
+            net: "A".into(),
+        });
         let report = p.drc_report(&rules);
         assert_eq!(report.count("borda"), 1, "{:?}", report.violations);
         // edge rule disabled by default (0)
@@ -1069,8 +1341,20 @@ mod tests {
     #[test]
     fn o_drc_agrupa_por_regra_e_as_regras_persistem_em_json() {
         let mut p = pad_board();
-        p.tracks.push(Track { a: (5.0, 40.0), b: (40.0, 40.0), width: 0.05, layer: Layer::Top, net: "A".into() });
-        p.tracks.push(Track { a: (5.0, 40.3), b: (40.0, 40.3), width: 0.05, layer: Layer::Top, net: "B".into() });
+        p.tracks.push(Track {
+            a: (5.0, 40.0),
+            b: (40.0, 40.0),
+            width: 0.05,
+            layer: Layer::Top,
+            net: "A".into(),
+        });
+        p.tracks.push(Track {
+            a: (5.0, 40.3),
+            b: (40.0, 40.3),
+            width: 0.05,
+            layer: Layer::Top,
+            net: "B".into(),
+        });
         let mut rules = DrcRules::default();
         rules.min_track_width = 0.1;
         rules.clearance = 0.5;
@@ -1138,181 +1422,36 @@ mod tests {
     #[test]
     fn o_ratsnest_liga_dois_pads_do_mesmo_no() {
         let mut p = Pcb::new("r", 50.0, 50.0);
-        p.footprints.push(Footprint { reference: "R1".into(), value: "1k".into(), x: 10.0, y: 10.0, rotation: 0, pads: vec![Pad { number: "1".into(), net: "A".into(), x: -3.0, y: 0.0, w: 1.8, h: 1.8, round: false }, Pad { number: "2".into(), net: "B".into(), x: 3.0, y: 0.0, w: 1.8, h: 1.8, round: false }] });
-        p.footprints.push(Footprint { reference: "R2".into(), value: "1k".into(), x: 30.0, y: 10.0, rotation: 0, pads: vec![Pad { number: "1".into(), net: "A".into(), x: -3.0, y: 0.0, w: 1.8, h: 1.8, round: false }] });
+        p.footprints.push(Footprint {
+            reference: "R1".into(),
+            value: "1k".into(),
+            x: 10.0,
+            y: 10.0,
+            rotation: 0,
+            pads: vec![
+                Pad::smd("1", "A", -3.0, 0.0, 1.8, 1.8, false),
+                Pad::smd("2", "B", 3.0, 0.0, 1.8, 1.8, false),
+            ],
+        });
+        p.footprints.push(Footprint {
+            reference: "R2".into(),
+            value: "1k".into(),
+            x: 30.0,
+            y: 10.0,
+            rotation: 0,
+            pads: vec![Pad::smd("1", "A", -3.0, 0.0, 1.8, 1.8, false)],
+        });
         let r = p.ratsnest();
         assert_eq!(r.len(), 1, "{r:?}");
     }
 }
 
-// ── KiCad PCB import (a small S-expression subset) ────────────────────────
+// ── KiCad PCB import ────────────────────────────────────────────────────────
 
-#[derive(Clone, Debug)]
-enum Sexp {
-    Atom(String),
-    Str(String),
-    List(Vec<Sexp>),
-}
-
-fn parse_sexp(text: &str) -> Result<Sexp, String> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '(' | ')' => tokens.push(c.to_string()),
-            '"' => {
-                let mut s = String::new();
-                while let Some(c) = chars.next() {
-                    if c == '\\' { if let Some(n) = chars.next() { s.push(n); } }
-                    else if c == '"' { break; }
-                    else { s.push(c); }
-                }
-                tokens.push(format!("\u{1}{s}"));
-            }
-            c if c.is_whitespace() => {}
-            c => {
-                let mut s = c.to_string();
-                while let Some(&n) = chars.peek() {
-                    if n.is_whitespace() || n == '(' || n == ')' || n == '"' { break; }
-                    s.push(n);
-                    chars.next();
-                }
-                tokens.push(s);
-            }
-        }
-    }
-    let mut at = 0;
-    fn one(tokens: &[String], at: &mut usize) -> Result<Sexp, String> {
-        if *at >= tokens.len() { return Err("fim inesperado".into()); }
-        let t = tokens[*at].clone();
-        *at += 1;
-        if t == "(" {
-            let mut out = Vec::new();
-            while *at < tokens.len() && tokens[*at] != ")" {
-                out.push(one(tokens, at)?);
-            }
-            if *at >= tokens.len() { return Err("falta )".into()); }
-            *at += 1;
-            Ok(Sexp::List(out))
-        } else if t == ")" {
-            Err(") inesperado".into())
-        } else if let Some(s) = t.strip_prefix('\u{1}') {
-            Ok(Sexp::Str(s.into()))
-        } else {
-            Ok(Sexp::Atom(t))
-        }
-    }
-    one(&tokens, &mut at)
-}
-
-fn atom(v: &Sexp) -> Option<&str> {
-    match v { Sexp::Atom(s) | Sexp::Str(s) => Some(s), _ => None }
-}
-
-fn child<'a>(v: &'a Sexp, name: &str) -> Option<&'a Vec<Sexp>> {
-    if let Sexp::List(l) = v {
-        for c in l {
-            if let Sexp::List(inner) = c {
-                if inner.first().and_then(atom) == Some(name) { return Some(inner); }
-            }
-        }
-    }
-    None
-}
-
-fn num(v: Option<&Sexp>) -> f32 {
-    v.and_then(atom).and_then(|s| s.parse().ok()).unwrap_or(0.0)
-}
-
-fn at_xy(v: &Sexp) -> (f32, f32) {
-    if let Sexp::List(l) = v { (num(l.get(1)), num(l.get(2))) } else { (0.0, 0.0) }
-}
-
-/// Reads footprints, pads, tracks, vias and nets from a KiCad 6+ PCB.
+/// Reads footprints, pads, tracks, vias, nets, outline and preserved nodes
+/// from a KiCad 6–10 PCB. See `kicad::import_pcb` for the detailed report.
 pub fn from_kicad_pcb(text: &str, name: &str) -> Result<Pcb, String> {
-    let root = parse_sexp(text)?;
-    if root.child_is("kicad_pcb").is_none() { return Err("não é um .kicad_pcb".into()); }
-    let mut pcb = Pcb::new(name, 100.0, 80.0);
-    let mut nets: HashMap<u64, String> = HashMap::new();
-    if let Sexp::List(l) = &root {
-        for node in l {
-            if let Sexp::List(inner) = node {
-                match inner.first().and_then(atom) {
-                    Some("net") => {
-                        let id = inner.get(1).and_then(atom).and_then(|s| s.parse().ok()).unwrap_or(0);
-                        let n = inner.get(2).and_then(atom).unwrap_or("").to_string();
-                        nets.insert(id, n);
-                    }
-                    Some("gr_rect") => {
-                        if let (Some(a), Some(b)) = (child(node, "start"), child(node, "end")) {
-                            let (x0, y0) = at_xy(&Sexp::List(a.clone()));
-                            let (x1, y1) = at_xy(&Sexp::List(b.clone()));
-                            pcb.width = (x1 - x0).abs().max(10.0);
-                            pcb.height = (y1 - y0).abs().max(10.0);
-                        }
-                    }
-                    Some("footprint") => {
-                        let lib = inner.get(1).and_then(atom).unwrap_or("footprint");
-                        let (x, y, rot) = if let Some(a) = child(node, "at") { (num(a.get(1)), num(a.get(2)), num(a.get(3))) } else { (0.0, 0.0, 0.0) };
-                        let mut reference = lib.rsplit(':').next().unwrap_or(lib).to_string();
-                        let mut value = String::new();
-                        let mut pads = Vec::new();
-                        if let Sexp::List(children) = node {
-                            for c in children {
-                                if let Sexp::List(cc) = c {
-                                    match cc.first().and_then(atom) {
-                                        Some("fp_text") => {
-                                            if cc.get(1).and_then(atom) == Some("reference") { reference = cc.get(2).and_then(atom).unwrap_or("").to_string(); }
-                                            if cc.get(1).and_then(atom) == Some("value") { value = cc.get(2).and_then(atom).unwrap_or("").to_string(); }
-                                        }
-                                        Some("property") => {
-                                            if cc.get(1).and_then(atom) == Some("Reference") { reference = cc.get(2).and_then(atom).unwrap_or("").to_string(); }
-                                            if cc.get(1).and_then(atom) == Some("Value") { value = cc.get(2).and_then(atom).unwrap_or("").to_string(); }
-                                        }
-                                        Some("pad") => {
-                                            let number = cc.get(1).and_then(atom).unwrap_or("1").to_string();
-                                            let (px, py) = child(c, "at").map(|a| (num(a.get(1)), num(a.get(2)))).unwrap_or((0.0, 0.0));
-                                            let (w, h) = child(c, "size").map(|s| (num(s.get(1)), num(s.get(2)))).unwrap_or((1.8, 1.8));
-                                            let net = child(c, "net").and_then(|n| n.get(1)).and_then(atom).and_then(|id| id.parse().ok()).and_then(|id| nets.get(&id).cloned()).unwrap_or_default();
-                                            pads.push(Pad { number, net, x: px, y: py, w, h, round: false });
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                        }
-                        pcb.footprints.push(Footprint { reference, value, x, y, rotation: rot as i32, pads });
-                    }
-                    Some("segment") => {
-                        let a = child(node, "start").map(|s| (num(s.get(1)), num(s.get(2)))).unwrap_or((0.0, 0.0));
-                        let b = child(node, "end").map(|s| (num(s.get(1)), num(s.get(2)))).unwrap_or((0.0, 0.0));
-                        let width = child(node, "width").and_then(|w| w.get(1)).and_then(atom).and_then(|s| s.parse().ok()).unwrap_or(0.25);
-                        let layer = match child(node, "layer").and_then(|l| l.get(1)).and_then(atom) {
-                            Some("B.Cu") => Layer::Bottom,
-                            _ => Layer::Top,
-                        };
-                        let net = child(node, "net").and_then(|n| n.get(1)).and_then(atom).and_then(|id| id.parse().ok()).and_then(|id| nets.get(&id).cloned()).unwrap_or_default();
-                        pcb.tracks.push(Track { a, b, width, layer, net });
-                    }
-                    Some("via") => {
-                        let (x, y) = child(node, "at").map(|a| (num(a.get(1)), num(a.get(2)))).unwrap_or((0.0, 0.0));
-                        let size = child(node, "size").and_then(|s| s.get(1)).and_then(atom).and_then(|v| v.parse().ok()).unwrap_or(0.8);
-                        let drill = child(node, "drill").and_then(|s| s.get(1)).and_then(atom).and_then(|v| v.parse().ok()).unwrap_or(0.4);
-                        let net = child(node, "net").and_then(|n| n.get(1)).and_then(atom).and_then(|id| id.parse().ok()).and_then(|id| nets.get(&id).cloned()).unwrap_or_default();
-                        pcb.vias.push(Via { x, y, size, drill, net });
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    Ok(pcb)
-}
-
-impl Sexp {
-    fn child_is(&self, name: &str) -> Option<&Vec<Sexp>> {
-        match self { Sexp::List(l) => l.first().and_then(atom).filter(|n| *n == name).map(|_| l), _ => None }
-    }
+    kicad::import_pcb(text, name, None).map(|(pcb, _)| pcb)
 }
 
 #[cfg(test)]

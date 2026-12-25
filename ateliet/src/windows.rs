@@ -1,6 +1,6 @@
 #![allow(dead_code)] // janela destacada (multi-janela) ainda não ligada na UI
 //! Windows of their own: a tab (a note, a storyboard, a book, a view) can
-//! leave the main window and live in a native OS window, like Obsidian's
+//! leave the main window and live in a native OS window, like Anima's
 //! "Open in new window". The tab keeps being saved, follows the vault, comes
 //! back by its button, and is saved and closed with its window.
 

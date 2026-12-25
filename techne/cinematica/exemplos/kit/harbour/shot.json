@@ -1,0 +1,70 @@
+{
+ "fps": 24,
+ "frames": 240,
+ "aspect": 2.388,
+ "solve": "",
+ "float": 0.6,
+ "camera_keys": [
+  {
+   "at": 0,
+   "loc": [
+    -40,
+    -26,
+    41
+   ],
+   "look": [
+    -28,
+    160,
+    16.6
+   ]
+  },
+  {
+   "at": 1,
+   "loc": [
+    -36,
+    -14,
+    39
+   ],
+   "look": [
+    -24,
+    172,
+    16.6
+   ]
+  }
+ ],
+ "lens": 26.5,
+ "ease": true,
+ "sun": {
+  "elevation": 9.0,
+  "shadow_direction": -100,
+  "strength": 5.0,
+  "color": [
+   1.0,
+   0.66,
+   0.36
+  ]
+ },
+ "sky": {
+  "strength": 0.16,
+  "saturation": 0.75
+ },
+ "sunmap": {
+  "center": [
+   0,
+   200,
+   15
+  ],
+  "size": 640
+ },
+ "modules": [
+  "quay",
+  "stacks",
+  "cranes",
+  "ship",
+  "warehouse",
+  "far"
+ ],
+ "moving_collections": [
+  "gulls"
+ ]
+}

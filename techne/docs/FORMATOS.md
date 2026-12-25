@@ -24,10 +24,13 @@ arquivo pode ser aberto por qualquer versão futura que entenda o `kind`; o
 | `.ttext` | texto | Markdown + metadados |
 | `.tbook` | livro | capítulos, autor, sinopse |
 | `.taudio` | áudio | sessão (faixas, clipes, fades, ganho, BPM, marcadores) ou o antigo corte/beat |
-| `.tcinema` | cinema | `Comp` (camadas, keyframes com curva e resposta, efeitos) |
-| `.tmodel` | 3D | a cena da modelagem: objetos, transforms, pilha de modificadores, materiais e arrays de vértices/faces (JSON legível) |
-| `.tsch` | esquema | componentes, fios, rótulos |
-| `.tpcb` | placa | pegadas, pads, trilhas, vias |
+| `.tcinema` | cinema | pacote `techne.tcinema/2`: `Comp` (camadas motion, keyframes com curva/resposta, efeitos) + `export` (codec/bitrate/resolução), `stages3d` (`Stage3D`: fontes `.tmodel`/`.glb`/`.gltf`/OBJ, trilhas de objeto/câmera/luz, actions), `anim2d` (`Animation2D`: fonte `.storyboard`/`.clip`/PSD/imagem, fps, holds/loop/papéis, onion/light table) e `edit` (`NleTimeline`: faixas, clipes, transições, cor). Campos novos são opcionais: `.tcinema` antigo e `.comp.json` continuam abrindo |
+| `.tmodel` | 3D | a cena da modelagem: objetos, transforms, pilha de modificadores, materiais, arrays de vértices/faces e chaves de transform (`interp` linear/ease/constant/bezier com `ease` Bézier opcional) (JSON legível) |
+| `.tanima` | projeto 3D | projeto da Engine de jogos (`anima.projeto` v1): nome, cena principal, cenas, `assets_dir`, gravidade e `meta` |
+| `.tcena` | cena 3D | cena da Engine de jogos (`anima.cena` v1): nós, transform, primitivas, câmera, luzes, colisão, corpo e `meta`. Também é a extensão do documento de cidade cinemática (`techne.tcena`); o `format` distingue os dois |
+| `.tmat` | material 3D | material da Engine (`anima.material` v1): `albedo` RGBA, textura, `metallic`, `roughness`, `emission` e `meta` |
+| `.tsch` | esquema | pacote snapshot (`manifest.json` + `content.json`) de componentes, fios, rótulos e pegadas atribuídas |
+| `.tpcb` | placa | pacote snapshot de pegadas, pads, trilhas, vias, contorno e dados preservados |
 | `.twork` | obra | produtos ligados (reservado) |
 | `.storyboard` | visual | o formato de storyboard já existente |
 | `.tlight` | luz | preset de luz de sprite (o cinema/dev podem salvar a receita; hoje o efeito vive no `.tcinema`) |
@@ -42,9 +45,10 @@ Implementado e testado neste repositório:
 | **Adobe / PhotoCraft** | `.psd`/`.psb` → storyboard em camadas | PNG/SVG/PDF pelas exportações de imagem; MP4/MOV/WebM pelo cinema |
 | **Clip Studio Paint** | `.clip` → storyboard em camadas | PNG/SVG pelos quadros |
 | **WordCraft / Word** | `.docx`, `.odt` → nota Markdown; `.md`/`.txt`/`.html` | `.docx`/`.epub`/`.pdf` pelo Scriptorium; `.ttext`/`.tbook` |
-| **KiCad** | `.kicad_pcb` → pegadas, pads, trilhas, vias, nets | `.kicad_pcb`, Gerber top/bottom, SVG |
-| **Altium / Proteus** | — (formatos binários proprietários) | Gerber para fabricação, netlist CSV, SPICE para simulação, KiCad como ponte |
+| **KiCad** | `.kicad_pcb` KiCad 6–10 (`version` até `20260206`): pegadas, pads (número, rede, forma retângulo/arredondado/oval/círculo, furo THT/NPTH, rotação), trilhas F.Cu/B.Cu, vias passantes, contorno por `gr_rect`/`gr_line`/`gr_poly`/`gr_arc`/`gr_circle` em `Edge.Cuts`, origem; zonas, gráficos, textos, dimensões, grupos, camadas internas, arcos e vias cegas ficam **preservados** (re-emitidos) e listados na cobertura | `.kicad_pcb` KiCad 10 (`version 20260206`, `generator "techne"`), Gerber X2 (F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts), Excellon `furos.drl`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json`, `FABRICACAO.md` em `Dev/fabricacao/<slug>/` |
+| **Altium / Proteus** | — (formatos binários proprietários) | Gerber X2 + Excellon + BOM/posição para fabricação, netlist CSV e SPICE; KiCad como ponte |
 | **ngspice / LTspice / Proteus** | — | `.cir` SPICE |
+| **Godot 4 (texto)** | `project.godot`, `.tscn`, `.tres` → `.tanima`/`.tcena`/`.tmat`; `.gd`, `.glb` e demais assets copiados; `.res` binário opaco | `.tscn`, `.tres`, `project.godot` e assets (detalhes e limites em [GODOT.md](GODOT.md)) |
 | **SolidCraft / Blender / CAD** | OBJ na modelagem (e `.clip`/PSD na pintura) | OBJ e STL da cena avaliada; o `.tmodel` guarda a cena inteira |
 | **Sistemas de áudio** | WAV/RF64/AIFF (leitura direta), MP3/FLAC/OGG/M4A/AAC/Opus (ffmpeg) | WAV 16/24/float 32 (mix, stems, corte), MP3 |
 | **Vídeo** | MP4/MOV/MKV/WebM/AVI/M4V | MP4 H.264 pelo ffmpeg |
@@ -55,13 +59,34 @@ techne não finge ler formatos binários que não implementa. Para Altium e
 Proteus, Gerber + CSV + SPICE são o caminho universal; para Adobe e Clip
 Studio, o PSD/CLIP entram e os quadros saem em PNG/SVG/PDF.
 
+## Engine de jogos 3D (motor)
+
+O projeto é uma pasta com um `.tanima` (`anima.projeto`), cenas `.tcena`
+(`anima.cena`), materiais `.tmat` e assets (`.glb`, `.tmodel`, texturas e
+scripts copiados sem execução). O `motor` lê e grava esses arquivos, resolve
+caminhos confinados à raiz do projeto (`assets_dir` incluído), roda física 3D
+determinística em passo de 1/60 s e gera prévia em CPU sem janela/GPU.
+
+O bundle de distribuição é uma pasta `anima.game` v2 com `manifest.json`
+(`format: "anima.game"`, `version: 2`, `engine: "anima-engine-3d"`, projeto,
+cenas, materiais, assets, scripts e `missing`) e os arquivos referenciados. A
+importação/exportação Godot 4 usa a crate `godot_ponte` (mesma pasta de
+projeto, CLI `godot-ponte importar|exportar` e menu **Godot…** do workspace
+Jogo 3D). O `motor` lê `.glb` e `.tmodel` como `mesh` de um `mesh_instance`; **não lê
+`.obj`** (nem `.gltf` separado). O cinema pode exportar `.obj`/`.tmodel`, mas
+apenas `.tmodel` é carregável pelo `motor` (e a exportação Godot omite
+`.tmodel`/`.obj` com aviso, mantendo o nó e o transform); para levar um modelo
+ao `motor`, use `.glb` ou `.tmodel`. Para o mapa completo de nós, campos e
+limitações, veja [ESTUDIOS.md](ESTUDIOS.md), [motor/README.md](../motor/README.md)
+e [GODOT.md](GODOT.md).
+
 ## O cofre compartilhado
 
 O techne e o ateliet abrem **a mesma pasta**. Cada um tem a sua área de
 configuração, sem locks:
 
-- `.obsidian/ateliet/` — preferências e índice do ateliet;
-- `.obsidian/techne/` — preferências, obras, LLM, OpenCode, dev, beat;
+- `.anima/ateliet/` — preferências e índice do ateliet;
+- `.anima/techne/` — preferências, obras, LLM, OpenCode, dev, beat;
 - `.md`, `.canvas`, `.base`, `.pdf` — as notas do ateliet;
 - `.t*`, `.storyboard`, `.ecproj`, `.forma`, `.kicad_pcb`, Gerber — os
   produtos do techne;
@@ -75,10 +100,15 @@ outro.
 ## Formatos de projeto dos apps de referência
 
 O cinema usa o modelo do EffectCraft (comp, layers, props, keyframes, ticks
-`254016000000`/s). O `.tcinema` guarda a curva de cada chave (`ease`) e a
-resposta elástica (`response`) que o `.ecproj` não modela; na exportação para
-EffectCraft só o tipo de interpolação (`Bezier`/`Linear`/`Hold`) atravessa — a
-curva puxada, a resposta e os marcadores de batida ficam no `.tcinema`.
+`254016000000`/s). O `.tcinema` é o formato nativo versionado do cinema (e do
+motion design): guarda a curva de cada chave (`ease`), a resposta elástica
+(`response`), marcadores de batida e, na v2, as seções unificadas `stages3d`,
+`anim2d`, `edit` e `export`. Na exportação para EffectCraft (`.ecproj`) só o
+tipo de interpolação (`Bezier`/`Linear`/`Hold`) atravessa — curvas puxadas,
+resposta, marcadores e o projeto unificado ficam no `.tcinema`. O `.tcinema`
+é gravado como pacote atômico (`Package::save`); `open` aceita pacote e, por
+compatibilidade, um JSON plano antigo. O `.storyboard` do visual guarda os
+desenhos e seus holds (`duration` em quadros) lidos pela animação 2D.
 
 O dev usa a ideia do KiCad (schematic → netlist → PCB, pads/trilhas/vias, DRC,
 Gerber). A modelagem reescreve a arquitetura do Blender (data-blocks, BMesh,

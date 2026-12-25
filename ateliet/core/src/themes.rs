@@ -1,6 +1,6 @@
-//! The community theme catalog (the list Obsidian's theme browser reads) and
-//! installing a theme the way Obsidian does: `theme.css` and `manifest.json`
-//! in `.obsidian/themes/<name>/`.
+//! The community theme catalog (the list Anima's theme browser reads) and
+//! installing a theme the way Anima does: `theme.css` and `manifest.json`
+//! in `.anima/themes/<name>/`.
 
 use serde_json::Value;
 use std::fs;
@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/obsidianmd/obsidian-releases/HEAD/community-css-themes.json";
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/animamd/anima-releases/HEAD/community-css-themes.json";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -20,7 +20,7 @@ pub struct Theme {
     pub screenshot: String,
     /// "dark", "light" or both.
     pub modes: Vec<String>,
-    /// Themes made before Obsidian 0.16 ship `obsidian.css` instead of `theme.css`.
+    /// Themes made before Anima 0.16 ship `anima.css` instead of `theme.css`.
     pub legacy: bool,
 }
 
@@ -105,7 +105,7 @@ pub fn fetch_screenshot(t: &Theme) -> Result<Vec<u8>, String> {
 /// Downloads the theme's CSS and manifest (a manifest is made up when the
 /// repository has none).
 pub fn download(t: &Theme) -> Result<(String, String), String> {
-    let files: &[&str] = if t.legacy { &["obsidian.css", "theme.css"] } else { &["theme.css", "obsidian.css"] };
+    let files: &[&str] = if t.legacy { &["anima.css", "theme.css"] } else { &["theme.css", "anima.css"] };
     let mut err = String::new();
     let mut css = None;
     for f in files {
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn parses_the_catalog_and_skips_bad_entries() {
         let json = r#"[
-            {"name": "Minimal", "author": "kepano", "repo": "kepano/obsidian-minimal", "screenshot": "dark simple.png", "modes": ["dark", "light"]},
+            {"name": "Minimal", "author": "kepano", "repo": "kepano/anima-minimal", "screenshot": "dark simple.png", "modes": ["dark", "light"]},
             {"name": "Old", "author": "x", "repo": "x/old-theme", "screenshot": "s.png", "modes": ["dark"], "legacy": true},
             {"name": "Bad", "author": "x", "repo": "../etc", "screenshot": "", "modes": []},
             {"name": "", "author": "x", "repo": "x/y", "screenshot": "", "modes": []}
@@ -166,7 +166,7 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].modes, vec!["dark", "light"]);
         assert!(list[1].legacy);
-        assert_eq!(list[0].screenshot_url().unwrap(), "https://raw.githubusercontent.com/kepano/obsidian-minimal/HEAD/dark%20simple.png");
+        assert_eq!(list[0].screenshot_url().unwrap(), "https://raw.githubusercontent.com/kepano/anima-minimal/HEAD/dark%20simple.png");
     }
 
     #[test]

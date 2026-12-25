@@ -1,5 +1,5 @@
-//! Settings shared with Obsidian: the vault's
-//! `.obsidian/*.json` files and Techne's own `ateliet.json` (known vaults).
+//! Settings shared with Anima: the vault's
+//! `.anima/*.json` files and Techne's own `ateliet.json` (known vaults).
 
 use serde_json::{json, Value};
 use std::fs;
@@ -46,16 +46,16 @@ pub fn last_vault() -> Option<PathBuf> {
     load_app_config()["last"].as_str().map(PathBuf::from).filter(|p| p.is_dir() && !scratch(p))
 }
 
-/// Obsidian's own list of vaults (`obsidian.json`), where the system keeps it.
-fn obsidian_vaults() -> Vec<(u64, PathBuf)> {
+/// Anima's own list of vaults (`anima.json`), where the system keeps it.
+fn anima_vaults() -> Vec<(u64, PathBuf)> {
     let mut files = Vec::new();
     if let Some(c) = dirs::config_dir() {
-        files.push(c.join("obsidian").join("obsidian.json"));
+        files.push(c.join("anima").join("anima.json"));
     }
     if let Some(h) = dirs::home_dir() {
         // the Flatpak and Snap builds keep their own
-        files.push(h.join(".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"));
-        files.push(h.join("snap/obsidian/current/.config/obsidian/obsidian.json"));
+        files.push(h.join(".var/app/md.anima.Anima/config/anima/anima.json"));
+        files.push(h.join("snap/anima/current/.config/anima/anima.json"));
     }
     let mut out = Vec::new();
     for f in files {
@@ -67,20 +67,20 @@ fn obsidian_vaults() -> Vec<(u64, PathBuf)> {
     out
 }
 
-/// Known vaults (Techne's and Obsidian's), most recent first.
+/// Known vaults (Techne's and Anima's), most recent first.
 pub fn known_vaults() -> Vec<PathBuf> {
     let cfg = load_app_config();
     let mut v: Vec<(u64, PathBuf)> = cfg["vaults"]
         .as_object()
         .map(|o| o.values().filter_map(|x| Some((x["ts"].as_u64().unwrap_or(0), PathBuf::from(x["path"].as_str()?)))).collect())
         .unwrap_or_default();
-    v.extend(obsidian_vaults());
+    v.extend(anima_vaults());
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut seen = std::collections::HashSet::new();
     v.into_iter().map(|x| x.1).filter(|p| p.is_dir() && !scratch(p) && seen.insert(p.clone())).collect()
 }
 
-/// One `.obsidian` folder.
+/// One `.anima` folder.
 #[derive(Clone)]
 pub struct VaultConfig {
     pub dir: PathBuf,
@@ -88,7 +88,7 @@ pub struct VaultConfig {
 
 impl VaultConfig {
     pub fn new(root: &Path) -> Self {
-        VaultConfig { dir: root.join(".obsidian") }
+        VaultConfig { dir: techne_core::vault::config_dir(root) }
     }
 
     pub fn read(&self, name: &str) -> Value {
@@ -139,7 +139,7 @@ pub struct Appearance {
     pub dark: bool,
     pub accent: [u8; 3],
     pub font_size: f32,
-    /// The community theme (`.obsidian/themes/<name>`), empty for none.
+    /// The community theme (`.anima/themes/<name>`), empty for none.
     pub css_theme: String,
     /// Its colour variables and the enabled snippets': (light, dark).
     pub theme_vars: Option<std::sync::Arc<(techne_core::css_theme::Vars, techne_core::css_theme::Vars)>>,
@@ -158,7 +158,7 @@ impl Appearance {
         let a = cfg.read("appearance.json");
         let dark = match a["theme"].as_str() {
             Some("moonstone") => false,
-            Some("obsidian") => true,
+            Some("anima") => true,
             // "system" or missing: follow the system later; default to light
             _ => false,
         };
@@ -195,7 +195,7 @@ impl Appearance {
         cfg.merge(
             "appearance.json",
             json!({
-                "theme": if self.dark { "obsidian" } else { "moonstone" },
+                "theme": if self.dark { "anima" } else { "moonstone" },
                 "accentColor": format!("#{:02x}{:02x}{:02x}", self.accent[0], self.accent[1], self.accent[2]),
                 "baseFontSize": self.font_size,
                 "cssTheme": self.css_theme,

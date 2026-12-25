@@ -11,10 +11,10 @@ O ateliet é o lugar onde as coisas são pensadas. O techne é onde elas são fe
 | estúdio | o ofício | o que já funciona |
 | --- | --- | --- |
 | **letter** | livros, fanfics, roteiros, quadrinhos | estante do Scriptorium, manuscrito em capítulos, personagens, enredo, mundo, mapas, capa, diagramação, PDF, trilha |
-| **visual** | desenhos, mangá, storyboard, design, 3D, têxtil | **dois modos**: **pintura**, a mesa do Clip Studio Paint sobre o motor de `.storyboard` (páginas, pincéis, camadas, referências, animática, `.clip`/PSD), e **modelagem**, a arquitetura do Blender reescrita em Rust (data-blocks, BMesh, depsgraph, catmull-clark/espelho/matriz/espessura/chanfro, viewport por software, `.tmodel`/OBJ/STL, **personagem low-poly** com cabeça, cabelo e portão de malha); **materiais** (biblioteca do Pinterest no cofre) e **renda procedural** (Chantilly, guipure, Alençon, Cluny, crochê, eyelet, point d'esprit) atravessam os dois modos; retícula e bordas rasgadas |
+| **visual** | desenhos, mangá, storyboard, design, 3D, têxtil | **dois modos**: **pintura**, a mesa do Clip Studio Paint sobre o motor de `.storyboard` (páginas, pincéis, camadas, referências, animática, `.clip`/PSD), e **modelagem**, a arquitetura do Blender reescrita em Rust (data-blocks, BMesh, depsgraph, catmull-clark/espelho/matriz/espessura/chanfro/**booleano**, **faca por plano**, 6 pincéis de escultura, viewport por software, workspace de render de software com AA e PNG, `.tmodel`/OBJ/STL/**GLB**, UV por projeção, animação de transforms, **personagem low-poly** com cabeça, cabelo e portão de malha); **materiais** (biblioteca do Pinterest no cofre) e **renda procedural** (Chantilly, guipure, Alençon, Cluny, crochê, eyelet, point d'esprit) atravessam os dois modos; retícula e bordas rasgadas |
 | **cinema** | edição de vídeo, montagem, motion design | compositor de camadas com texto, sólido, forma, imagem e vídeo; transform, opacidade, keyframes, blend e efeitos (blur, glow, sombra, rim light, retícula e bordas rasgadas); **luz** (sprite light, sombra, normal map OpenGL/DirectX, aplicada à camada); **curvas de animação com resposta elástica (EaseIt)**, **alinhar e distribuir camadas (AlignIt)**, **presets de movimento (QuickIt)** e **marcadores de batida (BeatIt, BPM manual)**; importa `.ecproj` do EffectCraft; prévia e MP4 pelo ffmpeg |
 | **audio** | trilha, arranjo, mixagem, gravação, dublagem, beatmaking | sessão com faixas e clipes não destrutivos, leitura exata de WAV/RF64/AIFF (float 32, 24-bit), cache de forma de onda, arranjo com snap/fades/marcadores/loop, mixer com ganho/pan, export de mix e stems, **inserts VST3/AU e faixa de instrumento MIDI** (com o FL Studio como AU), importação de pasta de stems com tempo e seções, gravação e sequenciador 4×16 |
-| **dev** | programação, engenharia elétrica, jogos, PCB, simulações | esquema com componentes, fios e netlist; placa com pegadas, pads, trilhas, vias, ratsnest e DRC; exportação KiCad, Gerber e SVG; projeto com execução de comandos; simulador DC; **motor 3D próprio** (fluidos estáveis, volume e rasterizador em CPU, com filme em MP4); **jogo** (luz de sprite, normal map e shader GLSL para o jogo) |
+| **dev** | programação, engenharia elétrica, jogos 3D, PCB, simulações | três áreas: **Engine** — jogos 3D em engine própria em Rust (formatos `.tanima`/`.tcena`/`.tmat`, câmera, luzes, primitivas, malhas `.glb`/`.tmodel`, materiais `.tmat`, física/controlador 3D, preview CPU, play, undo/redo, bundle `anima.game` v2, importação/exportação Godot 4 via `godot_ponte`) e cidade cinemática (`cinematica`, `.tcena` de cidade, render CPU, export `.tmodel`/`.obj`, prévia de filme) —, **IDE** (árvore de arquivos, tree-sitter Rust/GDScript, LSP, terminal, busca) e **PCB** (palcos esquema, placa e montagem; biblioteca em drawer com colocação por fantasma; simulação derivada do esquema; DRC/ERC/paridade com “ir para o problema”; busca ⌘K; autosave e undo unificados; fabricação Gerber X2 + Excellon + KiCad 10 + BOM/posição em `Dev/fabricacao/`; importação `.kicad_pcb` com cobertura) |
 
 Plugins: [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -27,8 +27,8 @@ TikTok, Vimeo e qualquer site que o `yt-dlp` entenda. O destino começa em
 `Filmes/Baixados` ou `Áudio/Baixados` no cofre, mas o diálogo mostra o caminho
 completo e deixa trocar a pasta: pode ser qualquer pasta do computador (o campo
 aceita um caminho absoluto ou `~/…`). A escolha fica guardada por cofre em
-`.obsidian/techne/download-folder.txt`. O histórico fica em
-`.obsidian/techne/downloads.json`. O techne não baixa por conta própria: ele
+`.anima/techne/download-folder.txt`. O histórico fica em
+`.anima/techne/downloads.json`. O techne não baixa por conta própria: ele
 usa o `yt-dlp` instalado (`brew install yt-dlp`), que é atualizado
 separadamente.
 
@@ -53,6 +53,13 @@ O techne e o ateliet trabalham no mesmo cofre, mas com arquivos diferentes:
 as notas `.md` são do ateliet, os formatos `.t*`, `.storyboard`, `.ecproj`,
 `.forma` e os produtos dos estúdios são do techne, e imagens/áudio/vídeo são
 mídia compartilhada. A regra completa está em [docs/FORMATOS.md](docs/FORMATOS.md).
+
+Cofres antigos com a pasta de configuração legada (o nome anterior da pasta)
+são migrados automaticamente ao abrir: se ela existir e `.anima/` ainda não
+existir, a pasta é renomeada de forma atômica para `.anima/`, preservando o
+conteúdo. Se `.anima/` já existir, a pasta legada fica intacta e o app usa
+`.anima/`; se a renomeação falhar, o app avisa e continua lendo a pasta antiga,
+sem apagar nada.
 
 O techne abre no hub, só com os cinco estúdios. `--studio=letter|visual|cinema|audio|developer` (e os nomes antigos `literature`, `dev`) abre um estúdio. As notas ficam no ateliet; os dois apps compartilham o mesmo cofre e podem rodar ao mesmo tempo (o botão **ateliet** do hub e o **abrir no ateliet** do letter abrem o outro app).
 

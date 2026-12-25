@@ -1,4 +1,4 @@
-//! Full text search with a subset of Obsidian's query syntax:
+//! Full text search with a subset of Anima's query syntax:
 //! words (AND), `"exact phrases"`, `-exclusions`, `OR`, `path:`, `file:`,
 //! `tag:`, `line:(…)`, `section:` is treated as plain text.
 

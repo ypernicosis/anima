@@ -3,7 +3,7 @@
 //! Output is split into top-level blocks (one `<div>` each in the DOM) with
 //! their source line ranges, which is what `MarkdownPostProcessorContext
 //! .getSectionInfo()` exposes to plugins. The produced markup follows
-//! Obsidian's conventions (`internal-link`, `internal-embed`, `tag`,
+//! Anima's conventions (`internal-link`, `internal-embed`, `tag`,
 //! `callout`, `task-list-item`, …) so themes and plugins find what they expect.
 
 use crate::syntax::{self, in_ranges};
@@ -323,7 +323,7 @@ fn render_block(events: Vec<(Event, Range<usize>)>, idx: &LineIndex, line_start:
     s
 }
 
-/// Expand Obsidian inline syntax inside a plain text run.
+/// Expand Anima inline syntax inside a plain text run.
 fn inline_text<'a>(text: &str, _offset: usize, _code: &[Range<usize>]) -> Vec<Event<'a>> {
     let _ = in_ranges;
     let mut out = Vec::new();
@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn obsidian_markup() {
+    fn anima_markup() {
         let h = html("Go [[Note#Sec]] and [[A|b]] ==hi== #tag ![[pic.png|200]]");
         assert!(h.contains("class=\"internal-link\""), "{h}");
         assert!(h.contains(">Note &gt; Sec</a>"), "{h}");

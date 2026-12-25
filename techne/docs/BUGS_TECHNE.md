@@ -224,11 +224,14 @@ core/src/model/io.rs src/studios/dev.rs core/src/native.rs`.
 **sintoma.** o contrato desta rodada fala em `.ejogo`; o código não conhece
 essa extensão (`grep -rn "ejogo"` = 0).
 
-**estado.** documentado. o projeto do jogo é `Dev/jogo.json` (cena) e o
-código fica em `Dev/jogo/` (`main.rs`, `scripts/*.gd`); o dev também lê
+**estado.** documentado. na época o projeto do jogo era `Dev/jogo.json` (cena
+2D) e o código em `Dev/jogo/` (`main.rs`, `scripts/*.gd`); o dev também lê
 `Dev/esquema.json`, `Dev/placa.json`, `Dev/circuito.json` e o
-`.obsidian/techne/dev.json` (modo e comando). se `.ejogo` era o nome
-pretendido do formato, é uma decisão de formato, não um bug.
+`.anima/techne/dev.json` (modo e comando). **Hoje (24/12/2026)** o fluxo 2D
+foi aposentado: a área **Engine** usa a Engine 3D própria com arquivos
+`.tanima` (projeto), `.tcena` (`anima.cena`), `.tmat` (material) e bundle
+`anima.game` v2; `Dev/jogo.json` antigo fica preservado no disco mas não é
+mais carregado. Ver `ESTUDIOS.md` e `FORMATOS.md`.
 
 ---
 
@@ -239,8 +242,9 @@ pretendido do formato, é uma decisão de formato, não um bug.
   lista de projetos lê tamanho e duração do pacote.
 - **`.tmodel`** — ida e volta preserva malha, modificador e transform
   (`core/src/model/io.rs::o_tmodel_ida_e_volta_preserva_a_malha`).
-- **`Dev/jogo.json`** — cena, esquema, placa e modo vão e voltam
-  (`o_dev_guarda_e_relê_o_jogo_o_esquema_e_a_placa`).
+- **`Dev/jogo.json`** — (histórico da rodada a8; aposentado) cena 2D, esquema,
+  placa e modo iam e voltavam; hoje o projeto de jogo é `.tanima` + `.tcena` +
+  `.tmat` (ver `ESTUDIOS.md`).
 - **`.tsch` / `.tpcb`** — pacotes com manifesto e conteúdo
   (`os_pacotes_tsch_e_tpcb_vão_e_voltam`).
 - **undo** — existe no modelo (`o_transform_de_teclado_move_e_o_esc_restaura_o_snapshot`)

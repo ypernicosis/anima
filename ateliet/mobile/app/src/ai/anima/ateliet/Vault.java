@@ -172,7 +172,7 @@ public final class Vault {
                 continue;
             }
             if (f.isDirectory()) {
-                if (name.startsWith(".") && !name.equals(".obsidian")) continue;
+                if (name.startsWith(".") && !name.equals(".anima")) continue;
                 walk(f, out, notesOnly);
             } else if (f.isFile()) {
                 if (notesOnly) {

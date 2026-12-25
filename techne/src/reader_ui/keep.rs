@@ -43,7 +43,7 @@ impl Book {
         }
     }
 
-    /// The note changed on disk (edited in Obsidian): the highlights again.
+    /// The note changed on disk (edited in Anima): the highlights again.
     pub(super) fn watch_note(&mut self, cx: &Cx) {
         if self.note_checked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
             return;

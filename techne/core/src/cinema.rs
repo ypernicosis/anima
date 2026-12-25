@@ -3,7 +3,7 @@
 //! named effect presets.
 //!
 //! Everything here serialises to the vault's config folder
-//! (`.obsidian/techne/`) and is pure enough to test without a window:
+//! (`.anima/techne/`) and is pure enough to test without a window:
 //!
 //! - `cinema-queue.json` — the render queue (jobs, status, progress, output);
 //! - `cinema.json` — preferences (proxy mode and the user's effect presets).
@@ -12,8 +12,14 @@ use crate::compositor::{Comp, Effect, Layer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// The folder inside the vault where the techne studios keep their state.
-pub const CONFIG_DIR: &str = ".obsidian/techne";
+/// A subpasta do techne dentro da pasta de configuração do cofre.
+pub const CONFIG_SUBDIR: &str = "techne";
+
+/// A pasta onde os estúdios do techne guardam seu estado.
+pub fn config_dir(root: &Path) -> PathBuf {
+    crate::vault::config_dir(root).join(CONFIG_SUBDIR)
+}
+
 pub const QUEUE_FILE: &str = "cinema-queue.json";
 pub const PREFS_FILE: &str = "cinema.json";
 
@@ -133,16 +139,26 @@ pub struct RenderJob {
     pub progress: f32,
     #[serde(default)]
     pub error: Option<String>,
+    /// Snapshot of the project's output settings (codec/bitrate/resolution)
+    /// at the time it was queued. Missing on jobs written by older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<crate::nle::ExportSettings>,
 }
 
 impl RenderJob {
-    /// Output dimensions this job will write, applying its proxy.
+    /// Output dimensions this job will write, applying its proxy and the
+    /// snapshotted resolution override (when present).
     pub fn dims(&self) -> (u32, u32) {
-        self.proxy.dims(self.width, self.height)
+        let (bw, bh) = self
+            .settings
+            .as_ref()
+            .map(|s| s.base_dims(self.width, self.height))
+            .unwrap_or((self.width, self.height));
+        self.proxy.dims(bw, bh)
     }
 }
 
-/// The queue as a whole. Stored as `.obsidian/techne/cinema-queue.json`.
+/// The queue as a whole. Stored as `.anima/techne/cinema-queue.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderQueue {
     #[serde(default)]
@@ -153,7 +169,7 @@ pub struct RenderQueue {
 
 impl RenderQueue {
     pub fn path(root: &Path) -> PathBuf {
-        root.join(CONFIG_DIR).join(QUEUE_FILE)
+        config_dir(root).join(QUEUE_FILE)
     }
 
     /// Loads the queue from the vault. A job that was `Running` when the app
@@ -197,6 +213,7 @@ impl RenderQueue {
             status: JobStatus::Queued,
             progress: 0.0,
             error: None,
+            settings: Some(comp.export.clone()),
         });
         id
     }
@@ -492,7 +509,7 @@ impl EffectLibrary {
     }
 }
 
-/// Preferences kept in `.obsidian/techne/cinema.json`.
+/// Preferences kept in `.anima/techne/cinema.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CinemaPrefs {
     #[serde(default)]
@@ -503,7 +520,7 @@ pub struct CinemaPrefs {
 
 impl CinemaPrefs {
     pub fn path(root: &Path) -> PathBuf {
-        root.join(CONFIG_DIR).join(PREFS_FILE)
+        config_dir(root).join(PREFS_FILE)
     }
 
     pub fn load(root: &Path) -> CinemaPrefs {
@@ -570,7 +587,7 @@ mod tests {
             "a fila mora no config do cofre: {}",
             p.display()
         );
-        assert!(p.starts_with(d.path().join(".obsidian/techne")));
+        assert!(p.starts_with(d.path().join(crate::vault::CONFIG_DIR).join(CONFIG_SUBDIR)));
 
         let back = RenderQueue::load(d.path());
         assert_eq!(back.jobs.len(), 3);
@@ -796,7 +813,7 @@ mod tests {
         let path = CinemaPrefs::path(d.path());
         prefs.save(d.path()).unwrap();
         assert!(path.is_file(), "preferências no config do cofre");
-        assert!(path.starts_with(d.path().join(".obsidian/techne")));
+        assert!(path.starts_with(d.path().join(crate::vault::CONFIG_DIR).join(CONFIG_SUBDIR)));
 
         let back = CinemaPrefs::load(d.path());
         assert_eq!(back.proxy, ProxyMode::Half);

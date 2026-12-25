@@ -69,14 +69,29 @@ impl BMesh {
         BMesh::default()
     }
 
-    pub fn from_parts(verts: Vec<V3>, faces: Vec<Vec<u32>>, face_material: Option<Vec<u16>>) -> BMesh {
+    pub fn from_parts(
+        verts: Vec<V3>,
+        faces: Vec<Vec<u32>>,
+        face_material: Option<Vec<u16>>,
+    ) -> BMesh {
         let mut m = BMesh {
-            verts: verts.into_iter().map(|co| BMVert { co, sel: false }).collect(),
+            verts: verts
+                .into_iter()
+                .map(|co| BMVert { co, sel: false })
+                .collect(),
             edges: Vec::new(),
             faces: faces
                 .into_iter()
                 .enumerate()
-                .map(|(i, verts)| BMFace { verts, sel: false, material: face_material.as_ref().and_then(|m| m.get(i).copied()).unwrap_or(0), smooth: false })
+                .map(|(i, verts)| BMFace {
+                    verts,
+                    sel: false,
+                    material: face_material
+                        .as_ref()
+                        .and_then(|m| m.get(i).copied())
+                        .unwrap_or(0),
+                    smooth: false,
+                })
                 .collect(),
             uvs: Vec::new(),
         };
@@ -89,7 +104,8 @@ impl BMesh {
     /// The unique edge table, rebuilt from the faces; unaffected edges keep
     /// their selection flag.
     pub fn rebuild_edges(&mut self) {
-        let old: HashMap<(u32, u32), bool> = self.edges.iter().map(|e| (key(e.a, e.b), e.sel)).collect();
+        let old: HashMap<(u32, u32), bool> =
+            self.edges.iter().map(|e| (key(e.a, e.b), e.sel)).collect();
         let mut map: HashMap<(u32, u32), usize> = HashMap::new();
         let mut edges = Vec::with_capacity(self.edges.len() + 8);
         for f in &self.faces {
@@ -105,14 +121,22 @@ impl BMesh {
                     continue;
                 }
                 map.insert(k, edges.len());
-                edges.push(BMEdge { a: k.0, b: k.1, sel: old.get(&k).copied().unwrap_or(false) });
+                edges.push(BMEdge {
+                    a: k.0,
+                    b: k.1,
+                    sel: old.get(&k).copied().unwrap_or(false),
+                });
             }
         }
         self.edges = edges;
     }
 
     pub fn edge_map(&self) -> HashMap<(u32, u32), usize> {
-        self.edges.iter().enumerate().map(|(i, e)| (key(e.a, e.b), i)).collect()
+        self.edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (key(e.a, e.b), i))
+            .collect()
     }
 
     /// For every face, the edge indices of its loop, in loop order.
@@ -122,7 +146,11 @@ impl BMesh {
             .iter()
             .map(|f| {
                 (0..f.verts.len())
-                    .map(|i| map.get(&key(f.verts[i], f.verts[(i + 1) % f.verts.len()])).copied().unwrap_or(usize::MAX))
+                    .map(|i| {
+                        map.get(&key(f.verts[i], f.verts[(i + 1) % f.verts.len()]))
+                            .copied()
+                            .unwrap_or(usize::MAX)
+                    })
                     .collect()
             })
             .collect()
@@ -251,7 +279,10 @@ impl BMesh {
 
     pub fn radius(&self) -> f32 {
         let c = self.center();
-        self.verts.iter().map(|v| (v.co - c).len()).fold(0.0, f32::max)
+        self.verts
+            .iter()
+            .map(|v| (v.co - c).len())
+            .fold(0.0, f32::max)
     }
 
     /// Fan triangulation. Every polygon is convex for the primitives and for
@@ -297,15 +328,30 @@ impl BMesh {
     }
 
     pub fn selected_verts(&self) -> Vec<u32> {
-        self.verts.iter().enumerate().filter(|(_, v)| v.sel).map(|(i, _)| i as u32).collect()
+        self.verts
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.sel)
+            .map(|(i, _)| i as u32)
+            .collect()
     }
 
     pub fn selected_faces(&self) -> Vec<usize> {
-        self.faces.iter().enumerate().filter(|(_, f)| f.sel).map(|(i, _)| i).collect()
+        self.faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.sel)
+            .map(|(i, _)| i)
+            .collect()
     }
 
     pub fn selected_edges(&self) -> Vec<usize> {
-        self.edges.iter().enumerate().filter(|(_, e)| e.sel).map(|(i, _)| i).collect()
+        self.edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.sel)
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// Switching between vertex/edge/face mode promotes the current selection
@@ -438,7 +484,11 @@ impl BMesh {
         let mut verts = Vec::with_capacity(self.verts.len());
         let had_uvs = !self.uvs.is_empty();
         let old_uvs = std::mem::take(&mut self.uvs);
-        let mut uvs: Vec<[f32; 2]> = if had_uvs { Vec::with_capacity(verts.capacity()) } else { Vec::new() };
+        let mut uvs: Vec<[f32; 2]> = if had_uvs {
+            Vec::with_capacity(verts.capacity())
+        } else {
+            Vec::new()
+        };
         for (i, v) in self.verts.iter().enumerate() {
             if used[i] {
                 remap[i] = verts.len() as u32;
@@ -469,7 +519,10 @@ impl BMesh {
                 vs.pop();
             }
             if vs.len() >= 3 {
-                faces.push(BMFace { verts: vs, ..f.clone() });
+                faces.push(BMFace {
+                    verts: vs,
+                    ..f.clone()
+                });
             }
         }
         self.faces = faces;
@@ -481,7 +534,13 @@ impl BMesh {
         if sel.is_empty() {
             return;
         }
-        self.faces = self.faces.iter().enumerate().filter(|(i, _)| !sel.contains(i)).map(|(_, f)| f.clone()).collect();
+        self.faces = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !sel.contains(i))
+            .map(|(_, f)| f.clone())
+            .collect();
         self.compact();
     }
 
@@ -522,7 +581,13 @@ impl BMesh {
         if kill.is_empty() {
             return;
         }
-        self.faces = self.faces.iter().enumerate().filter(|(i, _)| !kill.contains(i)).map(|(_, f)| f.clone()).collect();
+        self.faces = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !kill.contains(i))
+            .map(|(_, f)| f.clone())
+            .collect();
         self.compact();
     }
 
@@ -539,7 +604,9 @@ impl BMesh {
         for f in &originals {
             let n = f.verts.len();
             for i in 0..n {
-                *edge_count.entry(key(f.verts[i], f.verts[(i + 1) % n])).or_insert(0) += 1;
+                *edge_count
+                    .entry(key(f.verts[i], f.verts[(i + 1) % n]))
+                    .or_insert(0) += 1;
             }
         }
         let mut boundary: Vec<(u32, u32, u16)> = Vec::new();
@@ -580,10 +647,21 @@ impl BMesh {
             }
         }
         // remove the originals, keep everything else
-        self.faces = self.faces.iter().enumerate().filter(|(i, _)| !sel_set.contains(i)).map(|(_, f)| f.clone()).collect();
+        self.faces = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !sel_set.contains(i))
+            .map(|(_, f)| f.clone())
+            .collect();
         for f in &originals {
             let verts: Vec<u32> = f.verts.iter().map(|v| vmap[v]).collect();
-            self.faces.push(BMFace { verts, sel: true, material: f.material, smooth: f.smooth });
+            self.faces.push(BMFace {
+                verts,
+                sel: true,
+                material: f.material,
+                smooth: f.smooth,
+            });
         }
         for (a, b, mat) in boundary {
             self.faces.push(BMFace {
@@ -607,25 +685,50 @@ impl BMesh {
         let normals: Vec<V3> = sel.iter().map(|&fi| self.face_normal(fi)).collect();
         let centers: Vec<V3> = sel.iter().map(|&fi| self.face_center(fi)).collect();
         let sel_set: HashSet<usize> = sel.iter().copied().collect();
-        self.faces = self.faces.iter().enumerate().filter(|(i, _)| !sel_set.contains(i)).map(|(_, f)| f.clone()).collect();
+        self.faces = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !sel_set.contains(i))
+            .map(|(_, f)| f.clone())
+            .collect();
         for (f, (center, normal)) in originals.iter().zip(centers.iter().zip(normals.iter())) {
             let mut inner = Vec::with_capacity(f.verts.len());
             for &v in &f.verts {
                 let p = self.verts[v as usize].co;
                 let d = *center - p;
                 let dist = d.len();
-                let t = if dist > 1e-6 { amount.min(dist * 0.95) } else { 0.0 };
-                let co = p + if dist > 1e-6 { d * (t / dist) } else { V3::default() } + *normal * depth;
+                let t = if dist > 1e-6 {
+                    amount.min(dist * 0.95)
+                } else {
+                    0.0
+                };
+                let co =
+                    p + if dist > 1e-6 {
+                        d * (t / dist)
+                    } else {
+                        V3::default()
+                    } + *normal * depth;
                 let id = self.verts.len() as u32;
                 self.verts.push(BMVert { co, sel: true });
                 inner.push(id);
             }
-            self.faces.push(BMFace { verts: inner.clone(), sel: true, material: f.material, smooth: f.smooth });
+            self.faces.push(BMFace {
+                verts: inner.clone(),
+                sel: true,
+                material: f.material,
+                smooth: f.smooth,
+            });
             let n = f.verts.len();
             for i in 0..n {
                 let a = f.verts[i];
                 let b = f.verts[(i + 1) % n];
-                self.faces.push(BMFace { verts: vec![a, b, inner[(i + 1) % n], inner[i]], sel: false, material: f.material, smooth: false });
+                self.faces.push(BMFace {
+                    verts: vec![a, b, inner[(i + 1) % n], inner[i]],
+                    sel: false,
+                    material: f.material,
+                    smooth: false,
+                });
             }
         }
         self.compact();
@@ -672,14 +775,22 @@ impl BMesh {
                 }
                 center = center * (1.0 / n as f32);
                 let c = self.verts.len() as u32;
-                self.verts.push(BMVert { co: center, sel: false });
+                self.verts.push(BMVert {
+                    co: center,
+                    sel: false,
+                });
                 for i in 0..n {
                     let m0 = mids[i];
                     let m1 = mids[(i + n - 1) % n];
                     if m0 == u32::MAX || m1 == u32::MAX {
                         continue;
                     }
-                    out.push(BMFace { verts: vec![corners[i], m0, c, m1], sel: true, material: f.material, smooth: f.smooth });
+                    out.push(BMFace {
+                        verts: vec![corners[i], m0, c, m1],
+                        sel: true,
+                        material: f.material,
+                        smooth: f.smooth,
+                    });
                 }
             } else {
                 let mut vs = Vec::with_capacity(n * 2);
@@ -689,7 +800,12 @@ impl BMesh {
                         vs.push(mids[i]);
                     }
                 }
-                out.push(BMFace { verts: vs, sel: false, material: f.material, smooth: f.smooth });
+                out.push(BMFace {
+                    verts: vs,
+                    sel: false,
+                    material: f.material,
+                    smooth: f.smooth,
+                });
             }
         }
         self.faces = out;
@@ -713,7 +829,10 @@ impl BMesh {
         let mut cur = start_edge;
         let mut closed = false;
         for _ in 0..self.faces.len() + 4 {
-            let next = edge_faces[cur].iter().copied().find(|fi| !used.contains(fi) && self.faces[*fi].verts.len() == 4);
+            let next = edge_faces[cur]
+                .iter()
+                .copied()
+                .find(|fi| !used.contains(fi) && self.faces[*fi].verts.len() == 4);
             let Some(fi) = next else { break };
             used.insert(fi);
             ring_faces.push(fi);
@@ -767,8 +886,18 @@ impl BMesh {
             let v: Vec<u32> = (0..4).map(|i| f.verts[(i + off) % 4]).collect();
             let m0 = mid[&hit[0].1];
             let m2 = mid[&hit[1].1];
-            out.push(BMFace { verts: vec![v[0], m0, m2, v[3]], sel: false, material: f.material, smooth: f.smooth });
-            out.push(BMFace { verts: vec![m0, v[1], v[2], m2], sel: false, material: f.material, smooth: f.smooth });
+            out.push(BMFace {
+                verts: vec![v[0], m0, m2, v[3]],
+                sel: false,
+                material: f.material,
+                smooth: f.smooth,
+            });
+            out.push(BMFace {
+                verts: vec![m0, v[1], v[2], m2],
+                sel: false,
+                material: f.material,
+                smooth: f.smooth,
+            });
         }
         self.faces = out;
         self.compact();
@@ -780,6 +909,176 @@ impl BMesh {
             }
         }
         true
+    }
+
+    /// Cut the mesh with the plane through `point` with direction `normal`
+    /// (knife/bisect style). Every edge whose endpoints lie strictly on
+    /// opposite sides gets one new vertex at the intersection, shared by the
+    /// two adjacent faces through an edge cache. Every face with corners on
+    /// both sides is split in two, one per side, keeping loop winding,
+    /// selection, material slot and smooth flag on both halves. Faces that
+    /// only touch the plane (or lie entirely on one side) are kept untouched.
+    ///
+    /// Vertices within `1e-5` of the plane count as lying on it and are reused
+    /// rather than duplicated. When the UV layer exists, new vertices get the
+    /// linearly interpolated UV and `uvs.len() == verts.len()` is kept; without
+    /// a UV layer `uvs` stays empty. Degenerate results (fewer than three
+    /// unique corners) are discarded.
+    ///
+    /// New vertices and the edges lying on the plane (the cut path) are marked
+    /// selected. Returns the number of faces that were split; `0` means no
+    /// face crossed the plane and the mesh topology was left unchanged.
+    pub fn bisect_plane(&mut self, point: V3, normal: V3) -> usize {
+        const EPS: f32 = 1e-5;
+        let n_len = normal.len();
+        if n_len < 1e-9 || self.verts.is_empty() || self.faces.is_empty() {
+            return 0;
+        }
+        let n = normal * (1.0 / n_len);
+        let dist: Vec<f32> = self.verts.iter().map(|v| (v.co - point).dot(n)).collect();
+        let sides: Vec<i8> = dist
+            .iter()
+            .map(|&d| {
+                if d > EPS {
+                    1
+                } else if d < -EPS {
+                    -1
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let crosses = self.faces.iter().any(|f| {
+            let mut pos = false;
+            let mut neg = false;
+            for &v in &f.verts {
+                match sides.get(v as usize).copied().unwrap_or(0) {
+                    1 => pos = true,
+                    -1 => neg = true,
+                    _ => {}
+                }
+            }
+            pos && neg
+        });
+        if !crosses {
+            return 0;
+        }
+        if !self.uvs.is_empty() {
+            self.uvs.resize(self.verts.len(), [0.0, 0.0]);
+        }
+        let clean_loop = |mut vs: Vec<u32>| -> Vec<u32> {
+            let mut out: Vec<u32> = Vec::with_capacity(vs.len());
+            for v in vs.drain(..) {
+                if out.last() != Some(&v) {
+                    out.push(v);
+                }
+            }
+            if out.len() > 2 && out.first() == out.last() {
+                out.pop();
+            }
+            let uniq: HashSet<u32> = out.iter().copied().collect();
+            if uniq.len() < 3 {
+                out.clear();
+            }
+            out
+        };
+        let mut cut_verts: HashMap<(u32, u32), u32> = HashMap::new();
+        let old_faces = std::mem::take(&mut self.faces);
+        let mut out_faces: Vec<BMFace> = Vec::with_capacity(old_faces.len() + 8);
+        let mut split = 0usize;
+        for f in old_faces {
+            let m = f.verts.len();
+            let mut pos = false;
+            let mut neg = false;
+            for &v in &f.verts {
+                match sides.get(v as usize).copied().unwrap_or(0) {
+                    1 => pos = true,
+                    -1 => neg = true,
+                    _ => {}
+                }
+            }
+            if !(pos && neg) || m < 3 {
+                out_faces.push(f);
+                continue;
+            }
+            // Walk the loop, inserting a crossing vertex between strict pos
+            // and strict neg corners. Corners on the plane stay in both sides.
+            let mut aug: Vec<(u32, i8)> = Vec::with_capacity(m * 2);
+            for i in 0..m {
+                let a = f.verts[i];
+                let b = f.verts[(i + 1) % m];
+                let sa = sides.get(a as usize).copied().unwrap_or(0);
+                let sb = sides.get(b as usize).copied().unwrap_or(0);
+                aug.push((a, sa));
+                if sa * sb == -1 {
+                    let k = key(a, b);
+                    let id = match cut_verts.get(&k).copied() {
+                        Some(id) => id,
+                        None => {
+                            let pa = self.verts[a as usize].co;
+                            let pb = self.verts[b as usize].co;
+                            let da = dist[a as usize];
+                            let db = dist[b as usize];
+                            let t = da / (da - db);
+                            let co = pa + (pb - pa) * t;
+                            let id = self.verts.len() as u32;
+                            self.verts.push(BMVert { co, sel: true });
+                            if !self.uvs.is_empty() {
+                                let ua = self.uvs[a as usize];
+                                let ub = self.uvs[b as usize];
+                                self.uvs.push([
+                                    ua[0] + (ub[0] - ua[0]) * t,
+                                    ua[1] + (ub[1] - ua[1]) * t,
+                                ]);
+                            }
+                            cut_verts.insert(k, id);
+                            id
+                        }
+                    };
+                    aug.push((id, 0));
+                }
+            }
+            let mut pos_loop: Vec<u32> = Vec::new();
+            let mut neg_loop: Vec<u32> = Vec::new();
+            for &(v, s) in &aug {
+                if s >= 0 && pos_loop.last() != Some(&v) {
+                    pos_loop.push(v);
+                }
+                if s <= 0 && neg_loop.last() != Some(&v) {
+                    neg_loop.push(v);
+                }
+            }
+            let pos_loop = clean_loop(pos_loop);
+            let neg_loop = clean_loop(neg_loop);
+            if pos_loop.len() >= 3 {
+                out_faces.push(BMFace {
+                    verts: pos_loop,
+                    sel: f.sel,
+                    material: f.material,
+                    smooth: f.smooth,
+                });
+            }
+            if neg_loop.len() >= 3 {
+                out_faces.push(BMFace {
+                    verts: neg_loop,
+                    sel: f.sel,
+                    material: f.material,
+                    smooth: f.smooth,
+                });
+            }
+            split += 1;
+        }
+        self.faces = out_faces;
+        self.compact();
+        // The cut path is the set of edges whose two endpoints lie on the plane.
+        for e in &mut self.edges {
+            let da = (self.verts[e.a as usize].co - point).dot(n).abs();
+            let db = (self.verts[e.b as usize].co - point).dot(n).abs();
+            if da <= EPS && db <= EPS {
+                e.sel = true;
+            }
+        }
+        split
     }
 
     pub fn merge_selected_verts(&mut self) {
@@ -808,7 +1107,10 @@ impl BMesh {
                 vs.pop();
             }
             if vs.len() >= 3 {
-                faces.push(BMFace { verts: vs, ..f.clone() });
+                faces.push(BMFace {
+                    verts: vs,
+                    ..f.clone()
+                });
             }
         }
         self.faces = faces;
@@ -825,7 +1127,10 @@ impl BMesh {
         if sel.len() < 3 {
             return false;
         }
-        let edges: Vec<(u32, u32)> = sel.iter().map(|&ei| (self.edges[ei].a, self.edges[ei].b)).collect();
+        let edges: Vec<(u32, u32)> = sel
+            .iter()
+            .map(|&ei| (self.edges[ei].a, self.edges[ei].b))
+            .collect();
         let mut adj: HashMap<u32, Vec<u32>> = HashMap::new();
         for &(a, b) in &edges {
             adj.entry(a).or_default().push(b);
@@ -840,7 +1145,11 @@ impl BMesh {
         let mut cur = adj[&start][0];
         while cur != start && loop_v.len() <= edges.len() + 1 {
             loop_v.push(cur);
-            let n = adj[&cur].iter().copied().find(|&x| x != prev).unwrap_or(start);
+            let n = adj[&cur]
+                .iter()
+                .copied()
+                .find(|&x| x != prev)
+                .unwrap_or(start);
             prev = cur;
             cur = n;
         }
@@ -860,7 +1169,12 @@ impl BMesh {
                 loop_v.reverse();
             }
         }
-        self.faces.push(BMFace { verts: loop_v, sel: true, material: 0, smooth: false });
+        self.faces.push(BMFace {
+            verts: loop_v,
+            sel: true,
+            material: 0,
+            smooth: false,
+        });
         self.compact();
         true
     }
@@ -972,7 +1286,9 @@ impl BMesh {
                         continue;
                     }
                     let k = key(a, b);
-                    let Some(neigh) = edge_faces.get(&k) else { continue };
+                    let Some(neigh) = edge_faces.get(&k) else {
+                        continue;
+                    };
                     if neigh.len() != 2 {
                         continue;
                     }
@@ -1042,7 +1358,9 @@ impl BMesh {
                 map.entry(k).or_default().push(a == k.0);
             }
         }
-        map.values().filter(|v| v.len() == 2 && v[0] == v[1]).count()
+        map.values()
+            .filter(|v| v.len() == 2 && v[0] == v[1])
+            .count()
     }
 
     /// Signed volume of the closed mesh (positive when the normals point out).
@@ -1110,16 +1428,30 @@ impl BMesh {
             let mut it = line.split_whitespace();
             match it.next() {
                 Some("v") => {
-                    let x: f32 = it.next().ok_or_else(|| format!("linha {}: v sem x", ln + 1))?.parse().map_err(|_| format!("linha {}: x inválido", ln + 1))?;
-                    let y: f32 = it.next().ok_or_else(|| format!("linha {}: v sem y", ln + 1))?.parse().map_err(|_| format!("linha {}: y inválido", ln + 1))?;
-                    let z: f32 = it.next().ok_or_else(|| format!("linha {}: v sem z", ln + 1))?.parse().map_err(|_| format!("linha {}: z inválido", ln + 1))?;
+                    let x: f32 = it
+                        .next()
+                        .ok_or_else(|| format!("linha {}: v sem x", ln + 1))?
+                        .parse()
+                        .map_err(|_| format!("linha {}: x inválido", ln + 1))?;
+                    let y: f32 = it
+                        .next()
+                        .ok_or_else(|| format!("linha {}: v sem y", ln + 1))?
+                        .parse()
+                        .map_err(|_| format!("linha {}: y inválido", ln + 1))?;
+                    let z: f32 = it
+                        .next()
+                        .ok_or_else(|| format!("linha {}: v sem z", ln + 1))?
+                        .parse()
+                        .map_err(|_| format!("linha {}: z inválido", ln + 1))?;
                     verts.push(v3(x, y, z));
                 }
                 Some("f") => {
                     let mut f = Vec::new();
                     for tok in it {
                         let first = tok.split('/').next().unwrap_or("");
-                        let idx: i64 = first.parse().map_err(|_| format!("linha {}: índice inválido", ln + 1))?;
+                        let idx: i64 = first
+                            .parse()
+                            .map_err(|_| format!("linha {}: índice inválido", ln + 1))?;
                         let n = verts.len() as i64;
                         let i = if idx < 0 { n + idx } else { idx - 1 };
                         if i < 0 || i >= n {
@@ -1169,7 +1501,16 @@ impl BMesh {
 
     pub fn plane(size: f32) -> BMesh {
         let h = size.max(1e-4) * 0.5;
-        BMesh::from_parts(vec![v3(-h, -h, 0.0), v3(h, -h, 0.0), v3(h, h, 0.0), v3(-h, h, 0.0)], vec![vec![0, 1, 2, 3]], None)
+        BMesh::from_parts(
+            vec![
+                v3(-h, -h, 0.0),
+                v3(h, -h, 0.0),
+                v3(h, h, 0.0),
+                v3(-h, h, 0.0),
+            ],
+            vec![vec![0, 1, 2, 3]],
+            None,
+        )
     }
 
     pub fn cylinder(segments: usize, radius: f32, height: f32) -> BMesh {
@@ -1243,7 +1584,12 @@ impl BMesh {
         for j in 1..rng - 1 {
             for i in 0..seg {
                 let i2 = (i + 1) % seg;
-                faces.push(vec![ring(j, i), ring(j + 1, i), ring(j + 1, i2), ring(j, i2)]);
+                faces.push(vec![
+                    ring(j, i),
+                    ring(j + 1, i),
+                    ring(j + 1, i2),
+                    ring(j, i2),
+                ]);
             }
         }
         for i in 0..seg {
@@ -1272,7 +1618,12 @@ impl BMesh {
             let i2 = (i + 1) % seg;
             for j in 0..sid {
                 let j2 = (j + 1) % sid;
-                faces.push(vec![(i * sid + j) as u32, (i2 * sid + j) as u32, (i2 * sid + j2) as u32, (i * sid + j2) as u32]);
+                faces.push(vec![
+                    (i * sid + j) as u32,
+                    (i2 * sid + j) as u32,
+                    (i2 * sid + j2) as u32,
+                    (i * sid + j2) as u32,
+                ]);
             }
         }
         let mut m = BMesh::from_parts(verts, faces, None);
@@ -1283,10 +1634,12 @@ impl BMesh {
     pub fn circle(segments: usize, radius: f32) -> BMesh {
         let n = segments.clamp(3, 256);
         let r = radius.max(1e-4);
-        let verts = (0..n).map(|i| {
-            let a = std::f32::consts::TAU * i as f32 / n as f32;
-            v3(a.cos() * r, a.sin() * r, 0.0)
-        }).collect();
+        let verts = (0..n)
+            .map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / n as f32;
+                v3(a.cos() * r, a.sin() * r, 0.0)
+            })
+            .collect();
         BMesh::from_parts(verts, vec![(0..n as u32).collect()], None)
     }
 
@@ -1306,7 +1659,12 @@ impl BMesh {
         let mut faces = Vec::new();
         for j in 0..y {
             for i in 0..x {
-                faces.push(vec![idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)]);
+                faces.push(vec![
+                    idx(i, j),
+                    idx(i + 1, j),
+                    idx(i + 1, j + 1),
+                    idx(i, j + 1),
+                ]);
             }
         }
         BMesh::from_parts(verts, faces, None)
@@ -1317,9 +1675,12 @@ impl BMesh {
     pub fn gizmo_cross(size: f32) -> BMesh {
         let s = size.max(0.01);
         let verts = vec![
-            v3(-s, 0.0, 0.0), v3(s, 0.0, 0.0),
-            v3(0.0, -s, 0.0), v3(0.0, s, 0.0),
-            v3(0.0, 0.0, -s), v3(0.0, 0.0, s),
+            v3(-s, 0.0, 0.0),
+            v3(s, 0.0, 0.0),
+            v3(0.0, -s, 0.0),
+            v3(0.0, s, 0.0),
+            v3(0.0, 0.0, -s),
+            v3(0.0, 0.0, s),
         ];
         BMesh::from_parts(verts, vec![], None)
     }
@@ -1378,10 +1739,17 @@ mod tests {
         // pick the top-front edge; the ring is the four vertical faces? The
         // top edge belongs to the top and the front face, and the ring walks
         // around the cube through those faces.
-        let e = m.edges.iter().position(|e| {
-            let (a, b) = (m.verts[e.a as usize].co, m.verts[e.b as usize].co);
-            (a.y + 1.0).abs() < 1e-4 && (b.y + 1.0).abs() < 1e-4 && (a.z - 1.0).abs() < 1e-4 && (b.z - 1.0).abs() < 1e-4
-        }).unwrap();
+        let e = m
+            .edges
+            .iter()
+            .position(|e| {
+                let (a, b) = (m.verts[e.a as usize].co, m.verts[e.b as usize].co);
+                (a.y + 1.0).abs() < 1e-4
+                    && (b.y + 1.0).abs() < 1e-4
+                    && (a.z - 1.0).abs() < 1e-4
+                    && (b.z - 1.0).abs() < 1e-4
+            })
+            .unwrap();
         assert!(m.loop_cut(e));
         // the ring crosses four quads; each becomes two, so 6 - 4 + 8 = 10
         assert_eq!(m.faces.len(), 10);
@@ -1398,6 +1766,146 @@ mod tests {
         assert_eq!(m.faces.len(), 1);
         assert_eq!(m.faces[0].verts.len(), 3);
         assert_eq!(m.verts.len(), 3);
+    }
+
+    #[test]
+    fn bisect_corta_o_cubo_ao_meio() {
+        let mut m = BMesh::cube(2.0);
+        let n = m.bisect_plane(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0));
+        assert_eq!(n, 4);
+        assert_eq!(m.verts.len(), 12);
+        assert_eq!(m.faces.len(), 10);
+        assert_eq!(m.edges.len(), 20);
+        assert!(
+            (m.signed_volume() - 8.0).abs() < 1e-4,
+            "volume: {}",
+            m.signed_volume()
+        );
+        assert_eq!(m.inconsistent_edges(), 0);
+        assert!(m.uvs.is_empty());
+        assert_eq!(m.verts.iter().filter(|v| v.sel).count(), 4);
+        assert!(m
+            .verts
+            .iter()
+            .filter(|v| v.sel)
+            .all(|v| v.co.z.abs() < 1e-4));
+        let edge_faces = m.edge_faces();
+        assert!(
+            edge_faces.iter().all(|fs| fs.len() == 2),
+            "malha deve continuar fechada"
+        );
+        let face_edges = m.face_edges();
+        assert!(face_edges
+            .iter()
+            .all(|es| es.iter().all(|&ei| ei != usize::MAX)));
+        assert_eq!(
+            m.edges.iter().filter(|e| e.sel).count(),
+            4,
+            "anel do corte selecionado"
+        );
+    }
+
+    #[test]
+    fn bisect_diagonal_vertical_mantem_volume() {
+        let mut m = BMesh::cube(2.0);
+        // x + y = 0.25 corta o canto (1, 1) na diagonal vertical
+        let n = m.bisect_plane(v3(0.25, 0.0, 0.0), v3(1.0, 1.0, 0.0));
+        assert_eq!(n, 4);
+        assert_eq!(m.verts.len(), 12);
+        assert_eq!(m.faces.len(), 10);
+        assert_eq!(m.edges.len(), 20);
+        assert!((m.signed_volume() - 8.0).abs() < 1e-4);
+        assert_eq!(m.inconsistent_edges(), 0);
+        assert!(m.edge_faces().iter().all(|fs| fs.len() == 2));
+    }
+
+    #[test]
+    fn bisect_plano_que_nao_cruza_nao_altera() {
+        let mut m = BMesh::cube(2.0);
+        let faces_before: Vec<Vec<u32>> = m.faces.iter().map(|f| f.verts.clone()).collect();
+        let n = m.bisect_plane(v3(0.0, 0.0, 5.0), v3(0.0, 0.0, 1.0));
+        assert_eq!(n, 0);
+        assert_eq!(m.verts.len(), 8);
+        assert_eq!(m.faces.len(), 6);
+        assert_eq!(m.edges.len(), 12);
+        let faces_after: Vec<Vec<u32>> = m.faces.iter().map(|f| f.verts.clone()).collect();
+        assert_eq!(faces_before, faces_after);
+    }
+
+    #[test]
+    fn bisect_por_vertices_existentes_nao_duplica() {
+        // y = 1 é tangente ao cubo: só encosta nos vértices do topo
+        let mut m = BMesh::cube(2.0);
+        let n = m.bisect_plane(v3(0.0, 1.0, 0.0), v3(0.0, 1.0, 0.0));
+        assert_eq!(n, 0);
+        assert_eq!(m.verts.len(), 8);
+        assert_eq!(m.faces.len(), 6);
+        assert_eq!(m.edges.len(), 12);
+
+        // x + y = 0 passa por quatro vértices existentes e corta topo/base
+        let mut m = BMesh::cube(2.0);
+        let n = m.bisect_plane(v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 0.0));
+        assert_eq!(n, 2);
+        assert_eq!(m.verts.len(), 8, "nenhum vértice novo deve ser criado");
+        assert_eq!(m.faces.len(), 8);
+        assert_eq!(m.edges.len(), 14);
+        assert!((m.signed_volume() - 8.0).abs() < 1e-4);
+        assert_eq!(m.inconsistent_edges(), 0);
+        assert_eq!(m.faces.iter().filter(|f| f.verts.len() == 3).count(), 4);
+    }
+
+    #[test]
+    fn bisect_preserva_material_e_smooth() {
+        let mut m = BMesh::cube(2.0);
+        for (i, f) in m.faces.iter_mut().enumerate() {
+            f.material = i as u16;
+            f.smooth = i % 2 == 0;
+        }
+        let n = m.bisect_plane(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0));
+        assert_eq!(n, 4);
+        let mut counts: HashMap<u16, usize> = HashMap::new();
+        for f in &m.faces {
+            *counts.entry(f.material).or_insert(0) += 1;
+            assert_eq!(
+                f.smooth,
+                (f.material as usize) % 2 == 0,
+                "smooth da face {}",
+                f.material
+            );
+        }
+        for i in 0..6u16 {
+            let expected = if (2..=5).contains(&i) { 2 } else { 1 };
+            assert_eq!(
+                counts.get(&i).copied().unwrap_or(0),
+                expected,
+                "material {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn bisect_interpola_uv() {
+        let mut m = BMesh::plane(2.0);
+        m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let n = m.bisect_plane(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0));
+        assert_eq!(n, 1);
+        assert_eq!(m.verts.len(), 6);
+        assert_eq!(m.uvs.len(), m.verts.len());
+        assert_eq!(m.faces.len(), 2);
+        assert_eq!(m.edges.len(), 7);
+        let mut got: Vec<[f32; 2]> = Vec::new();
+        for (i, v) in m.verts.iter().enumerate() {
+            if v.co.x.abs() < 1e-5 {
+                assert!(v.sel);
+                got.push(m.uvs[i]);
+            }
+        }
+        got.sort_by(|a, b| a[1].partial_cmp(&b[1]).unwrap());
+        assert_eq!(got.len(), 2);
+        assert!((got[0][0] - 0.5).abs() < 1e-5 && got[0][1].abs() < 1e-5);
+        assert!((got[1][0] - 0.5).abs() < 1e-5 && (got[1][1] - 1.0).abs() < 1e-5);
+        assert!(m.faces.iter().all(|f| f.verts.len() == 4));
+        assert_eq!(m.inconsistent_edges(), 0);
     }
 
     #[test]

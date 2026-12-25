@@ -1,7 +1,7 @@
 #![recursion_limit = "512"]
 //! Ateliet core: everything that does not depend on the window system.
 //!
-//! - `text`     — line index with UTF-16 positions (what Obsidian plugins expect)
+//! - `text`     — line index with UTF-16 positions (what Anima plugins expect)
 //! - `metadata` — markdown → `CachedMetadata` (links, tags, headings, sections …)
 //! - `render`   — markdown → HTML blocks for the reading view
 //! - `vault`    — file listing / stat helpers
@@ -54,6 +54,7 @@ pub mod calendar;
 pub mod scriptorium;
 pub mod typeset;
 pub mod board;
+pub mod color;
 pub mod journal;
 pub mod quadro;
 pub mod reader;
@@ -64,6 +65,10 @@ pub mod cinema;
 pub mod motion;
 pub mod halftone;
 pub mod mesh;
+pub mod anim;
+pub mod anim2d;
+pub mod anim3d;
+pub mod nle;
 pub mod model;
 pub mod lace;
 pub mod raster;

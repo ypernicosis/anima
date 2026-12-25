@@ -14,13 +14,58 @@
 | dock projeto / viewer / propriedades / timeline | sim | **existe (l1)** | `techne/docs/evidencia/cinema-vazio.png` |
 | criar composição (nome, tamanho, fps, duração) | sim | existe (motor) | teste |
 | camadas texto/sólido/forma/imagem/vídeo | sim | existe | teste |
-| keyframes e curvas de animação | sim | existe (EaseIt) | teste |
+| keyframes e curvas de animação | sim | existe (EaseIt + Bézier 3D) | teste |
 | efeitos (blur, glow, sombra…) | muitos | subconjunto (6 + luz) | `cinema-paridade.md` |
 | timeline com playhead e chaves | sim | **existe (l1)** | `cinema-camadas.png` |
 | importar/exportar `.ecproj` | sim | existe | teste |
-| render MP4 | sim | existe (ffmpeg) | teste |
-| fila de renderização | sim | **existe (l1)** | aba `fila de renderização` |
-| undo/redo e save atômico | sim | **existe (l1)** | 17 testes, `cinema-sair.png` |
+| render MP4 | sim | existe (ffmpeg, codec/bitrate/resolução) | teste |
+| fila de renderização | sim | **existe (l1)** | aba `fila de renderização`, retomada por cache |
+| projeto nativo `.tcinema` v2 unificado | sim | **existe (l1)** | round-trip de pacote + testes de aceite |
+| undo/redo e save atômico | sim | **existe (l1)** | 27 testes, `cinema-sair.png` |
+| motion como clipe na timeline | sim | **existe (l1)** | `cinema-edicao.png` |
+| composição + 3D + 2D + vídeo/áudio juntos | sim | **existe (l1)** | fluxo de aceite na fila |
+| curvas de tom/LUT por clipe/projeto | sim | parcial (sliders + LUT `.cube`; UI de curvas no core) | `cinema-paridade.md` |
+
+## cinema × Blender (animação 3D)
+
+| capacidade | referência | anima/techne | prova |
+| --- | --- | --- | --- |
+| importar cena/modelo do visual (`.tmodel`/GLB/glTF/OBJ) | sim | **existe (l1)** | `anim3d::tests::*`, `cinema-anim3d.png` |
+| timeline com playhead, play/pause, scrub, fps | sim | **existe (l1)** | UI 3d + teste de aceite |
+| keyframes de transform de objeto | sim | **existe (l1)** | dope sheet + curvas Bézier |
+| keyframes de câmera (pos/alvo/lente) e luz | sim | **existe (l1)** (luz = exposição/tinta) | `cinema-anim3d.png` |
+| interpolação linear/suave/constante e Bézier com alças | sim | **existe (l1)** | `anim::tests`, editor de curva 3D |
+| importar animação glTF | sim | **existe (l1)** (transform; action por clipe) | `anim3d::tests::importa_animacao_gltf...` |
+| esqueleto/armature, skinning, shape keys | sim | — (lacuna) | `cinema-paridade.md` |
+| NLA/actions completo, dope sheet avançado | sim | parcial (actions + lista de canais) | `cinema-paridade.md` |
+| render da animação 3D em MP4 pela fila | sim | **existe (l1)** | `o_projeto_unificado_exporta_pela_fila_e_reabre` |
+
+## cinema × Animate/CSP/Toon Boom (animação 2D quadro a quadro)
+
+| capacidade | referência | anima/techne | prova |
+| --- | --- | --- | --- |
+| abrir `.storyboard`, `.clip`/PSD, imagens | sim | **existe (l1)** | `anim2d::tests::*`, `cinema-anim2d.png` |
+| folha de exposição: holds em quadros, loop, camadas | sim | **existe (l1)** | x-sheet UI + `a_folha_de_exposicao...` |
+| papéis de camada (arte-final/cor/fundo) | sim | **existe (l1)** (heurística + manual) | `DrawingRole` + UI |
+| papel-cebola / mesa de luz | sim | **existe (l1)** | `renderiza_desenho_com_papel_cebola_e_mesa_de_luz` |
+| reprodução no fps, avanço quadro a quadro, atalhos | sim | **existe (l1)** | atalhos `, . [ ] O L espaço` |
+| editar traço/desenho | sim | existe no visual studio (“abrir na pintura”) | visual |
+| exportar sequência PNG | sim | **existe (l1)** | `exporta_sequencia_de_pngs` |
+| exportar vídeo/GIF | sim | vídeo pela timeline/fila; GIF — | `cinema-edicao.png` |
+
+## cinema × DaVinci Resolve/Filmcraft (edição e cinema)
+
+| capacidade | referência | anima/techne | prova |
+| --- | --- | --- | --- |
+| timeline multi-faixa vídeo/áudio | sim | **existe (l1)** | `cinema-edicao.png` |
+| cortar, aparar, mover, ripple, fatiar | sim | **existe (l1)** | `nle::tests::edicao_*`, toolbar + arrasto |
+| transições, velocidade, títulos | sim | **existe (l1)** (entrada/saída, 4 tipos) | `renderiza_clipes_e_transicoes...` |
+| áudio: trilhas, volume, fades, mixagem | sim | **existe (l1)** (decoder do DAW) | `audio_mistura_volume_fades...` |
+| cor básica, curvas de tom, LUT `.cube` | sim | **existe (l1)** no core/grade; UI sliders+LUT | `color::tests::*` |
+| proxies e preview | sim | **existe (l1)** | proxy da fila/prévia |
+| cache de render e retomada | sim | parcial (cache de quadros por job) | `cache_de_quadros_retoma_sem_redesenhar` |
+| export MP4 com codec, bitrate e resolução | sim | **existe (l1)** | `o_projeto_unificado_exporta_pela_fila_e_reabre` |
+| legendas, multicâmera, edição de áudio embutido de vídeo | sim | — (lacuna) | `cinema-paridade.md` |
 
 ## visual/modelagem × Blender
 
@@ -36,7 +81,7 @@
 | materiais | sim | parcial | doc |
 | exportar OBJ/STL | sim | existe | teste do motor |
 | undo/redo e save atômico | sim | **existe (l1)** | 9 testes, `visual-sair.png` |
-| escultura, UV, animação | sim | — | lacuna |
+| escultura, UV, animação | sim | escultura/UV/chaves de transform no `.tmodel`; skinning/shape keys — | `visual-paridade.md` |
 
 ## dev/jogo × Godot
 
@@ -77,7 +122,7 @@
 | biblioteca de símbolos/pegadas | sim | parcial | `dev-paridade.md` |
 | simulador SPICE | sim | parcial (DC) | doc |
 
-## ateliet × Obsidian
+## ateliet × Anima
 
 | capacidade | referência | anima/ateliet | prova |
 | --- | --- | --- | --- |

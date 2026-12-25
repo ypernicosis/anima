@@ -212,8 +212,8 @@ pelos testes `tool_path_inclui_cargo_do_rustup_mesmo_com_path_do_finder`,
     devolve erro com o caminho.
 - **Tesler — continuar e arquivo fora do cofre**:
   - `anima_core::vault_of(path)`: sobe pelos ancestrais da pasta do arquivo
-    até achar `.obsidian` (mesma regra do ateliet; o cofre é o pai dessa
-    pasta); sem `.obsidian`, a pasta do arquivo é o cofre.
+    até achar `.anima` (mesma regra do ateliet; o cofre é o pai dessa
+    pasta); sem `.anima`, a pasta do arquivo é o cofre.
   - `last_file_for`/`continue_file` percorrem `recent_files` e devolvem a
     primeira entrada do par (modo, vault) cujo `is_file()` ainda é true;
     `--continue` só falha quando nenhum existe (e ainda nomeia o mais recente

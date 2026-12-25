@@ -33,6 +33,10 @@ use techne_core::native::{Kind as NativeKind, Package};
 /// Sentinel slot for a track instrument (not an insert index).
 pub(crate) const INSTRUMENT_SLOT: usize = usize::MAX;
 
+fn config_path(root: &Path, name: &str) -> PathBuf {
+    techne_core::vault::config_dir(root).join("techne").join(name)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
@@ -50,7 +54,7 @@ pub struct Media {
     pub title: String,
 }
 
-/// The sequencer, persisted in `.obsidian/techne/beat.json`.
+/// The sequencer, persisted in `.anima/techne/beat.json`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Beat {
     #[serde(default = "bpm_default")]
@@ -346,7 +350,7 @@ impl Audio {
             self.peaks = None;
             self.stop_legacy();
         }
-        if let Ok(text) = std::fs::read_to_string(root.join(".obsidian/techne/beat.json")) {
+        if let Ok(text) = std::fs::read_to_string(config_path(root, "beat.json")) {
             if let Ok(mut b) = serde_json::from_str::<Beat>(&text) {
                 b.normalize();
                 b.playing = false;
@@ -354,12 +358,12 @@ impl Audio {
                 self.beat = b;
             }
         }
-        self.peak_dir = root.join(".obsidian/techne/waveforms");
+        self.peak_dir = config_path(root, "waveforms");
         if self.peak_dir.as_os_str().is_empty() {
             self.peak_dir = std::env::temp_dir().join("techne-waveforms");
         }
         if self.plugins.is_empty() {
-            if let Ok(text) = std::fs::read_to_string(root.join(".obsidian/techne/plugins.json")) {
+            if let Ok(text) = std::fs::read_to_string(config_path(root, "plugins.json")) {
                 if let Ok(list) = serde_json::from_str::<Vec<PluginRef>>(&text) {
                     self.plugins = list;
                     self.plugin_scanned = true;
@@ -401,7 +405,7 @@ impl Audio {
     }
 
     pub fn save_beat(&mut self, root: &Path) {
-        let path = root.join(".obsidian/techne/beat.json");
+        let path = config_path(root, "beat.json");
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -411,7 +415,7 @@ impl Audio {
     }
 
     fn save_state(&self, root: &Path) {
-        let path = root.join(".obsidian/techne/audio-state.json");
+        let path = config_path(root, "audio-state.json");
         if self.session.is_none() {
             let _ = std::fs::remove_file(path);
             return;
@@ -446,7 +450,7 @@ impl Audio {
     }
 
     fn restore_state(&mut self, root: &Path) {
-        let path = root.join(".obsidian/techne/audio-state.json");
+        let path = config_path(root, "audio-state.json");
         let Ok(text) = std::fs::read_to_string(&path) else { return };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return };
         let Some(mut sess) = v.get("session").and_then(|s| serde_json::from_value::<Session>(s.clone()).ok()) else { return };
@@ -826,7 +830,7 @@ impl Audio {
         std::thread::spawn(move || {
             let report = daw::plugin::scan_all();
             if let Ok(text) = serde_json::to_string_pretty(&report.plugins) {
-                let path = root.join(".obsidian/techne/plugins.json");
+                let path = config_path(&root, "plugins.json");
                 if let Some(dir) = path.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
@@ -982,7 +986,7 @@ impl Audio {
             return;
         }
         let dest = root.join("Áudio/FL Studio");
-        let temp = root.join(".obsidian/techne/fl-render");
+        let temp = config_path(root, "fl-render");
         let stem = flp.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "projeto".into());
         let out = dest.join(format!("{stem}.wav"));
         let out_tmp = temp.join(format!("{stem}.wav"));

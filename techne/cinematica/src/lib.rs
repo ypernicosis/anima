@@ -9,15 +9,19 @@
 //! | [`math`] | vetores, matrizes 4x4, RNG determinístico, ruído periódico | `lib/core.py` (T/S/R/frame/rng) |
 //! | [`mesh`] | construtor de malhas procedurais (`Builder` = `MB`) | `lib/core.py` (MB, bevel, box UV) |
 //! | [`texture`] | 15 mapas procedurais sem cor (tom, altura, máscara) | `lib/textures.py` |
-//! | [`material`] | biblioteca de materiais procedurais (49 base + kit de telhado) | `lib/mats/base.py`, `lib/mats/kit_roof.py` |
-//! | [`project`] | documento `.tcena`: shot (câmera/sol/céu), look (névoa/grau), cena | `templates/shot.json`, `look.json` |
-//! | [`scene`] | monta a cena: geradores + modelos `.tmodel` do modo modelagem | `scene.py` |
-//! | [`city`] | kit da cidade: quarteirão inicial + gerador `cidade` | `templates/assets/example_block.py`, `assets/kit_roof.py` |
+//! | [`material`] | biblioteca de materiais procedurais (337 nomes: 49 base + kit de telhado + backdrop, pessoas, props, signs, street, tower, vehicles, r1_roof, r2, harbour e village) | `lib/mats/*.py`, `examples/harbour/lib/mats/`, `examples/village/lib/mats/` |
+//! | [`project`] | documento `.tcena`: shot (câmera/sol/céu), look (névoa/grau), cena, `meta`; lê/grava também `shot.json`+`look.json` do kit (`from_kit`/`apply_kit`/`save_kit`) | `templates/shot.json`, `look.json` |
+//! | [`scene`] | monta a cena: registry de assets (`assets::build`), geradores embutidos (`cidade`, `quarteirao`, `pessoas`) e modelos `.tmodel` do modo modelagem | `scene.py` |
+//! | [`assets`] | portes fiéis dos módulos de assets, despachados por id em [`assets::build`]: `backdrop`, `blockout`, `casters`, `kit_roof`, `harbour`, `mid`, `r1`/`r1_roof`, `r2`/`r2_roof`, `signs`, `street`, `tower`/`tower_roof`, `traffic`, `trees`, `triple`, `vehicles`, `village` (e aliases `veiculos`/`trafego`); `harbour` e `village` incluem os exemplos completos | `source/assets/*.py`, `examples/harbour/**`, `examples/village/**` |
+//! | [`city`] | kit da cidade: quarteirão inicial, gerador `cidade`, props de telhado e `pessoas` fiel; `veiculos`/`vehicles` e `traffic`/`trafego` são roteados pelos ports fiéis em [`assets`] | `templates/assets/example_block.py`, `assets/kit_roof.py`, `assets/people.py` |
 //! | [`io`] | importa `.tmodel` do visual (modelagem) e exporta `.tmodel` / `.obj` | — (ponte com `techne_core::model`) |
 //! | [`render`] | renderizador próprio em CPU: BVH, raios, sol, céu analítico, materiais | `render_pass.py` (Cycles) + `lib/shot.py` |
 //! | [`atmos`] | névoa volumétrica (froxels, sol, banco, grumos, fase) | `pipeline/atmos.py` |
 //! | [`grade`] | grau de filme em 8 passos + PNG 16-bit | `pipeline/comp.py` |
 //! | [`still`] | um still de ponta a ponta (mapas → cena → render → névoa → grau → PNG) | `look_test.sh`, README do harbour |
+//!
+//! Roadmap da paridade completa (assets, Cycles e Mantaflow em Rust, fases e pendências):
+//! `docs/CINEMATICA_PARIDADE.md`.
 //!
 //! Convenções: 1 unidade = 1 metro; **+Z para cima**, +X direita, +Y para longe (os eixos do kit).
 //! O modo modelagem do estúdio visual é Y-up; [`io`] converte na fronteira.
@@ -30,6 +34,7 @@
 //! still.save_png(std::path::Path::new("saida.png"), 16).unwrap();
 //! ```
 
+pub mod assets;
 pub mod atmos;
 pub mod city;
 pub mod grade;
@@ -43,9 +48,14 @@ pub mod scene;
 pub mod still;
 pub mod texture;
 
-pub use math::{Mat4, V3};
-pub use mesh::{Builder, Face, Mesh, Part};
-pub use project::{CameraKey, Grade, Haze, Look, Project, SceneEntry, SceneSpec, Shot, Sky, Sun, Sunmap, FORMAT};
+pub use math::{rng, xform, Mat4, V3};
+pub use mesh::{
+    collection, collection_with, instances, place, place_collection, Builder, Collection,
+    CollectionItem, Face, InstanceSet, Mesh, Part, Placed,
+};
+pub use project::{
+    CameraKey, Grade, Haze, Look, Project, SceneEntry, SceneSpec, Shot, Sky, Sun, Sunmap, FORMAT,
+};
 pub use render::{Camera, Frame};
 pub use scene::{Object, Scene};
 pub use still::{render_still, Still, StillOpts};

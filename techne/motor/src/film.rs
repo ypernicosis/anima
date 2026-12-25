@@ -34,8 +34,14 @@ pub fn render_film(
         let path: PathBuf = out.join(format!("{:05}.png", f));
         if f < (INTRO * FPS) as usize {
             if f >= start {
-                card(w, h, "Lady of Steel", "stable fluids · engine própria", "techne · estúdio dev")
-                    .write_png(&path)?;
+                card(
+                    w,
+                    h,
+                    "Lady of Steel",
+                    "stable fluids · engine própria",
+                    "techne · estúdio dev",
+                )
+                .write_png(&path)?;
             }
             continue;
         }
@@ -61,7 +67,15 @@ pub fn render_film(
             scene_t += 1.0 / 60.0;
         }
         if f >= start {
-            let frame: Frame = engine.frame(w, h, &Compose { split: true, labels: true, exposure: 1.0 });
+            let frame: Frame = engine.frame(
+                w,
+                h,
+                &Compose {
+                    split: true,
+                    labels: true,
+                    exposure: 1.0,
+                },
+            );
             frame.write_png(&path)?;
         }
         progress(f, end);

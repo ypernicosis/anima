@@ -28,7 +28,12 @@ fn fail(msg: &str, code: i32) -> ! {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let opt = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
+    let opt = |k: &str| {
+        a.iter()
+            .position(|x| x == k)
+            .and_then(|i| a.get(i + 1))
+            .cloned()
+    };
     let flag = |k: &str| a.iter().any(|x| x == k);
     if flag("--help") || flag("-h") {
         println!("{USAGE}");
@@ -51,13 +56,18 @@ fn main() {
     let parse_u = |k: &str, default: usize| -> usize {
         match num(k) {
             None => default,
-            Some(v) => v.parse::<usize>().unwrap_or_else(|_| fail(&format!("valor inválido para {k}: «{v}»"), 2)),
+            Some(v) => v
+                .parse::<usize>()
+                .unwrap_or_else(|_| fail(&format!("valor inválido para {k}: «{v}»"), 2)),
         }
     };
     let parse_f = |k: &str| -> Option<f32> {
         match num(k) {
             None => None,
-            Some(v) => Some(v.parse::<f32>().unwrap_or_else(|_| fail(&format!("valor inválido para {k}: «{v}»"), 2))),
+            Some(v) => Some(
+                v.parse::<f32>()
+                    .unwrap_or_else(|_| fail(&format!("valor inválido para {k}: «{v}»"), 2)),
+            ),
         }
     };
 
@@ -87,20 +97,37 @@ fn main() {
         bits = 16;
     }
     let frame = parse_f("--frame");
-    let opts = StillOpts { width, spp, frame, haze: !flag("--no-haze"), grade: !flag("--no-grade"), bits };
+    let opts = StillOpts {
+        width,
+        spp,
+        frame,
+        haze: !flag("--no-haze"),
+        grade: !flag("--no-grade"),
+        bits,
+    };
 
     let project = match Project::load(&proj_path) {
         Ok(p) => p,
-        Err(e) => fail(&format!("não consegui abrir {}: {e}", proj_path.display()), 1),
+        Err(e) => fail(
+            &format!("não consegui abrir {}: {e}", proj_path.display()),
+            1,
+        ),
     };
     let root = match opt("--root") {
         Some(r) => PathBuf::from(r),
-        None => proj_path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")),
+        None => proj_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from(".")),
     };
     let frames = project.shot.frames.max(1);
     let frame_txt = match opts.frame {
         Some(f) => format!("quadro {:.0} (de 1 a {frames})", f),
-        None => format!("quadro do meio ({:.0} de 1 a {frames})", project.default_frame()),
+        None => format!(
+            "quadro do meio ({:.0} de 1 a {frames})",
+            project.default_frame()
+        ),
     };
     println!(
         "cinemática: «{}» — {} entrada(s) na cena · {}×{} px · {} spp · {frame_txt} · névoa {} · grau {} · PNG {}-bit",
@@ -136,12 +163,25 @@ fn main() {
         Ok(still) => {
             let secs = t0.elapsed().as_secs_f32();
             if still.w != opts.width {
-                println!("nota: saída {}×{} px (o motor ajustou a largura pedida).", still.w, still.h);
+                println!(
+                    "nota: saída {}×{} px (o motor ajustou a largura pedida).",
+                    still.w, still.h
+                );
             }
             match still.save_png(&out, opts.bits) {
                 Ok(()) => {
-                    let kb = std::fs::metadata(&out).map(|m| m.len() as f32 / 1024.0).unwrap_or(0.0);
-                    println!("ok: {} ({}×{}, {}-bit, {:.0} KB) em {:.1}s", out.display(), still.w, still.h, opts.bits, kb, secs);
+                    let kb = std::fs::metadata(&out)
+                        .map(|m| m.len() as f32 / 1024.0)
+                        .unwrap_or(0.0);
+                    println!(
+                        "ok: {} ({}×{}, {}-bit, {:.0} KB) em {:.1}s",
+                        out.display(),
+                        still.w,
+                        still.h,
+                        opts.bits,
+                        kb,
+                        secs
+                    );
                 }
                 Err(e) => fail(&format!("ao salvar {}: {e}", out.display()), 1),
             }

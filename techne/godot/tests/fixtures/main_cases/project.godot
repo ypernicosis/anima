@@ -1,0 +1,8 @@
+; Fixture para casos de run/main_scene (uid, ausente, fallback).
+
+config_version=5
+
+[application]
+
+config/name="Casos de Cena Principal"
+run/main_scene="res://primeira.tscn"

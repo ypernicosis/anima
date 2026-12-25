@@ -393,7 +393,7 @@ impl Journal {
         if it.kind.has_section() && it.body.is_none() {
             let corners: Vec<Pos2> = it.corners().iter().map(|c| pv.s(*c)).collect();
             painter.add(Shape::dashed_line(&[corners.clone(), vec![corners[0]]].concat(), Stroke::new(1.2_f32, p.error), 5.0, 3.0));
-            painter.text(corners[0] + vec2(4.0, 4.0), egui::Align2::LEFT_TOP, "Seção apagada no Obsidian", egui::FontId::proportional(11.0), p.error);
+            painter.text(corners[0] + vec2(4.0, 4.0), egui::Align2::LEFT_TOP, "Seção apagada no Anima", egui::FontId::proportional(11.0), p.error);
         }
     }
 

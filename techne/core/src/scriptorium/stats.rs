@@ -1,5 +1,5 @@
 //! Daily writing statistics and the plugin's settings file
-//! (`.obsidian/plugins/scriptorium-omena/data.json`), shared with Obsidian.
+//! (`.anima/plugins/scriptorium-omena/data.json`), shared with Anima.
 
 use chrono::{Duration, Local, NaiveDate};
 use serde_json::{json, Value as Json};

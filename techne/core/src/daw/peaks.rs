@@ -3,7 +3,7 @@
 //! Reaper keeps a `.reapeaks` beside every file for the same reason FL Studio
 //! caches its waveform: decoding a 40 MB stem again for every repaint is what
 //! makes a DAW feel heavy. Techne stores the envelopes under
-//! `.obsidian/techne/waveforms/`, keyed by the absolute path, and validates
+//! `.anima/techne/waveforms/`, keyed by the absolute path, and validates
 //! them against the file's length and modification time.
 //!
 //! Level 0 keeps 32 frames per bucket — about 0.67 ms at 48 kHz, fine enough

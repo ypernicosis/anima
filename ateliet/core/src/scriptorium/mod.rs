@@ -1,6 +1,6 @@
 //! Scriptorium: books, chapters, characters and writing statistics, on top of
-//! plain notes. The data lives where the Obsidian plugin keeps it (frontmatter
-//! of the notes and `.obsidian/plugins/scriptorium-omena/data.json`), so a
+//! plain notes. The data lives where the Anima plugin keeps it (frontmatter
+//! of the notes and `.anima/plugins/scriptorium-omena/data.json`), so a
 //! vault works the same in both.
 
 pub mod book;

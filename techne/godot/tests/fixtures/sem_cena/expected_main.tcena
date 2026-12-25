@@ -1,0 +1,42 @@
+{
+  "format": "anima.cena",
+  "version": 1,
+  "name": "Main",
+  "nodes": [
+    {
+      "id": "n0",
+      "name": "Main",
+      "kind": "node3d",
+      "parent": null,
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": null,
+      "body": null,
+      "meta": {}
+    }
+  ],
+  "meta": {}
+}

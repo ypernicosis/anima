@@ -92,7 +92,7 @@ pub fn parse_md(text: &str) -> Result<Board, String> {
             // a note marked as a drawing with nothing drawn yet
             b.kept.compressed = true;
             b.kept.tail = "%%".into();
-            blank_scene(&mut b, "https://github.com/zsviczian/obsidian-excalidraw-plugin");
+            blank_scene(&mut b, "https://github.com/zsviczian/anima-excalidraw-plugin");
             let head = text.trim_end_matches(['\n', '%']).to_string();
             b.kept.head = if head.is_empty() { String::new() } else { format!("{head}\n\n") };
             return Ok(b);
@@ -257,7 +257,7 @@ pub fn new_md() -> String {
     b.kept.head = "---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n\n---\n==⚠  Switch to EXCALIDRAW VIEW in the MORE OPTIONS menu of this document. ⚠== You can decompress Drawing data with the command palette: 'Decompress current Excalidraw file'. For more info check in plugin settings under 'Saving'\n\n\n".into();
     b.kept.compressed = true;
     b.kept.tail = "%%".into();
-    blank_scene(&mut b, "https://github.com/zsviczian/obsidian-excalidraw-plugin");
+    blank_scene(&mut b, "https://github.com/zsviczian/anima-excalidraw-plugin");
     b.write()
 }
 
@@ -270,7 +270,7 @@ mod tests {
         let s: Value = serde_json::from_str(r##"{
             "type": "excalidraw",
             "version": 2,
-            "source": "https://github.com/zsviczian/obsidian-excalidraw-plugin/releases/tag/2.1.4",
+            "source": "https://github.com/zsviczian/anima-excalidraw-plugin/releases/tag/2.1.4",
             "elements": [
                 { "id": "Rk3b9Xq1", "type": "rectangle", "x": 10, "y": 20.5, "width": 200, "height": 100, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "#a5d8ff", "fillStyle": "hachure", "strokeWidth": 2, "strokeStyle": "solid", "roughness": 1, "opacity": 100, "groupIds": [], "frameId": null, "index": "a0", "roundness": { "type": 3 }, "seed": 1966, "version": 12, "versionNonce": 77, "isDeleted": false, "boundElements": [{ "type": "text", "id": "Tx7aaaaa" }], "updated": 1700000000000, "link": null, "locked": false, "customData": { "mine": [1, 2] } },
                 { "id": "Tx7aaaaa", "type": "text", "x": 60, "y": 55, "width": 100, "height": 25, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "transparent", "fillStyle": "solid", "strokeWidth": 2, "strokeStyle": "solid", "roughness": 1, "opacity": 100, "groupIds": [], "frameId": null, "index": "a1", "roundness": null, "seed": 1, "version": 3, "versionNonce": 5, "isDeleted": false, "boundElements": null, "updated": 1, "link": null, "locked": false, "text": "Olá", "rawText": "Olá", "fontSize": 20, "fontFamily": 5, "textAlign": "center", "verticalAlign": "middle", "containerId": "Rk3b9Xq1", "originalText": "Olá", "autoResize": true, "lineHeight": 1.25 },

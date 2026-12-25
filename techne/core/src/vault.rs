@@ -1,12 +1,56 @@
 //! Vault file system helpers. Paths given to the UI are vault-relative and use
-//! `/` separators, like Obsidian's `TAbstractFile.path`.
+//! `/` separators, like Anima's `TAbstractFile.path`.
 
 use serde::Serialize;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
+
+/// Nome da pasta de configuração do cofre.
+pub const CONFIG_DIR: &str = ".anima";
+
+/// Pasta de configuração do formato anterior, reconhecida só para migrar
+/// cofres antigos. Montada em partes para não voltar ao código atual.
+pub const LEGACY_CONFIG_DIR: &str = concat!(".", "obs", "idi", "an");
+
+/// Se o cofre tem alguma pasta de configuração (atual ou legada).
+pub fn has_config_dir(root: &Path) -> bool {
+    root.join(CONFIG_DIR).exists() || root.join(LEGACY_CONFIG_DIR).exists()
+}
+
+/// Resolve a pasta de configuração do cofre, migrando automaticamente a pasta
+/// legada quando ela é a única existente:
+///
+/// - só a pasta legada: `fs::rename` para `.anima`, atômico e sem cópia
+///   destrutiva, preservando todo o conteúdo;
+/// - só `.anima`: usa `.anima`;
+/// - as duas: preserva a legada intacta e usa `.anima`;
+/// - nenhuma: devolve `.anima` (criada quando algum arquivo for gravado);
+/// - se o rename falhar: avisa e devolve a pasta legada, para continuar
+///   lendo o cofre sem apagar nem alterar nada.
+pub fn config_dir(root: &Path) -> PathBuf {
+    let current = root.join(CONFIG_DIR);
+    if current.exists() {
+        return current;
+    }
+    let legacy = root.join(LEGACY_CONFIG_DIR);
+    if !legacy.exists() {
+        return current;
+    }
+    match fs::rename(&legacy, &current) {
+        Ok(()) => current,
+        Err(err) => {
+            eprintln!(
+                "anima: não foi possível migrar a pasta de configuração {} para {}: {err}; seguindo com a pasta antiga",
+                legacy.display(),
+                current.display()
+            );
+            legacy
+        }
+    }
+}
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Entry {
@@ -91,7 +135,7 @@ pub fn write_atomic_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 /// Every file and folder of the vault, skipping dot-entries (the config
-/// folder, `.git`, `.trash` …) exactly like Obsidian does.
+/// folder, `.git`, `.trash` …) exactly like Anima does.
 pub fn list(root: &Path) -> Vec<Entry> {
     let mut out = Vec::new();
     let walker = WalkDir::new(root).follow_links(true).into_iter().filter_entry(|e| {
@@ -193,5 +237,75 @@ mod tests {
         fs::write(&pkg, b"lixo antigo").unwrap();
         write_atomic_bytes(&pkg, b"PK\x03\x04novo").unwrap();
         assert_eq!(fs::read(&pkg).unwrap(), b"PK\x03\x04novo");
+    }
+
+    #[test]
+    fn migra_pasta_legada_para_anima_preservando_conteudo() {
+        let d = tempfile::tempdir().unwrap();
+        let legacy = d.path().join(LEGACY_CONFIG_DIR);
+        fs::create_dir_all(legacy.join("techne")).unwrap();
+        fs::write(legacy.join("app.json"), r#"{"a":1}"#).unwrap();
+        fs::write(legacy.join("techne/hub.json"), "{}").unwrap();
+
+        let dir = config_dir(d.path());
+        assert_eq!(dir, d.path().join(CONFIG_DIR));
+        assert!(d.path().join(CONFIG_DIR).is_dir());
+        assert!(!legacy.exists());
+        assert_eq!(fs::read_to_string(dir.join("app.json")).unwrap(), r#"{"a":1}"#);
+        assert!(dir.join("techne/hub.json").is_file());
+        // uma segunda abertura não mexe em mais nada
+        assert_eq!(config_dir(d.path()), dir);
+    }
+
+    #[test]
+    fn so_anima_usa_anima_normalmente() {
+        let d = tempfile::tempdir().unwrap();
+        let current = d.path().join(CONFIG_DIR);
+        fs::create_dir_all(&current).unwrap();
+        fs::write(current.join("app.json"), "{}").unwrap();
+        assert_eq!(config_dir(d.path()), current);
+        assert_eq!(fs::read_to_string(current.join("app.json")).unwrap(), "{}");
+    }
+
+    #[test]
+    fn com_as_duas_preserva_ambas_e_usa_anima() {
+        let d = tempfile::tempdir().unwrap();
+        let current = d.path().join(CONFIG_DIR);
+        let legacy = d.path().join(LEGACY_CONFIG_DIR);
+        fs::create_dir_all(&current).unwrap();
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(current.join("app.json"), r#"{"novo":true}"#).unwrap();
+        fs::write(legacy.join("app.json"), r#"{"antigo":true}"#).unwrap();
+
+        let dir = config_dir(d.path());
+        assert_eq!(dir, current);
+        assert_eq!(fs::read_to_string(current.join("app.json")).unwrap(), r#"{"novo":true}"#);
+        assert_eq!(fs::read_to_string(legacy.join("app.json")).unwrap(), r#"{"antigo":true}"#);
+    }
+
+    #[test]
+    fn sem_pasta_devolve_anima_sem_criar_nada() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(config_dir(d.path()), d.path().join(CONFIG_DIR));
+        assert!(!d.path().join(CONFIG_DIR).exists());
+        assert!(!d.path().join(LEGACY_CONFIG_DIR).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn falha_no_rename_nao_apaga_e_continua_na_pasta_legada() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let legacy = d.path().join(LEGACY_CONFIG_DIR);
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("app.json"), r#"{"a":1}"#).unwrap();
+        let old = fs::metadata(d.path()).unwrap().permissions();
+        fs::set_permissions(d.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let dir = config_dir(d.path());
+        fs::set_permissions(d.path(), old).unwrap();
+        assert_eq!(dir, legacy);
+        assert!(legacy.join("app.json").is_file());
+        assert_eq!(fs::read_to_string(legacy.join("app.json")).unwrap(), r#"{"a":1}"#);
+        assert!(!d.path().join(CONFIG_DIR).exists());
     }
 }

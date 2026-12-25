@@ -3,7 +3,7 @@
 //! A project is one markdown note. The frontmatter holds what it is and where
 //! it stands; `## Etapas` is the checklist that gives progress a shape, and
 //! `## Sessões` is the log of the time actually spent on it. The note stays
-//! readable (and editable) in Obsidian, and the tracker only rewrites its own
+//! readable (and editable) in Anima, and the tracker only rewrites its own
 //! keys, its checklist and its table.
 
 use chrono::{Datelike, Duration, NaiveDate};

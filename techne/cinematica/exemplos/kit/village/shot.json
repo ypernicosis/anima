@@ -1,0 +1,75 @@
+{
+ "fps": 24,
+ "frames": 240,
+ "aspect": 1.85,
+ "solve": "",
+ "float": 0.0,
+ "camera_keys": [
+  {
+   "at": 0,
+   "loc": [
+    3,
+    -68,
+    31
+   ],
+   "look": [
+    -4,
+    120,
+    10
+   ]
+  },
+  {
+   "at": 1,
+   "loc": [
+    3,
+    -68,
+    31
+   ],
+   "look": [
+    -4,
+    120,
+    10
+   ]
+  }
+ ],
+ "lens": 25,
+ "ease": true,
+ "clip": [
+  0.5,
+  12000
+ ],
+ "sun": {
+  "elevation": 3.0,
+  "shadow_direction": 55,
+  "strength": 7.0,
+  "color": [
+   1.0,
+   0.46,
+   0.28
+  ]
+ },
+ "ridge_far": 1500,
+ "ridge_height": 330,
+ "sky": {
+  "strength": 0.3,
+  "saturation": 1.1
+ },
+ "sunmap": {
+  "center": [
+   0,
+   250,
+   40
+  ],
+  "size": 1400
+ },
+ "modules": [
+  "terrain",
+  "houses",
+  "church",
+  "forest",
+  "dressing",
+  "sky_veil",
+  "smoke_spots"
+ ],
+ "moving_collections": []
+}

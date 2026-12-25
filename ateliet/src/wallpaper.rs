@@ -7,8 +7,8 @@
 //! `paper` is how opaque that wash is; at 1.0 it is ordinary paper and the
 //! wallpaper shows only in the gaps of the `islands` and `column` layouts.
 //!
-//! Settings live in `.obsidian/ateliet/wallpaper.json`, next to the vault, and
-//! are kept apart from Obsidian's `appearance.json`.
+//! Settings live in `.anima/ateliet/wallpaper.json`, next to the vault, and
+//! are kept apart from Anima's `appearance.json`.
 
 pub mod effects;
 mod parallax;
@@ -204,10 +204,12 @@ fn resolve_path(root: &Path, stored: &str) -> Option<PathBuf> {
 
 /// Where a chosen picture is kept inside the vault, so the original can move
 /// or go (Zeron's `wallpaper.keep`). Videos are left where they are.
-const KEEP_DIR: &str = ".obsidian/ateliet/wallpaper";
+fn keep_rel() -> PathBuf {
+    Path::new(ateliet_core::vault::CONFIG_DIR).join("ateliet").join("wallpaper")
+}
 
 fn keep_dir(root: &Path) -> PathBuf {
-    root.join(KEEP_DIR)
+    ateliet_core::vault::config_dir(root).join("ateliet").join("wallpaper")
 }
 
 /// Copy a picture into the vault's own wallpaper folder and return the
@@ -258,7 +260,7 @@ fn keep_picture(root: &Path, kind: Kind, path: &Path) -> String {
 fn forget_picture(root: &Path, stored: &str) {
     let Some(rel) = stored.strip_prefix("vault:") else { return };
     let rel = Path::new(rel);
-    if rel.starts_with(KEEP_DIR) {
+    if rel.starts_with(keep_rel()) {
         let _ = std::fs::remove_file(root.join(rel));
     }
 }

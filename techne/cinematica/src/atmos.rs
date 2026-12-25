@@ -63,8 +63,18 @@ fn fade(t: f32) -> f32 {
 fn pnoise3(x: usize, y: usize, z: usize, period: usize) -> f32 {
     let cell = (NOISE_N / period).max(1);
     let (ix, iy, iz) = (x / cell, y / cell, z / cell);
-    let (fx, fy, fz) = ((x % cell) as f32 / cell as f32, (y % cell) as f32 / cell as f32, (z % cell) as f32 / cell as f32);
-    let h = |i: usize, j: usize, k: usize| -> f32 { hash3((i % period) as f32, (j % period) as f32, (k % period) as f32) };
+    let (fx, fy, fz) = (
+        (x % cell) as f32 / cell as f32,
+        (y % cell) as f32 / cell as f32,
+        (z % cell) as f32 / cell as f32,
+    );
+    let h = |i: usize, j: usize, k: usize| -> f32 {
+        hash3(
+            (i % period) as f32,
+            (j % period) as f32,
+            (k % period) as f32,
+        )
+    };
     let (u, v, w) = (fade(fx), fade(fy), fade(fz));
     let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let x00 = l(h(ix, iy, iz), h(ix + 1, iy, iz), u);
@@ -80,23 +90,29 @@ fn build_noise_field() -> Vec<f32> {
     let mut f = vec![0f32; n3];
     // octaves mirroring the kit's blurred-noise scales (features ≈ 8, 4, 2 voxels = 60, 30, 15 m)
     const OCT: [(usize, f32); 3] = [(8, 1.0), (4, 0.55), (2, 0.42)];
-    f.par_chunks_mut(NOISE_N * NOISE_N).enumerate().for_each(|(z, slab)| {
-        for y in 0..NOISE_N {
-            for x in 0..NOISE_N {
-                let mut s = 0.0;
-                for &(p, w) in OCT.iter() {
-                    s += w * pnoise3(x, y, z, p);
+    f.par_chunks_mut(NOISE_N * NOISE_N)
+        .enumerate()
+        .for_each(|(z, slab)| {
+            for y in 0..NOISE_N {
+                for x in 0..NOISE_N {
+                    let mut s = 0.0;
+                    for &(p, w) in OCT.iter() {
+                        s += w * pnoise3(x, y, z, p);
+                    }
+                    slab[y * NOISE_N + x] = s;
                 }
-                slab[y * NOISE_N + x] = s;
             }
-        }
-    });
+        });
     let n = n3 as f64;
     let mean = f.iter().map(|&v| v as f64).sum::<f64>() / n;
-    let var = f.iter().map(|&v| {
-        let d = v as f64 - mean;
-        d * d
-    }).sum::<f64>() / n;
+    let var = f
+        .iter()
+        .map(|&v| {
+            let d = v as f64 - mean;
+            d * d
+        })
+        .sum::<f64>()
+        / n;
     let inv = 1.0 / (var.sqrt().max(1e-9));
     for v in f.iter_mut() {
         *v = ((*v as f64 - mean) * inv) as f32;
@@ -116,7 +132,11 @@ fn sample_noise(f: &[f32], x: f32, y: f32, z: f32) -> f32 {
     let ys = y.rem_euclid(NOISE_N as f32);
     let zs = z.rem_euclid(NOISE_N as f32);
     // `rem_euclid` can round a tiny negative coordinate up to exactly 64.0: keep the lattice index inside
-    let (x0, y0, z0) = ((xs as usize).min(NOISE_N - 1), (ys as usize).min(NOISE_N - 1), (zs as usize).min(NOISE_N - 1));
+    let (x0, y0, z0) = (
+        (xs as usize).min(NOISE_N - 1),
+        (ys as usize).min(NOISE_N - 1),
+        (zs as usize).min(NOISE_N - 1),
+    );
     let (fx, fy, fz) = (xs - x0 as f32, ys - y0 as f32, zs - z0 as f32);
     let x1 = (x0 + 1) % NOISE_N;
     let y1 = (y0 + 1) % NOISE_N;
@@ -277,7 +297,14 @@ fn sample3x4(a: &[[f32; 4]], d: usize, h: usize, w: usize, z: f32, y: f32, x: f3
     let z1 = (z0 + 1).min(d - 1);
     let (fx, fy, fz) = (xc - x0 as f32, yc - y0 as f32, zc - z0 as f32);
     let at = |k: usize, j: usize, i: usize| a[(k * h + j) * w + i];
-    let l = |a: [f32; 4], b: [f32; 4], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
+    let l = |a: [f32; 4], b: [f32; 4], t: f32| {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+            a[3] + (b[3] - a[3]) * t,
+        ]
+    };
     let c00 = l(at(z0, y0, x0), at(z0, y0, x1), fx);
     let c10 = l(at(z0, y1, x0), at(z0, y1, x1), fx);
     let c01 = l(at(z1, y0, x0), at(z1, y0, x1), fx);
@@ -288,7 +315,16 @@ fn sample3x4(a: &[[f32; 4]], d: usize, h: usize, w: usize, z: f32, y: f32, x: f3
 // ================================================================== sun visibility
 
 /// Sun visibility 0..1 on the coarse grid `ws × hs × ds`, four stratified shadow rays per cell.
-fn sun_visibility_coarse(cam: &Camera, sun_dir: V3, near: f32, far: f32, ws: usize, hs: usize, ds: usize, bvh: &ShadowBvh) -> Vec<f32> {
+fn sun_visibility_coarse(
+    cam: &Camera,
+    sun_dir: V3,
+    near: f32,
+    far: f32,
+    ws: usize,
+    hs: usize,
+    ds: usize,
+    bvh: &ShadowBvh,
+) -> Vec<f32> {
     let dz = (far - near) / ds as f32;
     let mut s = vec![0f32; ds * hs * ws];
     s.par_chunks_mut(hs * ws).enumerate().for_each(|(k, slab)| {
@@ -325,9 +361,23 @@ fn sun_visibility_coarse(cam: &Camera, sun_dir: V3, near: f32, far: f32, ws: usi
 // ================================================================== apply
 
 /// Add the haze to an HDR frame in place (`rgb = rgb·T + I`, scene-linear).
-pub fn apply(frame: &mut Frame, shot: &Shot, haze: &Haze, scene: &Scene, project: &Project, maps: &Maps) {
+pub fn apply(
+    frame: &mut Frame,
+    shot: &Shot,
+    haze: &Haze,
+    scene: &Scene,
+    project: &Project,
+    maps: &Maps,
+) {
     let _ = maps;
-    let Frame { w, h, rgb, depth, cam, frame: frame_no } = frame;
+    let Frame {
+        w,
+        h,
+        rgb,
+        depth,
+        cam,
+        frame: frame_no,
+    } = frame;
     let (w, h, fno) = (*w, *h, *frame_no);
     if w == 0 || h == 0 || rgb.len() < w * h || depth.len() < w * h {
         return;
@@ -353,7 +403,11 @@ pub fn apply(frame: &mut Frame, shot: &Shot, haze: &Haze, scene: &Scene, project
         && shot.sun.strength > 0.0
         && (haze.sun[0].abs() + haze.sun[1].abs() + haze.sun[2].abs()) > 1e-6
         && !scene.objects.is_empty();
-    let (ws, hs, ds) = ((wf + SUN_COARSE - 1) / SUN_COARSE, (hf + SUN_COARSE - 1) / SUN_COARSE, (df + SUN_COARSE - 1) / SUN_COARSE);
+    let (ws, hs, ds) = (
+        (wf + SUN_COARSE - 1) / SUN_COARSE,
+        (hf + SUN_COARSE - 1) / SUN_COARSE,
+        (df + SUN_COARSE - 1) / SUN_COARSE,
+    );
     let s_coarse: Vec<f32> = if sun_active {
         let bvh = ShadowBvh::build(scene);
         sun_visibility_coarse(cam, sun_dir, near, far, ws, hs, ds, &bvh)
@@ -378,14 +432,22 @@ pub fn apply(frame: &mut Frame, shot: &Shot, haze: &Haze, scene: &Scene, project
             dirs[j * wf + i] = d;
         }
     }
-    let xmap: Vec<f32> = (0..wf).map(|i| (i as f32 + 0.5) * (ws as f32 / wf as f32) - 0.5).collect();
-    let ymap: Vec<f32> = (0..hf).map(|j| (j as f32 + 0.5) * (hs as f32 / hf as f32) - 0.5).collect();
+    let xmap: Vec<f32> = (0..wf)
+        .map(|i| (i as f32 + 0.5) * (ws as f32 / wf as f32) - 0.5)
+        .collect();
+    let ymap: Vec<f32> = (0..hf)
+        .map(|j| (j as f32 + 0.5) * (hs as f32 / hf as f32) - 0.5)
+        .collect();
 
     // ---- clump noise parameters
     let noise = noise_field();
     let t_anim = fno / shot.fps.max(1e-3);
     let wind = [-2.2 * t_anim, 1.1 * t_anim, -0.25 * t_anim];
-    let cell = [haze.cell[0].max(1e-3), haze.cell[1].max(1e-3), haze.cell[2].max(1e-3)];
+    let cell = [
+        haze.cell[0].max(1e-3),
+        haze.cell[1].max(1e-3),
+        haze.cell[2].max(1e-3),
+    ];
     let hs_h = haze.hs.max(1e-3);
     let yrange = haze.y1 - haze.y0;
     let y_ok = yrange.abs() > 1e-6;
@@ -401,77 +463,98 @@ pub fn apply(frame: &mut Frame, shot: &Shot, haze: &Haze, scene: &Scene, project
         let sz = (k as f32 + 0.5) * (ds as f32 / df as f32) - 0.5;
         let lo = k * hw;
         let (o_sl, s_sl) = (&mut out[lo..lo + hw], &mut state[..]);
-        o_sl.par_chunks_mut(band * wf).zip(s_sl.par_chunks_mut(band * wf)).enumerate().for_each(|(bi, (os, ss))| {
-            let j0 = bi * band;
-            for (r, (o_row, s_row)) in os.chunks_mut(wf).zip(ss.chunks_mut(wf)).enumerate() {
-                let j = j0 + r;
-                let sy = ymap[j];
-                let row_base = j * wf;
-                for i in 0..wf {
-                    let idx = row_base + i;
-                    let d = dirs[idx];
-                    let qx = c[0] + d[0] * depth_mid;
-                    let qy = c[1] + d[1] * depth_mid;
-                    let qz = c[2] + d[2] * depth_mid;
-                    // density profile: height × bank × clumps
-                    let r = haze.floor + (1.0 - haze.floor) * (-((qz - haze.h0).max(0.0)) / hs_h).exp();
-                    let b: f32 = if y_ok { ((qy - haze.y0) / yrange).clamp(0.0, 1.0) } else { 1.0 };
-                    let mut bank = haze.lo + (1.0 - haze.lo) * b * b * (3.0 - 2.0 * b);
-                    if qx > haze.x_clear {
-                        bank *= (1.0 - (qx - haze.x_clear) / 45.0).clamp(0.35, 1.0);
+        o_sl.par_chunks_mut(band * wf)
+            .zip(s_sl.par_chunks_mut(band * wf))
+            .enumerate()
+            .for_each(|(bi, (os, ss))| {
+                let j0 = bi * band;
+                for (r, (o_row, s_row)) in os.chunks_mut(wf).zip(ss.chunks_mut(wf)).enumerate() {
+                    let j = j0 + r;
+                    let sy = ymap[j];
+                    let row_base = j * wf;
+                    for i in 0..wf {
+                        let idx = row_base + i;
+                        let d = dirs[idx];
+                        let qx = c[0] + d[0] * depth_mid;
+                        let qy = c[1] + d[1] * depth_mid;
+                        let qz = c[2] + d[2] * depth_mid;
+                        // density profile: height × bank × clumps
+                        let r = haze.floor
+                            + (1.0 - haze.floor) * (-((qz - haze.h0).max(0.0)) / hs_h).exp();
+                        let b: f32 = if y_ok {
+                            ((qy - haze.y0) / yrange).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        let mut bank = haze.lo + (1.0 - haze.lo) * b * b * (3.0 - 2.0 * b);
+                        if qx > haze.x_clear {
+                            bank *= (1.0 - (qx - haze.x_clear) / 45.0).clamp(0.35, 1.0);
+                        }
+                        let n = sample_noise(
+                            noise,
+                            (qx + wind[0]) / cell[0],
+                            (qy + wind[1]) / cell[1],
+                            (qz + wind[2]) / cell[2],
+                        );
+                        let rho = haze.dens * r * bank * (1.0 + haze.noise * n).clamp(0.15, 3.0);
+                        // in-scattered light of this slice: sun (visibility × phase) + sky
+                        let sv = if sun_active {
+                            sample3(&s_coarse, ds, hs, ws, sz, sy, xmap[i])
+                        } else {
+                            0.0
+                        };
+                        let sp = sv * phs[idx];
+                        let mut st = s_row[i];
+                        let t0 = (-st[0]).exp();
+                        st[0] += rho * dz;
+                        let wgt = rho * dz * t0;
+                        st[1] += (sp * haze.sun[0] + haze.sky[0]) * wgt;
+                        st[2] += (sp * haze.sun[1] + haze.sky[1]) * wgt;
+                        st[3] += (sp * haze.sun[2] + haze.sky[2]) * wgt;
+                        s_row[i] = st;
+                        o_row[i] = [(-st[0]).exp(), st[1], st[2], st[3]];
                     }
-                    let n = sample_noise(noise, (qx + wind[0]) / cell[0], (qy + wind[1]) / cell[1], (qz + wind[2]) / cell[2]);
-                    let rho = haze.dens * r * bank * (1.0 + haze.noise * n).clamp(0.15, 3.0);
-                    // in-scattered light of this slice: sun (visibility × phase) + sky
-                    let sv = if sun_active { sample3(&s_coarse, ds, hs, ws, sz, sy, xmap[i]) } else { 0.0 };
-                    let sp = sv * phs[idx];
-                    let mut st = s_row[i];
-                    let t0 = (-st[0]).exp();
-                    st[0] += rho * dz;
-                    let wgt = rho * dz * t0;
-                    st[1] += (sp * haze.sun[0] + haze.sky[0]) * wgt;
-                    st[2] += (sp * haze.sun[1] + haze.sky[1]) * wgt;
-                    st[3] += (sp * haze.sun[2] + haze.sky[2]) * wgt;
-                    s_row[i] = st;
-                    o_row[i] = [(-st[0]).exp(), st[1], st[2], st[3]];
                 }
-            }
-        });
+            });
     }
 
     // ---- smooth I and Tm over the image plane (σ = 1.4 froxels, like `atmos.py`)
-    out.par_chunks_mut(hw).for_each(|sl| blur2d_inplace4(sl, hf, wf, 1.4));
+    out.par_chunks_mut(hw)
+        .for_each(|sl| blur2d_inplace4(sl, hf, wf, 1.4));
 
     // ---- composite every pixel with its own distance
     let inv_dz = 1.0 / dz;
     let kmax = (df - 1) as f32;
     let rows_chunk = 8usize;
-    rgb.par_chunks_mut(rows_chunk * w).zip(depth.par_chunks(rows_chunk * w)).enumerate().for_each(|(ci, (rb, db))| {
-        let y0 = ci * rows_chunk;
-        let nrows = rb.len() / w;
-        for ry in 0..nrows {
-            let y = y0 + ry;
-            let fy = (y as f32 + 0.5) * (hf as f32 / h as f32) - 0.5;
-            for x in 0..w {
-                let mut dd = db[ry * w + x];
-                if !dd.is_finite() {
-                    dd = 1e30;
+    rgb.par_chunks_mut(rows_chunk * w)
+        .zip(depth.par_chunks(rows_chunk * w))
+        .enumerate()
+        .for_each(|(ci, (rb, db))| {
+            let y0 = ci * rows_chunk;
+            let nrows = rb.len() / w;
+            for ry in 0..nrows {
+                let y = y0 + ry;
+                let fy = (y as f32 + 0.5) * (hf as f32 / h as f32) - 0.5;
+                for x in 0..w {
+                    let mut dd = db[ry * w + x];
+                    if !dd.is_finite() {
+                        dd = 1e30;
+                    }
+                    let k = ((dd - near) * inv_dz - 1.0).clamp(-1.0, kmax);
+                    let fade = (k + 1.0).clamp(0.0, 1.0);
+                    if fade <= 0.0 {
+                        continue;
+                    }
+                    let fx = (x as f32 + 0.5) * (wf as f32 / w as f32) - 0.5;
+                    let v = sample3x4(&out, df, hf, wf, k.max(0.0), fy, fx);
+                    let tr = 1.0 + (v[0] - 1.0) * fade;
+                    let p = &mut rb[ry * w + x];
+                    p[0] = p[0] * tr + v[1] * fade;
+                    p[1] = p[1] * tr + v[2] * fade;
+                    p[2] = p[2] * tr + v[3] * fade;
                 }
-                let k = ((dd - near) * inv_dz - 1.0).clamp(-1.0, kmax);
-                let fade = (k + 1.0).clamp(0.0, 1.0);
-                if fade <= 0.0 {
-                    continue;
-                }
-                let fx = (x as f32 + 0.5) * (wf as f32 / w as f32) - 0.5;
-                let v = sample3x4(&out, df, hf, wf, k.max(0.0), fy, fx);
-                let tr = 1.0 + (v[0] - 1.0) * fade;
-                let p = &mut rb[ry * w + x];
-                p[0] = p[0] * tr + v[1] * fade;
-                p[1] = p[1] * tr + v[2] * fade;
-                p[2] = p[2] * tr + v[3] * fade;
             }
-        }
-    });
+        });
 }
 
 // ================================================================== tests
@@ -489,7 +572,14 @@ mod tests {
     fn test_frame(w: usize, h: usize, depth: f32) -> Frame {
         let proj = Project::default();
         let cam = Camera::from_shot(&proj.shot, &proj, 1.0);
-        Frame { w, h, rgb: vec![[0.25, 0.25, 0.25]; w * h], depth: vec![depth; w * h], cam, frame: 1.0 }
+        Frame {
+            w,
+            h,
+            rgb: vec![[0.25, 0.25, 0.25]; w * h],
+            depth: vec![depth; w * h],
+            cam,
+            frame: 1.0,
+        }
     }
 
     #[test]
@@ -502,10 +592,15 @@ mod tests {
         assert!(mean.abs() < 1e-3, "mean {mean}");
         assert!((var.sqrt() - 1.0).abs() < 1e-2, "std {}", var.sqrt());
         // wraps and is continuous
-        assert!((sample_noise(f, 1.0, 2.0, 3.0) - sample_noise(f, 65.0, 2.0 - 64.0, 3.0)).abs() < 1e-3);
+        assert!(
+            (sample_noise(f, 1.0, 2.0, 3.0) - sample_noise(f, 65.0, 2.0 - 64.0, 3.0)).abs() < 1e-3
+        );
         let a = sample_noise(f, 10.0, 10.0, 10.0);
         let b = sample_noise(f, 10.01, 10.0, 10.0);
-        assert!((a - b).abs() < 0.05, "clump noise should be smooth: {a} vs {b}");
+        assert!(
+            (a - b).abs() < 0.05,
+            "clump noise should be smooth: {a} vs {b}"
+        );
     }
 
     #[test]
@@ -540,16 +635,30 @@ mod tests {
         let before = f.rgb.clone();
         apply(&mut f, &proj.shot, &proj.look.haze, &scene, &proj, &maps);
         let p0 = f.rgb[f.rgb.len() / 2];
-        assert!((p0[2] - before[0][2]).abs() > 0.01, "sky term must tint distant pixels: {p0:?} vs {:?}", before[0]);
+        assert!(
+            (p0[2] - before[0][2]).abs() > 0.01,
+            "sky term must tint distant pixels: {p0:?} vs {:?}",
+            before[0]
+        );
         assert!(p0[2] > p0[0] + 0.01, "dusk haze is blue-violet: {p0:?}");
         assert!(p0.iter().all(|v| v.is_finite()));
         // a pixel just past `near` has barely any haze, a far pixel has much more
         let mut fnear = test_frame(64, 27, proj.look.haze.near + 20.0);
-        apply(&mut fnear, &proj.shot, &proj.look.haze, &scene, &proj, &maps);
+        apply(
+            &mut fnear,
+            &proj.shot,
+            &proj.look.haze,
+            &scene,
+            &proj,
+            &maps,
+        );
         let q = fnear.rgb[fnear.rgb.len() / 2];
         let dq = (q[0] - 0.25).abs() + (q[1] - 0.25).abs() + (q[2] - 0.25).abs();
         let dp = (p0[0] - 0.25).abs() + (p0[1] - 0.25).abs() + (p0[2] - 0.25).abs();
-        assert!(dq < dp * 0.2, "near pixel {q:?} should have much less haze than far pixel {p0:?}");
+        assert!(
+            dq < dp * 0.2,
+            "near pixel {q:?} should have much less haze than far pixel {p0:?}"
+        );
     }
 
     #[test]
@@ -559,7 +668,15 @@ mod tests {
         // a wall casting a shadow on the +X side; sun toward -X (shadow_direction 0)
         let mut b = Builder::new("t");
         b.boxx([-3.0, -40.0, 0.0], [-2.0, 40.0, 60.0], "plain");
-        let scene = Scene { objects: vec![Object { name: "wall".into(), mesh: Arc::new(b.build()), matrix: Mat4::IDENTITY, obj_rnd: 0.5 }], errors: vec![] };
+        let scene = Scene {
+            objects: vec![Object {
+                name: "wall".into(),
+                mesh: Arc::new(b.build()),
+                matrix: Mat4::IDENTITY,
+                obj_rnd: 0.5,
+            }],
+            errors: vec![],
+        };
         let mut shot = proj.shot.clone();
         shot.sun.elevation = 30.0;
         shot.sun.shadow_direction = 0.0;
@@ -572,12 +689,18 @@ mod tests {
         let mut f = test_frame(96, 40, 1e5);
         let before = f.rgb.clone();
         apply(&mut f, &shot, &hz, &scene, &proj2, &maps);
-        assert!(f.rgb.iter().all(|p| p.iter().all(|v| v.is_finite())), "finite output");
+        assert!(
+            f.rgb.iter().all(|p| p.iter().all(|v| v.is_finite())),
+            "finite output"
+        );
         // some pixels brighter (sunlit air), some darker than the sky-only level → shafts
         let lum = |p: [f32; 3]| p[0] + p[1] + p[2];
         let mx = f.rgb.iter().map(|&p| lum(p)).fold(0.0f32, f32::max);
         let mn = f.rgb.iter().map(|&p| lum(p)).fold(f32::MAX, f32::min);
-        assert!(mx > mn * 1.2, "sunlit and shadowed air must differ: min {mn} max {mx}");
+        assert!(
+            mx > mn * 1.2,
+            "sunlit and shadowed air must differ: min {mn} max {mx}"
+        );
         assert!(mx > lum(before[0]) * 1.05, "sun adds in-scatter");
         // deterministic
         let mut g = test_frame(96, 40, 1e5);
@@ -590,14 +713,28 @@ mod tests {
         let mut b = Builder::new("t");
         b.boxx([-80.0, 0.0, -1.0], [80.0, 300.0, 0.0], "plain");
         b.boxx([-10.0, 120.0, 0.0], [10.0, 140.0, 40.0], "plain");
-        let scene = Scene { objects: vec![Object { name: "c".into(), mesh: Arc::new(b.build()), matrix: Mat4::IDENTITY, obj_rnd: 0.5 }], errors: vec![] };
+        let scene = Scene {
+            objects: vec![Object {
+                name: "c".into(),
+                mesh: Arc::new(b.build()),
+                matrix: Mat4::IDENTITY,
+                obj_rnd: 0.5,
+            }],
+            errors: vec![],
+        };
         let proj = Project::default();
         let maps = Maps::default();
         let mut fr = render(&scene, &proj.shot, &proj, &maps, 1.0, 64, 2, &|_| {});
         let before = fr.rgb.clone();
         apply(&mut fr, &proj.shot, &proj.look.haze, &scene, &proj, &maps);
         assert!(fr.rgb.iter().all(|p| p.iter().all(|v| v.is_finite())));
-        assert!(fr.rgb.iter().zip(before.iter()).any(|(a, b)| (a[0] - b[0]).abs() > 1e-3), "haze changes the frame");
+        assert!(
+            fr.rgb
+                .iter()
+                .zip(before.iter())
+                .any(|(a, b)| (a[0] - b[0]).abs() > 1e-3),
+            "haze changes the frame"
+        );
         // far pixels (block at y≈120..140 from y=-23 → ~150 m) get some haze
         let hit_far = fr.depth.iter().cloned().fold(0.0f32, f32::max);
         assert!(hit_far > 30.0);

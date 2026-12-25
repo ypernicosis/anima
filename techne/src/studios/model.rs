@@ -24,9 +24,10 @@ use techne_core::model::io;
 use techne_core::model::materials::{LibMaterial, MaterialLibrary};
 use techne_core::model::modifiers::Modifier;
 use techne_core::model::render::{self, Camera, MeshView, Options};
-use techne_core::model::scene::{ObjectKind, ObjectMode, Primitive, Scene};
+use techne_core::model::scene::{Main, ObjectKind, ObjectMode, Primitive, Scene};
 use techne_core::model::sculpt::{self, SculptBrush, SculptSettings};
 use techne_core::model::uv::UvProjection;
+use techne_core::model::BooleanOp;
 
 /// Timeline frame rate and the last frame of the ruler.
 pub const FPS: f32 = 24.0;
@@ -41,11 +42,12 @@ pub enum Tool {
     Extrude,
     Inset,
     LoopCut,
+    Knife,
     Measure,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 8] = [Tool::Select, Tool::Move, Tool::Rotate, Tool::Scale, Tool::Extrude, Tool::Inset, Tool::LoopCut, Tool::Measure];
+    pub const ALL: [Tool; 9] = [Tool::Select, Tool::Move, Tool::Rotate, Tool::Scale, Tool::Extrude, Tool::Inset, Tool::LoopCut, Tool::Knife, Tool::Measure];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -56,6 +58,7 @@ impl Tool {
             Tool::Extrude => "extrudar",
             Tool::Inset => "inset",
             Tool::LoopCut => "corte em anel",
+            Tool::Knife => "faca",
             Tool::Measure => "medir",
         }
     }
@@ -69,6 +72,7 @@ impl Tool {
             Tool::Extrude => icons::ARROW_UP,
             Tool::Inset => icons::SQUARE,
             Tool::LoopCut => icons::SPLIT,
+            Tool::Knife => icons::SLASH,
             Tool::Measure => icons::RULER,
         }
     }
@@ -82,14 +86,14 @@ impl Tool {
             Tool::Extrude => "Extrudar (E). Arraste para cima para levantar a face",
             Tool::Inset => "Inset (I). Arraste para dentro para encolher a face",
             Tool::LoopCut => "Corte em anel (Ctrl+R). Clique numa aresta de quads",
+            Tool::Knife => "Faca (K). Arraste uma linha sobre a malha: corta pelo plano da linha",
             Tool::Measure => "Medir. Clique em dois pontos da superfície para ver a distância",
         }
     }
 }
 
-/// The workspaces of the top bar. Every tab the engine can honour is enabled:
-/// layout, modelagem, escultura, uv, sombreamento and animação. Render still
-/// says "em breve" instead of pretending.
+/// The workspaces of the top bar. Every tab is available: layout, modelagem,
+/// escultura, uv, sombreamento, animação and render (software rasterizer).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Workspace {
     Layout,
@@ -117,10 +121,10 @@ impl Workspace {
         }
     }
 
-    /// Render (a production render engine) is not in this build; sculpting,
-    /// UV and object animation are.
+    /// Every workspace has a real screen behind it; render is the software
+    /// rasterizer's still/AA preview, not a path tracer.
     pub fn available(self) -> bool {
-        !matches!(self, Workspace::Render)
+        true
     }
 }
 
@@ -154,6 +158,62 @@ impl Shade {
     }
 }
 
+/// What sits behind the rendered still. `Transparent` keeps the RGBA alpha
+/// so the PNG can be composited over another image.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum RenderBackground {
+    #[default]
+    Dark,
+    Light,
+    Transparent,
+}
+
+impl RenderBackground {
+    pub const ALL: [RenderBackground; 3] = [RenderBackground::Dark, RenderBackground::Light, RenderBackground::Transparent];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RenderBackground::Dark => "escuro",
+            RenderBackground::Light => "claro",
+            RenderBackground::Transparent => "transparente",
+        }
+    }
+
+    pub fn rgba(self) -> [f32; 4] {
+        match self {
+            RenderBackground::Dark => [0.058, 0.062, 0.072, 1.0],
+            RenderBackground::Light => [0.97, 0.96, 0.93, 1.0],
+            RenderBackground::Transparent => [0.0, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// Settings of the render workspace's still frame. The preview is limited to
+/// a small copy; the saved PNG uses these dimensions exactly with box-filtered
+/// supersampling (`width × aa`, `height × aa` rasterized then reduced).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderSettings {
+    pub width: u32,
+    pub height: u32,
+    pub aa: u8,
+    pub background: RenderBackground,
+}
+
+impl Default for RenderSettings {
+    fn default() -> Self {
+        RenderSettings { width: 1920, height: 1080, aa: 2, background: RenderBackground::Dark }
+    }
+}
+
+impl RenderSettings {
+    pub const PRESETS: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)];
+    pub const AA_CHOICES: [u8; 3] = [1, 2, 4];
+
+    pub fn clamped(&self) -> RenderSettings {
+        RenderSettings { width: self.width.clamp(1, 8192), height: self.height.clamp(1, 8192), aa: self.aa.clamp(1, 4), background: self.background }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Panel {
     #[default]
@@ -161,6 +221,7 @@ pub enum Panel {
     Modifier,
     Material,
     Scene,
+    Render,
 }
 
 /// Where the person asked to go while the model had unsaved work. The exit
@@ -217,6 +278,19 @@ enum Pending {
     Inset,
 }
 
+/// A background render of the small preview frame of the render workspace.
+struct PreviewJob {
+    key: u64,
+    w: u32,
+    h: u32,
+    rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+/// A background full-resolution render + PNG write (`salvar PNG…`).
+struct SaveJob {
+    rx: std::sync::mpsc::Receiver<Result<String, String>>,
+}
+
 pub struct Model {
     pub scene: Scene,
     pub tool: Tool,
@@ -242,6 +316,8 @@ pub struct Model {
     pub anim_interp: Interp,
     /// The active sculpt brush and its radius/strength.
     pub sculpt: SculptSettings,
+    /// The render workspace's resolution, anti-aliasing and background.
+    pub render: RenderSettings,
     /// The vault's material library (`Modelos/materiais.json`).
     pub library: MaterialLibrary,
     /// Name typed in the "new library material" field.
@@ -286,6 +362,15 @@ pub struct Model {
     /// Pointer position of the previous sculpt dab in the current stroke.
     sculpt_last: Option<egui::Pos2>,
     sculpt_active: bool,
+    /// Knife drag in the viewport (screen-space endpoints, painted as an
+    /// overlay until the button is released and the plane is cut).
+    knife_start: Option<egui::Pos2>,
+    knife_end: Option<egui::Pos2>,
+    render_tex: Option<(u64, egui::TextureHandle)>,
+    preview_job: Option<PreviewJob>,
+    save_job: Option<SaveJob>,
+    /// A transient success message the host turns into a toast.
+    notice: Option<String>,
 }
 
 impl Default for Model {
@@ -358,12 +443,19 @@ impl Default for Model {
             rename_fresh: false,
             anim_interp: Interp::Linear,
             sculpt: SculptSettings::default(),
+            render: RenderSettings::default(),
             library: MaterialLibrary::default(),
             new_lib_name: String::new(),
             library_root: None,
             uv_drag: None,
             sculpt_last: None,
             sculpt_active: false,
+            knife_start: None,
+            knife_end: None,
+            render_tex: None,
+            preview_job: None,
+            save_job: None,
+            notice: None,
         };
         // A screenshot/dev hook: show the exit dialog on the first frame.
         if std::env::var("TECHNE_MODEL_LEAVE").is_ok() {
@@ -594,11 +686,21 @@ impl Model {
                 self.scene.leave_edit();
                 self.status = "animação · posicione o playhead, transforme e insira chaves".into();
             }
-            Workspace::Render => {}
+            Workspace::Render => {
+                self.show_rail = false;
+                self.show_side = true;
+                self.shade = Shade::Solid;
+                self.panel = Panel::Render;
+                self.scene.leave_edit();
+                self.tool = Tool::Select;
+                self.status = "render · configure a resolução e salve o quadro".into();
+            }
         }
         self.sculpt_active = false;
         self.sculpt_last = None;
         self.uv_drag = None;
+        self.knife_start = None;
+        self.knife_end = None;
         self.touch(false);
     }
 
@@ -875,30 +977,141 @@ impl Model {
         self.touch(false);
     }
 
-    /// Renders the viewport at 16:9 without the grid, axes or selection, and
-    /// writes a PNG. This is the software rasterizer's still frame, not a
-    /// path-traced render; the render workspace is still a gap.
+    /// Renders the scene without grid, axes, selection or wireframe. In the
+    /// render workspace this uses the configured resolution, supersampling and
+    /// background; outside it keeps the old 1600×900 still with the theme
+    /// background (solid shading). This is the software rasterizer, not a
+    /// physically based renderer.
     pub fn save_png(&mut self, path: &Path) -> Result<(), String> {
-        let w = 1600u32;
-        let h = 900u32;
-        let shade = self.shade;
-        self.shade = Shade::Solid;
-        let views = self.build_views();
-        self.shade = shade;
-        let opts = Options {
-            background: if self.dark { [0.058, 0.062, 0.072, 1.0] } else { [0.97, 0.96, 0.93, 1.0] },
-            grid: false,
-            axes: false,
-            wireframe: false,
-            wire_only: false,
-            dim_unselected: false,
-            dark: self.dark,
+        let (settings, shade) = if self.workspace == Workspace::Render {
+            (self.render.clamped(), self.shade)
+        } else {
+            (
+                RenderSettings {
+                    width: 1600,
+                    height: 900,
+                    aa: 1,
+                    background: if self.dark { RenderBackground::Dark } else { RenderBackground::Light },
+                },
+                Shade::Solid,
+            )
         };
-        let img = render::render(&views, &self.camera, w, h, &opts);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let views = self.build_render_views(shade);
+        let img = render_frame_views(&views, &self.camera, &settings);
+        save_png_rgba(path, settings.width, settings.height, &img)
+    }
+
+    /// Pure still render at the given settings (used by the preview worker,
+    /// the save worker and tests). Dimensions of the output are exactly
+    /// `settings.width × settings.height`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn render_still(&self, settings: &RenderSettings) -> Vec<u8> {
+        let views = self.build_render_views(self.shade);
+        render_frame_views(&views, &self.camera, settings)
+    }
+
+    fn render_preview_key(&self, pw: u32, ph: u32) -> u64 {
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        self.view_key(pw, ph).hash(&mut s);
+        self.render.width.hash(&mut s);
+        self.render.height.hash(&mut s);
+        self.render.aa.hash(&mut s);
+        self.render.background.hash(&mut s);
+        self.shade.hash(&mut s);
+        s.finish()
+    }
+
+    /// Starts one background preview render when the current render settings
+    /// or scene have no matching texture yet. Preview pixels are limited to
+    /// 960 px on the largest side; the final PNG keeps the full resolution.
+    fn ensure_render_preview(&mut self) {
+        let (pw, ph) = preview_size(self.render.width, self.render.height);
+        let key = self.render_preview_key(pw, ph);
+        if self.render_tex.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
         }
-        image::save_buffer(path, &img, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
+        // Wait for the in-flight preview instead of piling threads when a
+        // slider is dragged; the next frame starts the current key.
+        if self.preview_job.is_some() {
+            return;
+        }
+        let views = self.build_render_views(self.shade);
+        let cam = self.camera;
+        let settings = RenderSettings { width: pw, height: ph, aa: self.render.aa, background: self.render.background }.clamped();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.preview_job = Some(PreviewJob { key, w: settings.width, h: settings.height, rx });
+        std::thread::spawn(move || {
+            let img = render_frame_views(&views, &cam, &settings);
+            let _ = tx.send(Ok(img));
+        });
+    }
+
+    /// Polls the preview and full-resolution save workers; called once per
+    /// frame from the UI thread (where egui textures can be uploaded).
+    fn poll_render_jobs(&mut self, ctx: &egui::Context) {
+        if let Some(job) = self.preview_job.take() {
+            match job.rx.try_recv() {
+                Ok(Ok(img)) => {
+                    let tex = ctx.load_texture(
+                        format!("model-render-preview-{}", job.key),
+                        egui::ColorImage::from_rgba_unmultiplied([job.w as usize, job.h as usize], &img),
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.render_tex = Some((job.key, tex));
+                }
+                Ok(Err(e)) => {
+                    self.error = Some(e);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.preview_job = Some(job);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some("a prévia do render parou sem resultado".into());
+                }
+            }
+        }
+        if let Some(job) = self.save_job.take() {
+            match job.rx.try_recv() {
+                Ok(Ok(path)) => {
+                    self.status = format!("PNG salvo: {path}");
+                    self.notice = Some(format!("quadro salvo: {path}"));
+                }
+                Ok(Err(e)) => {
+                    self.status = "falha ao salvar o PNG".into();
+                    self.error = Some(e);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.save_job = Some(job);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(60));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some("o render do quadro parou sem salvar".into());
+                }
+            }
+        }
+    }
+
+    /// Full-resolution render + PNG write on a worker thread. The file lands
+    /// atomically (temp beside destination + rename via `io::write_atomic`).
+    pub fn start_save_png(&mut self, path: &Path) -> bool {
+        if self.save_job.is_some() {
+            self.status = "render: já há um PNG sendo salvo".into();
+            return false;
+        }
+        let settings = self.render.clamped();
+        let views = self.build_render_views(self.shade);
+        let cam = self.camera;
+        let dest = path.to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.save_job = Some(SaveJob { rx });
+        self.status = format!("renderizando {}×{} · AA {}x → {}", settings.width, settings.height, settings.aa, dest.display());
+        std::thread::spawn(move || {
+            let img = render_frame_views(&views, &cam, &settings);
+            let res = save_png_rgba(&dest, settings.width, settings.height, &img).map(|()| dest.display().to_string());
+            let _ = tx.send(res);
+        });
+        true
     }
 
     fn modal_active(&self) -> bool {
@@ -1067,7 +1280,7 @@ impl Model {
             face_mat.push(slot);
         }
         let verts: Vec<V3> = model.mesh.verts.iter().map(|v| v3(v.x * 0.01, v.y * 0.01, v.z * 0.01)).collect();
-        let faces: Vec<Vec<u32>> = model.mesh.faces.iter().map(|f| f.clone()).collect();
+        let faces: Vec<Vec<u32>> = model.mesh.faces.to_vec();
         let mut bm = BMesh::from_parts(verts, faces, Some(face_mat));
         bm.recalc_normals();
         self.edit("inserir renda");
@@ -1181,6 +1394,31 @@ impl Model {
             let mut v = MeshView::from_bmesh(&bm, &palette, &selected, [0.96, 0.62, 0.18], o.transform.matrix());
             v.selected = !is_edit && o.selected;
             v.wire = is_edit || (!is_edit && o.selected);
+            views.push(v);
+        }
+        views
+    }
+
+    /// Final-render views: every visible evaluated mesh, no selection, no
+    /// wire overlay, no edit cage. `Wire` shading is rendered as solid (there
+    /// is no wireframe in the still), `Material` uses the material palette.
+    fn build_render_views(&self, shade: Shade) -> Vec<MeshView> {
+        let mut views = Vec::new();
+        let empty = HashSet::new();
+        for o in &self.scene.main.objects {
+            if !o.visible || o.kind != ObjectKind::Mesh {
+                continue;
+            }
+            if self.scene.main.collections.iter().any(|c| c.id == o.collection && !c.visible) {
+                continue;
+            }
+            let Some(bm) = self.scene.main.eval_mesh(o.id) else {
+                continue;
+            };
+            let palette = if shade == Shade::Material { self.object_palette(o.id) } else { vec![o.color] };
+            let mut v = MeshView::from_bmesh(&bm, &palette, &empty, [0.96, 0.62, 0.18], o.transform.matrix());
+            v.selected = false;
+            v.wire = false;
             views.push(v);
         }
         views
@@ -1683,6 +1921,62 @@ impl Model {
         self.touch_select();
     }
 
+    /// Cuts the active mesh along the plane defined by the dragged screen
+    /// line and the camera. When in object mode with an active mesh, enters
+    /// edit mode automatically (Blender's knife only lives in edit mode, but
+    /// the drag itself is the clearest way to ask for it). One cut is one
+    /// undo step; a line that misses leaves the mesh and the undo stack
+    /// untouched. Returns how many faces were split.
+    fn knife_cut(&mut self, start: egui::Pos2, end: egui::Pos2, rect: egui::Rect) -> usize {
+        // Object mode is allowed: probe the active mesh first and only enter
+        // edit mode when the dragged line really cuts something.
+        let (id, enter_edit) = if self.scene.mode == ObjectMode::Object {
+            let Some(id) = self.scene.main.active_object_id() else {
+                self.status = "faca: selecione um objeto de malha".into();
+                return 0;
+            };
+            if self.scene.main.object(id).is_none_or(|o| o.kind != ObjectKind::Mesh) {
+                self.status = "faca: o objeto ativo não é uma malha".into();
+                return 0;
+            }
+            (id, true)
+        } else {
+            let Some(id) = self.scene.edit_object else {
+                self.status = "faca: selecione uma malha no modo editar".into();
+                return 0;
+            };
+            (id, false)
+        };
+        let Some((world_point, world_normal)) = knife_plane(&self.camera, rect, start, end) else {
+            self.status = "faca: arraste uma linha válida sobre a malha".into();
+            return 0;
+        };
+        let Some(obj) = self.scene.main.object(id) else {
+            return 0;
+        };
+        let inv = obj.transform.matrix().inverse();
+        let point = inv.point(world_point);
+        let normal = inv.dir(world_normal);
+        let probe = self.scene.main.object_mesh(id).map(|bm| bm.clone().bisect_plane(point, normal)).unwrap_or(0);
+        if probe == 0 {
+            self.status = "faca: nenhuma face cortada (a linha não cruza a malha)".into();
+            return 0;
+        }
+        if enter_edit {
+            self.scene.enter_edit(id);
+            self.scene.elem = Element::Face;
+            self.tool = Tool::Knife;
+        }
+        self.begin_gesture("knife/cut", "faca");
+        let n = self.scene.main.object_mesh_mut(id).map(|bm| bm.bisect_plane(point, normal)).unwrap_or(0);
+        self.scene.main.touch_geometry();
+        self.dirty = true;
+        self.touch_select();
+        self.end_gesture();
+        self.status = format!("faca: {n} face(s) cortada(s)");
+        n
+    }
+
     fn nav_origin(rect: egui::Rect) -> egui::Pos2 {
         egui::pos2(rect.right() - 46.0, rect.top() + 54.0)
     }
@@ -1775,6 +2069,11 @@ impl Model {
             }
             return;
         }
+        if self.knife_start.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.knife_start = None;
+            self.knife_end = None;
+            self.status = "faca cancelada".into();
+        }
         let shift = ui.input(|i| i.modifiers.shift);
         // Shift+A opens the add menu, then plain A selects all.
         if shift && take(egui::Key::A) {
@@ -1799,11 +2098,15 @@ impl Model {
             self.status = format!("sombreamento: {}", self.shade.label());
             self.touch(false);
         }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::R)) {
-            if self.scene.mode == ObjectMode::Edit {
-                self.tool = Tool::LoopCut;
-                self.status = "corte em anel: clique numa aresta".into();
-            }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::R)) && self.scene.mode == ObjectMode::Edit {
+            self.tool = Tool::LoopCut;
+            self.status = "corte em anel: clique numa aresta".into();
+        }
+        if take(egui::Key::K) {
+            self.tool = Tool::Knife;
+            self.knife_start = None;
+            self.knife_end = None;
+            self.status = "faca: arraste uma linha sobre a malha".into();
         }
         // Transform modals work in both modes; Blender's G/R/S.
         if take(egui::Key::G) {
@@ -2011,6 +2314,7 @@ impl App {
         st.model.dark = p.dark;
         st.model.sync_library(&root);
         st.model.shortcut(ui);
+        st.model.poll_render_jobs(ui.ctx());
 
         // ── a barra de menus do Blender ─────────────────────────────────
         ui.horizontal(|ui| {
@@ -2066,7 +2370,7 @@ impl App {
         }
         if right_w > 0.0 {
             ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(10.0, 5.0))), |ui| {
-                self.model_panels(st, ui, p);
+                self.model_panels(st, ui, p, &root);
             });
         }
         self.model_viewport_header(st, ui, center, p);
@@ -2074,6 +2378,8 @@ impl App {
         let view = egui::Rect::from_min_max(egui::pos2(center.min.x, (center.min.y + header_h).min(center.max.y - 10.0)), center.max);
         if st.model.workspace == Workspace::Uv {
             self.model_uv_editor(st, ui, view, p);
+        } else if st.model.workspace == Workspace::Render {
+            self.model_render_preview(st, ui, view, p);
         } else if st.model.scene.main.objects.is_empty() {
             let shell = ui.interact(view, egui::Id::unique("model-viewport"), Sense::click_and_drag());
             ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
@@ -2128,18 +2434,22 @@ impl App {
         if let Some(e) = st.model.error.take() {
             st.toast = Some(e);
         }
+        if let Some(msg) = st.model.notice.take() {
+            st.toast = Some(msg);
+        }
         if st.model.help {
             egui::Window::new("modelagem · atalhos").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ui.ctx(), |ui| {
                 ui.label(
                     RichText::new(
                         "Tab objeto ↔ editar · 1/2/3 vértice/aresta/face\n\
                      G/R/S mover/girar/escalar (X/Y/Z prende o eixo, Enter confirma, Esc cancela)\n\
-                     E extrudar · I inset · Ctrl+R corte em anel · Shift+A adicionar\n\
+                     E extrudar · I inset · Ctrl+R corte em anel · K faca (arraste uma linha) · Shift+A adicionar\n\
                      A selecionar tudo · X excluir · M juntar · F preencher · Home enquadrar\n\
                      T barra de ferramentas · N painel lateral · Z sombreamento\n\
                      botão do meio orbita · Shift+botão do meio move a vista · roda aproxima\n\
-                     escultura: arraste o pincel sobre a malha · uv: projete e arraste os vértices\n\
-                     animação: playhead + inserir chave grava posição/rotação/escala no quadro",
+                     escultura: arraste o pincel sobre a malha (6 pincéis) · uv: projete e arraste os vértices\n\
+                     animação: playhead + inserir chave grava posição/rotação/escala no quadro\n\
+                     render: configure resolução/AA/fundo, renderize a prévia e salve o PNG",
                     )
                     .size(12.0)
                     .color(p.text),
@@ -2163,7 +2473,7 @@ impl App {
         }
         // repaint while a drag is live or the playhead is running
         let touched = REPAINT.with(|r| r.replace(false));
-        if st.model.drag.is_some() || touched || st.model.playing {
+        if st.model.drag.is_some() || touched || st.model.playing || st.model.knife_start.is_some() || st.model.preview_job.is_some() || st.model.save_job.is_some() {
             ui.ctx().request_repaint();
         }
     }
@@ -2214,8 +2524,8 @@ impl App {
         });
     }
 
-    /// The left tool rail: Blender's seven working tools, plus the knife as a
-    /// disabled promise and the measure tool that really measures.
+    /// The left tool rail: Blender's working tools, including the knife
+    /// (plane cut by a dragged screen line), plus the measure tool.
     fn model_rail(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(3.0, 6.0))), |ui| {
             ui.vertical_centered(|ui| {
@@ -2239,10 +2549,6 @@ impl App {
                         }
                     }
                 }
-                // the knife: the BMesh has no polyline cut operator yet.
-                let (kr, kresp) = ui.allocate_exact_size(egui::vec2(36.0, 32.0), Sense::hover());
-                ui.painter().text(kr.center(), egui::Align2::CENTER_CENTER, icons::SLASH, kit::icon_font(15.0), p.faint);
-                kresp.on_hover_text("faca (corte por linha) · em breve: o BMesh ainda não tem este operador");
                 ui.add_space(5.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -2472,6 +2778,7 @@ impl App {
                 Interp::Linear => p.accent_strong,
                 Interp::Ease => Color32::from_rgb(230, 170, 80),
                 Interp::Constant => p.muted,
+                Interp::Bezier => Color32::from_rgb(180, 120, 230),
             };
             let fill = if (st.model.frame_time() - *time).abs() < 0.5 / FPS { p.text } else { col };
             painter.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.0, -r), c + egui::vec2(r, 0.0), c + egui::vec2(0.0, r), c + egui::vec2(-r, 0.0)], fill, egui::Stroke::NONE));
@@ -2537,6 +2844,14 @@ impl App {
             if let Some(f) = rfd::FileDialog::new().add_filter("STL", &["stl"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.stl", st.model.name)).save_file() {
                 match io::export_stl(&st.model.scene.main, &f, false) {
                     Ok(()) => st.toast = Some(format!("STL salvo: {}", f.display())),
+                    Err(e) => st.model.error = Some(e),
+                }
+            }
+        }
+        if kit::menu_item(ui, icons::DOWNLOAD, "exportar GLB…", p) {
+            if let Some(f) = rfd::FileDialog::new().add_filter("glTF Binary", &["glb"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.glb", st.model.name)).save_file() {
+                match gltf::export_glb(&st.model.scene.main, &f) {
+                    Ok(()) => st.toast = Some(format!("GLB salvo: {}", f.display())),
                     Err(e) => st.model.error = Some(e),
                 }
             }
@@ -2850,6 +3165,7 @@ impl App {
             st.model.touch(false);
         }
         let sculpting = st.model.workspace == Workspace::Sculpt && st.model.scene.mode == ObjectMode::Object;
+        let knifing = st.model.tool == Tool::Knife && st.model.workspace != Workspace::Sculpt && st.model.workspace != Workspace::Render;
         if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && alt) {
             let d = resp.drag_delta();
             if shift {
@@ -2890,12 +3206,34 @@ impl App {
                 st.model.sculpt_active = false;
                 st.model.sculpt_last = None;
             }
-        } else {
-            if resp.dragged_by(egui::PointerButton::Primary) && !modal {
-                if st.model.drag.is_some() {
-                    if let Some(pos) = pointer {
-                        st.model.update_drag(pos, rect);
+        } else if knifing {
+            // the knife: a primary drag paints the cut line; releasing turns
+            // the line into a plane through the camera and bisects the edit mesh.
+            if resp.drag_started_by(egui::PointerButton::Primary) && !alt && !modal {
+                if let Some(pos) = pointer {
+                    st.model.knife_start = Some(pos);
+                    st.model.knife_end = Some(pos);
+                    st.model.status = "faca: arraste a linha sobre a malha".into();
+                }
+            }
+            if resp.dragged_by(egui::PointerButton::Primary) && !alt && !modal && st.model.knife_start.is_some() {
+                if let Some(pos) = pointer {
+                    st.model.knife_end = Some(pos);
+                }
+            }
+            if resp.drag_stopped() {
+                if let (Some(a), Some(b)) = (st.model.knife_start.take(), st.model.knife_end.take()) {
+                    if a.distance(b) >= 2.0 {
+                        st.model.knife_cut(a, b, rect);
+                    } else {
+                        st.model.status = "faca: arraste uma linha sobre a malha".into();
                     }
+                }
+            }
+        } else {
+            if resp.dragged_by(egui::PointerButton::Primary) && !modal && st.model.drag.is_some() {
+                if let Some(pos) = pointer {
+                    st.model.update_drag(pos, rect);
                 }
             }
             if resp.drag_started_by(egui::PointerButton::Primary) && !alt && !modal {
@@ -2917,11 +3255,11 @@ impl App {
                             }
                         }
                         Tool::Extrude if st.model.scene.mode == ObjectMode::Edit => {
-                            let _ = st.model.select_at(pos, rect, shift);
+                            st.model.select_at(pos, rect, shift);
                             st.model.start_extrude(pos, rect);
                         }
                         Tool::Inset if st.model.scene.mode == ObjectMode::Edit => {
-                            let _ = st.model.select_at(pos, rect, shift);
+                            st.model.select_at(pos, rect, shift);
                             st.model.start_inset(pos, rect);
                         }
                         _ => {
@@ -2982,19 +3320,20 @@ impl App {
                                 st.model.inset_click();
                             }
                         }
+                        Tool::Knife => {
+                            st.model.status = "faca: arraste uma linha sobre a malha".into();
+                        }
                         _ => st.model.select_at(pos, rect, shift),
                     }
                 }
             }
         }
         // double click enters edit on the object under the cursor
-        if resp.double_clicked() && !modal {
-            if st.model.scene.mode == ObjectMode::Object {
-                if let Some(pos) = pointer {
-                    if let Some((id, _)) = st.model.pick_object(pos, rect) {
-                        st.model.scene.main.select_only(id);
-                        st.model.enter_edit();
-                    }
+        if resp.double_clicked() && !modal && st.model.scene.mode == ObjectMode::Object {
+            if let Some(pos) = pointer {
+                if let Some((id, _)) = st.model.pick_object(pos, rect) {
+                    st.model.scene.main.select_only(id);
+                    st.model.enter_edit();
                 }
             }
         }
@@ -3034,6 +3373,7 @@ impl App {
                 match st.model.tool {
                     Tool::Select => "clique seleciona · Shift soma · botão do meio orbita · Shift+botão do meio move",
                     Tool::LoopCut => "clique na aresta do anel · Alt+arrastar orbita",
+                    Tool::Knife => "faca: arraste uma linha sobre a malha · o corte segue o plano da linha e da câmera",
                     Tool::Measure => "clique em dois pontos da superfície para medir",
                     _ => "arraste para transformar · X/Y/Z prende o eixo · Alt+arrastar orbita",
                 }
@@ -3171,22 +3511,154 @@ impl App {
         );
     }
 
-    fn model_panels(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette) {
+    /// The render workspace's center: the software-rasterized preview of the
+    /// configured still, fitted in the view, with a checkerboard when the
+    /// background is transparent. The preview worker runs in the background;
+    /// the full-resolution PNG is written on demand from the panel.
+    fn model_render_preview(&mut self, st: &mut Studio, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 3.0, p.code_bg);
+        st.model.ensure_render_preview();
+        let s = st.model.render.clamped();
+        painter.text(
+            rect.left_top() + egui::vec2(10.0, 8.0),
+            egui::Align2::LEFT_TOP,
+            format!("render · {}×{} · AA {}x · fundo {}", s.width, s.height, s.aa, s.background.label()),
+            egui::FontId::monospace(10.0),
+            p.muted,
+        );
+        painter.text(
+            rect.left_bottom() + egui::vec2(10.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            "rasterizador de software · prévia limitada a 960 px · o PNG final sai na resolução escolhida",
+            egui::FontId::proportional(9.5),
+            p.faint,
+        );
+        let area = egui::Rect::from_min_max(egui::pos2(rect.left() + 18.0, rect.top() + 28.0), egui::pos2(rect.right() - 18.0, rect.bottom() - 26.0));
+        if area.width() <= 4.0 || area.height() <= 4.0 {
+            return;
+        }
+        if let Some((_, tex)) = &st.model.render_tex {
+            let ts = tex.resolution_vec2();
+            if ts.x > 0.0 && ts.y > 0.0 {
+                let k = (area.width() / ts.x).min(area.height() / ts.y).max(0.001);
+                let dst = egui::Rect::from_center_size(area.center(), ts * k);
+                painter.rect_filled(dst.expand(2.0), 4.0, p.bg_secondary);
+                if s.background == RenderBackground::Transparent {
+                    let cp = painter.with_clip_rect(dst);
+                    let cell = 10.0;
+                    let cols = (dst.width() / cell).ceil() as i32;
+                    let rows = (dst.height() / cell).ceil() as i32;
+                    for cy in 0..rows {
+                        for cx in 0..cols {
+                            let r = egui::Rect::from_min_size(dst.min + egui::vec2(cx as f32 * cell, cy as f32 * cell), egui::vec2(cell, cell));
+                            cp.rect_filled(r, 0.0, if (cx + cy) % 2 == 0 { p.bg } else { p.bg_secondary });
+                        }
+                    }
+                }
+                painter.image(tex.id(), dst, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                painter.rect_stroke(dst, 3.0, egui::Stroke::new(1.0_f32, p.border_strong), egui::StrokeKind::Inside);
+                if st.model.preview_job.is_some() {
+                    let label = painter.layout_no_wrap("renderizando prévia…".into(), egui::FontId::proportional(10.5), p.text);
+                    let boxr = egui::Rect::from_center_size(dst.center(), label.size() + egui::vec2(14.0, 8.0));
+                    painter.rect_filled(boxr, 5.0, p.bg);
+                    painter.rect_stroke(boxr, 5.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                    painter.galley(boxr.min + egui::vec2(7.0, 4.0), label, p.text);
+                }
+                return;
+            }
+        }
+        let msg = if st.model.preview_job.is_some() { "renderizando prévia…" } else { "sem prévia · clique em renderizar no painel" };
+        painter.text(area.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(12.0), p.muted);
+    }
+
+    /// The render tab: resolution presets + custom width/height, AA 1x/2x/4x,
+    /// background (dark/light/transparent), a preview refresh and the
+    /// full-resolution `salvar PNG…` (background worker + atomic write).
+    fn model_render_panel(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
+        crate::kit::section(ui, "render", p);
+        ui.label(RichText::new("rasterizador de software · sem grade, eixos, seleção ou fio").size(9.5).color(p.faint));
+        ui.add_space(5.0);
+        ui.label(RichText::new("resolução").size(10.5).color(p.faint));
+        ui.horizontal_wrapped(|ui| {
+            for (w, h) in RenderSettings::PRESETS {
+                let sel = st.model.render.width == w && st.model.render.height == h;
+                if kit::chip(ui, None, &format!("{w}×{h}"), sel, p).clicked() {
+                    st.model.render.width = w;
+                    st.model.render.height = h;
+                    st.model.status = format!("render · {w}×{h}");
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut st.model.render.width).range(64..=8192).speed(8.0).prefix("largura "));
+            ui.add(egui::DragValue::new(&mut st.model.render.height).range(64..=8192).speed(8.0).prefix("altura "));
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("AA").size(10.0).color(p.faint));
+            for aa in RenderSettings::AA_CHOICES {
+                if kit::chip(ui, None, &format!("{aa}x"), st.model.render.aa == aa, p).clicked() {
+                    st.model.render.aa = aa;
+                }
+            }
+        });
+        ui.label(RichText::new("supersampling: renderiza em width×aa e reduz por box filter").size(9.0).color(p.faint));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("fundo").size(10.0).color(p.faint));
+            for bg in RenderBackground::ALL {
+                if kit::chip(ui, None, bg.label(), st.model.render.background == bg, p).clicked() {
+                    st.model.render.background = bg;
+                }
+            }
+        });
+        ui.add_space(6.0);
+        let s = st.model.render.clamped();
+        ui.label(RichText::new(format!("quadro: {}×{} · AA {}x · fundo {}", s.width, s.height, s.aa, s.background.label())).size(10.0).color(p.muted));
+        ui.horizontal_wrapped(|ui| {
+            if kit::primary(ui, "renderizar", p).on_hover_text("Atualiza a prévia do quadro com as configurações atuais").clicked() {
+                st.model.render_tex = None;
+                st.model.preview_job = None;
+                st.model.status = format!("render · renderizando prévia {}×{} · AA {}x", s.width, s.height, s.aa);
+            }
+            let busy = st.model.save_job.is_some();
+            if kit::button(ui, Some(icons::IMAGE), if busy { "salvando…" } else { "salvar PNG…" }, p)
+                .on_hover_text("Renderiza na resolução cheia num worker e grava o PNG atomicamente")
+                .clicked()
+                && !busy
+            {
+                if let Some(f) =
+                    rfd::FileDialog::new().add_filter("PNG", &["png"]).set_directory(root.join("Modelos")).set_file_name(format!("{}.png", st.model.name)).save_file()
+                {
+                    st.model.start_save_png(&f);
+                }
+            }
+        });
+        if st.model.save_job.is_some() {
+            ui.label(RichText::new("renderizando o PNG final em segundo plano…").size(9.5).color(p.faint));
+        }
+        ui.label(RichText::new("render atual é o rasterizador de software do núcleo (luz de estúdio, normais suaves, z-buffer e AA); não é Cycles/Eevee.").size(9.0).color(p.faint));
+    }
+
+    fn model_panels(&mut self, st: &mut Studio, ui: &mut egui::Ui, p: crate::theme::Palette, root: &Path) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            for (i, t) in [(0, "objeto"), (1, "modificador"), (2, "material"), (3, "cena")] {
+            for (i, t) in [(0, "objeto"), (1, "modificador"), (2, "material"), (3, "cena"), (4, "render")] {
                 let sel = match st.model.panel {
                     Panel::Object => i == 0,
                     Panel::Modifier => i == 1,
                     Panel::Material => i == 2,
                     Panel::Scene => i == 3,
+                    Panel::Render => i == 4,
                 };
                 if kit::chip(ui, None, t, sel, p).clicked() {
                     st.model.panel = match i {
                         0 => Panel::Object,
                         1 => Panel::Modifier,
                         2 => Panel::Material,
-                        _ => Panel::Scene,
+                        3 => Panel::Scene,
+                        _ => Panel::Render,
                     };
                 }
             }
@@ -3210,6 +3682,7 @@ impl App {
                 Panel::Modifier => self.model_modifier_panel(st, ui, p),
                 Panel::Material => self.model_material_panel(st, ui, p),
                 Panel::Scene => self.model_scene_panel(st, ui, p),
+                Panel::Render => self.model_render_panel(st, ui, p, root),
             });
         });
     }
@@ -3570,6 +4043,7 @@ impl App {
             return;
         };
         let count = st.model.scene.main.object(id).map(|o| o.modifiers.len()).unwrap_or(0);
+        let boolean_targets: Vec<(u32, String)> = st.model.scene.main.objects.iter().filter(|o| o.id != id && o.kind == ObjectKind::Mesh).map(|o| (o.id, o.name.clone())).collect();
         let mut remove = None;
         let mut moveit = None;
         for i in 0..count {
@@ -3620,6 +4094,33 @@ impl App {
                     Modifier::Bevel { width } => {
                         changed |= ui.add(egui::Slider::new(width, 0.001..=1.0).text("largura")).changed();
                     }
+                    Modifier::Boolean { op, with } => {
+                        ui.horizontal_wrapped(|ui| {
+                            for o in BooleanOp::ALL {
+                                if kit::chip(ui, None, o.label(), *op == o, p).on_hover_text(o.icon()).clicked() {
+                                    *op = o;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("alvo").size(10.0).color(p.faint));
+                            let current = boolean_targets.iter().find(|(oid, _)| *oid == *with).map(|(_, n)| n.as_str()).unwrap_or("sem alvo");
+                            let before = *with;
+                            egui::ComboBox::from_id_salt(format!("model-bool-target/{id}/{i}")).selected_text(current).width(150.0).show_ui(ui, |ui| {
+                                ui.selectable_value(with, 0, "sem alvo");
+                                for (oid, name) in &boolean_targets {
+                                    ui.selectable_value(with, *oid, name);
+                                }
+                            });
+                            if *with != before {
+                                changed = true;
+                            }
+                        });
+                        if *with == 0 || !boolean_targets.iter().any(|(oid, _)| *oid == *with) {
+                            ui.label(RichText::new("sem alvo de malha: o modificador passa direto").size(9.0).color(p.faint));
+                        }
+                    }
                 }
             });
             if changed {
@@ -3646,14 +4147,15 @@ impl App {
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            for (k, l) in [(0, "subsurf"), (1, "espelho"), (2, "matriz"), (3, "espessura"), (4, "chanfro")] {
+            for (k, l) in [(0, "subsurf"), (1, "espelho"), (2, "matriz"), (3, "espessura"), (4, "chanfro"), (5, "booleano")] {
                 if kit::chip(ui, None, l, false, p).clicked() {
                     let md = match k {
                         0 => Modifier::Subsurf { levels: 1 },
                         1 => Modifier::Mirror { axis: 0, merge: 0.001 },
                         2 => Modifier::Array { count: 2, offset: [2.2, 0.0, 0.0] },
                         3 => Modifier::Solidify { thickness: 0.05 },
-                        _ => Modifier::Bevel { width: st.model.bevel_width },
+                        4 => Modifier::Bevel { width: st.model.bevel_width },
+                        _ => Modifier::Boolean { op: BooleanOp::Subtract, with: default_boolean_target(&st.model.scene.main, id) },
                     };
                     st.model.scene.main.add_modifier(id, md);
                     st.model.dirty = true;
@@ -3966,6 +4468,15 @@ impl Model {
             painter.text(end, egui::Align2::CENTER_CENTER, ["x", "y", "z"][axis].to_uppercase(), egui::FontId::monospace(7.5), col);
         }
         painter.circle_filled(origin, 2.6, p.faint);
+        // the knife line being dragged: the cut plane passes through it and
+        // the camera; the line is drawn in accent until release.
+        if self.tool == Tool::Knife {
+            if let (Some(a), Some(b)) = (self.knife_start, self.knife_end) {
+                painter.line_segment([a, b], egui::Stroke::new(1.8_f32, p.accent_strong));
+                painter.circle_filled(a, 3.2, p.accent_strong);
+                painter.circle_filled(b, 3.2, p.accent_strong);
+            }
+        }
         // the sculpt brush footprint follows the pointer
         if self.workspace == Workspace::Sculpt && self.scene.mode == ObjectMode::Object {
             if let Some(pos) = ui.ctx().input(|i| i.pointer.hover_pos()) {
@@ -4075,6 +4586,167 @@ impl Model {
     }
 }
 
+/// Default target for a new boolean modifier: the first other mesh object in
+/// the scene, or `0` ("sem alvo", a pass-through) when there is none.
+fn default_boolean_target(main: &Main, id: u32) -> u32 {
+    main.objects.iter().find(|o| o.id != id && o.kind == ObjectKind::Mesh).map(|o| o.id).unwrap_or(0)
+}
+
+/// Turns a screen-space drag line into the world cut plane `(point, normal)`.
+/// A perspective camera puts the eye on the plane and uses `cross(d1, d2)`;
+/// an orthographic camera keeps the common ray direction and uses
+/// `cross(d, o2 - o1)` through `o1`. A zero-length line or parallel rays are
+/// degenerate and return `None` (no cut).
+fn knife_plane(cam: &Camera, rect: egui::Rect, start: egui::Pos2, end: egui::Pos2) -> Option<(V3, V3)> {
+    if !start.x.is_finite() || !start.y.is_finite() || !end.x.is_finite() || !end.y.is_finite() {
+        return None;
+    }
+    if rect.width() <= 0.0 || rect.height() <= 0.0 || start.distance(end) < 1e-3 {
+        return None;
+    }
+    let (o1, d1) = cam.ray(start.x - rect.left(), start.y - rect.top(), rect.width(), rect.height());
+    let (o2, d2) = cam.ray(end.x - rect.left(), end.y - rect.top(), rect.width(), rect.height());
+    let (point, normal) = if cam.ortho {
+        let delta = o2 - o1;
+        if delta.len() < 1e-6 {
+            return None;
+        }
+        let n = d1.cross(delta);
+        if n.len() < 1e-6 {
+            return None;
+        }
+        (o1, n.norm())
+    } else {
+        let n = d1.cross(d2);
+        if n.len() < 1e-6 {
+            return None;
+        }
+        (o1, n.norm())
+    };
+    if !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
+        return None;
+    }
+    if !normal.x.is_finite() || !normal.y.is_finite() || !normal.z.is_finite() || normal.len() < 0.5 {
+        return None;
+    }
+    Some((point, normal))
+}
+
+/// Largest preview side in pixels; the full PNG keeps the configured size.
+fn preview_size(w: u32, h: u32) -> (u32, u32) {
+    let w = w.max(1);
+    let h = h.max(1);
+    let max_side = 960u32;
+    let m = w.max(h);
+    if m <= max_side {
+        (w, h)
+    } else {
+        let k = max_side as f32 / m as f32;
+        (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1))
+    }
+}
+
+/// Renders `views` as the still frame: no grid, axes, selection or wireframe;
+/// background per settings; supersampled by `aa` and box-filtered down to
+/// exactly `settings.width × settings.height`.
+fn render_frame_views(views: &[MeshView], cam: &Camera, settings: &RenderSettings) -> Vec<u8> {
+    let s = settings.clamped();
+    // Keep pathological presets (e.g. 4K at 4x) from allocating gigabytes:
+    // the supersample budget caps the intermediate buffer, never the output.
+    let mut aa = s.aa as u32;
+    while aa > 1 && (s.width as u64) * (s.height as u64) * (aa as u64) * (aa as u64) > 64_000_000 {
+        aa /= 2;
+    }
+    let opts = Options {
+        background: s.background.rgba(),
+        grid: false,
+        axes: false,
+        wireframe: false,
+        wire_only: false,
+        dim_unselected: false,
+        dark: s.background == RenderBackground::Dark,
+    };
+    let rw = s.width * aa;
+    let rh = s.height * aa;
+    let raw = render::render(views, cam, rw, rh, &opts);
+    if aa == 1 {
+        raw
+    } else {
+        downsample_rgba(&raw, rw, rh, aa)
+    }
+}
+
+/// Box-filter reduction by an integer `factor` with straight-alpha RGBA.
+/// Averaging is done premultiplied so transparent pixels do not darken edges;
+/// opaque backgrounds are a plain channel average.
+pub(crate) fn downsample_rgba(src: &[u8], sw: u32, sh: u32, factor: u32) -> Vec<u8> {
+    let f = factor.max(1);
+    if f == 1 {
+        return src.to_vec();
+    }
+    let sw = sw as usize;
+    let sh = sh as usize;
+    let f = f as usize;
+    let ow = (sw / f).max(1);
+    let oh = (sh / f).max(1);
+    let mut out = vec![0u8; ow * oh * 4];
+    let n = (f * f) as u64;
+    for y in 0..oh {
+        for x in 0..ow {
+            let mut sum_a = 0u64;
+            let mut sum_r = 0u64;
+            let mut sum_g = 0u64;
+            let mut sum_b = 0u64;
+            for dy in 0..f {
+                for dx in 0..f {
+                    let sx = x * f + dx;
+                    let sy = y * f + dy;
+                    if sx >= sw || sy >= sh {
+                        continue;
+                    }
+                    let i = (sy * sw + sx) * 4;
+                    if i + 3 >= src.len() {
+                        continue;
+                    }
+                    let a = src[i + 3] as u64;
+                    sum_a += a;
+                    sum_r += src[i] as u64 * a;
+                    sum_g += src[i + 1] as u64 * a;
+                    sum_b += src[i + 2] as u64 * a;
+                }
+            }
+            let o = (y * ow + x) * 4;
+            let a = (sum_a + n / 2) / n;
+            out[o + 3] = a.clamp(0, 255) as u8;
+            let half = sum_a / 2;
+            if let (Some(r), Some(g), Some(b)) = (
+                (sum_r + half).checked_div(sum_a),
+                (sum_g + half).checked_div(sum_a),
+                (sum_b + half).checked_div(sum_a),
+            ) {
+                out[o] = r.clamp(0, 255) as u8;
+                out[o + 1] = g.clamp(0, 255) as u8;
+                out[o + 2] = b.clamp(0, 255) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn encode_png_rgba(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or_else(|| "buffer de imagem inválido".to_string())?;
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+fn save_png_rgba(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    let bytes = encode_png_rgba(w, h, rgba)?;
+    io::write_atomic(path, &bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4093,17 +4765,21 @@ mod tests {
     }
 
     #[test]
-    fn o_workspace_de_sombreamento_usa_o_material_e_abre_o_painel() {
+    fn o_workspace_de_sombreamento_usa_o_material_e_o_render_abre_painel_proprio() {
         let mut m = Model::default();
         m.set_workspace(Workspace::Shading);
         assert_eq!(m.workspace, Workspace::Shading);
         assert_eq!(m.shade, Shade::Material);
         assert!(matches!(m.panel, Panel::Material));
-        // A workspace the engine cannot honour (production render) keeps the
-        // current one and is honest about it.
+        // Render is available now: the software still workspace with its own
+        // panel, no "em breve" placeholder.
         m.set_workspace(Workspace::Render);
-        assert_eq!(m.workspace, Workspace::Shading);
-        assert!(m.status.contains("em breve"), "{}", m.status);
+        assert_eq!(m.workspace, Workspace::Render);
+        assert!(matches!(m.panel, Panel::Render));
+        assert!(m.show_side);
+        assert!(!m.show_rail);
+        assert!(!m.status.contains("em breve"), "{}", m.status);
+        assert!(m.status.contains("render"), "{}", m.status);
     }
 
     #[test]
@@ -4143,8 +4819,8 @@ mod tests {
     }
 
     #[test]
-    fn os_workspaces_de_uv_escultura_e_animacao_funcionam_e_o_render_espera() {
-        let m = Model::default();
+    fn os_workspaces_de_uv_escultura_animacao_e_render_funcionam() {
+        let mut m = Model::default();
         assert_eq!(m.frame, 1);
         assert!(!m.playing);
         assert_eq!(Shade::Solid.next(), Shade::Wire);
@@ -4153,7 +4829,10 @@ mod tests {
         assert!(Workspace::Sculpt.available());
         assert!(Workspace::Uv.available());
         assert!(Workspace::Animation.available());
-        assert!(!Workspace::Render.available(), "o render de produção continua em breve");
+        assert!(Workspace::Render.available(), "o render de software está disponível");
+        m.set_workspace(Workspace::Render);
+        assert_eq!(m.workspace, Workspace::Render);
+        assert!(!m.status.contains("em breve"), "{}", m.status);
     }
 
     #[test]
@@ -4454,5 +5133,203 @@ mod tests {
         assert!(m.add_from_gltf(&bad).is_err());
         assert_eq!(m.scene.main.objects.len(), objects);
         assert_eq!((m.scene.main.can_undo(), m.scene.main.can_redo()), stacks);
+    }
+
+    #[test]
+    fn booleano_tem_alvo_padrao_entre_malhas_e_aplica_subtracao() {
+        let mut m = Model::default();
+        let cube = m.scene.main.active_object_id().expect("cubo");
+        assert_eq!(default_boolean_target(&m.scene.main, cube), 0, "sem outra malha o alvo padrão é sem alvo");
+        let empty = m.scene.main.add_empty("vazio", V3::default());
+        m.scene.main.select_only(cube);
+        assert_eq!(default_boolean_target(&m.scene.main, cube), 0, "vazio não é alvo de booleano");
+        let sphere = m.scene.main.add_primitive(Primitive::Sphere, 1.5);
+        m.scene.main.object_mut(sphere).unwrap().transform.location = v3(1.0, 0.0, 0.0);
+        assert_eq!(default_boolean_target(&m.scene.main, cube), sphere);
+        assert_eq!(default_boolean_target(&m.scene.main, sphere), cube);
+        assert!(empty != cube);
+        assert_eq!(BooleanOp::ALL.len(), 3);
+        for op in BooleanOp::ALL {
+            assert!(!op.label().is_empty());
+            assert!(!op.icon().is_empty());
+        }
+        assert_eq!(Modifier::Boolean { op: BooleanOp::Subtract, with: sphere }.label(), "booleano");
+        let before = m.scene.main.eval_mesh(cube).unwrap();
+        m.scene.main.clear_history();
+        m.scene.main.add_modifier(cube, Modifier::Boolean { op: BooleanOp::Subtract, with: sphere });
+        let after = m.scene.main.eval_mesh(cube).unwrap();
+        assert!(after.signed_volume() < before.signed_volume() - 0.1, "subtrair a esfera tira volume do cubo: {} vs {}", after.signed_volume(), before.signed_volume());
+        assert!(m.scene.main.undo(), "adicionar o modificador é um passo de desfazer");
+        assert_eq!(m.scene.main.object(cube).unwrap().modifiers.len(), 0);
+    }
+
+    #[test]
+    fn faca_ferramenta_e_plano_de_camera_perspectiva_e_ortografica() {
+        assert_eq!(Tool::ALL.len(), 9);
+        assert!(Tool::ALL.contains(&Tool::Knife));
+        assert_eq!(Tool::Knife.label(), "faca");
+        assert_eq!(Tool::Knife.glyph(), icons::SLASH);
+        assert!(Tool::Knife.tip().contains("Faca (K)"));
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(800.0, 600.0));
+        let start = egui::pos2(300.0, 320.0);
+        let end = egui::pos2(520.0, 320.0);
+
+        let persp = Camera { target: V3::default(), yaw: 0.4, pitch: 0.3, distance: 6.0, fov: 42.0, ortho: false };
+        let (p, n) = knife_plane(&persp, rect, start, end).expect("plano perspectiva");
+        let (o1, d1) = persp.ray(start.x - rect.left(), start.y - rect.top(), rect.width(), rect.height());
+        let (o2, d2) = persp.ray(end.x - rect.left(), end.y - rect.top(), rect.width(), rect.height());
+        assert!((o1 - o2).len() < 1e-5, "origens iguais no olho");
+        assert!((p - persp.eye()).len() < 1e-4, "o plano passa pelo olho");
+        assert!((n.len() - 1.0).abs() < 1e-4);
+        assert!(n.dot(d1).abs() < 1e-4 && n.dot(d2).abs() < 1e-4, "normal perpendicular às duas direções");
+
+        let ortho = Camera { ortho: true, ..persp };
+        let (p2, n2) = knife_plane(&ortho, rect, start, end).expect("plano ortográfico");
+        let (oo1, od1) = ortho.ray(start.x - rect.left(), start.y - rect.top(), rect.width(), rect.height());
+        let (oo2, od2) = ortho.ray(end.x - rect.left(), end.y - rect.top(), rect.width(), rect.height());
+        assert!(od1.dot(od2) > 0.9999, "direções iguais na ortográfica");
+        assert!((p2 - oo1).len() < 1e-5, "o ponto do plano é a origem do primeiro raio");
+        assert!((n2.len() - 1.0).abs() < 1e-4);
+        assert!(n2.dot(od1).abs() < 1e-4);
+        assert!(n2.dot(oo2 - oo1).abs() < 1e-4);
+
+        assert!(knife_plane(&persp, rect, start, start).is_none(), "linha nula não corta");
+        assert!(knife_plane(&ortho, rect, start, start).is_none(), "linha nula não corta");
+    }
+
+    #[test]
+    fn faca_corta_o_cubo_em_um_passo_e_linha_fora_nao_suja_o_desfazer() {
+        let mut m = Model::default();
+        let id = m.scene.main.active_object_id().expect("cubo");
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        m.scene.main.clear_history();
+        let before = m.scene.main.object_mesh(id).unwrap().clone();
+        assert_eq!(m.scene.mode, ObjectMode::Object);
+        let n = m.knife_cut(egui::pos2(300.0, 300.0), egui::pos2(500.0, 300.0), rect);
+        assert!(n > 0, "a linha pelo centro deveria cortar o cubo: {}", m.status);
+        assert_eq!(m.scene.mode, ObjectMode::Edit, "em modo objeto a faca entra em edição");
+        assert!(m.scene.edit_object == Some(id));
+        assert_eq!(m.tool, Tool::Knife);
+        assert!(m.status.contains("face(s) cortada(s)"), "{}", m.status);
+        let after = m.scene.main.object_mesh(id).unwrap();
+        assert!(after.faces.len() > before.faces.len());
+        assert!(m.dirty);
+        assert!(m.scene.main.undo());
+        let back = m.scene.main.object_mesh(id).unwrap();
+        assert_eq!(back.faces.len(), before.faces.len(), "desfazer restaura as faces");
+        assert_eq!(back.verts.len(), before.verts.len(), "desfazer restaura os vértices");
+        assert!(!m.scene.main.can_undo(), "o corte é um passo só");
+
+        // a line near the top-left corner misses the cube entirely
+        m.scene.main.clear_history();
+        let miss = m.knife_cut(egui::pos2(5.0, 5.0), egui::pos2(25.0, 6.0), rect);
+        assert_eq!(miss, 0);
+        assert!(!m.scene.main.can_undo(), "linha fora não empilha snapshot");
+        assert!(m.status.contains("nenhuma") || m.status.contains("não cruza"), "{}", m.status);
+    }
+
+    #[test]
+    fn downsample_box_filtra_rgba_e_preserva_alfa() {
+        let src = [
+            10, 20, 30, 255, 30, 40, 50, 255, //
+            50, 60, 70, 255, 90, 100, 110, 255,
+        ];
+        let out = downsample_rgba(&src, 2, 2, 2);
+        assert_eq!(out, vec![45, 55, 65, 255]);
+        // one opaque red pixel + three transparent: premultiplied average
+        // keeps red at full strength and alpha at a quarter.
+        let mixed = [255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let out = downsample_rgba(&mixed, 2, 2, 2);
+        assert_eq!(out, vec![255, 0, 0, 64]);
+        assert_eq!(downsample_rgba(&out, 1, 1, 1), out);
+    }
+
+    #[test]
+    fn render_still_respeita_dimensoes_fundo_alpha_e_aa() {
+        let m = Model::default();
+        let dark = RenderSettings { width: 160, height: 90, aa: 2, background: RenderBackground::Dark };
+        let img = m.render_still(&dark);
+        assert_eq!(img.len(), 160 * 90 * 4);
+        let corner = [img[0], img[1], img[2], img[3]];
+        assert_eq!(corner[3], 255, "fundo escuro opaco");
+        assert!(corner[0] < 40 && corner[1] < 40 && corner[2] < 40, "fundo escuro: {corner:?}");
+        let ci = (45 * 160 + 80) * 4;
+        let center = [img[ci], img[ci + 1], img[ci + 2], img[ci + 3]];
+        assert_eq!(center[3], 255);
+        assert!(center[..3] != corner[..3], "o cubo aparece no centro");
+
+        let light = RenderSettings { background: RenderBackground::Light, ..dark.clone() };
+        let img_light = m.render_still(&light);
+        assert_eq!(img_light.len(), img.len());
+        assert!(img_light[0] > 200 && img_light[1] > 200 && img_light[2] > 200, "fundo claro");
+
+        let transparent = RenderSettings { background: RenderBackground::Transparent, ..dark.clone() };
+        let img_t = m.render_still(&transparent);
+        assert_eq!(img_t.len(), img.len());
+        assert_eq!(&img_t[3..4], &[0], "fundo transparente preserva alfa 0");
+        assert_eq!(img_t[ci + 3], 255, "o cubo continua opaco");
+
+        let aa1 = RenderSettings { aa: 1, ..dark.clone() };
+        let aa4 = RenderSettings { aa: 4, ..dark };
+        assert_eq!(m.render_still(&aa1).len(), 160 * 90 * 4, "AA não muda dimensões");
+        assert_eq!(m.render_still(&aa4).len(), 160 * 90 * 4, "AA não muda dimensões");
+
+        // preview is capped at 960 px on the largest side, final keeps size
+        assert_eq!(preview_size(1920, 1080), (960, 540));
+        assert_eq!(preview_size(640, 480), (640, 480));
+        assert_eq!(preview_size(1080, 1920), (540, 960));
+    }
+
+    #[test]
+    fn salvar_png_do_render_usa_dimensoes_e_alfa_do_render_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("Modelos/quadro.png");
+        let mut m = Model::default();
+        m.set_workspace(Workspace::Render);
+        m.render = RenderSettings { width: 64, height: 36, aa: 1, background: RenderBackground::Transparent };
+        m.save_png(&path).unwrap();
+        assert!(path.is_file());
+        let img = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (64, 36));
+        assert_eq!(img.get_pixel(0, 0)[3], 0, "canto transparente no PNG");
+        assert_eq!(img.get_pixel(32, 18)[3], 255, "cubo opaco no PNG");
+    }
+
+    #[test]
+    fn exportar_glb_do_modelo_escreve_arquivo_reimportavel() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("Modelos/cena.glb");
+        let m = Model::default();
+        gltf::export_glb(&m.scene.main, &path).unwrap();
+        assert!(path.is_file(), "export_glb grava na pasta Modelos");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..4], b"glTF");
+        let scene = gltf::parse_bytes(&bytes, None).unwrap();
+        assert!(!scene.meshes.is_empty(), "o GLB exportado tem malha");
+    }
+
+    #[test]
+    fn os_seis_pinceis_de_escultura_estao_na_ui_e_tem_rotulos_proprios() {
+        assert_eq!(SculptBrush::ALL.len(), 6);
+        let labels: HashSet<&str> = SculptBrush::ALL.iter().map(|b| b.label()).collect();
+        assert_eq!(labels.len(), 6, "cada pincel tem um rótulo");
+        for b in [SculptBrush::Inflate, SculptBrush::Smooth, SculptBrush::Grab, SculptBrush::Draw, SculptBrush::Flatten, SculptBrush::Pinch] {
+            assert!(SculptBrush::ALL.contains(&b));
+        }
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        for brush in SculptBrush::ALL {
+            let mut m = Model::default();
+            let id = m.scene.main.active_object_id().expect("cubo");
+            m.scene.main.clear_history();
+            m.sculpt.brush = brush;
+            m.sculpt.radius = 3.0;
+            m.sculpt.strength = 0.5;
+            let n = m.sculpt_dab(egui::pos2(400.0, 300.0), rect, v3(0.4, 0.0, 0.0), true);
+            m.end_gesture();
+            assert!(n > 0, "o pincel {} deveria tocar o cubo", brush.label());
+            let moved = m.scene.main.object_mesh(id).map(|bm| bm.verts.len()).unwrap_or(0);
+            assert!(moved > 0);
+            assert!(m.dirty, "{} marca sujo", brush.label());
+        }
     }
 }

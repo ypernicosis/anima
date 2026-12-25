@@ -2,7 +2,7 @@
 //! book read gets, with its first highlight or excerpt, a note (in
 //! `Livros/`) with the book in its frontmatter, every highlight as a
 //! callout followed by its block id, and the places in a JSON block the
-//! Obsidian reading view hides:
+//! Anima reading view hides:
 //!
 //! ```markdown
 //! > [!grifo|amarelo] cap. 3 · p. 58
@@ -15,8 +15,8 @@
 //! %%
 //! ```
 //!
-//! So the highlights show in Obsidian, reach search and Dataview and can
-//! be linked (`[[Sapiens#^g-7k2]]`). Deleting a callout in Obsidian deletes
+//! So the highlights show in Anima, reach search and Dataview and can
+//! be linked (`[[Sapiens#^g-7k2]]`). Deleting a callout in Anima deletes
 //! the highlight; changing its colour in the header changes it here.
 
 use super::{Locator, Meta};
@@ -257,13 +257,13 @@ mod tests {
         let back = read(&t);
         assert_eq!(back.len(), 2);
         assert_eq!(back.iter().find(|m| m.id == a.id).unwrap().end, 140);
-        // written in the note in Obsidian: kept
+        // written in the note in Anima: kept
         let t = t.replace("# Sapiens\n", "# Sapiens\n\nMinhas impressões.\n");
-        // the colour changed in Obsidian
+        // the colour changed in Anima
         let t = t.replace("[!grifo|azul]", "[!grifo|verde]");
         let back = read(&t);
         assert_eq!(back.iter().find(|m| m.id == b.id).unwrap().color, "verde");
-        // the callout deleted in Obsidian: the highlight goes
+        // the callout deleted in Anima: the highlight goes
         let cut = t.find("> [!grifo|amarelo]").unwrap();
         let id_line = format!("^{}\n", a.id);
         let end = t.find(&id_line).unwrap() + id_line.len();

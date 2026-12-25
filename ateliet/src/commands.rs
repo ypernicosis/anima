@@ -74,8 +74,8 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::Replace, "editor:open-replace", "Substituir na nota atual"),
     (Cmd::Search, "global-search:open", "Busca: Buscar em todos os arquivos"),
     (Cmd::Switcher, "switcher:open", "Navegação: Ir para arquivo"),
-    (Cmd::InsertTemplate, "templater-obsidian:insert-templater", "Templater: Inserir modelo"),
-    (Cmd::NewFromTemplate, "templater-obsidian:create-new-note-from-template", "Templater: Nova nota a partir de modelo"),
+    (Cmd::InsertTemplate, "templater-anima:insert-templater", "Templater: Inserir modelo"),
+    (Cmd::NewFromTemplate, "templater-anima:create-new-note-from-template", "Templater: Nova nota a partir de modelo"),
     (Cmd::ToggleLeft, "app:toggle-left-sidebar", "Alternar barra lateral esquerda"),
     (Cmd::ToggleRight, "app:toggle-right-sidebar", "Alternar painel direito"),
     (Cmd::Settings, "app:open-settings", "Abrir configurações"),
@@ -111,7 +111,7 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::FlipPanes, "ateliet:flip-panes", "Painéis: alternar entre lado a lado e um em cima do outro"),
     (Cmd::ClosePane, "ateliet:close-pane", "Painéis: fechar o painel em uso"),
     (Cmd::JoinPanes, "ateliet:join-panes", "Painéis: juntar todos"),
-    (Cmd::ReplaceTemplates, "templater-obsidian:replace-in-file-templater", "Templater: Substituir templates na nota"),
+    (Cmd::ReplaceTemplates, "templater-anima:replace-in-file-templater", "Templater: Substituir templates na nota"),
     (Cmd::Effect, "ateliet:effect", "Aparência: Alternar o efeito de impressão do fundo"),
     (Cmd::NextScene, "ateliet:next-scene", "Aparência: Próxima cena de fundo"),
     (Cmd::NextTab, "workspace:next-tab", "próxima aba"),
@@ -238,7 +238,7 @@ fn key_from_name(k: &str) -> Option<Key> {
     })
 }
 
-/// Custom shortcuts from `hotkeys.json` (Obsidian's format).
+/// Custom shortcuts from `hotkeys.json` (Anima's format).
 pub fn load_hotkeys(cfg: &VaultConfig) -> Vec<(String, KeyboardShortcut)> {
     let v = cfg.read("hotkeys.json");
     let mut out = Vec::new();
@@ -495,7 +495,7 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
             run(app, ctx, *c);
             return;
         }
-        if let Some(path) = id.strip_prefix("templater-obsidian:") {
+        if let Some(path) = id.strip_prefix("templater-anima:") {
             if app.vault.as_ref().is_some_and(|v| v.abs(path).is_file()) {
                 let new_note = app.tabs.is_empty();
                 app.run_template(ctx, path, new_note);
@@ -647,7 +647,7 @@ pub fn show_palette(app: &mut App, ctx: &egui::Context) {
                     let path = if t.to_lowercase().ends_with(".md") { t.clone() } else { format!("{t}.md") };
                     let name = format!("Templater: Inserir {}", vault::basename(&path).trim_end_matches(".md"));
                     if let Some(score) = fuzzy(&pal.query, &name) {
-                        let id = format!("templater-obsidian:{path}");
+                        let id = format!("templater-anima:{path}");
                         let sc = app.hotkeys.iter().find(|(h, _)| *h == id).map(|(_, k)| ctx.format_shortcut(k)).unwrap_or_default();
                         items.push(Item { score, group: Group::Note, title: name, note: sc, choice: Choice::Template(path, app.tabs.is_empty()) });
                     }

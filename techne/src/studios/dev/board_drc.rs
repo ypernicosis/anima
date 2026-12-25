@@ -21,6 +21,7 @@ pub fn run(pcb: &Pcb, rules: &DrcRules) -> DrcReport {
 }
 
 /// Human-readable label (lowercase, house voice) for each rule id.
+#[allow(dead_code)]
 pub fn rule_label(rule: &str) -> &'static str {
     match rule {
         "fora_da_placa" => "fora da placa",
@@ -33,12 +34,28 @@ pub fn rule_label(rule: &str) -> &'static str {
         "via_anel" => "anel mínimo de via",
         "pad_tamanho" => "tamanho mínimo de pad",
         "borda" => "distância da borda",
-        "ratsnest" => "conexões sem trilha",
+        "ratsnest" | "conexoes_abertas" => "conexões abertas",
+        "curto" => "curto entre redes",
+        "clearance_trilha_via" => "clearance trilha-via",
+        "clearance_via_pad" => "clearance via-pad",
+        "clearance_via_via" => "clearance via-via",
+        "furo" => "furo de pad inválido",
+        "ref_duplicada" => "referência duplicada",
+        "pino_solto" => "pino solto",
+        "fio_solto" => "fio solto",
+        "rotulo_solto" => "rótulo solto",
+        "conflito_de_driver" => "conflito de driver",
+        "rede_sem_driver" => "rede sem driver",
+        "paridade_sem_pegada" => "componente sem pegada",
+        "paridade_extra" => "pegada fora do esquema",
+        "paridade_rede" => "rede divergente",
+        "paridade_valor" => "valor divergente",
         _ => "outra regra",
     }
 }
 
 /// One line per rule with at least one violation, sorted by rule id.
+#[allow(dead_code)]
 pub fn report_lines(report: &DrcReport) -> Vec<String> {
     report
         .by_rule

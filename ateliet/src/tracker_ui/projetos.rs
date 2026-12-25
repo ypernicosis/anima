@@ -636,7 +636,7 @@ pub fn side_ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, to
         }
         ui.add_space(16.0);
         ui.label(
-            RichText::new("Cada projeto é uma nota: as etapas dão o progresso, as sessões dão o ritmo. O resto fica legível no Obsidian.")
+            RichText::new("Cada projeto é uma nota: as etapas dão o progresso, as sessões dão o ritmo. O resto fica legível no Anima.")
                 .font(FontId::proportional(10.0))
                 .color(p.faint),
         );

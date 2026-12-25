@@ -81,7 +81,10 @@ fn quarteirao() -> Project {
 }
 
 fn main() {
-    let dir = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("exemplos"));
+    let dir = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("exemplos"));
     let files = [
         ("cidade.tcena", cidade("cidade do cais", false)),
         ("cidade_hora_azul.tcena", cidade("cidade — hora azul", true)),

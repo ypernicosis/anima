@@ -3,7 +3,7 @@
 //! A *studio* is a craft (literature, visual, cinema, audio, dev). A *work*
 //! is the final product being assembled — a book, a film, a game, a board —
 //! and it links one product from each studio that takes part in it. The
-//! registry lives in `.obsidian/techne/obras.json`; collecting a work copies
+//! registry lives in `.anima/techne/obras.json`; collecting a work copies
 //! the linked products into `Obras/<slug>/`, the folder that leaves the app.
 
 use serde::{Deserialize, Serialize};
@@ -254,7 +254,7 @@ pub fn slug(title: &str) -> String {
 impl Works {
     /// Where the registry lives in the vault.
     pub fn path(root: &Path) -> PathBuf {
-        root.join(".obsidian").join("techne").join("obras.json")
+        crate::vault::config_dir(root).join("techne").join("obras.json")
     }
 
     pub fn load(root: &Path) -> Works {
@@ -389,7 +389,7 @@ mod tests {
 
     fn root() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(d.path().join(".obsidian")).unwrap();
+        std::fs::create_dir_all(crate::vault::config_dir(d.path())).unwrap();
         d
     }
 

@@ -36,7 +36,7 @@ pub fn daily_note_path(date: NaiveDate, format: &str, folder: &str, loc: &Locale
     }
 }
 
-/// Words as Obsidian counts them: runs of letters/digits (CJK characters one by one), frontmatter excluded.
+/// Words as Anima counts them: runs of letters/digits (CJK characters one by one), frontmatter excluded.
 pub fn count_words(text: &str) -> usize {
     let body = match crate::syntax::frontmatter(text) {
         Some(f) => &text[f.block.end.min(text.len())..],

@@ -1,41 +1,29 @@
 //! Object animation: transform keyframes on a time axis.
 //!
+//! The keyframe engine lives in the shared [`crate::anim`] module now. This
+//! module keeps the `.tmodel` vocabulary (`AnimTrack`, `Keyframe`, `Interp`)
+//! as re-exports so existing model files and callers keep working, and adds
+//! the transform-specific [`Keyframe`] wrapper around the shared easing rules.
+//!
 //! Every object owns one [`AnimTrack`]: a list of keys sorted by time, each
 //! holding the full transform (location, Euler rotation in degrees, scale)
 //! plus the interpolation used from that key to the next one:
 //!
 //! - **linear**   — straight lerp;
 //! - **ease**     — smoothstep, zero velocity at both keys;
-//! - **constant** — hold the value until the next key (a step).
+//! - **constant** — hold the value until the next key (a step);
+//! - **bezier**   — cubic curve shaped by the key's `ease` handles.
 //!
 //! [`AnimTrack::evaluate`] clamps outside the keyed range (first key before,
 //! last key after), which is what a timeline playhead wants when it runs past
 //! the last key.
 
 use super::scene::Transform;
+use crate::anim::{interpolate_progress, AnimValue, Track, TrackKey};
+pub use crate::anim::{ease, Interp};
+use crate::motion::EaseCurve;
 use motor::math::{v3, V3};
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Interp {
-    #[default]
-    Linear,
-    Ease,
-    Constant,
-}
-
-impl Interp {
-    pub const ALL: [Interp; 3] = [Interp::Linear, Interp::Ease, Interp::Constant];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Interp::Linear => "linear",
-            Interp::Ease => "suave",
-            Interp::Constant => "constante",
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Keyframe {
@@ -45,6 +33,19 @@ pub struct Keyframe {
     pub scale: [f32; 3],
     #[serde(default)]
     pub interp: Interp,
+    /// Outgoing Bezier handles (normalized cubic curve control points) for
+    /// `Interp::Bezier`; absent on older files and non-Bezier keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<EaseCurve>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct TransformValue(Transform);
+
+impl AnimValue for TransformValue {
+    fn lerp(self, other: Self, t: f32) -> Self {
+        TransformValue(lerp_transform(&self.0, &other.0, t))
+    }
 }
 
 impl Keyframe {
@@ -55,6 +56,22 @@ impl Keyframe {
             rotation: t.rotation.to_arr(),
             scale: t.scale.to_arr(),
             interp,
+            ease: if interp == Interp::Bezier {
+                Some(EaseCurve::EASE_IN_OUT)
+            } else {
+                None
+            },
+        }
+    }
+
+    pub fn with_ease(time: f32, t: &Transform, ease: EaseCurve) -> Keyframe {
+        Keyframe {
+            time,
+            location: t.location.to_arr(),
+            rotation: t.rotation.to_arr(),
+            scale: t.scale.to_arr(),
+            interp: Interp::Bezier,
+            ease: Some(ease),
         }
     }
 
@@ -65,12 +82,16 @@ impl Keyframe {
             scale: v3(self.scale[0], self.scale[1], self.scale[2]),
         }
     }
-}
 
-/// Smoothstep: `3t² - 2t³`, zero slope at 0 and 1.
-pub fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    #[allow(dead_code)]
+    fn to_generic(&self) -> TrackKey<TransformValue> {
+        TrackKey {
+            time: self.time,
+            value: TransformValue(self.transform()),
+            interp: self.interp,
+            ease: self.ease.clone(),
+        }
+    }
 }
 
 pub fn lerp_transform(a: &Transform, b: &Transform, t: f32) -> Transform {
@@ -147,6 +168,42 @@ impl AnimTrack {
         self.keys.iter().find(|k| (k.time - time).abs() < 1e-3)
     }
 
+    pub fn key_at_mut(&mut self, time: f32) -> Option<&mut Keyframe> {
+        self.keys.iter_mut().find(|k| (k.time - time).abs() < 1e-3)
+    }
+
+    /// Changes the interpolation leaving the key at `time`.
+    pub fn set_interp_at(&mut self, time: f32, interp: Interp) -> bool {
+        let Some(k) = self.key_at_mut(time) else { return false };
+        k.interp = interp;
+        if interp == Interp::Bezier && k.ease.is_none() {
+            k.ease = Some(EaseCurve::EASE_IN_OUT);
+        } else if interp != Interp::Bezier {
+            k.ease = None;
+        }
+        true
+    }
+
+    /// Sets the outgoing Bezier handles (x1,y1,x2,y2 normalized to the
+    /// segment) of the key at `time`, promoting it to `Interp::Bezier`.
+    pub fn set_bezier_at(&mut self, time: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> bool {
+        let Some(k) = self.key_at_mut(time) else { return false };
+        k.interp = Interp::Bezier;
+        k.ease = Some(EaseCurve::Bezier {
+            x1: x1.clamp(0.0, 1.0),
+            y1,
+            x2: x2.clamp(0.0, 1.0),
+            y2,
+        });
+        true
+    }
+
+    /// Copies the track into the generic shared channel form.
+    #[allow(dead_code)]
+    fn to_track(&self) -> Track<TransformValue> {
+        Track { keys: self.keys.iter().map(Keyframe::to_generic).collect() }
+    }
+
     /// Evaluates the track at `time` (seconds). `None` only when there are no
     /// keys; before the first key and after the last one the value is clamped.
     pub fn evaluate(&self, time: f32) -> Option<Transform> {
@@ -166,11 +223,7 @@ impl AnimTrack {
         let b = &self.keys[(i + 1).min(self.keys.len() - 1)];
         let span = (b.time - a.time).max(1e-6);
         let raw = ((time - a.time) / span).clamp(0.0, 1.0);
-        let t = match a.interp {
-            Interp::Linear => raw,
-            Interp::Ease => ease(raw),
-            Interp::Constant => 0.0,
-        };
+        let t = interpolate_progress(a.interp, a.ease.as_ref(), raw);
         Some(Transform {
             location: lerp_v(a.location, b.location, t),
             rotation: lerp_v(a.rotation, b.rotation, t),
@@ -294,7 +347,7 @@ mod tests {
             tr.keys.iter().map(|k| k.time).collect::<Vec<_>>(),
             vec![0.0, 1.0, 2.0]
         );
-        // 0 -> 1 rises 0..1, then 1 -> 2 rises 1..4 (faster)
+        // 0 -> 1 rises 0..1, then 0 -> 1 rises 1..4 (faster)
         let a = tr.evaluate(0.5).unwrap();
         let b = tr.evaluate(1.5).unwrap();
         assert!((a.location.x - 0.5).abs() < 1e-4);
@@ -337,5 +390,22 @@ mod tests {
             r#"{"keys":[{"time":0.0,"location":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]}]}"#;
         let parsed: AnimTrack = serde_json::from_str(minimal).unwrap();
         assert_eq!(parsed.keys[0].interp, Interp::Linear);
+        assert!(parsed.keys[0].ease.is_none());
+    }
+
+    #[test]
+    fn bezier_com_alcas_entra_e_sobrevive_ao_json() {
+        let mut tr = track_with(Interp::Linear);
+        // 0 -> 2 advances 0..4; pull handles up to anticipate
+        assert!(tr.set_bezier_at(0.0, 0.1, 0.9, 0.2, 1.0));
+        assert_eq!(tr.key_at(0.0).unwrap().interp, Interp::Bezier);
+        let mid = tr.evaluate(1.0).unwrap();
+        assert!(mid.location.x > 2.6, "alça adianta o meio: {:?}", mid.location);
+        let json = serde_json::to_string(&tr).unwrap();
+        let back: AnimTrack = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, tr);
+        // generic track conversion yields the same evaluation
+        let generic = tr.to_track();
+        assert!((generic.evaluate(1.0).unwrap().0.location.x - mid.location.x).abs() < 1e-4);
     }
 }

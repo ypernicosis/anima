@@ -820,8 +820,8 @@ fn file_de_outro_cofre_deriva_o_cofre_e_continua_nele() {
     let home = Home::new("file-cofre");
     let vault_a = home.dir.join("cofre-a");
     let vault_b = home.dir.join("cofre-b");
-    std::fs::create_dir_all(vault_a.join(".obsidian")).unwrap();
-    std::fs::create_dir_all(vault_b.join(".obsidian")).unwrap();
+    std::fs::create_dir_all(vault_a.join(anima_core::CONFIG_DIR)).unwrap();
+    std::fs::create_dir_all(vault_b.join(anima_core::CONFIG_DIR)).unwrap();
     let sub = vault_b.join("sub").join("notas");
     std::fs::create_dir_all(&sub).unwrap();
     let nota = sub.join("ideia.md");
@@ -854,7 +854,7 @@ fn file_de_outro_cofre_deriva_o_cofre_e_continua_nele() {
         vault_a_c.to_string_lossy()
     );
 
-    // abre uma nota aninhada do cofre B: o cofre derivado pelo .obsidian vale
+    // abre uma nota aninhada do cofre B: o cofre derivado pela pasta de configuração vale
     limpa_args_do_modo(&home);
     let out = home
         .animate()

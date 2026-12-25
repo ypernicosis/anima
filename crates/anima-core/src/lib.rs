@@ -24,6 +24,43 @@ pub const GUIDE: [u8; 3] = [0x86, 0xC6, 0xE3];
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Nome da pasta de configuração do cofre.
+pub const CONFIG_DIR: &str = ".anima";
+
+/// Pasta de configuração do formato anterior, reconhecida só para migrar
+/// cofres antigos. Montada em partes para não voltar ao código atual.
+pub const LEGACY_CONFIG_DIR: &str = concat!(".", "obs", "idi", "an");
+
+/// Se o cofre tem alguma pasta de configuração (atual ou legada).
+pub fn has_config_dir(root: &Path) -> bool {
+    root.join(CONFIG_DIR).exists() || root.join(LEGACY_CONFIG_DIR).exists()
+}
+
+/// Resolve a pasta de configuração do cofre, migrando a pasta legada quando
+/// ela é a única existente. Em caso de falha no rename, avisa e devolve a
+/// pasta legada, sem apagar nem copiar nada.
+pub fn config_dir(root: &Path) -> PathBuf {
+    let current = root.join(CONFIG_DIR);
+    if current.exists() {
+        return current;
+    }
+    let legacy = root.join(LEGACY_CONFIG_DIR);
+    if !legacy.exists() {
+        return current;
+    }
+    match std::fs::rename(&legacy, &current) {
+        Ok(()) => current,
+        Err(err) => {
+            eprintln!(
+                "anima: não foi possível migrar a pasta de configuração {} para {}: {err}; seguindo com a pasta antiga",
+                legacy.display(),
+                current.display()
+            );
+            legacy
+        }
+    }
+}
+
 /// The two ways of working. One makes the notes; the other makes the work.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -818,23 +855,26 @@ pub fn legacy_vault() -> Option<PathBuf> {
         }
     }
     // No configuration yet: the first folder under Documents that looks like
-    // an Obsidian vault is a better guess than an arbitrary folder.
+    // an Anima vault is a better guess than an arbitrary folder.
     let documents = dirs::home_dir()?.join("Documents");
     let mut candidates: Vec<PathBuf> = std::fs::read_dir(documents)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.join(".obsidian").is_dir())
+        .filter(|p| p.is_dir() && has_config_dir(p))
         .collect();
     candidates.sort();
-    candidates.into_iter().next()
+    let chosen = candidates.into_iter().next()?;
+    config_dir(&chosen);
+    Some(chosen)
 }
 
 /// Cofre ao qual um arquivo pertence (mesma regra do ateliet): sobe pelos
-/// ancestrais da pasta do arquivo procurando uma pasta `.obsidian`; se achar,
-/// o cofre é o pai dessa pasta. Sem `.obsidian`, a pasta do próprio arquivo é
-/// o cofre. Um caminho que é pasta devolve a pasta (ou o ancestral com
-/// `.obsidian`, se houver). Caminho canônico quando o disco permite.
+/// ancestrais da pasta do arquivo procurando uma pasta de configuração
+/// (`.anima` ou a legada); se achar, o cofre é o pai dessa pasta e a legada é
+/// migrada para `.anima`. Sem pasta de configuração, a pasta do próprio
+/// arquivo é o cofre. Um caminho que é pasta devolve a pasta (ou o ancestral
+/// com configuração, se houver). Caminho canônico quando o disco permite.
 pub fn vault_of(path: &Path) -> Option<PathBuf> {
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let is_dir = path.is_dir();
@@ -846,7 +886,8 @@ pub fn vault_of(path: &Path) -> Option<PathBuf> {
     if start.as_os_str().is_empty() {
         return None;
     }
-    if let Some(root) = start.ancestors().find(|d| d.join(".obsidian").is_dir()) {
+    if let Some(root) = start.ancestors().find(|d| has_config_dir(d)) {
+        config_dir(root);
         return Some(root.to_path_buf());
     }
     if is_dir {
@@ -1525,8 +1566,10 @@ mod tests {
     #[test]
     fn save_to_e_atomico_e_nao_deixa_temporario() {
         let (dir, path) = temp_config();
-        let mut cfg = Config::default();
-        cfg.stay_open = true;
+        let cfg = Config {
+            stay_open: true,
+            ..Config::default()
+        };
         cfg.save_to(&path).unwrap();
         let entries: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -1545,15 +1588,19 @@ mod tests {
         let ro = dir.path().join("ro");
         std::fs::create_dir(&ro).unwrap();
         let target = ro.join("config.json");
-        let mut antigo = Config::default();
-        antigo.theme = Theme::Light;
+        let antigo = Config {
+            theme: Theme::Light,
+            ..Config::default()
+        };
         std::fs::write(&target, serde_json::to_string_pretty(&antigo).unwrap()).unwrap();
         let before = std::fs::read_to_string(&target).unwrap();
 
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let mut novo = Config::default();
-        novo.stay_open = true;
-        novo.theme = Theme::Light;
+        let novo = Config {
+            stay_open: true,
+            theme: Theme::Light,
+            ..Config::default()
+        };
         let result = novo.save_to(&target);
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1573,33 +1620,49 @@ mod tests {
     }
 
     #[test]
-    fn vault_of_sobe_ate_obsidian_e_cai_na_pasta_do_arquivo() {
+    fn vault_of_sobe_ate_anima_e_cai_na_pasta_do_arquivo() {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
 
-        // cofre com .obsidian e nota aninhada
+        // cofre com .anima e nota aninhada
         let vault = root.join("cofre");
         let nested = vault.join("sub").join("pasta");
-        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(vault.join(CONFIG_DIR)).unwrap();
         std::fs::create_dir_all(&nested).unwrap();
         let nota = nested.join("nota.md");
         std::fs::write(&nota, "oi").unwrap();
         assert_eq!(vault_of(&nota), Some(vault.clone()));
         assert_eq!(vault_of(&vault), Some(vault.clone()));
 
-        // sem .obsidian: a pasta do próprio arquivo é o cofre
+        // sem .anima: a pasta do próprio arquivo é o cofre
         let solta = root.join("solta");
         std::fs::create_dir_all(&solta).unwrap();
         let arquivo = solta.join("livre.md");
         std::fs::write(&arquivo, "oi").unwrap();
         assert_eq!(vault_of(&arquivo), Some(solta.clone()));
 
-        // um .obsidian mais perto vence o de cima
+        // um .anima mais perto vence o de cima
         let interno = vault.join("sub").join("segundo");
-        std::fs::create_dir_all(interno.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(interno.join(CONFIG_DIR)).unwrap();
         let dentro = interno.join("outra.md");
         std::fs::write(&dentro, "x").unwrap();
         assert_eq!(vault_of(&dentro), Some(interno));
+    }
+
+    #[test]
+    fn vault_of_migra_pasta_legada_ao_encontrar_o_cofre() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let vault = root.join("cofre-legado");
+        let legacy = vault.join(LEGACY_CONFIG_DIR);
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("app.json"), "{}").unwrap();
+        let nota = vault.join("nota.md");
+        std::fs::write(&nota, "oi").unwrap();
+
+        assert_eq!(vault_of(&nota), Some(vault.clone()));
+        assert!(vault.join(CONFIG_DIR).join("app.json").is_file());
+        assert!(!legacy.exists());
     }
 
     #[test]

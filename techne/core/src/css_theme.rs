@@ -1,5 +1,5 @@
 //! What a community theme (or a CSS snippet) sets that a native interface
-//! can use: the colour variables of Obsidian's palette
+//! can use: the colour variables of Anima's palette
 //! (`--background-primary`, `--text-normal`, `--interactive-accent`…) for
 //! the light and the dark mode, with `var()`, `calc()`, `rgb()`/`hsl()` and
 //! the accent's `--accent-h/s/l` worked out; the typography and spacing of
@@ -436,7 +436,7 @@ pub fn var_color(vars: &Vars, name: &str) -> Option<[u8; 4]> {
     color(&resolve(vars, v, 0)?)
 }
 
-/// The variables Obsidian itself provides from the accent colour.
+/// The variables Anima itself provides from the accent colour.
 pub fn accent_vars(rgb: [u8; 3]) -> Vars {
     let (r, g, b) = (rgb[0] as f64 / 255.0, rgb[1] as f64 / 255.0, rgb[2] as f64 / 255.0);
     let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));

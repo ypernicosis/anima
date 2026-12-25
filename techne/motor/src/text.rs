@@ -1,6 +1,8 @@
 //! Type for the engine's labels: the ateliet voice — small caps, wide tracking,
 //! a hairline rule. Rendered with `ab_glyph` straight into the frame buffer.
 
+#![allow(clippy::too_many_arguments)]
+
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 
 pub struct Face<'a> {
@@ -9,7 +11,9 @@ pub struct Face<'a> {
 
 impl<'a> Face<'a> {
     pub fn new(bytes: &'a [u8]) -> Option<Face<'a>> {
-        FontRef::try_from_slice(bytes).ok().map(|font| Face { font })
+        FontRef::try_from_slice(bytes)
+            .ok()
+            .map(|font| Face { font })
     }
 
     /// Draws `text` with the baseline at `y`; returns the advance width.
@@ -44,7 +48,8 @@ impl<'a> Face<'a> {
                     let i = (py as usize * w + px as usize) * 4;
                     for c in 0..3 {
                         let dst = buf[i + c] as f32 / 255.0;
-                        buf[i + c] = (((dst * (1.0 - a)) + color[c] * a).clamp(0.0, 1.0) * 255.0) as u8;
+                        buf[i + c] =
+                            (((dst * (1.0 - a)) + color[c] * a).clamp(0.0, 1.0) * 255.0) as u8;
                     }
                     buf[i + 3] = buf[i + 3].max((a * 255.0) as u8);
                 });
@@ -55,7 +60,16 @@ impl<'a> Face<'a> {
     }
 }
 
-pub fn hairline(buf: &mut [u8], w: usize, h: usize, x0: f32, y0: f32, x1: f32, color: [f32; 3], alpha: f32) {
+pub fn hairline(
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    color: [f32; 3],
+    alpha: f32,
+) {
     let y = y0.round() as i32;
     if y < 0 || y >= h as i32 {
         return;

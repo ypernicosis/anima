@@ -1574,7 +1574,7 @@ impl Tracker {
             ui.add_space(16.0);
             ui.label(RichText::new("Cada hábito é uma nota. O histórico fica na tabela ").font(egui::FontId::proportional(10.5)).color(p.faint));
             ui.label(RichText::new("Registros").font(crate::kit::medium(10.5)).color(p.muted));
-            ui.label(RichText::new("de cada uma, legível no Obsidian.").font(egui::FontId::proportional(10.5)).color(p.faint));
+            ui.label(RichText::new("de cada uma, legível no Anima.").font(egui::FontId::proportional(10.5)).color(p.faint));
         });
     }
 

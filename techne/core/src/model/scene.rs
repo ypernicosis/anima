@@ -615,12 +615,56 @@ impl Main {
     /// The evaluated mesh of an object: the base BMesh plus its modifier
     /// stack. Object mode draws this; edit mode draws the base cage.
     pub fn eval_mesh(&self, id: Id) -> Option<BMesh> {
+        let mut visiting = Vec::new();
+        self.eval_mesh_inner(id, &mut visiting, 0)
+    }
+
+    fn eval_mesh_inner(&self, id: Id, visiting: &mut Vec<Id>, depth: usize) -> Option<BMesh> {
         let obj = self.object(id)?;
         let mesh = self.mesh(obj.mesh?)?;
         if obj.modifiers.is_empty() {
             return Some(mesh.bm.clone());
         }
-        Some(super::modifiers::apply_stack(&mesh.bm, &obj.modifiers))
+        let mut out = mesh.bm.clone();
+        visiting.push(id);
+        for md in &obj.modifiers {
+            match md {
+                Modifier::Boolean { with, .. } => {
+                    // A missing target, non-mesh target, self reference, cycle
+                    // or depth overflow leaves the current mesh untouched.
+                    if let Some(target) = self.eval_boolean_target(id, *with, visiting, depth) {
+                        out = md.apply_with_target(&out, &target);
+                    }
+                }
+                _ => out = md.apply(&out),
+            }
+        }
+        visiting.pop();
+        Some(out)
+    }
+
+    fn eval_boolean_target(&self, current: Id, with: Id, visiting: &mut Vec<Id>, depth: usize) -> Option<BMesh> {
+        const MAX_DEPTH: usize = 16;
+        if with == current || visiting.contains(&with) || depth >= MAX_DEPTH {
+            return None;
+        }
+        let target_obj = self.object(with)?;
+        if target_obj.kind != ObjectKind::Mesh {
+            return None;
+        }
+        let mesh_id = target_obj.mesh?;
+        if self.mesh(mesh_id).is_none() {
+            return None;
+        }
+        let mut target = self.eval_mesh_inner(with, visiting, depth + 1)?;
+        // Bring the target from its local space into the current object's
+        // local space: inv(M_current) * M_target.
+        let current_obj = self.object(current)?;
+        let rel = current_obj.transform.matrix().inverse().mul(&target_obj.transform.matrix());
+        for v in &mut target.verts {
+            v.co = rel.point(v.co);
+        }
+        Some(target)
     }
 
     pub fn object_world(&self, id: Id) -> Option<M4> {
@@ -1018,5 +1062,142 @@ mod tests {
         let p = w.point(v3(1.0, 0.0, 0.0));
         assert!((p.x - 0.0).abs() < 1e-5, "{p:?}");
         assert!((p.y - 1.0).abs() < 1e-5, "{p:?}");
+    }
+
+    #[test]
+    fn booleano_subtrai_o_alvo_e_mantem_a_malha_original() {
+        use crate::model::BooleanOp;
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let b = m.add_primitive(Primitive::Cube, 1.0);
+        m.object_mut(b).unwrap().transform.location = v3(1.0, 0.0, 0.0);
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: b });
+
+        let r = m.eval_mesh(a).unwrap();
+        assert!((r.signed_volume() - 7.5).abs() < 0.05, "volume: {}", r.signed_volume());
+        assert!(r.faces.len() >= 6);
+        assert!(r.edges.len() > 0);
+        assert_eq!(m.object_mesh(a).unwrap().faces.len(), 6, "a malha base fica intacta");
+        assert_eq!(m.object_mesh(b).unwrap().faces.len(), 6);
+    }
+
+    #[test]
+    fn booleano_respeita_transform_do_alvo_e_do_objeto_atual() {
+        use crate::model::BooleanOp;
+
+        // Alvo escalado 2x e deslocado: cubo 1 vira [-0.5, 1.5] x [-1,1]^2,
+        // interseção com o cubo 2 = 1.5*2*2 = 6, subtração = 2.
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let b = m.add_primitive(Primitive::Cube, 1.0);
+        {
+            let o = m.object_mut(b).unwrap();
+            o.transform.location = v3(0.5, 0.0, 0.0);
+            o.transform.scale = v3(2.0, 2.0, 2.0);
+        }
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: b });
+        let r = m.eval_mesh(a).unwrap();
+        assert!((r.signed_volume() - 2.0).abs() < 0.05, "alvo escalado: {}", r.signed_volume());
+
+        // Objeto atual deslocado: A em x=2 cobre [1,3], B em x=2.5 cobre
+        // [2,3] x [-0.5,0.5]^2 no mundo -> em local de A, B cobre
+        // [0,1] x [-0.5,0.5]^2; interseção 1 -> volume 7.
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let b = m.add_primitive(Primitive::Cube, 1.0);
+        m.object_mut(a).unwrap().transform.location = v3(2.0, 0.0, 0.0);
+        m.object_mut(b).unwrap().transform.location = v3(2.5, 0.0, 0.0);
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: b });
+        let r = m.eval_mesh(a).unwrap();
+        assert!((r.signed_volume() - 7.0).abs() < 0.05, "objeto atual movido: {}", r.signed_volume());
+    }
+
+    #[test]
+    fn booleano_segue_a_pilha_depois_do_csg() {
+        use crate::model::BooleanOp;
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let b = m.add_primitive(Primitive::Cube, 1.0);
+        m.object_mut(b).unwrap().transform.location = v3(1.0, 0.0, 0.0);
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: b });
+        let before = m.eval_mesh(a).unwrap();
+        assert!((before.signed_volume() - 7.5).abs() < 0.05);
+
+        m.add_modifier(a, Modifier::Mirror { axis: 2, merge: 0.001 });
+        let after = m.eval_mesh(a).unwrap();
+        assert_eq!(after.faces.len(), before.faces.len() * 2, "o modificador seguinte da pilha roda");
+        assert!((after.signed_volume() - before.signed_volume() * 2.0).abs() < 0.1, "volume espelhado: {}", after.signed_volume());
+    }
+
+    #[test]
+    fn booleano_auto_referencia_alvo_ausente_e_ciclo_nao_travam() {
+        use crate::model::BooleanOp;
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+
+        // Auto-referência: sem alvo válido, mantém a malha.
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: a });
+        let r = m.eval_mesh(a).unwrap();
+        assert_eq!(r.faces.len(), 6);
+        assert!((r.signed_volume() - 8.0).abs() < 0.01);
+
+        // Ciclo A <-> B: termina e devolve malhas válidas.
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let b = m.add_primitive(Primitive::Cube, 1.0);
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: b });
+        m.add_modifier(b, Modifier::Boolean { op: BooleanOp::Union, with: a });
+        let ra = m.eval_mesh(a).unwrap();
+        assert!((ra.signed_volume() - 7.0).abs() < 0.05, "ciclo em A: {}", ra.signed_volume());
+        let rb = m.eval_mesh(b).unwrap();
+        assert!((rb.signed_volume() - 8.0).abs() < 0.05, "ciclo em B: {}", rb.signed_volume());
+
+        // Alvo inexistente e alvo que não é malha (Empty).
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let empty = m.add_empty("vazio", v3(0.0, 0.0, 0.0));
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: 999_999 });
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Union, with: empty });
+        let r = m.eval_mesh(a).unwrap();
+        assert_eq!(r.faces.len(), 6);
+        assert!((r.signed_volume() - 8.0).abs() < 0.01);
+
+        // Cadeia longa além do limite de profundidade termina sem estourar a pilha.
+        let mut m = Main::new();
+        let ids: Vec<Id> = (0..20).map(|_| m.add_primitive(Primitive::Cube, 2.0)).collect();
+        for w in ids.windows(2) {
+            m.add_modifier(w[0], Modifier::Boolean { op: BooleanOp::Union, with: w[1] });
+        }
+        let r = m.eval_mesh(ids[0]).unwrap();
+        assert!(r.signed_volume().is_finite());
+        assert!((r.signed_volume() - 8.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn booleano_sobrevive_ao_tmodel() {
+        use crate::model::io;
+        use crate::model::BooleanOp;
+        let mut m = Main::new();
+        let a = m.add_primitive(Primitive::Cube, 2.0);
+        let b = m.add_primitive(Primitive::Cube, 1.0);
+        m.object_mut(b).unwrap().transform.location = v3(1.0, 0.0, 0.0);
+        m.add_modifier(a, Modifier::Boolean { op: BooleanOp::Subtract, with: b });
+        let before = m.eval_mesh(a).unwrap().signed_volume();
+
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("booleano.tmodel");
+        io::save(&m, &p).unwrap();
+        let mut n = Main::new();
+        io::load(&mut n, &p).unwrap();
+        let loaded = n.objects.iter().find(|o| !o.modifiers.is_empty()).expect("objeto com modificador");
+        match &loaded.modifiers[0] {
+            Modifier::Boolean { op, with } => {
+                assert_eq!(*op, BooleanOp::Subtract);
+                assert_eq!(*with, b);
+            }
+            other => panic!("esperava Boolean, veio {other:?}"),
+        }
+        let after = n.eval_mesh(loaded.id).unwrap().signed_volume();
+        assert!((after - before).abs() < 0.05, "volume antes {before}, depois {after}");
     }
 }

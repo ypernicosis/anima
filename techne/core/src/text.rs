@@ -1,4 +1,4 @@
-//! Position helpers. Obsidian computes positions in JavaScript, so `col` and
+//! Position helpers. Anima computes positions in JavaScript, so `col` and
 //! `offset` are measured in UTF-16 code units. We keep a byte → UTF-16 map per
 //! line so plugins can `content.slice(pos.start.offset, pos.end.offset)`.
 

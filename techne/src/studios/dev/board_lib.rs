@@ -7,8 +7,9 @@
 //! embutidas. A busca ignora caixa e acentos.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
-use techne_core::eda::{Footprint, Pad, Symbol};
+use techne_core::eda::{Footprint, Pad, PadKind, PadTemplate, Symbol};
 
 /// One built-in symbol row.
 #[derive(Clone, Copy, Debug)]
@@ -714,6 +715,7 @@ impl UserLibrary {
         techne_core::vault::write_atomic(&path, &text).map_err(|e| e.to_string())
     }
 
+    #[allow(dead_code)]
     pub fn add_footprint(&mut self, fp: CustomFootprint) -> Result<(), String> {
         let name = fp.name.trim();
         if name.is_empty() {
@@ -749,6 +751,7 @@ impl UserLibrary {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn add_symbol(&mut self, sym: CustomSymbol) -> Result<(), String> {
         let name = sym.name.trim();
         if name.is_empty() {
@@ -888,6 +891,34 @@ pub fn find_symbol(lib: &UserLibrary, name: &str) -> Option<SymbolView> {
         .find(|s| s.name.eq_ignore_ascii_case(name.trim()))
 }
 
+/// Pads of a library row as numbered templates for the sync engine.
+pub fn templates_for(view: &FootprintView) -> Vec<PadTemplate> {
+    view.pads
+        .iter()
+        .enumerate()
+        .map(|(i, p)| PadTemplate {
+            number: (i + 1).to_string(),
+            x: p.x,
+            y: p.y,
+            w: p.w,
+            h: p.h,
+            round: p.round,
+            rotation: 0.0,
+            kind: PadKind::Smd,
+            drill: 0.0,
+        })
+        .collect()
+}
+
+/// Every footprint in the library (built-in + user) keyed by name for the
+/// schematic → board sync. Names are matched case-insensitively by the engine.
+pub fn template_map(lib: &UserLibrary) -> BTreeMap<String, Vec<PadTemplate>> {
+    footprint_views(lib)
+        .iter()
+        .map(|v| (v.name.clone(), templates_for(v)))
+        .collect()
+}
+
 /// Builds a board footprint from a library row, numbering the pads 1..n.
 pub fn make_footprint(view: &FootprintView, reference: &str, x: f32, y: f32) -> Footprint {
     let pads = view
@@ -902,6 +933,7 @@ pub fn make_footprint(view: &FootprintView, reference: &str, x: f32, y: f32) -> 
             w: p.w,
             h: p.h,
             round: p.round,
+            ..Pad::default()
         })
         .collect();
     Footprint {

@@ -4,13 +4,15 @@
 //! cargo run -p motor --release --example still -- modelo.glb /tmp/x.png 0 4.0
 //! ```
 
-use std::path::PathBuf;
 use motor::{load_glb, Compose, Engine};
+use std::path::PathBuf;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 5 {
-        eprintln!("uso: still <modelo.glb> <saida.png> <cena> <segundos> [largura] [altura] [split]");
+        eprintln!(
+            "uso: still <modelo.glb> <saida.png> <cena> <segundos> [largura] [altura] [split]"
+        );
         return;
     }
     let model = PathBuf::from(&a[1]);
@@ -33,10 +35,23 @@ fn main() {
     eprintln!("campo: max {:.3} média {:.3}", mx, mean);
     let t1 = std::time::Instant::now();
     let mut probe = motor::volume::Volume::new();
-    probe.build(&engine.scenes[engine.scene].look, &engine.fluid[0], engine.time, None);
+    probe.build(
+        &engine.scenes[engine.scene].look,
+        &engine.fluid[0],
+        engine.time,
+        None,
+    );
     eprintln!("volume: {:.1} ms", t1.elapsed().as_secs_f64() * 1000.0);
     let t0 = std::time::Instant::now();
-    let frame = engine.frame(w, h, &Compose { split, labels: true, exposure: 1.0 });
+    let frame = engine.frame(
+        w,
+        h,
+        &Compose {
+            split,
+            labels: true,
+            exposure: 1.0,
+        },
+    );
     eprintln!("quadro em {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
     // PPM then the `image` crate is not needed: write PNG via ppm + ffmpeg is overkill,
     // so write a PPM next to the requested name.

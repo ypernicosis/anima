@@ -113,7 +113,7 @@ O Leitor abre como uma aba, como o Quadro, e qualquer `.epub`, `.pdf`, `.cbz`, `
 - **Estante** (`shelf.rs`): a primeira tela quando não há livro aberto. Capas em grade, "Continuar lendo" no topo, filtro por formato e por pasta. Os livros vêm das pastas escolhidas em Configurações › Leitor (no vault ou fora dele). Sem números nem gráficos: a Biblioteca do Scriptorium continua sendo o lugar dos números.
 - **Sumário e busca**: painéis que deslizam por cima da página e somem ao escolher um item.
 
-O estado do leitor (último livro, posição de cada livro, preferências) fica em `.obsidian/ateliet/leitor.json`, com cada livro identificado pelo hash do início do arquivo e pelo tamanho, para a posição sobreviver a renomear ou mover o arquivo.
+O estado do leitor (último livro, posição de cada livro, preferências) fica em `.anima/ateliet/leitor.json`, com cada livro identificado pelo hash do início do arquivo e pelo tamanho, para a posição sobreviver a renomear ou mover o arquivo.
 
 ## 6. Selecionar e recortar para o Journal
 
@@ -165,7 +165,7 @@ arquivo: "Livros/Arquivos/Sapiens.epub"
 %%
 ```
 
-Assim os grifos aparecem no Obsidian, entram na busca e no Dataview, e podem ser ligados de qualquer nota (`[[Sapiens#^g-7k2]]`). Apagar o callout no Obsidian apaga o grifo no Leitor. A posição de leitura fica no `leitor.json`, não na nota, para não reescrever a nota a cada página virada.
+Assim os grifos aparecem no Anima, entram na busca e no Dataview, e podem ser ligados de qualquer nota (`[[Sapiens#^g-7k2]]`). Apagar o callout no Anima apaga o grifo no Leitor. A posição de leitura fica no `leitor.json`, não na nota, para não reescrever a nota a cada página virada.
 
 ### 6.4 O Leitor ao lado do Journal (`side.rs`)
 
@@ -175,7 +175,7 @@ Enquanto o Journal não existir, o Leitor funciona sozinho: os trechos e os reco
 
 ## 7. Convivência com o vault e os plugins
 
-- **Obsidian**: a nota de livro e as notas de trecho são Markdown comum. O Obsidian abre os PDFs sozinho, e os recortes são PNGs comuns.
+- **Anima**: a nota de livro e as notas de trecho são Markdown comum. O Anima abre os PDFs sozinho, e os recortes são PNGs comuns.
 - **Dataview**: `leitor: livro`, `autor` e os campos dos trechos permitem consultas como "livros com grifos este mês" e "trechos ainda sem página no Journal".
 - **Templater**: a nota de livro é criada a partir de um modelo, se houver um em Configurações › Leitor, com os metadados do livro disponíveis no modelo.
 - **Scriptorium**: o EPUB que o Scriptorium exporta abre no Leitor, para revisar o próprio livro como leitor.
@@ -188,7 +188,7 @@ O [kindle-mac](https://github.com/ypernicosis/kindle-mac) lê os metadados do KO
 - **A nota do livro**: a mesma busca do Leitor (`Livros/`, `leitor: livro`, `arquivo` apontando para o livro). Se não houver nota, ela é criada como `marks::new_note` a criaria. O arquivo do livro é procurado no vault pelo nome. Se não estiver lá, e for de um formato que o Leitor abre, é copiado para `Livros/Arquivos/`.
 - **Os grifos**: cada um vira um callout `> [!grifo|cor] capítulo · p. N`, com `> Nota:` quando há nota, seguido do `^id` numa linha própria. O id tem a forma `g-k` mais seis caracteres, para não colidir com os do Leitor. As cores do KOReader viram as quatro do Leitor: amarelo e laranja ficam amarelo, azul e ciano azul, verde e oliva verde, vermelho e roxo rosa.
 - **O bloco `%% ateliet:leitor`**: cada grifo entra em `marks` com `local.arquivo`, `local.citacao.exato` (o texto grifado) e, no EPUB, `local.capitulo` (o item da espinha, tirado do `DocFragment[N]` do xpointer do KOReader); no PDF, `local.pagina`. `posicao` fica de fora e `fim` vale 0, porque o KOReader e o Leitor contam posições de jeitos diferentes. Por isso o grifo aparece na nota e o Leitor chega até ele pela citação (`locate`), mas não o pinta na página.
-- **Uma vez só**: os ids exportados ficam em `.obsidian/ateliet/kindle-trechos.json`. Um grifo apagado no Obsidian não volta na próxima exportação, e o que foi escrito na nota fica como estava.
+- **Uma vez só**: os ids exportados ficam em `.anima/ateliet/kindle-trechos.json`. Um grifo apagado no Anima não volta na próxima exportação, e o que foi escrito na nota fica como estava.
 
 ## 8. Ordem de implementação
 
@@ -212,7 +212,7 @@ O [kindle-mac](https://github.com/ypernicosis/kindle-mac) lê os metadados do KO
 
 O núcleo está em `core/src/reader/` (`archive`, `xml`, `epub`, `flow`, `pdf`, `comic`, `marks`, `state`), com testes; a interface em `src/reader_ui/` (`mod`, `worker`, `chrome`, `keep`, `shelf`) e `src/reader_mode.rs`. O que já funciona:
 
-- **Abrir**: qualquer `.epub`, `.pdf`, `.cbz`, `.cbr`, `.cb7` ou `.cbt` clicado no explorador, num link (`[[livro.epub]]`) ou no botão "abrir" de um PDF embutido abre numa aba do Leitor, e não mais no app do sistema. O formato é decidido pelos primeiros bytes (um `.cbr` que é zip abre como zip; um zip com `container.xml` é EPUB). A estante (botão de livro na faixa lateral, ou "Leitor: Abrir a estante") mostra os livros do vault com capa e "Continuar lendo". A posição de cada livro fica em `.obsidian/ateliet/leitor.json`, pela impressão digital do arquivo.
+- **Abrir**: qualquer `.epub`, `.pdf`, `.cbz`, `.cbr`, `.cb7` ou `.cbt` clicado no explorador, num link (`[[livro.epub]]`) ou no botão "abrir" de um PDF embutido abre numa aba do Leitor, e não mais no app do sistema. O formato é decidido pelos primeiros bytes (um `.cbr` que é zip abre como zip; um zip com `container.xml` é EPUB). A estante (botão de livro na faixa lateral, ou "Leitor: Abrir a estante") mostra os livros do vault com capa e "Continuar lendo". A posição de cada livro fica em `.anima/ateliet/leitor.json`, pela impressão digital do arquivo.
 - **EPUB**: pacote, espinha, sumário por `nav.xhtml` ou `toc.ncx`, CSS mínimo (itálico, negrito, versalete, maiúsculas, alinhamento, recuo, margens de bloco, quebra de página, `display: none`, seletores de descendente), notas de rodapé em `<aside epub:type="footnote">` fora do texto e abertas num balão pela referência (também referências curtas numéricas sem `epub:type`), imagens, listas, citações, `<pre>`, tabelas simples (células em linha), recusa de DRM, layout fixo de imagens lido como HQ. A paginação usa o compositor da Diagramação (Knuth–Plass e hifenização) na largura e altura da janela, com cache por capítulo; mudar fonte, tamanho ou janela recompõe e mantém o ponto pelo `Locator`.
 - **PDF**: desenho pelo hayro, camada de texto por um `Device` que anota cada glifo (inclusive texto invisível de PDFs com OCR), espaços inferidos pela distância, hifens de fim de linha juntados ao copiar, ligaduras desfeitas, sumário pelos marcadores (destinos diretos e nomeados), links internos e externos, cortar margens, ajuste à página ou à largura, zoom (Ctrl/Cmd+roda ou pinça) e rolagem dentro da página.
 - **Quadrinhos**: CBZ lido entrada por entrada; CBR, CB7 e CBT descompactados uma vez numa pasta de cache pelo `bsdtar` (já vem no macOS como `tar`), ou pelo `unrar`/`unar`/`7z` quando não houver; ordem natural; `ComicInfo.xml` (título, série, número, autores, mangá da direita para a esquerda); pastas do arquivo como sumário.
@@ -220,7 +220,7 @@ O núcleo está em `core/src/reader/` (`archive`, `xml`, `epub`, `flow`, `pdf`, 
 - **Aparência (Aa)**: papel claro, sépia, escuro ou do tema; fonte (as embutidas e as do sistema), tamanho, entrelinha, margens, justificado, hifenização; uma ou duas páginas; copiar com citação. As escolhas valem por formato.
 - **Busca** no livro inteiro, com as ocorrências marcadas na página.
 - **Seleção**: arrastar (encaixando em palavras), duplo clique (palavra), triplo (parágrafo), Shift para estender. O menu sobre ela grifa em quatro cores, abre uma nota, manda ao Journal, copia e, com um caderno aberto, tem uma alça para arrastar o trecho até a página do Journal.
-- **Grifos** na nota do livro em `Livros/`, como na seção 6.3, criada no primeiro grifo ou trecho, com um link "Abrir no Leitor". Clicar num grifo o seleciona para trocar a cor, escrever a nota ou removê-lo. A nota é relida quando muda no disco: apagar o callout no Obsidian apaga o grifo; mudar a cor no cabeçalho muda a cor.
+- **Grifos** na nota do livro em `Livros/`, como na seção 6.3, criada no primeiro grifo ou trecho, com um link "Abrir no Leitor". Clicar num grifo o seleciona para trocar a cor, escrever a nota ou removê-lo. A nota é relida quando muda no disco: apagar o callout no Anima apaga o grifo; mudar a cor no cabeçalho muda a cor.
 - **Trechos e recortes**: o trecho vai para `Trechos/` com a fonte, o link da nota do livro e o `Locator` no frontmatter (`local`). O recorte (`R` ou o botão) é desenhado de novo em cerca de 300 ppp (PDF pelos pontos da página, EPUB composto de novo em escala alta, HQ na imagem original), gravado em `Anexos/Recortes/<Livro>/` e guardado como trecho com a imagem e, quando há texto na região, a transcrição. Botão direito numa imagem do EPUB manda o arquivo original.
 - **Ler ao lado**: o livro numa metade da janela do Journal (botão de livro na barra do Journal, botão na barra do Leitor, ou "Leitor: Ler ao lado do Journal"). Um trecho ou recorte mandado de lá entra na página aberta; arrastado pela alça, entra no ponto onde é solto. No sentido contrário, o balão de um trecho ou de uma imagem posta pelo Leitor tem "Abrir no Leitor", que abre o livro ao lado no ponto de origem (o trecho é achado pelas `fontes` da página).
 - **Ler ao lado das notas**: o mesmo leitor à direita das notas (botão de estante na barra de abas, botão na barra do Leitor, ou "Leitor: Ler ao lado das notas"); a aba que mostrava o livro fecha e o painel direito se esconde para dar lugar a ele. As notas continuam podendo ficar em dois painéis. Um trecho ou recorte mandado de lá ("Pôr na nota") é guardado em `Trechos/` como sempre e entra como `![[trecho]]` na nota em uso, no cursor.
@@ -228,7 +228,7 @@ O núcleo está em `core/src/reader/` (`archive`, `xml`, `epub`, `flow`, `pdf`, 
 Onde o código se afastou do plano:
 
 - O `Locator` é uma estrutura só, não um enum: `arquivo`, `capitulo` e `posicao` (EPUB), `pagina` (PDF e HQ, a partir de 1), `regiao` e `citacao`. No EPUB a posição conta letras do capítulo sem os espaços, e não um caminho no XHTML como o EPUB CFI; no PDF, `posicao` é o índice do glifo na página. A citação reencontra o ponto quando o arquivo muda.
-- O `^id` do grifo fica numa linha própria depois do callout, que é onde o Obsidian reconhece o id de um bloco complexo, e não no fim do cabeçalho.
+- O `^id` do grifo fica numa linha própria depois do callout, que é onde o Anima reconhece o id de um bloco complexo, e não no fim do cabeçalho.
 - As preferências ficam no painel Aa (e no `leitor.json`), não em Configurações › Leitor. As pastas são fixas (`Livros/`, `Trechos/`, `Anexos/Recortes/`) e a estante só mostra livros do vault.
 - O tempo estimado até o fim do capítulo virou o número de páginas que faltam.
 

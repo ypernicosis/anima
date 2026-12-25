@@ -144,7 +144,8 @@ a segunda extrai o que sobrar para crate comum.
 
 Uma pessoa abre a anima, vê os dois modos, entra no techne, encontra os cinco
 estúdios com a nova gramática visual, cria uma composição no cinema, modela
-um cubo no visual, abre o dev no modo jogo/código/placa, salva e sai. O ateliet
+um cubo no visual, abre o dev nas três áreas (**Engine** com Jogo 3D e Cidade
+cinemática, **IDE** e **PCB**), salva e sai. O ateliet
 continua abrindo as notas do mesmo vault, sem as funções que agora são do
 techne. Tudo compila, os testes passam, e o que não ficou pronto está escrito
 com honestidade.

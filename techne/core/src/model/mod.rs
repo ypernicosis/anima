@@ -17,6 +17,7 @@
 
 pub mod anim;
 pub mod bmesh;
+pub mod boolean;
 pub mod gltf;
 pub mod io;
 pub mod materials;
@@ -28,6 +29,7 @@ pub mod uv;
 
 pub use anim::{ease, AnimTrack, Interp, Keyframe};
 pub use bmesh::{BMEdge, BMFace, BMesh, BMVert, Element};
+pub use boolean::BooleanOp;
 pub use gltf::{GltfMaterial, GltfMesh, GltfNode, GltfPrimitive, GltfScene};
 pub use materials::{LibMaterial, MaterialLibrary};
 pub use modifiers::{apply_stack, Modifier};

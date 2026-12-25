@@ -56,7 +56,7 @@
 **o que já está certo**
 - **ateliet · hoje** é o melhor exemplo da lei: `done/total` em `ateliet/src/tracker_ui/hoje.rs:17-18`; anel com "%", título "faltam n" / "tudo feito por hoje" e legenda "x de y concluídos" em `hoje.rs:53-75`; grupos com `group_done/group_total` em `hoje.rs:132-140`.
 - **techne · obras** mostram pendência no hub: "continuar «…» · {done}/{roles} · falta …" em `techne/src/studios/home.rs:619-623`, placar "n em montagem · n prontas" em `home.rs:664-666`, linha com `done/roles` + "falta …" e barra 96×3 em `home.rs:1314-1356` e `home.rs:1373-1385`.
-- **techne · fila persiste**: `RenderQueue` em `.obsidian/techne/cinema-queue.json` (`techne/core/src/cinema.rs:145-174`), `requeue_interrupted` (`cinema.rs:251-272`).
+- **techne · fila persiste**: `RenderQueue` em `.anima/techne/cinema-queue.json` (`techne/core/src/cinema.rs:145-174`), `requeue_interrupted` (`cinema.rs:251-272`).
 - **techne · dev** mostra pendência numérica de DRC ("n erros · n avisos", `techne/src/studios/dev.rs:3856-3860`, `5565-5570`).
 - **ateliet · auto-save** existe e é discreto (900 ms após a última tecla, `ateliet/src/app.rs:2275-2296`), com "•" na aba suja (`app.rs:2959`, `panels.rs:1284`, `1395`).
 

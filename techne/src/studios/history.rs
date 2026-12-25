@@ -62,7 +62,7 @@ impl StudioKind {
     }
 }
 
-/// Qual pilha local aplica e desfaz a entrada. O dev tem três (jogo, placa,
+/// Qual pilha local aplica e desfaz a entrada. O dev tem três (jogo 3d, placa,
 /// código), o visual tem duas (modelagem e storyboard).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Origin {
@@ -100,7 +100,7 @@ impl Origin {
         match self {
             Origin::Cinema => "cinema",
             Origin::Audio => "audio",
-            Origin::Jogo => "jogo",
+            Origin::Jogo => "jogo 3d",
             Origin::Placa => "placa",
             Origin::Codigo => "codigo",
             Origin::Model => "model",
@@ -112,7 +112,7 @@ impl Origin {
         match self {
             Origin::Cinema => "cinema",
             Origin::Audio => "áudio",
-            Origin::Jogo => "jogo",
+            Origin::Jogo => "jogo 3d",
             Origin::Placa => "placa",
             Origin::Codigo => "código",
             Origin::Model => "modelagem",
@@ -556,7 +556,7 @@ impl History {
         changed
     }
 
-    /// A fotografia que o techne grava em `.obsidian/techne/history.json`
+    /// A fotografia que o techne grava em `.anima/techne/history.json`
     /// para a anima consultar.
     pub fn to_log(&self) -> anima_core::history::Log {
         let convert = |e: &Entry| anima_core::history::Entry {
@@ -683,7 +683,7 @@ impl Studio {
             (Origin::Cinema, String::new(), self.cinema.history.probe()),
             (Origin::Audio, String::new(), self.audio.history.probe()),
             (Origin::Model, String::new(), self.model.history_probe()),
-            (Origin::Jogo, String::new(), self.dev.scene_history.probe()),
+            (Origin::Jogo, String::new(), self.dev.jogo3d.scene_history.probe()),
             (Origin::Placa, String::new(), self.dev.pcb_history.probe()),
         ];
         if let Some(board) = self.visual.board.as_ref() {

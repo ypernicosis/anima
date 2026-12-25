@@ -575,7 +575,7 @@ impl Index {
         self.generation += 1;
     }
 
-    /// Obsidian's resolution order: exact path, relative to the source, then
+    /// Anima's resolution order: exact path, relative to the source, then
     /// by name (same folder first, then the shortest path).
     pub fn resolve(&self, linkpath: &str, source: &str) -> Option<String> {
         let lp = syntax::percent_decode(linkpath.trim().trim_start_matches("./"));

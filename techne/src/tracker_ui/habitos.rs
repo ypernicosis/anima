@@ -86,7 +86,7 @@ pub fn ui(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, loc: &L
             ui.vertical(|ui| {
                 ui.label(RichText::new("Como o tracker guarda os dados").font(kit::medium(12.0)).color(p.text));
                 ui.add_space(2.0);
-                ui.label(RichText::new("Cada hábito é uma nota com propriedades no topo e uma tabela Registros. Nada fica num banco à parte: no Obsidian a nota abre, o histórico é legível e o Dataview pode consultá-lo.").font(FontId::proportional(10.5)).color(p.muted));
+                ui.label(RichText::new("Cada hábito é uma nota com propriedades no topo e uma tabela Registros. Nada fica num banco à parte: no Anima a nota abre, o histórico é legível e o Dataview pode consultá-lo.").font(FontId::proportional(10.5)).color(p.muted));
                 ui.add_space(2.0);
                 ui.label(RichText::new("Pular um dia não quebra a sequência. Cota (3x por semana) conta semanas, não dias.").font(FontId::proportional(10.5)).color(p.faint));
             });

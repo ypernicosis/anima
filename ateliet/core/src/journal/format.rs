@@ -276,7 +276,7 @@ pub struct Page {
     pub items: Vec<Item>,
     /// The sections' ids in the order they are in the note.
     pub order: Vec<String>,
-    /// Sections with no item in the json (written in Obsidian): id, text.
+    /// Sections with no item in the json (written in Anima): id, text.
     pub loose: Vec<(String, String)>,
     /// The json's other keys (`v`, `papel`, …), `items` in its place.
     pub meta: Map<String, Value>,
@@ -286,7 +286,7 @@ pub struct Page {
     pub tail: String,
 }
 
-/// A section's mark: `%% j:<id> %%` (a comment, hidden in Obsidian's and
+/// A section's mark: `%% j:<id> %%` (a comment, hidden in Anima's and
 /// the Ateliet's reading and Live Preview), or the older `## ^j-<id>`.
 fn section_id(line: &str) -> Option<&str> {
     let l = line.trim_end_matches('\r').trim_end();
@@ -580,8 +580,8 @@ mod tests {
     use super::super::{Kind, Item};
     use super::*;
 
-    const SAMPLE: &str = "---\njournal: página\ncaderno: \"[[Natureza]]\"\npagina: 3\ndata: 2023-11-05\ntags: [escócia, florestas]\n---\n\nIntrodução escrita no Obsidian.\n\n%% j:txt1 %%\n> [!trecho] The Mountain Birch Project · Mossy Earth\n> Montane woodland is ==rare==. 100%\n\n%% j:mg1 %%\nEsse vídeo me foi recomendado… #paisagem\n\n```\n%% j:falso %%\n```\n\n%% j:solto %%\nEscrito no Obsidian.\n\n%% ateliet:journal\n{\"v\":1,\"lado\":\"direita\",\"items\":[{\"id\":\"txt1\",\"kind\":\"trecho\",\"x\":10.0,\"y\":20.0,\"w\":80.0,\"h\":40.0,\"futuro\":{\"a\":1}},{\"id\":\"mg1\",\"kind\":\"texto\",\"x\":5.0,\"y\":20.0,\"w\":30.0,\"h\":60.0},{\"id\":\"img9\",\"kind\":\"imagem\",\"x\":0.0,\"y\":0.0,\"w\":1.0,\"h\":1.0}]}\n%%\n";
-    const LEGACY: &str = "---\njournal: página\ncaderno: \"[[Natureza]]\"\npagina: 3\ndata: 2023-11-05\ntags: [escócia, florestas]\n---\n\nIntrodução escrita no Obsidian.\n\n## ^j-txt1\n> [!trecho] The Mountain Birch Project · Mossy Earth\n> Montane woodland is ==rare==. 100%\n\n## ^j-mg1\nEsse vídeo me foi recomendado… #paisagem\n\n```\n## ^j-falso\n```\n\n## ^j-solto\nEscrito no Obsidian.\n\n%% ateliet:journal\n{\"v\":1,\"lado\":\"direita\",\"items\":[{\"id\":\"txt1\",\"kind\":\"trecho\",\"x\":10.0,\"y\":20.0,\"w\":80.0,\"h\":40.0,\"futuro\":{\"a\":1}},{\"id\":\"mg1\",\"kind\":\"texto\",\"x\":5.0,\"y\":20.0,\"w\":30.0,\"h\":60.0},{\"id\":\"img9\",\"kind\":\"imagem\",\"x\":0.0,\"y\":0.0,\"w\":1.0,\"h\":1.0}]}\n%%\n";
+    const SAMPLE: &str = "---\njournal: página\ncaderno: \"[[Natureza]]\"\npagina: 3\ndata: 2023-11-05\ntags: [escócia, florestas]\n---\n\nIntrodução escrita no Anima.\n\n%% j:txt1 %%\n> [!trecho] The Mountain Birch Project · Mossy Earth\n> Montane woodland is ==rare==. 100%\n\n%% j:mg1 %%\nEsse vídeo me foi recomendado… #paisagem\n\n```\n%% j:falso %%\n```\n\n%% j:solto %%\nEscrito no Anima.\n\n%% ateliet:journal\n{\"v\":1,\"lado\":\"direita\",\"items\":[{\"id\":\"txt1\",\"kind\":\"trecho\",\"x\":10.0,\"y\":20.0,\"w\":80.0,\"h\":40.0,\"futuro\":{\"a\":1}},{\"id\":\"mg1\",\"kind\":\"texto\",\"x\":5.0,\"y\":20.0,\"w\":30.0,\"h\":60.0},{\"id\":\"img9\",\"kind\":\"imagem\",\"x\":0.0,\"y\":0.0,\"w\":1.0,\"h\":1.0}]}\n%%\n";
+    const LEGACY: &str = "---\njournal: página\ncaderno: \"[[Natureza]]\"\npagina: 3\ndata: 2023-11-05\ntags: [escócia, florestas]\n---\n\nIntrodução escrita no Anima.\n\n## ^j-txt1\n> [!trecho] The Mountain Birch Project · Mossy Earth\n> Montane woodland is ==rare==. 100%\n\n## ^j-mg1\nEsse vídeo me foi recomendado… #paisagem\n\n```\n## ^j-falso\n```\n\n## ^j-solto\nEscrito no Anima.\n\n%% ateliet:journal\n{\"v\":1,\"lado\":\"direita\",\"items\":[{\"id\":\"txt1\",\"kind\":\"trecho\",\"x\":10.0,\"y\":20.0,\"w\":80.0,\"h\":40.0,\"futuro\":{\"a\":1}},{\"id\":\"mg1\",\"kind\":\"texto\",\"x\":5.0,\"y\":20.0,\"w\":30.0,\"h\":60.0},{\"id\":\"img9\",\"kind\":\"imagem\",\"x\":0.0,\"y\":0.0,\"w\":1.0,\"h\":1.0}]}\n%%\n";
 
     #[test]
     fn unchanged_page_is_the_same_text() {
@@ -638,12 +638,12 @@ mod tests {
         let mut ours = base.clone();
         ours.items[1].x = 99.0;
         ours.items[0].set_content("> [!trecho] Mudado aqui");
-        let disk_text = SAMPLE.replace("Esse vídeo me foi recomendado…", "Editado no Obsidian.").replace("pagina: 3", "pagina: 3\nhumor: bom");
+        let disk_text = SAMPLE.replace("Esse vídeo me foi recomendado…", "Editado no Anima.").replace("pagina: 3", "pagina: 3\nhumor: bom");
         let disk = Page::parse(&disk_text);
         let (m, c) = merge(&ours, &base, &disk);
         assert!(c.is_empty());
         assert_eq!(m.items[1].x, 99.0);
-        assert!(m.items[1].content().starts_with("Editado no Obsidian."));
+        assert!(m.items[1].content().starts_with("Editado no Anima."));
         assert_eq!(m.items[0].content(), "> [!trecho] Mudado aqui");
         assert!(m.head.contains("humor: bom"));
         // the same section changed on both sides: the disk's stays

@@ -1,6 +1,6 @@
-//! Two pages of the settings: "Arquivos e links" (Obsidian's app.json keys
+//! Two pages of the settings: "Arquivos e links" (Anima's app.json keys
 //! for new notes, attachments, links and deleted files) and "Atalhos" (the
-//! commands' shortcuts, written to hotkeys.json as Obsidian does).
+//! commands' shortcuts, written to hotkeys.json as Anima does).
 
 use crate::app::App;
 use crate::commands::{self, COMMANDS};
@@ -113,7 +113,7 @@ pub fn hotkeys_page(app: &mut App, ui: &mut egui::Ui, cfg: &VaultConfig, p: Pale
     let mut rows: Vec<(String, String, Option<KeyboardShortcut>)> = COMMANDS.iter().map(|(c, id, name)| (id.to_string(), name.to_string(), commands::default_shortcut(*c))).collect();
     for t in &app.templater_settings.hotkey_templates {
         let path = if t.to_lowercase().ends_with(".md") { t.clone() } else { format!("{t}.md") };
-        rows.push((format!("templater-obsidian:{path}"), format!("Templater: Inserir {}", path.trim_end_matches(".md")), None));
+        rows.push((format!("templater-anima:{path}"), format!("Templater: Inserir {}", path.trim_end_matches(".md")), None));
     }
     for (id, name, default) in rows {
         if !q.is_empty() && !name.to_lowercase().contains(&q) {
@@ -404,9 +404,9 @@ enum ThemeMsg {
     Installed(Result<String, String>),
 }
 
-/// The community theme browser in Aparência: the catalog Obsidian reads, with
+/// The community theme browser in Aparência: the catalog Anima reads, with
 /// screenshots, a search and a light/dark filter; installing writes the theme
-/// into `.obsidian/themes/` and turns it on.
+/// into `.anima/themes/` and turns it on.
 pub struct ThemeBrowser {
     pub open: bool,
     query: String,

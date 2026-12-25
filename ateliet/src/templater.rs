@@ -21,7 +21,7 @@ pub struct TemplaterSettings {
 
 impl TemplaterSettings {
     pub fn load(cfg: &VaultConfig) -> Self {
-        let v = cfg.tool("templater", "templater-obsidian");
+        let v = cfg.tool("templater", "templater-anima");
         // the core Templates plugin's folder when Templater has none
         let core = cfg.read("templates.json");
         let folder = v["templates_folder"].as_str().filter(|s| !s.trim().is_empty()).or_else(|| core["folder"].as_str()).unwrap_or_default().to_string();
@@ -34,7 +34,7 @@ impl TemplaterSettings {
     }
 
     pub fn save(&self, cfg: &VaultConfig) {
-        let mut v = cfg.tool("templater", "templater-obsidian");
+        let mut v = cfg.tool("templater", "templater-anima");
         if !v.is_object() {
             v = json!({});
         }

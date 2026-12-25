@@ -1,0 +1,706 @@
+{
+  "format": "anima.cena",
+  "version": 1,
+  "name": "Main",
+  "nodes": [
+    {
+      "id": "n0",
+      "name": "Main",
+      "kind": "node3d",
+      "parent": null,
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": null,
+      "body": null,
+      "meta": {
+        "godot": {
+          "godot_path": "",
+          "type": "Node3D"
+        }
+      }
+    },
+    {
+      "id": "n1",
+      "name": "Caixa",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "box",
+        "size": [
+          1.0,
+          2.0,
+          3.0
+        ]
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "BoxShape3D",
+          "collision_sub_id": "BoxShape3D_1",
+          "godot_path": "Caixa",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"BoxShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "name": "Esfera",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "sphere",
+        "radius": 0.75
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "SphereShape3D",
+          "collision_sub_id": "SphereShape3D_1",
+          "godot_path": "Esfera",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"SphereShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Capsula",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "capsule",
+        "radius": 0.4,
+        "height": 1.6
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "CapsuleShape3D",
+          "collision_sub_id": "CapsuleShape3D_1",
+          "godot_path": "Capsula",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"CapsuleShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Cilindro",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "cylinder",
+        "radius": 0.3,
+        "height": 2.4
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "CylinderShape3D",
+          "collision_sub_id": "CylinderShape3D_1",
+          "godot_path": "Cilindro",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"CylinderShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n5",
+      "name": "Limite",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "world_boundary"
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "WorldBoundaryShape3D",
+          "collision_sub_id": "WorldBoundaryShape3D_1",
+          "godot_path": "Limite",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"WorldBoundaryShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Convexo",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "convex_polygon"
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "ConvexPolygonShape3D",
+          "collision_sub_id": "ConvexPolygonShape3D_1",
+          "godot_path": "Convexo",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"ConvexPolygonShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n7",
+      "name": "Concavo",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "concave_polygon"
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "ConcavePolygonShape3D",
+          "collision_sub_id": "ConcavePolygonShape3D_1",
+          "godot_path": "Concavo",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"ConcavePolygonShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n8",
+      "name": "Raio",
+      "kind": "collision_shape",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": null,
+      "collision": {
+        "shape": "unknown"
+      },
+      "body": null,
+      "meta": {
+        "godot": {
+          "collision_shape_type": "SeparationRayShape3D",
+          "collision_sub_id": "SeparationRayShape3D_1",
+          "godot_path": "Raio",
+          "properties": [
+            {
+              "key": "shape",
+              "raw": "SubResource(\"SeparationRayShape3D_1\")"
+            }
+          ],
+          "type": "CollisionShape3D"
+        }
+      }
+    },
+    {
+      "id": "n9",
+      "name": "Camera",
+      "kind": "camera",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": {
+        "fov": 50.0,
+        "near": 0.1,
+        "far": 600.0,
+        "current": true,
+        "projection": "orthogonal",
+        "size": 4.5
+      },
+      "light": null,
+      "collision": null,
+      "body": null,
+      "meta": {
+        "godot": {
+          "godot_path": "Camera",
+          "properties": [
+            {
+              "key": "projection",
+              "raw": "1"
+            },
+            {
+              "key": "size",
+              "raw": "4.5"
+            },
+            {
+              "key": "fov",
+              "raw": "50.0"
+            },
+            {
+              "key": "near",
+              "raw": "0.1"
+            },
+            {
+              "key": "far",
+              "raw": "600.0"
+            },
+            {
+              "key": "current",
+              "raw": "true"
+            }
+          ],
+          "type": "Camera3D"
+        }
+      }
+    },
+    {
+      "id": "n10",
+      "name": "Lanterna",
+      "kind": "spot_light",
+      "parent": "n0",
+      "transform": {
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "mesh": null,
+      "material": null,
+      "primitive": null,
+      "script": null,
+      "camera": null,
+      "light": {
+        "color": [
+          1.0,
+          0.9,
+          0.8
+        ],
+        "energy": 2.5,
+        "shadow_enabled": true,
+        "range": 15.0,
+        "attenuation": 1.0,
+        "spot_angle": 32.0,
+        "spot_angle_attenuation": 0.5
+      },
+      "collision": null,
+      "body": null,
+      "meta": {
+        "godot": {
+          "godot_path": "Lanterna",
+          "properties": [
+            {
+              "key": "light_color",
+              "raw": "Color(1, 0.9, 0.8, 1)"
+            },
+            {
+              "key": "light_energy",
+              "raw": "2.5"
+            },
+            {
+              "key": "shadow_enabled",
+              "raw": "true"
+            },
+            {
+              "key": "spot_range",
+              "raw": "15.0"
+            },
+            {
+              "key": "spot_angle",
+              "raw": "32.0"
+            },
+            {
+              "key": "spot_attenuation",
+              "raw": "1.0"
+            },
+            {
+              "key": "spot_angle_attenuation",
+              "raw": "0.5"
+            }
+          ],
+          "type": "SpotLight3D"
+        }
+      }
+    }
+  ],
+  "meta": {
+    "godot": {
+      "header_attrs": [
+        {
+          "key": "uid",
+          "raw": "\"uid://colisoesmain\""
+        }
+      ],
+      "path": "res://main.tscn",
+      "sub_resources": [
+        {
+          "id": "BoxShape3D_1",
+          "properties": [
+            {
+              "key": "size",
+              "raw": "Vector3(1, 2, 3)"
+            }
+          ],
+          "type": "BoxShape3D"
+        },
+        {
+          "id": "SphereShape3D_1",
+          "properties": [
+            {
+              "key": "radius",
+              "raw": "0.75"
+            }
+          ],
+          "type": "SphereShape3D"
+        },
+        {
+          "id": "CapsuleShape3D_1",
+          "properties": [
+            {
+              "key": "radius",
+              "raw": "0.4"
+            },
+            {
+              "key": "height",
+              "raw": "1.6"
+            }
+          ],
+          "type": "CapsuleShape3D"
+        },
+        {
+          "id": "CylinderShape3D_1",
+          "properties": [
+            {
+              "key": "radius",
+              "raw": "0.3"
+            },
+            {
+              "key": "height",
+              "raw": "2.4"
+            }
+          ],
+          "type": "CylinderShape3D"
+        },
+        {
+          "id": "WorldBoundaryShape3D_1",
+          "properties": [
+            {
+              "key": "plane",
+              "raw": "Plane(0, 1, 0, 0)"
+            }
+          ],
+          "type": "WorldBoundaryShape3D"
+        },
+        {
+          "id": "ConvexPolygonShape3D_1",
+          "properties": [
+            {
+              "key": "points",
+              "raw": "PackedVector3Array(0, 0, 0, 1, 0, 0, 0, 1, 0)"
+            }
+          ],
+          "type": "ConvexPolygonShape3D"
+        },
+        {
+          "id": "ConcavePolygonShape3D_1",
+          "properties": [
+            {
+              "key": "faces",
+              "raw": "PackedVector3Array(0, 0, 0, 1, 0, 0, 0, 1, 0)"
+            }
+          ],
+          "type": "ConcavePolygonShape3D"
+        },
+        {
+          "id": "SeparationRayShape3D_1",
+          "properties": [
+            {
+              "key": "length",
+              "raw": "2.0"
+            },
+            {
+              "key": "slide_on_slope",
+              "raw": "true"
+            }
+          ],
+          "type": "SeparationRayShape3D"
+        }
+      ]
+    }
+  }
+}

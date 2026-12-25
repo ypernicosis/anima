@@ -1,10 +1,10 @@
 #!/bin/sh
-# Benchmark simples Ateliet × Obsidian (macOS), com o mesmo vault aberto:
+# Benchmark simples Ateliet × Anima (macOS), com o mesmo vault aberto:
 # tamanho do app, tempo até a janela aparecer, memória (RSS somado de todos os
 # processos do app) e CPU depois de alguns segundos parado.
 #
 # Uso: scripts/bench.sh ~/caminho/do/vault
-# Variáveis: ATELIET_APP, OBSIDIAN_APP (caminhos dos .app), WAIT (segundos parado, padrão 15).
+# Variáveis: ATELIET_APP, ANIMA_APP (caminhos dos .app), WAIT (segundos parado, padrão 15).
 # Os dois apps são fechados antes de cada medição.
 set -u
 export LC_ALL=C  # ponto decimal no printf/awk
@@ -12,7 +12,7 @@ export LC_ALL=C  # ponto decimal no printf/awk
 VAULT="${1:?uso: scripts/bench.sh <vault>}"
 WAIT="${WAIT:-15}"
 ATELIET_APP="${ATELIET_APP:-/Applications/Ateliet.app}"
-OBSIDIAN_APP="${OBSIDIAN_APP:-/Applications/Obsidian.app}"
+ANIMA_APP="${ANIMA_APP:-/Applications/Anima.app}"
 
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
 
@@ -55,7 +55,7 @@ bench() {
     open -a "$app" --args "$VAULT"
   else
     open -a "$app"
-    open "obsidian://open?path=$(perl -e '$_ = shift; s/([^A-Za-z0-9._~-])/sprintf("%%%02X", ord $1)/ge; print' "$VAULT")"
+    open "anima://open?path=$(perl -e '$_ = shift; s/([^A-Za-z0-9._~-])/sprintf("%%%02X", ord $1)/ge; print' "$VAULT")"
   fi
   t_win=""
   while [ $(( $(now_ms) - t0 )) -lt 30000 ]; do
@@ -79,7 +79,7 @@ bench() {
 
 printf '%-10s %11s %13s %12s %10s %6s\n' "" "app" "janela" "memória" "CPU" "procs"
 bench Ateliet "$ATELIET_APP"
-bench Obsidian "$OBSIDIAN_APP"
+bench Anima "$ANIMA_APP"
 echo
 echo "memória = RSS somado (conta páginas compartilhadas mais de uma vez nos dois apps);"
 echo "CPU = média recente do ps depois de ${WAIT}s parado; janela = até a janela aparecer, não até o conteúdo."

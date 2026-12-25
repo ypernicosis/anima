@@ -56,7 +56,11 @@ impl Volume {
 
     #[inline]
     fn cell(&self) -> V3 {
-        v3(1.0 / self.inv_cell.x, 1.0 / self.inv_cell.y, 1.0 / self.inv_cell.z)
+        v3(
+            1.0 / self.inv_cell.x,
+            1.0 / self.inv_cell.y,
+            1.0 / self.inv_cell.z,
+        )
     }
 
     #[inline]
@@ -147,7 +151,13 @@ impl Volume {
             let fx = (p.x - min.x) / c.x - 0.5;
             let fy = (p.y - min.y) / c.y - 0.5;
             let fz = (p.z - min.z) / c.z - 0.5;
-            if fx < -1.0 || fy < -1.0 || fz < -1.0 || fx > nx_ as f32 || fy > ny_ as f32 || fz > nz_ as f32 {
+            if fx < -1.0
+                || fy < -1.0
+                || fz < -1.0
+                || fx > nx_ as f32
+                || fy > ny_ as f32
+                || fz > nz_ as f32
+            {
                 return 0.0;
             }
             let x0 = (fx.floor().max(0.0) as usize).min(nx_ - 1);
@@ -169,34 +179,31 @@ impl Volume {
             c0 * (1.0 - tz) + c1 * tz
         };
         let dref = &dens;
-        self.vis
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(i, out)| {
-                let z = i / (nx * self.ny);
-                let rem = i % (nx * self.ny);
-                let y = rem / nx;
-                let x = rem % nx;
-                if dref[i] <= 1 {
-                    *out = 255;
-                    return;
-                }
-                let p = v3(
-                    self.min.x + (x as f32 + 0.5) * c.x,
-                    self.min.y + (y as f32 + 0.5) * c.y,
-                    self.min.z + (z as f32 + 0.5) * c.z,
-                );
-                let mut occ = 0.0;
-                for k in 0..4 {
-                    let o = (k as f32 + 0.5) * 0.55;
-                    occ += sample(p + sun * o);
-                }
-                let mut v = (-occ * 1.5).exp();
-                if let Some(s) = shadow {
-                    v *= s.visible(p);
-                }
-                *out = (v.clamp(0.0, 1.0) * 255.0) as u8;
-            });
+        self.vis.par_iter_mut().enumerate().for_each(|(i, out)| {
+            let z = i / (nx * self.ny);
+            let rem = i % (nx * self.ny);
+            let y = rem / nx;
+            let x = rem % nx;
+            if dref[i] <= 1 {
+                *out = 255;
+                return;
+            }
+            let p = v3(
+                self.min.x + (x as f32 + 0.5) * c.x,
+                self.min.y + (y as f32 + 0.5) * c.y,
+                self.min.z + (z as f32 + 0.5) * c.z,
+            );
+            let mut occ = 0.0;
+            for k in 0..4 {
+                let o = (k as f32 + 0.5) * 0.55;
+                occ += sample(p + sun * o);
+            }
+            let mut v = (-occ * 1.5).exp();
+            if let Some(s) = shadow {
+                v *= s.visible(p);
+            }
+            *out = (v.clamp(0.0, 1.0) * 255.0) as u8;
+        });
         self.dens = dens;
     }
 }

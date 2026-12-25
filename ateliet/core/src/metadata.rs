@@ -1,5 +1,5 @@
 //! Markdown → `CachedMetadata`, mirroring the shape documented in
-//! `obsidian.d.ts` so `app.metadataCache.getFileCache(file)` behaves the same.
+//! `anima.d.ts` so `app.metadataCache.getFileCache(file)` behaves the same.
 
 use crate::syntax::{self, in_ranges};
 use crate::text::LineIndex;

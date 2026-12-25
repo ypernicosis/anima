@@ -5,6 +5,8 @@
 //! Blender modifier system, not its code.
 
 use super::bmesh::{BMesh, BMVert};
+use super::boolean::{csg, BooleanOp};
+use super::scene::Id;
 use motor::math::{v3, V3};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -16,6 +18,7 @@ pub enum Modifier {
     Array { count: u32, offset: [f32; 3] },
     Solidify { thickness: f32 },
     Bevel { width: f32 },
+    Boolean { op: BooleanOp, with: Id },
 }
 
 impl Modifier {
@@ -26,6 +29,7 @@ impl Modifier {
             Modifier::Array { .. } => "matriz",
             Modifier::Solidify { .. } => "espessura",
             Modifier::Bevel { .. } => "chanfro",
+            Modifier::Boolean { .. } => "booleano",
         }
     }
 
@@ -36,6 +40,7 @@ impl Modifier {
             Modifier::Array { .. } => "copy",
             Modifier::Solidify { .. } => "layers",
             Modifier::Bevel { .. } => "square",
+            Modifier::Boolean { .. } => "boolean",
         }
     }
 
@@ -52,6 +57,18 @@ impl Modifier {
             Modifier::Array { count, offset } => array(m, *count, v3(offset[0], offset[1], offset[2])),
             Modifier::Solidify { thickness } => solidify(m, *thickness),
             Modifier::Bevel { width } => bevel(m, *width),
+            // Without a target object the boolean is a pass-through; scene
+            // evaluation resolves `with` and calls `apply_with_target`.
+            Modifier::Boolean { .. } => m.clone(),
+        }
+    }
+
+    /// Apply the modifier using an explicit target mesh. Only the boolean
+    /// modifier uses `target`; every other modifier behaves like [`apply`].
+    pub fn apply_with_target(&self, m: &BMesh, target: &BMesh) -> BMesh {
+        match self {
+            Modifier::Boolean { op, .. } => csg(m, target, *op),
+            _ => self.apply(m),
         }
     }
 }
@@ -410,5 +427,48 @@ mod tests {
         let m = BMesh::cube(2.0);
         let r = apply_stack(&m, &[Modifier::Subsurf { levels: 1 }, Modifier::Mirror { axis: 0, merge: 0.001 }]);
         assert_eq!(r.faces.len(), 48);
+    }
+
+    #[test]
+    fn booleano_sem_alvo_ou_em_pilha_antiga_e_pass_through() {
+        let m = BMesh::cube(2.0);
+        let md = Modifier::Boolean { op: BooleanOp::Subtract, with: 42 };
+        let r = md.apply(&m);
+        assert_eq!(r.faces.len(), m.faces.len());
+        assert!((r.signed_volume() - m.signed_volume()).abs() < 1e-5);
+        assert_eq!(md.label(), "booleano");
+        assert_eq!(md.icon(), "boolean");
+        let stack = apply_stack(&m, &[md]);
+        assert!((stack.signed_volume() - 8.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn booleano_com_alvo_aplica_csg_e_serializa() {
+        let a = BMesh::cube(2.0);
+        let mut b = BMesh::cube(1.0);
+        for v in &mut b.verts {
+            v.co.x += 1.0;
+        }
+        let md = Modifier::Boolean { op: BooleanOp::Subtract, with: 7 };
+        let r = md.apply_with_target(&a, &b);
+        assert!((r.signed_volume() - 7.5).abs() < 0.05, "volume: {}", r.signed_volume());
+
+        let json = serde_json::to_string(&md).unwrap();
+        assert!(json.contains("Boolean") && json.contains("Subtract"), "{json}");
+        let back: Modifier = serde_json::from_str(&json).unwrap();
+        match back {
+            Modifier::Boolean { op, with } => {
+                assert_eq!(op, BooleanOp::Subtract);
+                assert_eq!(with, 7);
+            }
+            other => panic!("esperava Boolean, veio {other:?}"),
+        }
+        for op in BooleanOp::ALL {
+            let j = serde_json::to_string(&op).unwrap();
+            let back: BooleanOp = serde_json::from_str(&j).unwrap();
+            assert_eq!(op, back);
+            assert!(!op.label().is_empty());
+            assert!(!op.icon().is_empty());
+        }
     }
 }

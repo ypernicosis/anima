@@ -32,7 +32,7 @@ enum FileCmd {
 
 /// The explorer's selection: several files and folders picked with Shift
 /// (a range from the anchor) or Ctrl/Cmd (one more, or one less), as in
-/// Obsidian. Kept in egui's memory between frames.
+/// Anima. Kept in egui's memory between frames.
 #[derive(Clone, Default)]
 struct Selection {
     items: Vec<String>,
@@ -96,7 +96,7 @@ impl Selection {
 #[derive(Clone)]
 struct DraggedMany(Vec<String>);
 
-/// What the explorer shows first (Obsidian's `fileSortOrder` values).
+/// What the explorer shows first (Anima's `fileSortOrder` values).
 const SORTS: [(&str, &str); 6] = [("alphabetical", "Nome (A a Z)"), ("alphabeticalReverse", "Nome (Z a A)"), ("byModifiedTime", "Editados por último"), ("byModifiedTimeReverse", "Editados primeiro"), ("byCreatedTime", "Criados por último"), ("byCreatedTimeReverse", "Criados primeiro")];
 
 struct Order<'a> {
@@ -1870,7 +1870,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                             let themes = crate::config::Appearance::themes(&cfg);
                             let cur = app.appearance.css_theme.clone();
                             let mut pick: Option<String> = None;
-                            kit::setting(ui, "Tema da comunidade", "As cores do tema instalado em .obsidian/themes (o resto do CSS não é aplicado).", p, |ui| {
+                            kit::setting(ui, "Tema da comunidade", "As cores do tema instalado em .anima/themes (o resto do CSS não é aplicado).", p, |ui| {
                                 egui::ComboBox::from_id_salt("css-theme").width(180.0).selected_text(if cur.is_empty() { "Nenhum".to_string() } else { cur.clone() }).show_ui(ui, |ui| {
                                     if ui.selectable_label(cur.is_empty(), "Nenhum").clicked() {
                                         pick = Some(String::new());
@@ -1882,7 +1882,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                                     }
                                 });
                             });
-                            kit::setting(ui, "Explorar temas", "O catálogo de temas da comunidade do Obsidian, com prévias.", p, |ui| {
+                            kit::setting(ui, "Explorar temas", "O catálogo de temas da comunidade do Anima, com prévias.", p, |ui| {
                                 if kit::button(ui, Some(icons::PALETTE), "Explorar…", p).clicked() {
                                     app.theme_browser.open = true;
                                 }

@@ -1,11 +1,14 @@
 //! Scenes and the engine loop: two fluid sims (plain and stirred), one camera
 //! per frame, composited panels with the character standing in the fog.
 
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::needless_range_loop)]
+
 use super::fluid::Fluid;
 use super::gltf::{Anim, Glb};
 use super::math::{v3, M4, V3};
-use super::render::*;
 use super::render::Heights;
+use super::render::*;
 use rayon::prelude::*;
 
 pub struct Scene {
@@ -26,7 +29,11 @@ impl Scene {
         let a = self.orbit0 + t * self.orbit_speed;
         let target = v3(0.0, ground + 0.95, 0.0);
         Camera {
-            eye: v3(a.sin() * self.dist, ground + self.height, a.cos() * self.dist),
+            eye: v3(
+                a.sin() * self.dist,
+                ground + self.height,
+                a.cos() * self.dist,
+            ),
             target,
             fovy: 42.0,
         }
@@ -105,7 +112,13 @@ impl Engine {
                 // the stirred sim starts already turning
                 for k in 0..40 {
                     let ang = k as f32 * 0.157;
-                    f.add_force(0.5 + ang.cos() * 0.12, 0.5 + ang.sin() * 0.12, -ang.sin() * 0.25, ang.cos() * 0.25, 0.05);
+                    f.add_force(
+                        0.5 + ang.cos() * 0.12,
+                        0.5 + ang.sin() * 0.12,
+                        -ang.sin() * 0.25,
+                        ang.cos() * 0.25,
+                        0.05,
+                    );
                 }
             }
         }
@@ -183,7 +196,13 @@ impl Engine {
                     let y = 0.5 + 0.30 * (ph * 2.3 + t * 0.07).cos();
                     let amt = 0.9 + 0.35 * (t * 0.7 + ph).sin();
                     f.add_density(x, y, 0.034, amt * 0.034);
-                    f.add_force(x, y, (ph * 3.1 + t * 0.3).sin() * 0.16, (ph * 2.7 + t * 0.25).cos() * 0.16, 0.06);
+                    f.add_force(
+                        x,
+                        y,
+                        (ph * 3.1 + t * 0.3).sin() * 0.16,
+                        (ph * 2.7 + t * 0.25).cos() * 0.16,
+                        0.06,
+                    );
                 }
                 if i == 1 {
                     // "stir": a slow vortex around the character
@@ -192,7 +211,7 @@ impl Engine {
                     let rr = 0.26;
                     let n = 9;
                     for k in 0..n {
-                        let ang = k as f32 * 6.28318 / n as f32 + t * 1.1;
+                        let ang = k as f32 * std::f32::consts::TAU / n as f32 + t * 1.1;
                         let x = cx + ang.cos() * rr * 0.55;
                         let y = cy + ang.sin() * rr * 0.55;
                         let s = 0.55;
@@ -212,7 +231,7 @@ impl Engine {
                     for j in 0..160 {
                         for i2 in 0..160 {
                             let k = j * 160 + i2;
-                            let g = (j as f32 / 160.0 * 6.283 * 3.0).sin();
+                            let g = (j as f32 / 160.0 * std::f32::consts::TAU * 3.0).sin();
                             self.fluid[i].d[k] *= 1.0 + g * dt2 * 0.06;
                         }
                     }
@@ -248,7 +267,16 @@ impl Engine {
         let view = M4::look_at(eye, v3(0.0, 0.6, 0.0), v3(0.0, 1.0, 0.0));
         let proj = M4::ortho(-6.0, 6.0, -6.0, 6.0, 1.0, 90.0);
         let vp = proj.mul(&view);
-        let depth = shadow_map(g, self.anim.as_ref(), self.anim_t, &xform, look, v3(0.0, 0.6, 0.0), 6.0, 256);
+        let depth = shadow_map(
+            g,
+            self.anim.as_ref(),
+            self.anim_t,
+            &xform,
+            look,
+            v3(0.0, 0.6, 0.0),
+            6.0,
+            256,
+        );
         Some((depth, vp))
     }
 
@@ -272,27 +300,37 @@ impl Engine {
         shadow: Option<&ShadowQuery>,
     ) -> (Vec<[f32; 3]>, Vec<f32>) {
         let cam = match &self.cam_override {
-            Some(c) => Camera { eye: c.eye, target: c.target, fovy: c.fovy },
+            Some(c) => Camera {
+                eye: c.eye,
+                target: c.target,
+                fovy: c.fovy,
+            },
             None => self.scenes[self.scene].camera(self.time, self.char_pos.y),
         };
         let far = 48.0f32;
         let mut color = vec![[0.0f32; 3]; w2 * h2];
         let mut depth = vec![far; w2 * h2];
-        color.par_chunks_mut(w2).zip(depth.par_chunks_mut(w2)).enumerate().for_each(|(y, (row, drow))| {
-            for x in 0..w2 {
-                let d = cam.ray(x as f32 + 0.5, y as f32 + 0.5, w2 as f32, h2 as f32);
-                let (t_floor, p_floor) = trace_floor(cam.eye, d, look, &self.hf);
-                if t_floor < far {
-                    let f = floor_color(cam.eye, d, t_floor, p_floor, look, shadow, self.time, &self.hf);
-                    row[x] = [f.x, f.y, f.z];
-                    drow[x] = t_floor;
-                } else {
-                    let sk = sky_color(look, d, 1.0);
-                    row[x] = [sk.x, sk.y, sk.z];
-                    drow[x] = far;
+        color
+            .par_chunks_mut(w2)
+            .zip(depth.par_chunks_mut(w2))
+            .enumerate()
+            .for_each(|(y, (row, drow))| {
+                for x in 0..w2 {
+                    let d = cam.ray(x as f32 + 0.5, y as f32 + 0.5, w2 as f32, h2 as f32);
+                    let (t_floor, p_floor) = trace_floor(cam.eye, d, look, &self.hf);
+                    if t_floor < far {
+                        let f = floor_color(
+                            cam.eye, d, t_floor, p_floor, look, shadow, self.time, &self.hf,
+                        );
+                        row[x] = [f.x, f.y, f.z];
+                        drow[x] = t_floor;
+                    } else {
+                        let sk = sky_color(look, d, 1.0);
+                        row[x] = [sk.x, sk.y, sk.z];
+                        drow[x] = far;
+                    }
                 }
-            }
-        });
+            });
         (color, depth)
     }
 
@@ -302,7 +340,7 @@ impl Engine {
         w: usize,
         h: usize,
         vol: &crate::volume::Volume,
-        surf: &[ [f32; 3] ],
+        surf: &[[f32; 3]],
         sdep: &[f32],
         sw: usize,
         sh: usize,
@@ -313,72 +351,81 @@ impl Engine {
         look_buf.stir = if which == 1 { 1.0 } else { 0.0 };
         let look = &look_buf;
         let cam = match &self.cam_override {
-            Some(c) => Camera { eye: c.eye, target: c.target, fovy: c.fovy },
+            Some(c) => Camera {
+                eye: c.eye,
+                target: c.target,
+                fovy: c.fovy,
+            },
             None => scene.camera(self.time, self.char_pos.y),
         };
         let _time = self.time;
         let far = 48.0f32;
 
-        let fw = (w + 2) / 3;
-        let fh = (h + 2) / 3;
+        let fw = w.div_ceil(3);
+        let fh = h.div_ceil(3);
         let mut fog = vec![[0.0f32; 3]; fw * fh];
         let mut tr = vec![1.0f32; fw * fh];
-        fog.par_chunks_mut(fw).zip(tr.par_chunks_mut(fw)).enumerate().for_each(|(fy, (frow, trow))| {
-            let mut rng = (fy as u32).wrapping_mul(9781).wrapping_add(6271);
-            for fx in 0..fw {
-                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                let jitter = ((rng >> 9) as f32 / 8388608.0) * 0.9;
-                let sx = (fx * 3 + 1).min(w - 1);
-                let sy = (fy * 3 + 1).min(h - 1);
-                let cx = (sx * sw / w).min(sw - 1);
-                let cy = (sy * sh / h).min(sh - 1);
-                let d = cam.ray(sx as f32 + 0.5, sy as f32 + 0.5, w as f32, h as f32);
-                let tc = charbuf.t[sy * w + sx];
-                let t_end = sdep[cy * sw + cx].min(tc).min(far);
-                let mut trans = 1.0f32;
-                let mut lum = v3(0.0, 0.0, 0.0);
-                let phase = hg(d.dot(look.sun), 0.42);
-                let stride = 0.95f32;
-                let mut t = 0.35 + jitter * stride;
-                while t < t_end && trans > 0.015 {
-                    let p = cam.eye + d * (t + stride * 0.5);
-                    if vol.sample_d(p) > 0.02 {
-                        let sub = 3;
-                        let ds = stride / sub as f32;
-                        for k in 0..sub {
-                            let tt = t + (k as f32 + 0.5) * ds;
-                            if tt > t_end {
-                                break;
-                            }
-                            let pp = cam.eye + d * tt;
-                            let near = ((tt - 0.45) / 1.7).clamp(0.0, 1.0);
-                            let (dsample, vsample) = vol.sample_both(pp);
-                            let dens = dsample * near * near;
-                            if dens <= 0.002 {
-                                continue;
-                            }
-                            let vis = vsample * near;
-                            let sun = vis * phase;
-                            let amb = 0.12 + 0.10 * (1.0 - (pp.y / look.fog_height.max(0.1)).clamp(0.0, 1.0));
-                            let lit = [
-                                look.sun_color[0] * sun * 2.1 + amb * 0.55,
-                                look.sun_color[1] * sun * 2.05 + amb * 0.62,
-                                look.sun_color[2] * sun * 1.95 + amb * 0.88,
-                            ];
-                            let a = trans * dens * ds;
-                            lum += v3(lit[0], lit[1], lit[2]) * a;
-                            trans *= (-dens * ds * 1.45).exp();
-                            if trans < 0.015 {
-                                break;
+        fog.par_chunks_mut(fw)
+            .zip(tr.par_chunks_mut(fw))
+            .enumerate()
+            .for_each(|(fy, (frow, trow))| {
+                let mut rng = (fy as u32).wrapping_mul(9781).wrapping_add(6271);
+                for fx in 0..fw {
+                    rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let jitter = ((rng >> 9) as f32 / 8388608.0) * 0.9;
+                    let sx = (fx * 3 + 1).min(w - 1);
+                    let sy = (fy * 3 + 1).min(h - 1);
+                    let cx = (sx * sw / w).min(sw - 1);
+                    let cy = (sy * sh / h).min(sh - 1);
+                    let d = cam.ray(sx as f32 + 0.5, sy as f32 + 0.5, w as f32, h as f32);
+                    let tc = charbuf.t[sy * w + sx];
+                    let t_end = sdep[cy * sw + cx].min(tc).min(far);
+                    let mut trans = 1.0f32;
+                    let mut lum = v3(0.0, 0.0, 0.0);
+                    let phase = hg(d.dot(look.sun), 0.42);
+                    let stride = 0.95f32;
+                    let mut t = 0.35 + jitter * stride;
+                    while t < t_end && trans > 0.015 {
+                        let p = cam.eye + d * (t + stride * 0.5);
+                        if vol.sample_d(p) > 0.02 {
+                            let sub = 3;
+                            let ds = stride / sub as f32;
+                            for k in 0..sub {
+                                let tt = t + (k as f32 + 0.5) * ds;
+                                if tt > t_end {
+                                    break;
+                                }
+                                let pp = cam.eye + d * tt;
+                                let near = ((tt - 0.45) / 1.7).clamp(0.0, 1.0);
+                                let (dsample, vsample) = vol.sample_both(pp);
+                                let dens = dsample * near * near;
+                                if dens <= 0.002 {
+                                    continue;
+                                }
+                                let vis = vsample * near;
+                                let sun = vis * phase;
+                                let amb = 0.12
+                                    + 0.10
+                                        * (1.0 - (pp.y / look.fog_height.max(0.1)).clamp(0.0, 1.0));
+                                let lit = [
+                                    look.sun_color[0] * sun * 2.1 + amb * 0.55,
+                                    look.sun_color[1] * sun * 2.05 + amb * 0.62,
+                                    look.sun_color[2] * sun * 1.95 + amb * 0.88,
+                                ];
+                                let a = trans * dens * ds;
+                                lum += v3(lit[0], lit[1], lit[2]) * a;
+                                trans *= (-dens * ds * 1.45).exp();
+                                if trans < 0.015 {
+                                    break;
+                                }
                             }
                         }
+                        t += stride;
                     }
-                    t += stride;
+                    frow[fx] = [lum.x, lum.y, lum.z];
+                    trow[fx] = trans;
                 }
-                frow[fx] = [lum.x, lum.y, lum.z];
-                trow[fx] = trans;
-            }
-        });
+            });
 
         // composite: upsampled floor, character at full resolution on top
         let mut out = vec![[0.0f32; 3]; w * h];
@@ -397,7 +444,8 @@ impl Engine {
                 let g = |arr: &[[f32; 3]], i: usize, j: usize| arr[j * fw + i];
                 let mut lum = [0.0f32; 3];
                 for k in 0..3 {
-                    lum[k] = (g(&fog, fx0, fy0)[k] * (1.0 - tx) + g(&fog, fx1, fy0)[k] * tx) * (1.0 - ty)
+                    lum[k] = (g(&fog, fx0, fy0)[k] * (1.0 - tx) + g(&fog, fx1, fy0)[k] * tx)
+                        * (1.0 - ty)
                         + (g(&fog, fx0, fy1)[k] * (1.0 - tx) + g(&fog, fx1, fy1)[k] * tx) * ty;
                 }
                 let t00 = tr[fy0 * fw + fx0] * (1.0 - tx) + tr[fy0 * fw + fx1] * tx;
@@ -408,14 +456,22 @@ impl Engine {
                 let sx = ((x as f32 + 0.5) * sw as f32 / w as f32) as usize;
                 let sx = sx.min(sw - 1);
                 let s = surf[sy * sw + sx];
-                let mut c = v3(s[0] * trans + lum[0], s[1] * trans + lum[1], s[2] * trans + lum[2]);
+                let mut c = v3(
+                    s[0] * trans + lum[0],
+                    s[1] * trans + lum[1],
+                    s[2] * trans + lum[2],
+                );
 
                 // the character stays sharp: full-res depth against the floor
                 let k = y * w + x;
                 let tc = charbuf.t[k];
                 if tc < sdep[sy * sw + sx].min(far) {
                     let cc = charbuf.col[k];
-                    let foggy = v3(cc[0] * trans + lum[0], cc[1] * trans + lum[1], cc[2] * trans + lum[2]);
+                    let foggy = v3(
+                        cc[0] * trans + lum[0],
+                        cc[1] * trans + lum[1],
+                        cc[2] * trans + lum[2],
+                    );
                     c = foggy;
                 }
                 let nx = x as f32 / w as f32 - 0.5;
@@ -430,11 +486,19 @@ impl Engine {
 
     pub fn render_pair(&mut self, w: usize, h: usize) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
         let shadow = self.build_shadow();
-        let sq = shadow.as_ref().map(|(d, vp)| ShadowQuery { depth: d, res: 256, vp: *vp });
+        let sq = shadow.as_ref().map(|(d, vp)| ShadowQuery {
+            depth: d,
+            res: 256,
+            vp: *vp,
+        });
         self.refresh_volume(sq.as_ref());
         let look = self.scenes[self.scene].look.clone();
         let cam = match &self.cam_override {
-            Some(c) => Camera { eye: c.eye, target: c.target, fovy: c.fovy },
+            Some(c) => Camera {
+                eye: c.eye,
+                target: c.target,
+                fovy: c.fovy,
+            },
             None => self.scenes[self.scene].camera(self.time, self.char_pos.y),
         };
         let xform = match &self.glb {
@@ -442,11 +506,25 @@ impl Engine {
             None => M4::identity(),
         };
         let ch = match &self.glb {
-            Some(g) => rasterize(g, self.anim.as_ref(), self.anim_t, &xform, &cam, w, h, &look),
-            None => CharBuf { w, h, t: vec![f32::MAX; w * h], col: vec![[0.0; 3]; w * h] },
+            Some(g) => rasterize(
+                g,
+                self.anim.as_ref(),
+                self.anim_t,
+                &xform,
+                &cam,
+                w,
+                h,
+                &look,
+            ),
+            None => CharBuf {
+                w,
+                h,
+                t: vec![f32::MAX; w * h],
+                col: vec![[0.0; 3]; w * h],
+            },
         };
-        let sw = (w + 1) / 2;
-        let sh = (h + 1) / 2;
+        let sw = w.div_ceil(2);
+        let sh = h.div_ceil(2);
         let (surf, sdep) = self.build_surfaces(sw, sh, &look, sq.as_ref());
         let vol = std::mem::take(&mut self.vol);
         let a = self.render_panel(0, w, h, &vol, &surf, &sdep, sw, sh, &ch);
@@ -464,7 +542,11 @@ fn solid_angle_dummy() -> f32 {
 
 fn sky_color(look: &Look, d: V3, _a: f32) -> V3 {
     let up = (d.y * 0.5 + 0.5).clamp(0.0, 1.0);
-    let base = v3(look.sky[0] * (0.7 + up * 1.4), look.sky[1] * (0.7 + up * 1.4), look.sky[2] * (0.8 + up * 1.6));
+    let base = v3(
+        look.sky[0] * (0.7 + up * 1.4),
+        look.sky[1] * (0.7 + up * 1.4),
+        look.sky[2] * (0.8 + up * 1.6),
+    );
     let sun_amt = d.dot(look.sun).max(0.0).powf(6.0);
     base + v3(look.sun_color[0], look.sun_color[1], look.sun_color[2]) * (sun_amt * 0.22)
 }
@@ -525,7 +607,9 @@ fn floor_color(
         base *= 0.72;
     }
     let ndl = n.dot(look.sun).max(0.0);
-    let vis = shadow.map(|s| s.visible(p + v3(0.0, 0.02, 0.0))).unwrap_or(1.0);
+    let vis = shadow
+        .map(|s| s.visible(p + v3(0.0, 0.02, 0.0)))
+        .unwrap_or(1.0);
     let ao = blob_shadow(v3(0.0, 0.0, 0.0), 0.9, p);
     let sky = (n.y * 0.5 + 0.5) * 0.16;
     let lit = [

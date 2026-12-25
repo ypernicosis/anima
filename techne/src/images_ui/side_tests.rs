@@ -23,7 +23,7 @@ impl W {
         }
         crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({"shared":"", "show_vault":true}));
         app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
-        app.sc = Some(crate::sc::Sc::load(&root.join(".obsidian")));
+        app.sc = Some(crate::sc::Sc::load(&techne_core::vault::config_dir(&root)));
         app.open("Nota.md", true);
         app.tabs[0].mode = crate::app::Mode::Edit;
         app.right_open = true;

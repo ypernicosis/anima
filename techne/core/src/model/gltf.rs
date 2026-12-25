@@ -1,4 +1,4 @@
-//! glTF 2.0 import: `.gltf` (JSON) and `.glb` (binary container).
+//! glTF 2.0 import and export: `.gltf` (JSON) and `.glb` (binary container).
 //!
 //! The importer reads what the modeling engine can use today:
 //!
@@ -17,10 +17,12 @@
 //! JSON and the binary chunks are decoded by hand.
 
 use super::bmesh::BMesh;
-use super::scene::{Id, Main, ObjectKind, Transform};
+use super::io::write_atomic;
+use super::scene::{Id, Main, Object, ObjectKind, Transform};
 use base64::Engine as _;
 use motor::math::{v3, M4, V3};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 
 const COMPONENT_BYTE: u64 = 5120;
@@ -34,6 +36,8 @@ const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
 const CHUNK_BIN: u32 = 0x004E_4942; // "BIN\0"
 const MODE_TRIANGLES: u64 = 4;
+const TARGET_ARRAY_BUFFER: u64 = 34962;
+const TARGET_ELEMENT_ARRAY_BUFFER: u64 = 34963;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GltfMaterial {
@@ -109,6 +113,30 @@ pub struct GltfScene {
     pub materials: Vec<GltfMaterial>,
     pub meshes: Vec<GltfMesh>,
     pub nodes: Vec<GltfNode>,
+    /// Transform animation clips (`glTF.animations`). Skins and morph
+    /// targets are still ignored on import.
+    pub animations: Vec<GltfAnimation>,
+}
+
+/// One animated property of a node inside a glTF animation clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GltfChannel {
+    pub node: usize,
+    /// `translation`, `rotation` or `scale`.
+    pub path: String,
+    pub times: Vec<f32>,
+    /// Flat component list: 3 per key for translation/scale, 4 for rotation.
+    pub values: Vec<f32>,
+    pub components: usize,
+    /// STEP keeps the previous key until the next one.
+    pub step: bool,
+}
+
+/// A named clip. A channel may be missing (the node keeps its rest value).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GltfAnimation {
+    pub name: String,
+    pub channels: Vec<GltfChannel>,
 }
 
 // ── small binary helpers ─────────────────────────────────────────────────
@@ -534,16 +562,170 @@ fn parse_nodes(doc: &Value) -> Vec<GltfNode> {
     nodes
 }
 
+fn parse_animations(doc: &Value, buffers: &[Vec<u8>]) -> Vec<GltfAnimation> {
+    let mut out = Vec::new();
+    let Some(arr) = doc["animations"].as_array() else { return out };
+    for (ai, anim) in arr.iter().enumerate() {
+        let name = anim["name"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("animação {}", ai + 1));
+        let Some(samplers) = anim["samplers"].as_array() else { continue };
+        let Some(channels) = anim["channels"].as_array() else { continue };
+        let mut clip = GltfAnimation { name, channels: Vec::new() };
+        for ch in channels {
+            let path = ch["target"]["path"].as_str().unwrap_or("").to_string();
+            if !matches!(path.as_str(), "translation" | "rotation" | "scale") {
+                continue;
+            }
+            let Some(node) = ch["target"]["node"].as_u64() else { continue };
+            let Some(si) = ch["sampler"].as_u64().and_then(|i| samplers.get(i as usize)) else { continue };
+            let (Some(input), Some(output)) = (si["input"].as_u64(), si["output"].as_u64()) else { continue };
+            let Ok((times, _, _)) = read_accessor(doc, buffers, input as usize) else { continue };
+            let Ok((raw, comps, _)) = read_accessor(doc, buffers, output as usize) else { continue };
+            let want = if path == "rotation" { 4 } else { 3 };
+            if comps != want {
+                continue;
+            }
+            let interp = si["interpolation"].as_str().unwrap_or("LINEAR");
+            // CUBICSPLINE stores [in_tangent, value, out_tangent] per key;
+            // this importer keeps the key value (a linear clip at the keys).
+            let values: Vec<f32> = if interp == "CUBICSPLINE" {
+                raw.chunks(comps * 3)
+                    .flat_map(|chunk| chunk.get(comps..comps * 2).unwrap_or(&[]).iter().copied())
+                    .collect()
+            } else {
+                raw
+            };
+            let keys = values.len() / comps;
+            let n = times.len().min(keys);
+            if n == 0 {
+                continue;
+            }
+            clip.channels.push(GltfChannel {
+                node: node as usize,
+                path,
+                times: times[..n].to_vec(),
+                values: values[..n * comps].to_vec(),
+                components: comps,
+                step: interp == "STEP",
+            });
+        }
+        if !clip.channels.is_empty() {
+            out.push(clip);
+        }
+    }
+    out
+}
+
 fn parse_document(doc: &Value, buffers: Vec<Vec<u8>>) -> Result<GltfScene, String> {
     let materials = parse_materials(doc);
     let meshes = parse_meshes(doc, &buffers, materials.len())?;
     let nodes = parse_nodes(doc);
+    let animations = parse_animations(doc, &buffers);
     Ok(GltfScene {
         generator: doc["asset"]["generator"].as_str().unwrap_or("").to_string(),
         materials,
         meshes,
         nodes,
+        animations,
     })
+}
+
+fn quat_normalize(q: [f32; 4]) -> [f32; 4] {
+    let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if l > 1e-12 { [q[0] / l, q[1] / l, q[2] / l, q[3] / l] } else { [0.0, 0.0, 0.0, 1.0] }
+}
+
+fn quat_slerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let a = quat_normalize(a);
+    let mut b = quat_normalize(b);
+    let mut dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if dot < 0.0 {
+        dot = -dot;
+        b = [-b[0], -b[1], -b[2], -b[3]];
+    }
+    if dot > 0.9995 {
+        return quat_normalize([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]);
+    }
+    let theta0 = dot.clamp(-1.0, 1.0).acos();
+    let theta = theta0 * t;
+    let sin0 = theta0.sin();
+    let s0 = (theta0 - theta).sin() / sin0;
+    let s1 = theta.sin() / sin0;
+    [a[0] * s0 + b[0] * s1, a[1] * s0 + b[1] * s1, a[2] * s0 + b[2] * s1, a[3] * s0 + b[3] * s1]
+}
+
+fn channel_at(ch: &GltfChannel, time: f32) -> Vec<f32> {
+    let n = ch.times.len().min(ch.values.len() / ch.components.max(1));
+    if n == 0 {
+        return vec![0.0; ch.components];
+    }
+    let slice = |i: usize| -> &[f32] { &ch.values[i * ch.components..(i + 1) * ch.components] };
+    if time <= ch.times[0] {
+        return slice(0).to_vec();
+    }
+    if time >= ch.times[n - 1] {
+        return slice(n - 1).to_vec();
+    }
+    let mut i = 0;
+    while i + 1 < n && ch.times[i + 1] <= time {
+        i += 1;
+    }
+    let a = slice(i);
+    let b = slice(i + 1);
+    if ch.step {
+        return a.to_vec();
+    }
+    let span = (ch.times[i + 1] - ch.times[i]).max(1e-6);
+    let t = ((time - ch.times[i]) / span).clamp(0.0, 1.0);
+    if ch.path == "rotation" && ch.components == 4 {
+        let q = quat_slerp([a[0], a[1], a[2], a[3]], [b[0], b[1], b[2], b[3]], t);
+        return q.to_vec();
+    }
+    a.iter().zip(b.iter()).map(|(x, y)| x + (y - x) * t).collect()
+}
+
+/// The clip's channels baked into one `AnimTrack` per node, starting from the
+/// node's rest transform (local TRS). Sorted by node index.
+pub fn animation_tracks(scene: &GltfScene, anim_index: usize) -> Vec<(usize, crate::model::AnimTrack)> {
+    use crate::model::anim::{AnimTrack, Interp, Keyframe};
+    use crate::model::scene::Transform;
+    use std::collections::BTreeMap;
+    let Some(anim) = scene.animations.get(anim_index) else { return Vec::new() };
+    let mut by_node: BTreeMap<usize, Vec<&GltfChannel>> = BTreeMap::new();
+    for ch in &anim.channels {
+        if ch.node < scene.nodes.len() && ch.times.len() >= 1 {
+            by_node.entry(ch.node).or_default().push(ch);
+        }
+    }
+    let mut out = Vec::new();
+    for (node, channels) in by_node {
+        let mut times: Vec<f32> = channels.iter().flat_map(|c| c.times.iter().copied()).collect();
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        times.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        let base = scene.nodes[node].local.clone();
+        let mut track = AnimTrack::new();
+        for t in times {
+            let mut tf: Transform = base.clone();
+            for ch in &channels {
+                let v = channel_at(ch, t);
+                match ch.path.as_str() {
+                    "translation" if v.len() >= 3 => tf.location = v3(v[0], v[1], v[2]),
+                    "scale" if v.len() >= 3 => tf.scale = v3(v[0], v[1], v[2]),
+                    "rotation" if v.len() >= 4 => {
+                        let m = M4::trs(v3(0.0, 0.0, 0.0), [v[0], v[1], v[2], v[3]], v3(1.0, 1.0, 1.0));
+                        tf.rotation = transform_from_matrix(&m).rotation;
+                    }
+                    _ => {}
+                }
+            }
+            let interp = if channels.iter().all(|c| c.step) { Interp::Constant } else { Interp::Linear };
+            track.insert(Keyframe::from_transform(t, &tf, interp));
+        }
+        out.push((node, track));
+    }
+    out
 }
 
 /// Parses a `.gltf` JSON document. External buffers are read from `base_dir`.
@@ -712,10 +894,437 @@ pub fn import_file(main: &mut Main, path: &Path) -> Result<Vec<Id>, String> {
     Ok(ids)
 }
 
+// ── GLB 2.0 export ───────────────────────────────────────────────────────
+
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (ax, ay, az, aw) = (a[0], a[1], a[2], a[3]);
+    let (bx, by, bz, bw) = (b[0], b[1], b[2], b[3]);
+    [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
+}
+
+/// Converts techne's Euler XYZ degrees (`R = Rz·Ry·Rx`) to a glTF quaternion
+/// `[x, y, z, w]`.
+fn quat_from_euler_xyz_deg(rotation: V3) -> [f32; 4] {
+    let half = |deg: f32| (deg.to_radians() * 0.5).sin_cos();
+    let (sx, cx) = half(rotation.x);
+    let (sy, cy) = half(rotation.y);
+    let (sz, cz) = half(rotation.z);
+    let qx = [sx, 0.0, 0.0, cx];
+    let qy = [0.0, sy, 0.0, cy];
+    let qz = [0.0, 0.0, sz, cz];
+    let q = quat_mul(quat_mul(qz, qy), qx);
+    let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if len > 1e-12 {
+        [q[0] / len, q[1] / len, q[2] / len, q[3] / len]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+struct GlbBin {
+    bytes: Vec<u8>,
+    views: Vec<Value>,
+    accessors: Vec<Value>,
+}
+
+impl GlbBin {
+    fn new() -> GlbBin {
+        GlbBin {
+            bytes: Vec::new(),
+            views: Vec::new(),
+            accessors: Vec::new(),
+        }
+    }
+
+    fn add_view(&mut self, data: &[u8], target: Option<u64>) -> usize {
+        while self.bytes.len() % 4 != 0 {
+            self.bytes.push(0);
+        }
+        let offset = self.bytes.len();
+        self.bytes.extend_from_slice(data);
+        let mut view = serde_json::Map::new();
+        view.insert("buffer".into(), json!(0));
+        view.insert("byteOffset".into(), json!(offset));
+        view.insert("byteLength".into(), json!(data.len()));
+        if let Some(target) = target {
+            view.insert("target".into(), json!(target));
+        }
+        self.views.push(Value::Object(view));
+        self.views.len() - 1
+    }
+
+    fn add_accessor(
+        &mut self,
+        view: usize,
+        component_type: u64,
+        count: usize,
+        ty: &str,
+        min: Option<&[f32]>,
+        max: Option<&[f32]>,
+    ) -> usize {
+        let mut acc = serde_json::Map::new();
+        acc.insert("bufferView".into(), json!(view));
+        acc.insert("componentType".into(), json!(component_type));
+        acc.insert("count".into(), json!(count));
+        acc.insert("type".into(), json!(ty));
+        if let (Some(lo), Some(hi)) = (min, max) {
+            acc.insert("min".into(), json!(lo));
+            acc.insert("max".into(), json!(hi));
+        }
+        self.accessors.push(Value::Object(acc));
+        self.accessors.len() - 1
+    }
+}
+
+fn encode_indices(indices: &[u32], vertex_count: usize) -> (u64, Vec<u8>) {
+    if vertex_count <= u16::MAX as usize + 1 {
+        let mut bytes = Vec::with_capacity(indices.len() * 2);
+        for &i in indices {
+            bytes.extend_from_slice(&(i as u16).to_le_bytes());
+        }
+        (COMPONENT_USHORT, bytes)
+    } else {
+        let mut bytes = Vec::with_capacity(indices.len() * 4);
+        for &i in indices {
+            bytes.extend_from_slice(&i.to_le_bytes());
+        }
+        (COMPONENT_UINT, bytes)
+    }
+}
+
+fn gltf_material_json(name: &str, color: [f32; 3], metallic: f32, roughness: f32) -> Value {
+    json!({
+        "name": name,
+        "pbrMetallicRoughness": {
+            "baseColorFactor": [
+                color[0].clamp(0.0, 1.0),
+                color[1].clamp(0.0, 1.0),
+                color[2].clamp(0.0, 1.0),
+                1.0
+            ],
+            "metallicFactor": metallic.clamp(0.0, 1.0),
+            "roughnessFactor": roughness.clamp(0.0, 1.0)
+        }
+    })
+}
+
+fn ensure_material_index(
+    main: &Main,
+    material_id: Option<Id>,
+    material_map: &mut HashMap<Id, usize>,
+    materials: &mut Vec<Value>,
+    default_material: &mut Option<usize>,
+) -> usize {
+    if let Some(id) = material_id {
+        if let Some(&index) = material_map.get(&id) {
+            return index;
+        }
+        if let Some(m) = main.materials.iter().find(|m| m.id == id) {
+            let index = materials.len();
+            materials.push(gltf_material_json(
+                &m.name,
+                m.base_color,
+                m.metallic,
+                m.roughness,
+            ));
+            material_map.insert(id, index);
+            return index;
+        }
+    }
+    if let Some(index) = *default_material {
+        return index;
+    }
+    let index = materials.len();
+    materials.push(gltf_material_json(
+        "Padrão",
+        [0.8, 0.8, 0.8],
+        0.0,
+        0.55,
+    ));
+    *default_material = Some(index);
+    index
+}
+
+fn node_json(name: &str, mesh: Option<usize>, transform: &Transform) -> Value {
+    let q = quat_from_euler_xyz_deg(transform.rotation);
+    let mut node = serde_json::Map::new();
+    node.insert("name".into(), json!(name));
+    if let Some(mesh) = mesh {
+        node.insert("mesh".into(), json!(mesh));
+    }
+    node.insert(
+        "translation".into(),
+        json!(transform.location.to_arr()),
+    );
+    node.insert("rotation".into(), json!([q[0], q[1], q[2], q[3]]));
+    node.insert("scale".into(), json!(transform.scale.to_arr()));
+    Value::Object(node)
+}
+
+fn build_primitives(
+    main: &Main,
+    obj: &Object,
+    bm: &BMesh,
+    bin: &mut GlbBin,
+    materials: &mut Vec<Value>,
+    material_map: &mut HashMap<Id, usize>,
+    default_material: &mut Option<usize>,
+) -> Vec<Value> {
+    if bm.verts.is_empty() || bm.faces.is_empty() {
+        return Vec::new();
+    }
+    let normals = bm.vert_normals();
+    let has_uvs = !bm.uvs.is_empty() && bm.uvs.len() == bm.verts.len();
+    let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (fi, face) in bm.faces.iter().enumerate() {
+        if face.verts.len() < 3 {
+            continue;
+        }
+        if face.verts.iter().any(|&v| v as usize >= bm.verts.len()) {
+            continue;
+        }
+        let material_id = obj.materials.get(face.material as usize).copied();
+        let mat_index = ensure_material_index(
+            main,
+            material_id,
+            material_map,
+            materials,
+            default_material,
+        );
+        if let Some((_, faces)) = groups.iter_mut().find(|(m, _)| *m == mat_index) {
+            faces.push(fi);
+        } else {
+            groups.push((mat_index, vec![fi]));
+        }
+    }
+    let mut primitives = Vec::new();
+    for (mat_index, face_indices) in groups {
+        let mut remap = vec![u32::MAX; bm.verts.len()];
+        let mut positions: Vec<V3> = Vec::new();
+        let mut normal_out: Vec<V3> = Vec::new();
+        let mut uv_out: Vec<[f32; 2]> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        for fi in face_indices {
+            let face = &bm.faces[fi];
+            let mut loop_idx = Vec::with_capacity(face.verts.len());
+            for &orig in &face.verts {
+                let oi = orig as usize;
+                let local = if remap[oi] == u32::MAX {
+                    let idx = positions.len() as u32;
+                    remap[oi] = idx;
+                    positions.push(bm.verts[oi].co);
+                    normal_out.push(normals[oi]);
+                    if has_uvs {
+                        uv_out.push(bm.uvs[oi]);
+                    }
+                    idx
+                } else {
+                    remap[oi]
+                };
+                loop_idx.push(local);
+            }
+            for k in 1..loop_idx.len() - 1 {
+                indices.push(loop_idx[0]);
+                indices.push(loop_idx[k]);
+                indices.push(loop_idx[k + 1]);
+            }
+        }
+        if positions.is_empty() || indices.is_empty() {
+            continue;
+        }
+        let mut pos_bytes = Vec::with_capacity(positions.len() * 12);
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in &positions {
+            let arr = p.to_arr();
+            for c in 0..3 {
+                lo[c] = lo[c].min(arr[c]);
+                hi[c] = hi[c].max(arr[c]);
+                pos_bytes.extend_from_slice(&arr[c].to_le_bytes());
+            }
+        }
+        let pos_view = bin.add_view(&pos_bytes, Some(TARGET_ARRAY_BUFFER));
+        let pos_acc = bin.add_accessor(
+            pos_view,
+            COMPONENT_FLOAT,
+            positions.len(),
+            "VEC3",
+            Some(&lo),
+            Some(&hi),
+        );
+        let mut normal_bytes = Vec::with_capacity(normal_out.len() * 12);
+        for n in &normal_out {
+            for x in n.to_arr() {
+                normal_bytes.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        let normal_view = bin.add_view(&normal_bytes, Some(TARGET_ARRAY_BUFFER));
+        let normal_acc = bin.add_accessor(
+            normal_view,
+            COMPONENT_FLOAT,
+            normal_out.len(),
+            "VEC3",
+            None,
+            None,
+        );
+        let mut attrs = serde_json::Map::new();
+        attrs.insert("POSITION".into(), json!(pos_acc));
+        attrs.insert("NORMAL".into(), json!(normal_acc));
+        if has_uvs {
+            let mut uv_bytes = Vec::with_capacity(uv_out.len() * 8);
+            for uv in &uv_out {
+                uv_bytes.extend_from_slice(&uv[0].to_le_bytes());
+                uv_bytes.extend_from_slice(&uv[1].to_le_bytes());
+            }
+            let uv_view = bin.add_view(&uv_bytes, Some(TARGET_ARRAY_BUFFER));
+            let uv_acc = bin.add_accessor(
+                uv_view,
+                COMPONENT_FLOAT,
+                uv_out.len(),
+                "VEC2",
+                None,
+                None,
+            );
+            attrs.insert("TEXCOORD_0".into(), json!(uv_acc));
+        }
+        let (index_ct, index_bytes) = encode_indices(&indices, positions.len());
+        let index_view = bin.add_view(&index_bytes, Some(TARGET_ELEMENT_ARRAY_BUFFER));
+        let index_acc = bin.add_accessor(
+            index_view,
+            index_ct,
+            indices.len(),
+            "SCALAR",
+            None,
+            None,
+        );
+        primitives.push(json!({
+            "attributes": Value::Object(attrs),
+            "indices": index_acc,
+            "material": mat_index,
+            "mode": MODE_TRIANGLES
+        }));
+    }
+    primitives
+}
+
+/// Exports the evaluated scene as a binary glTF 2.0 (`.glb`).
+///
+/// Visible mesh objects are written with their evaluated mesh (modifier stack
+/// applied), triangulated and grouped by material; the object transform lives
+/// on the glTF node. Visible empties become mesh-less nodes; cameras and lights
+/// are skipped. Returns an error when there is no visible mesh geometry.
+pub fn export_glb(main: &Main, path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() || path.file_name().is_none() {
+        return Err("caminho de saída inválido para o GLB".into());
+    }
+    if path.is_dir() {
+        return Err(format!(
+            "o caminho de saída é um diretório: {}",
+            path.display()
+        ));
+    }
+    let mut materials: Vec<Value> = Vec::new();
+    let mut material_map: HashMap<Id, usize> = HashMap::new();
+    let mut default_material: Option<usize> = None;
+    let mut bin = GlbBin::new();
+    let mut meshes: Vec<Value> = Vec::new();
+    let mut nodes: Vec<Value> = Vec::new();
+    let mut exported_meshes = 0usize;
+    for obj in &main.objects {
+        if !obj.visible {
+            continue;
+        }
+        match obj.kind {
+            ObjectKind::Mesh => {
+                let Some(bm) = main.eval_mesh(obj.id) else {
+                    continue;
+                };
+                let primitives = build_primitives(
+                    main,
+                    obj,
+                    &bm,
+                    &mut bin,
+                    &mut materials,
+                    &mut material_map,
+                    &mut default_material,
+                );
+                if primitives.is_empty() {
+                    continue;
+                }
+                let mesh_index = meshes.len();
+                meshes.push(json!({
+                    "name": obj.name,
+                    "primitives": primitives
+                }));
+                nodes.push(node_json(&obj.name, Some(mesh_index), &obj.transform));
+                exported_meshes += 1;
+            }
+            ObjectKind::Empty => {
+                nodes.push(node_json(&obj.name, None, &obj.transform));
+            }
+            ObjectKind::Camera | ObjectKind::Light => {}
+        }
+    }
+    if exported_meshes == 0 {
+        return Err("a cena não tem malhas visíveis para exportar em GLB".into());
+    }
+    let bin_len = bin.bytes.len();
+    let mut bin_chunk = bin.bytes;
+    while bin_chunk.len() % 4 != 0 {
+        bin_chunk.push(0);
+    }
+    let doc = json!({
+        "asset": {
+            "version": "2.0",
+            "generator": "techne — exportador GLB"
+        },
+        "scene": 0,
+        "scenes": [{
+            "name": "Cena",
+            "nodes": (0..nodes.len()).collect::<Vec<_>>()
+        }],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": materials,
+        "buffers": [{ "byteLength": bin_len }],
+        "bufferViews": bin.views,
+        "accessors": bin.accessors
+    });
+    let mut json_bytes = serde_json::to_vec(&doc)
+        .map_err(|e| format!("falha ao serializar o documento glTF: {e}"))?;
+    while json_bytes.len() % 4 != 0 {
+        json_bytes.push(b' ');
+    }
+    let total = 12 + 8 + json_bytes.len() + 8 + bin_chunk.len();
+    let total_u32 =
+        u32::try_from(total).map_err(|_| "GLB grande demais para o formato".to_string())?;
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(&GLB_MAGIC.to_le_bytes());
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&total_u32.to_le_bytes());
+    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&CHUNK_JSON.to_le_bytes());
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&(bin_chunk.len() as u32).to_le_bytes());
+    out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
+    out.extend_from_slice(&bin_chunk);
+    write_atomic(path, &out).map_err(|e| {
+        format!(
+            "não foi possível gravar o GLB em {}: {e}",
+            path.display()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Primitive;
+    use crate::model::{Modifier, Primitive, UvProjection};
     use base64::engine::general_purpose::STANDARD as B64;
     use serde_json::json;
 
@@ -1012,5 +1621,308 @@ mod tests {
         let before = main.objects.len();
         assert!(import_scene(&mut main, &sc).is_empty());
         assert_eq!(main.objects.len(), before);
+    }
+
+    fn glb_json_and_bin(bytes: &[u8]) -> (Value, Vec<u8>) {
+        assert!(bytes.len() >= 20, "glb pequeno demais");
+        assert_eq!(read_u32(bytes, 0), Some(GLB_MAGIC));
+        assert_eq!(read_u32(bytes, 4), Some(2));
+        assert_eq!(read_u32(bytes, 8).unwrap() as usize, bytes.len());
+        let mut off = 12usize;
+        let mut json_bytes: Option<&[u8]> = None;
+        let mut bin_bytes: Option<&[u8]> = None;
+        while off + 8 <= bytes.len() {
+            let len = read_u32(bytes, off).unwrap() as usize;
+            let ty = read_u32(bytes, off + 4).unwrap();
+            assert_eq!(len % 4, 0, "chunk deve ser múltiplo de 4 bytes");
+            let start = off + 8;
+            let end = start + len;
+            assert!(end <= bytes.len(), "chunk passa do fim");
+            match ty {
+                CHUNK_JSON => json_bytes = Some(&bytes[start..end]),
+                CHUNK_BIN => bin_bytes = Some(&bytes[start..end]),
+                _ => {}
+            }
+            off = end;
+        }
+        assert_eq!(off, bytes.len(), "os chunks devem cobrir o arquivo");
+        let json_bytes = json_bytes.expect("chunk JSON");
+        let doc: Value = serde_json::from_slice(json_bytes).unwrap();
+        (doc, bin_bytes.expect("chunk BIN").to_vec())
+    }
+
+    fn mesh_volume(bm: &BMesh) -> f32 {
+        let mut vol = 0.0f32;
+        for f in &bm.faces {
+            if f.verts.len() < 3 {
+                continue;
+            }
+            let a = bm.verts[f.verts[0] as usize].co;
+            for k in 1..f.verts.len() - 1 {
+                let b = bm.verts[f.verts[k] as usize].co;
+                let c = bm.verts[f.verts[k + 1] as usize].co;
+                vol += a.dot(b.cross(c)) / 6.0;
+            }
+        }
+        vol
+    }
+
+    #[test]
+    fn glb_exportado_tem_cabecalho_e_chunks_validos() {
+        let mut main = Main::new();
+        main.add_primitive(Primitive::Cube, 2.0);
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("cubo.glb");
+        export_glb(&main, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let (doc, bin) = glb_json_and_bin(&bytes);
+        assert_eq!(doc["asset"]["version"], "2.0");
+        assert_eq!(doc["asset"]["generator"], "techne — exportador GLB");
+        assert_eq!(doc["scene"], 0);
+        assert_eq!(doc["scenes"][0]["nodes"].as_array().unwrap().len(), 1);
+        let declared = doc["buffers"][0]["byteLength"].as_u64().unwrap() as usize;
+        assert!(
+            declared <= bin.len() && bin.len() - declared < 4,
+            "byteLength {declared} deve caber no chunk BIN de {} bytes",
+            bin.len()
+        );
+        let views = doc["bufferViews"].as_array().unwrap();
+        assert!(!views.is_empty());
+        for view in views {
+            let off = view["byteOffset"].as_u64().unwrap();
+            assert_eq!(off % 4, 0, "bufferView desalinhado: {view}");
+            assert_eq!(view["buffer"].as_u64(), Some(0));
+        }
+        let prim = &doc["meshes"][0]["primitives"][0];
+        let pos_acc =
+            &doc["accessors"][prim["attributes"]["POSITION"].as_u64().unwrap() as usize];
+        assert_eq!(pos_acc["type"], "VEC3");
+        assert_eq!(pos_acc["componentType"], COMPONENT_FLOAT);
+        assert_eq!(pos_acc["min"].as_array().unwrap().len(), 3);
+        assert_eq!(pos_acc["max"].as_array().unwrap().len(), 3);
+        let nrm_acc = &doc["accessors"][prim["attributes"]["NORMAL"].as_u64().unwrap() as usize];
+        assert_eq!(nrm_acc["type"], "VEC3");
+        let idx_acc = &doc["accessors"][prim["indices"].as_u64().unwrap() as usize];
+        assert_eq!(idx_acc["type"], "SCALAR");
+        assert_eq!(idx_acc["count"].as_u64(), Some(36));
+    }
+
+    #[test]
+    fn glb_exporta_cubo_e_reimporta_com_volume_material_e_triangulos() {
+        let mut main = Main::new();
+        main.add_primitive(Primitive::Cube, 2.0);
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("cubo.glb");
+        std::fs::write(&path, b"antigo").unwrap();
+        export_glb(&main, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..4], b"glTF");
+        let leftovers = std::fs::read_dir(d.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".techne-"))
+            .count();
+        assert_eq!(leftovers, 0, "write_atomic não deve deixar temporários");
+        let sc = parse_bytes(&bytes, None).unwrap();
+        let mut re = Main::new();
+        let ids = import_scene(&mut re, &sc);
+        assert_eq!(ids.len(), 1);
+        let bm = re.object_mesh(ids[0]).unwrap();
+        assert_eq!(bm.faces.len(), 12);
+        let vol = mesh_volume(bm).abs();
+        assert!((vol - 8.0).abs() < 1e-3, "volume {vol}");
+        let o = re.object(ids[0]).unwrap();
+        assert_eq!(o.name, "cubo");
+        let mat = re
+            .materials
+            .iter()
+            .find(|m| m.id == o.materials[0])
+            .unwrap();
+        assert_eq!(mat.name, "Papel");
+        for (got, want) in mat.base_color.iter().zip([0.64f32, 0.68, 0.74]) {
+            assert!((got - want).abs() < 1e-4, "{:?}", mat.base_color);
+        }
+        assert!(o.face_color(&re, 0)[0] > 0.5);
+    }
+
+    #[test]
+    fn glb_exporta_varios_objetos_materiais_transform_e_vazio() {
+        let mut main = Main::new();
+        let red = main.add_material("vermelho", [1.0, 0.0, 0.0]);
+        let blue = main.add_material("azul", [0.0, 0.0, 1.0]);
+        let green = main.add_material("verde", [0.0, 1.0, 0.0]);
+
+        let a = main.add_primitive(Primitive::Cube, 2.0);
+        main.rename_object(a, "caixa_a");
+        main.object_mut(a).unwrap().materials = vec![red, blue];
+        {
+            let bm = main.object_mesh_mut(a).unwrap();
+            bm.faces[0].material = 0;
+            bm.faces[1].material = 1;
+            bm.faces[2].material = 1;
+        }
+        let b = main.add_primitive(Primitive::Cube, 1.0);
+        main.rename_object(b, "caixa_b");
+        main.object_mut(b).unwrap().materials = vec![green];
+        {
+            let o = main.object_mut(b).unwrap();
+            o.transform.location = v3(3.0, -2.0, 1.5);
+            o.transform.rotation = v3(20.0, -35.0, 50.0);
+            o.transform.scale = v3(2.0, 1.5, 0.75);
+        }
+        let b_before = main.object(b).unwrap().transform.clone();
+        let hidden = main.add_primitive(Primitive::Cube, 1.0);
+        main.rename_object(hidden, "oculta");
+        main.object_mut(hidden).unwrap().visible = false;
+        let marker = main.add_empty("marcador", v3(1.0, 2.0, 3.0));
+        assert!(main.object(marker).is_some());
+
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("cena.glb");
+        export_glb(&main, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let sc = parse_bytes(&bytes, None).unwrap();
+        assert_eq!(sc.meshes.len(), 2);
+        assert!(!sc.meshes.iter().any(|m| m.name == "oculta"));
+        assert!(!sc.nodes.iter().any(|n| n.name == "oculta"));
+        let mut names: Vec<&str> = sc.materials.iter().map(|m| m.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["azul", "verde", "vermelho"]);
+        let mesh_a = sc.meshes.iter().find(|m| m.name == "caixa_a").unwrap();
+        assert_eq!(mesh_a.primitives.len(), 2);
+        let node_a = sc.nodes.iter().find(|n| n.name == "caixa_a").unwrap();
+        assert_eq!(node_a.mesh, Some(0));
+        let node_b = sc.nodes.iter().find(|n| n.name == "caixa_b").unwrap();
+        assert_eq!(node_b.mesh, Some(1));
+        assert!((node_b.world.location.x - 3.0).abs() < 1e-4);
+        assert!((node_b.world.location.y + 2.0).abs() < 1e-4);
+        assert!((node_b.world.location.z - 1.5).abs() < 1e-4);
+        assert!((node_b.world.scale.x - 2.0).abs() < 1e-4);
+        assert!((node_b.world.scale.y - 1.5).abs() < 1e-4);
+        assert!((node_b.world.scale.z - 0.75).abs() < 1e-4);
+        let marker_node = sc.nodes.iter().find(|n| n.name == "marcador").unwrap();
+        assert_eq!(marker_node.mesh, None);
+        assert!((marker_node.world.location.x - 1.0).abs() < 1e-4);
+        assert!((marker_node.world.location.y - 2.0).abs() < 1e-4);
+        assert!((marker_node.world.location.z - 3.0).abs() < 1e-4);
+
+        let mut re = Main::new();
+        let ids = import_scene(&mut re, &sc);
+        assert_eq!(ids.len(), 2);
+        let re_b = re.objects.iter().find(|o| o.name == "caixa_b").unwrap();
+        let probe = v3(1.0, 0.5, -0.25);
+        let before = b_before.matrix().point(probe);
+        let after = re_b.transform.matrix().point(probe);
+        assert!((before.x - after.x).abs() < 1e-3, "{before:?} vs {after:?}");
+        assert!((before.y - after.y).abs() < 1e-3, "{before:?} vs {after:?}");
+        assert!((before.z - after.z).abs() < 1e-3, "{before:?} vs {after:?}");
+        let re_a = re.objects.iter().find(|o| o.name == "caixa_a").unwrap();
+        let bm_a = re.object_mesh(re_a.id).unwrap();
+        assert_eq!(bm_a.faces.len(), 12);
+        let colors: Vec<[f32; 3]> = bm_a
+            .faces
+            .iter()
+            .map(|f| re_a.face_color(&re, f.material))
+            .collect();
+        assert!(colors
+            .iter()
+            .any(|c| c[0] > 0.9 && c[1] < 0.1 && c[2] < 0.1));
+        assert!(colors
+            .iter()
+            .any(|c| c[2] > 0.9 && c[0] < 0.1 && c[1] < 0.1));
+    }
+
+    #[test]
+    fn glb_exporta_malha_avaliada_com_modificador() {
+        let mut main = Main::new();
+        let id = main.add_primitive(Primitive::Cube, 2.0);
+        main.add_modifier(id, Modifier::Subsurf { levels: 1 });
+        let eval = main.eval_mesh(id).unwrap();
+        let expected: usize = eval
+            .faces
+            .iter()
+            .map(|f| f.verts.len().saturating_sub(2))
+            .sum();
+        assert!(expected > 12);
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("sub.glb");
+        export_glb(&main, &path).unwrap();
+        let sc = parse_bytes(&std::fs::read(&path).unwrap(), None).unwrap();
+        let tris: usize = sc
+            .meshes
+            .iter()
+            .flat_map(|m| &m.primitives)
+            .map(|p| p.indices.len() / 3)
+            .sum();
+        assert_eq!(tris, expected, "o modificador deve ser avaliado na exportação");
+        let mut re = Main::new();
+        let ids = import_scene(&mut re, &sc);
+        assert_eq!(re.object_mesh(ids[0]).unwrap().faces.len(), expected);
+    }
+
+    #[test]
+    fn glb_exporta_texcoord_quando_a_malha_tem_uvs() {
+        let mut main = Main::new();
+        let id = main.add_primitive(Primitive::Cube, 2.0);
+        main.object_mesh_mut(id)
+            .unwrap()
+            .uv_project(UvProjection::Sphere);
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("uv.glb");
+        export_glb(&main, &path).unwrap();
+        let (doc, _) = glb_json_and_bin(&std::fs::read(&path).unwrap());
+        let attrs = &doc["meshes"][0]["primitives"][0]["attributes"];
+        let uv_idx = attrs["TEXCOORD_0"]
+            .as_u64()
+            .expect("TEXCOORD_0 deve existir quando há UVs");
+        let uv_acc = &doc["accessors"][uv_idx as usize];
+        assert_eq!(uv_acc["type"], "VEC2");
+        assert_eq!(uv_acc["componentType"], COMPONENT_FLOAT);
+        assert_eq!(uv_acc["count"], 8);
+
+        let mut plain = Main::new();
+        plain.add_primitive(Primitive::Cube, 2.0);
+        let path2 = d.path().join("sem_uv.glb");
+        export_glb(&plain, &path2).unwrap();
+        let (doc2, _) = glb_json_and_bin(&std::fs::read(&path2).unwrap());
+        assert!(doc2["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_null());
+    }
+
+    #[test]
+    fn glb_exporta_erros_para_cena_sem_malha_e_caminho_invalido() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("vazia.glb");
+        let empty = Main::new();
+        let err = export_glb(&empty, &path).unwrap_err();
+        assert!(err.contains("malha"), "{err}");
+        assert!(!path.exists());
+
+        let mut hidden_only = Main::new();
+        let id = hidden_only.add_primitive(Primitive::Cube, 2.0);
+        hidden_only.object_mut(id).unwrap().visible = false;
+        let err = export_glb(&hidden_only, &path).unwrap_err();
+        assert!(err.contains("malha"), "{err}");
+        assert!(!path.exists());
+
+        let mut main = Main::new();
+        main.add_primitive(Primitive::Cube, 2.0);
+        let err = export_glb(&main, Path::new("")).unwrap_err();
+        assert!(err.contains("caminho") || err.contains("inválido"), "{err}");
+        let err = export_glb(&main, d.path()).unwrap_err();
+        assert!(err.contains("diretório") || err.contains("caminho"), "{err}");
+    }
+
+    #[test]
+    fn indices_usam_u16_ate_65536_vertices_e_u32_depois() {
+        let (ct, bytes) = encode_indices(&[0, 1, 2], 3);
+        assert_eq!(ct, COMPONENT_USHORT);
+        assert_eq!(bytes.len(), 6);
+        let (ct, bytes) = encode_indices(&[0, 65535], 65536);
+        assert_eq!(ct, COMPONENT_USHORT);
+        assert_eq!(bytes.len(), 4);
+        let (ct, bytes) = encode_indices(&[0, 65536], 65537);
+        assert_eq!(ct, COMPONENT_UINT);
+        assert_eq!(bytes.len(), 8);
+        assert_eq!(&bytes[4..], &65536u32.to_le_bytes());
     }
 }

@@ -297,7 +297,7 @@ mod tests {
         std::fs::write(root.join("Nota.md"), "# Nota\n").unwrap();
         image::RgbaImage::from_pixel(32, 32, image::Rgba([200, 30, 30, 255])).save(root.join("img/a.png")).unwrap();
         app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
-        app.sc = Some(crate::sc::Sc::load(&root.join(".obsidian")));
+        app.sc = Some(crate::sc::Sc::load(&techne_core::vault::config_dir(&root)));
         (app, ctx, root)
     }
 

@@ -34,11 +34,28 @@
 
 use crate::math::*;
 use rayon::prelude::*;
-use std::path::Path;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
 /// All map names, in generation order.
-pub const NAMES: [&str; 15] = ["grime", "streaks", "brick", "stucco", "roof", "asphalt", "sidewalk", "gravel", "asph_macro", "pavers", "limestone", "concrete", "galv", "rust", "wood"];
+pub const NAMES: [&str; 15] = [
+    "grime",
+    "streaks",
+    "brick",
+    "stucco",
+    "roof",
+    "asphalt",
+    "sidewalk",
+    "gravel",
+    "asph_macro",
+    "pavers",
+    "limestone",
+    "concrete",
+    "galv",
+    "rust",
+    "wood",
+];
 
 /// Tile size in metres of each map (`TILE` in the kit).
 pub fn tile(name: &str) -> f32 {
@@ -84,7 +101,11 @@ pub struct Map {
 }
 impl Map {
     pub fn flat(w: usize, h: usize, c: [f32; 3]) -> Map {
-        Map { w: w.max(1), h: h.max(1), px: vec![c; w.max(1) * h.max(1)] }
+        Map {
+            w: w.max(1),
+            h: h.max(1),
+            px: vec![c; w.max(1) * h.max(1)],
+        }
     }
     /// Bilinear sample with wrap; `u, v` in tile units (1.0 = one tile).
     #[inline]
@@ -121,10 +142,18 @@ impl Map {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let img = image::ImageBuffer::<image::Rgb<u16>, _>::from_fn(self.w as u32, self.h as u32, |x, y| {
-            let p = self.px[y as usize * self.w + x as usize];
-            image::Rgb([(sat(p[0]) * 65535.0 + 0.5) as u16, (sat(p[1]) * 65535.0 + 0.5) as u16, (sat(p[2]) * 65535.0 + 0.5) as u16])
-        });
+        let img = image::ImageBuffer::<image::Rgb<u16>, _>::from_fn(
+            self.w as u32,
+            self.h as u32,
+            |x, y| {
+                let p = self.px[y as usize * self.w + x as usize];
+                image::Rgb([
+                    (sat(p[0]) * 65535.0 + 0.5) as u16,
+                    (sat(p[1]) * 65535.0 + 0.5) as u16,
+                    (sat(p[2]) * 65535.0 + 0.5) as u16,
+                ])
+            },
+        );
         img.save(path).map_err(|e| e.to_string())
     }
 }
@@ -161,7 +190,10 @@ pub struct Maps {
 impl Maps {
     /// Generate every map in [`NAMES`] into memory (deterministic; maps are built in parallel).
     pub fn generate() -> Maps {
-        let built: Vec<(usize, Arc<Map>)> = NAMES.par_iter().map(|n| (map_idx(n).unwrap_or(0), Arc::new(generate(n)))).collect();
+        let built: Vec<(usize, Arc<Map>)> = NAMES
+            .par_iter()
+            .map(|n| (map_idx(n).unwrap_or(0), Arc::new(generate(n))))
+            .collect();
         let mut maps: [Option<Arc<Map>>; 15] = std::array::from_fn(|_| None);
         for (i, m) in built {
             maps[i] = Some(m);
@@ -178,12 +210,30 @@ impl Maps {
     /// Material lookup: `p` in metres, scaled by `tile` (metres per repeat), `aspect`, rotated by
     /// `rot` radians and shifted by `shift` (tile units). Port of `G.img` in `lib/mats/base.py`.
     #[inline]
-    pub fn lookup(&self, name: &str, p: [f32; 2], tile_m: f32, aspect: f32, shift: [f32; 2], rot: f32) -> [f32; 3] {
-        let Some(m) = map_idx(name).and_then(|i| self.maps[i].as_deref()) else { return [0.5, 0.5, 0.5] };
+    pub fn lookup(
+        &self,
+        name: &str,
+        p: [f32; 2],
+        tile_m: f32,
+        aspect: f32,
+        shift: [f32; 2],
+        rot: f32,
+    ) -> [f32; 3] {
+        let Some(m) = map_idx(name).and_then(|i| self.maps[i].as_deref()) else {
+            return [0.5, 0.5, 0.5];
+        };
         self.sample_map(m, p, tile_m, aspect, shift, rot)
     }
     #[inline]
-    fn sample_map(&self, m: &Map, p: [f32; 2], tile_m: f32, aspect: f32, shift: [f32; 2], rot: f32) -> [f32; 3] {
+    fn sample_map(
+        &self,
+        m: &Map,
+        p: [f32; 2],
+        tile_m: f32,
+        aspect: f32,
+        shift: [f32; 2],
+        rot: f32,
+    ) -> [f32; 3] {
         let s = 1.0 / tile_m.max(1e-6);
         let (mut x, mut y) = (p[0] * s, p[1] * s * aspect);
         if rot != 0.0 {
@@ -208,6 +258,340 @@ impl Maps {
 }
 
 // =================================================================================================
+// Image textures (PNG artwork of the sign / billboard / LED materials)
+// =================================================================================================
+//
+// The kit's `source/lib/mats/signs.py` and `r2.py` sample PNG artwork from
+// `<kit>/source/textures/...`. The crate ships those PNGs unmodified under
+// `cinematica/assets/textures/...` (MIT, see `assets/textures/LEIA-ME.md`) and resolves the
+// material paths (`textures/signs/bb1_art.png`, `textures/r2_billboard.png`, ...) relative to
+// that assets root:
+//   1. `CINEMATICA_ASSETS_DIR` (or `CINEMATICA_ASSETS`) when set to an existing directory;
+//   2. the crate's `assets/` directory (`CARGO_MANIFEST_DIR/assets` at build time — works for
+//      `cargo run`/`cargo test` and the workspace examples);
+//   3. paths relative to the running executable (`assets`, `../assets`, `../share/cinematica`,
+//      `cinematica/assets`, ...);
+//   4. paths relative to the current working directory (`cinematica/assets`, `techne/cinematica/assets`,
+//      `assets`).
+// No path outside the workspace/crate (e.g. `~/Documents`) is required at runtime.
+//
+// PNGs are decoded with the `image` crate, converted from sRGB to scene-linear at sample time via
+// a 256-entry lookup table (bilinear filtering in linear space), row 0 = top of the PNG and v = 0
+// at the bottom (Blender UV convention). Sampling defaults to clamp-to-edge (`EXTEND` in Blender)
+// and can wrap (`REPEAT`) for scrolling LED tickers. A missing/failed image yields `None`, so the
+// material keeps its deterministic scene-linear average fallback (`Shade::col`/`emit`).
+
+static SRGB_LUT: OnceLock<[f32; 256]> = OnceLock::new();
+
+#[inline]
+fn srgb_lut() -> &'static [f32; 256] {
+    SRGB_LUT.get_or_init(|| {
+        let mut t = [0.0f32; 256];
+        for (i, v) in t.iter_mut().enumerate() {
+            let c = i as f32 / 255.0;
+            *v = srgb_to_linear(c);
+        }
+        t
+    })
+}
+
+/// Convert one sRGB-encoded channel (0..1) to scene-linear.
+#[inline]
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Decoded PNG artwork, stored as RGBA8 (sRGB, PNG row order) plus its scene-linear mean colour.
+/// Linearization happens in the 256-entry LUT when sampling, which keeps memory reasonable for
+/// the kit's 2k–4k sign textures while filtering correctly in linear light.
+#[derive(Clone, Debug)]
+pub struct ImageTex {
+    pub w: usize,
+    pub h: usize,
+    rgba: Vec<u8>,
+    avg: [f32; 3],
+}
+
+impl ImageTex {
+    /// Build from top-down RGBA8 (sRGB) pixels. `mean` is computed in scene-linear light.
+    pub fn from_rgba8(w: usize, h: usize, rgba: Vec<u8>) -> Result<ImageTex, String> {
+        if w == 0 || h == 0 {
+            return Err(format!("imagem vazia ({w}x{h})"));
+        }
+        if rgba.len() != w * h * 4 {
+            return Err(format!(
+                "buffer RGBA inválido: {} bytes para {w}x{h}",
+                rgba.len()
+            ));
+        }
+        let lut = srgb_lut();
+        let mut sum = [0.0f64; 3];
+        for px in rgba.chunks_exact(4) {
+            sum[0] += lut[px[0] as usize] as f64;
+            sum[1] += lut[px[1] as usize] as f64;
+            sum[2] += lut[px[2] as usize] as f64;
+        }
+        let inv = 1.0 / (w * h) as f64;
+        let avg = [
+            (sum[0] * inv) as f32,
+            (sum[1] * inv) as f32,
+            (sum[2] * inv) as f32,
+        ];
+        Ok(ImageTex { w, h, rgba, avg })
+    }
+
+    /// Decode a PNG byte buffer (uses the `image` crate; PNG feature only in this crate).
+    pub fn from_png_bytes(bytes: &[u8]) -> Result<ImageTex, String> {
+        let dynimg = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .map_err(|e| format!("PNG inválido: {e}"))?;
+        let rgba = dynimg.to_rgba8();
+        let (w, h) = (rgba.width() as usize, rgba.height() as usize);
+        ImageTex::from_rgba8(w, h, rgba.into_raw())
+    }
+
+    /// Load a PNG from disk.
+    pub fn load(path: &Path) -> Result<ImageTex, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        ImageTex::from_png_bytes(&bytes)
+    }
+
+    /// Scene-linear mean RGB (alpha ignored); also the fallback colour used by materials.
+    pub fn mean(&self) -> [f32; 3] {
+        self.avg
+    }
+
+    #[inline]
+    fn texel(&self, ix: usize, iy: usize) -> [f32; 4] {
+        let i = (iy * self.w + ix) * 4;
+        let lut = srgb_lut();
+        [
+            lut[self.rgba[i] as usize],
+            lut[self.rgba[i + 1] as usize],
+            lut[self.rgba[i + 2] as usize],
+            self.rgba[i + 3] as f32 / 255.0,
+        ]
+    }
+
+    /// Bilinear RGBA sample (linear RGB + linear alpha). `uv` is bottom-left origin (v=0 bottom);
+    /// `wrap = false` clamps to the edge (`EXTEND`), `wrap = true` repeats (`REPEAT`).
+    #[inline]
+    pub fn sample_rgba_wrap(&self, uv: [f32; 2], wrap: bool) -> [f32; 4] {
+        let wf = self.w as f32;
+        let hf = self.h as f32;
+        let (u, v) = if wrap {
+            (frac(uv[0]), frac(uv[1]))
+        } else {
+            (uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0))
+        };
+        let x = u * wf - 0.5;
+        let y = (1.0 - v) * hf - 0.5;
+        let xf = x.floor();
+        let yf = y.floor();
+        let (fx, fy) = (x - xf, y - yf);
+        let (x0, y0) = (xf as i32, yf as i32);
+        let iw = self.w as i32;
+        let ih = self.h as i32;
+        let map_x = |i: i32| -> usize {
+            if wrap {
+                i.rem_euclid(iw) as usize
+            } else {
+                i.clamp(0, iw - 1) as usize
+            }
+        };
+        let map_y = |i: i32| -> usize {
+            if wrap {
+                i.rem_euclid(ih) as usize
+            } else {
+                i.clamp(0, ih - 1) as usize
+            }
+        };
+        let (x0i, x1i) = (map_x(x0), map_x(x0 + 1));
+        let (y0i, y1i) = (map_y(y0), map_y(y0 + 1));
+        let a = self.texel(x0i, y0i);
+        let b = self.texel(x1i, y0i);
+        let c = self.texel(x0i, y1i);
+        let d = self.texel(x1i, y1i);
+        let mut o = [0.0f32; 4];
+        for k in 0..4 {
+            let top = a[k] + (b[k] - a[k]) * fx;
+            let bot = c[k] + (d[k] - c[k]) * fx;
+            o[k] = top + (bot - top) * fy;
+        }
+        o
+    }
+
+    /// Bilinear RGB sample, clamp-to-edge.
+    #[inline]
+    pub fn sample(&self, uv: [f32; 2]) -> [f32; 3] {
+        let p = self.sample_rgba_wrap(uv, false);
+        [p[0], p[1], p[2]]
+    }
+
+    /// Bilinear RGB sample with optional repeat.
+    #[inline]
+    pub fn sample_wrap(&self, uv: [f32; 2], wrap: bool) -> [f32; 3] {
+        let p = self.sample_rgba_wrap(uv, wrap);
+        [p[0], p[1], p[2]]
+    }
+
+    /// Bilinear RGBA sample, clamp-to-edge.
+    #[inline]
+    pub fn sample_rgba(&self, uv: [f32; 2]) -> [f32; 4] {
+        self.sample_rgba_wrap(uv, false)
+    }
+}
+
+/// Resolve the crate's assets directory without relying on user-home paths. See the section
+/// comment above for the search order.
+pub fn assets_root() -> PathBuf {
+    for var in ["CINEMATICA_ASSETS_DIR", "CINEMATICA_ASSETS"] {
+        if let Ok(v) = std::env::var(var) {
+            let p = PathBuf::from(v);
+            if p.is_dir() {
+                return p;
+            }
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let mut cands: Vec<PathBuf> = vec![manifest.clone()];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in [
+                "assets",
+                "../assets",
+                "../share/cinematica/assets",
+                "../../cinematica/assets",
+                "../../../cinematica/assets",
+                "../../../assets",
+                "../../../../cinematica/assets",
+                "../../../../assets",
+            ] {
+                cands.push(dir.join(rel));
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for rel in [
+            "assets",
+            "cinematica/assets",
+            "techne/cinematica/assets",
+            "../cinematica/assets",
+            "../assets",
+        ] {
+            cands.push(cwd.join(rel));
+        }
+    }
+    for c in &cands {
+        if c.is_dir() {
+            return c.clone();
+        }
+    }
+    manifest
+}
+
+/// Cache of decoded PNG artwork shared by the worker threads of one render (and reusable across
+/// renders by callers of [`crate::render::render_with_textures`]).
+pub struct TextureBank {
+    root: PathBuf,
+    cache: RwLock<HashMap<String, Option<Arc<ImageTex>>>>,
+}
+
+impl Default for TextureBank {
+    fn default() -> Self {
+        TextureBank::new()
+    }
+}
+
+impl TextureBank {
+    /// Bank rooted at [`assets_root`].
+    pub fn new() -> TextureBank {
+        TextureBank::with_root(assets_root())
+    }
+
+    /// Bank rooted at an explicit assets directory (e.g. a packaged resource folder, or a temp
+    /// directory in tests). Material paths are resolved as `<root>/<material path>`.
+    pub fn with_root(root: impl Into<PathBuf>) -> TextureBank {
+        TextureBank {
+            root: root.into(),
+            cache: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Full path of a kit-relative material image path (`textures/signs/...`). Rejects `..`.
+    pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
+        let p = Path::new(rel);
+        if p.is_absolute() {
+            return Some(p.to_path_buf());
+        }
+        if p.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
+            return None;
+        }
+        Some(self.root.join(p))
+    }
+
+    /// Load (or fetch from the cache) one image by its kit-relative path. Missing/broken files
+    /// cache `None` so the material's average fallback stays in effect.
+    pub fn load(&self, rel: &str) -> Option<Arc<ImageTex>> {
+        if let Ok(g) = self.cache.read() {
+            if let Some(v) = g.get(rel) {
+                return v.clone();
+            }
+        }
+        let loaded: Option<Arc<ImageTex>> = self
+            .resolve(rel)
+            .and_then(|p| ImageTex::load(&p).ok())
+            .map(Arc::new);
+        if let Ok(mut g) = self.cache.write() {
+            g.insert(rel.to_string(), loaded.clone());
+        }
+        loaded
+    }
+
+    /// Preload a list of paths (used by the renderer to warm the cache before its parallel loop).
+    pub fn preload(&self, rels: &[&str]) {
+        for r in rels {
+            let _ = self.load(r);
+        }
+    }
+
+    /// Sample a cached image in scene-linear RGB. Returns `None` when the file is absent/invalid
+    /// (callers keep the material's deterministic average fallback).
+    pub fn sample(&self, rel: &str, uv: [f32; 2], wrap: bool) -> Option<[f32; 3]> {
+        let img = self.load(rel)?;
+        Some(img.sample_wrap(uv, wrap))
+    }
+
+    /// Sample RGBA (linear RGB + alpha) for callers that need a mask/alpha channel.
+    pub fn sample_rgba(&self, rel: &str, uv: [f32; 2], wrap: bool) -> Option<[f32; 4]> {
+        let img = self.load(rel)?;
+        Some(img.sample_rgba_wrap(uv, wrap))
+    }
+
+    /// Mean scene-linear colour of an image, if loaded.
+    pub fn mean(&self, rel: &str) -> Option<[f32; 3]> {
+        Some(self.load(rel)?.mean())
+    }
+
+    /// Number of cache entries (loaded or failed).
+    pub fn cached_len(&self) -> usize {
+        self.cache.read().map(|g| g.len()).unwrap_or(0)
+    }
+}
+
+// =================================================================================================
 // Periodic noise toolkit (pure Rust replacement for the numpy/scipy helpers of lib/textures.py)
 // =================================================================================================
 
@@ -220,7 +604,11 @@ struct Field {
 }
 impl Field {
     fn zeros(w: usize, h: usize) -> Field {
-        Field { w, h, d: vec![0.0; w * h] }
+        Field {
+            w,
+            h,
+            d: vec![0.0; w * h],
+        }
     }
     #[inline]
     fn get_w(&self, x: i32, y: i32) -> f32 {
@@ -312,7 +700,9 @@ fn seed_of(s: &str) -> u32 {
 /// Integer lattice hash (avalanche mix) used by the periodic noise, Voronoi jitter and splats.
 #[inline]
 fn h2u(ix: i32, iy: i32, seed: u32) -> u32 {
-    let mut h = (ix as u32).wrapping_mul(0x9E37_79B1) ^ (iy as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
+    let mut h = (ix as u32).wrapping_mul(0x9E37_79B1)
+        ^ (iy as u32).wrapping_mul(0x85EB_CA77)
+        ^ seed.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -363,10 +753,24 @@ struct Fb {
 }
 impl Fb {
     fn new(seed: &str) -> Fb {
-        Fb { seed: seed_of(seed), beta: 2.0, lo: 1.0, hi: 0.0, ax: 1.0, ay: 1.0 }
+        Fb {
+            seed: seed_of(seed),
+            beta: 2.0,
+            lo: 1.0,
+            hi: 0.0,
+            ax: 1.0,
+            ay: 1.0,
+        }
     }
     fn from_seed(seed: u32) -> Fb {
-        Fb { seed, beta: 2.0, lo: 1.0, hi: 0.0, ax: 1.0, ay: 1.0 }
+        Fb {
+            seed,
+            beta: 2.0,
+            lo: 1.0,
+            hi: 0.0,
+            ax: 1.0,
+            ay: 1.0,
+        }
     }
     fn beta(mut self, b: f32) -> Fb {
         self.beta = b;
@@ -391,7 +795,11 @@ impl Fb {
     }
     fn wh(&self, w: usize, h: usize) -> Field {
         let base = self.seed;
-        let hi = if self.hi <= 0.0 { w as f32 * 0.5 } else { self.hi };
+        let hi = if self.hi <= 0.0 {
+            w as f32 * 0.5
+        } else {
+            self.hi
+        };
         let lim_x = w as f32 * 0.55;
         let lim_y = h as f32 * 0.55;
         let gain = (-0.5 * self.beta).exp2(); // octave amplitude ratio = 2^(-beta/2)
@@ -401,13 +809,21 @@ impl Fb {
         let (mut px, mut py, mut amp) = (p0x, p0y, 1.0f32);
         for o in 0..8u32 {
             let f = ((px * px + py * py) as f32).sqrt();
-            if o > 0 && ((px as f32) > lim_x || (py as f32) > lim_y || f > hi * 1.5 || amp < 0.025) {
+            if o > 0 && ((px as f32) > lim_x || (py as f32) > lim_y || f > hi * 1.5 || amp < 0.025)
+            {
                 break;
             }
             let mut r = Rng::new(((base as u64) << 8) ^ (o as u64 * 0x9E37_79B9 + 17));
             let ox = r.f32() * px as f32;
             let oy = r.f32() * py as f32;
-            octs.push((px, py, amp, ox, oy, base.wrapping_add(o.wrapping_mul(0x9E37_79B9))));
+            octs.push((
+                px,
+                py,
+                amp,
+                ox,
+                oy,
+                base.wrapping_add(o.wrapping_mul(0x9E37_79B9)),
+            ));
             px = px.saturating_mul(2).min(1 << 20);
             py = py.saturating_mul(2).min(1 << 20);
             amp *= gain;
@@ -488,8 +904,16 @@ fn cells(w: usize, h: usize, pts: usize, seed: &str, wob: f32, wf: f32) -> Cells
         }
     };
     // rows in parallel (the closure only captures shared references and plain integers)
-    f1v.par_chunks_mut(w).zip(f2v.par_chunks_mut(w)).zip(idv.par_chunks_mut(w)).enumerate().for_each(|(y, ((f1r, f2r), idr))| compute_row(y, f1r, f2r, idr));
-    Cells { f1: Field { w, h, d: f1v }, f2: Field { w, h, d: f2v }, id: idv }
+    f1v.par_chunks_mut(w)
+        .zip(f2v.par_chunks_mut(w))
+        .zip(idv.par_chunks_mut(w))
+        .enumerate()
+        .for_each(|(y, ((f1r, f2r), idr))| compute_row(y, f1r, f2r, idr));
+    Cells {
+        f1: Field { w, h, d: f1v },
+        f2: Field { w, h, d: f2v },
+        id: idv,
+    }
 }
 
 /// `warp(img, dx, dy)`: sample `img` at pixel `(x + kx*dx, y + ky*dy)`, periodic bilinear.
@@ -509,14 +933,18 @@ fn warp_k(f: &Field, dx: &Field, dy: &Field, kx: f32, ky: f32) -> Field {
 /// `np.roll(a, s, axis)` expressed as a fraction of the tile: positive `fx` shifts content right.
 fn roll_px(f: &Field, fx: f32, fy: f32) -> Field {
     let (sx, sy) = (fx * f.w as f32, fy * f.h as f32);
-    Field::from_fn(f.w, f.h, |_, _, x, y| f.sample_px(x as f32 - sx, y as f32 - sy))
+    Field::from_fn(f.w, f.h, |_, _, x, y| {
+        f.sample_px(x as f32 - sx, y as f32 - sy)
+    })
 }
 
 /// `ndi.zoom(a, z, order=1, grid_mode=True, mode='grid-wrap')` for an integer factor.
 fn zoom(f: &Field, z: usize) -> Field {
     let (ow, oh) = (f.w * z, f.h * z);
     let zf = z as f32;
-    Field::from_fn(ow, oh, |_, _, x, y| f.sample_px((x as f32 + 0.5) / zf - 0.5, (y as f32 + 0.5) / zf - 0.5))
+    Field::from_fn(ow, oh, |_, _, x, y| {
+        f.sample_px((x as f32 + 0.5) / zf - 0.5, (y as f32 + 0.5) / zf - 0.5)
+    })
 }
 
 fn box_h(f: &Field, r: usize) -> Field {
@@ -603,7 +1031,9 @@ fn blur(f: &Field, sigma: f32) -> Field {
         o
     } else {
         // variance of one box of half-width r is r(r+1)/3; three of them give r(r+1) ~ sigma^2
-        let r = (((1.0 + 4.0 * sigma * sigma).sqrt() - 1.0) * 0.5).round().max(1.0) as usize;
+        let r = (((1.0 + 4.0 * sigma * sigma).sqrt() - 1.0) * 0.5)
+            .round()
+            .max(1.0) as usize;
         let mut a = f.clone();
         for _ in 0..3 {
             a = box_v(&box_h(&a, r), r);
@@ -644,7 +1074,15 @@ fn line(w: usize, h: usize, pts: &[(f32, f32)], width: f32) -> Field {
 /// `walks`: periodic random-walk crack lines as dense pixel points. The kit's lengths/turning are
 /// given in pixels of the reference 2048/4096 maps; `ref_n` converts them to this map's resolution
 /// so a crack spans the same fraction of the tile (turning per step grows as 1/sqrt(scale)).
-fn walks(n: usize, count: usize, length: f32, seed: &str, turn: f32, branch: f32, ref_n: f32) -> Vec<(f32, f32)> {
+fn walks(
+    n: usize,
+    count: usize,
+    length: f32,
+    seed: &str,
+    turn: f32,
+    branch: f32,
+    ref_n: f32,
+) -> Vec<(f32, f32)> {
     let q = n as f32 / ref_n;
     let len = (length * q).max(4.0);
     let turn_eff = turn / q.sqrt();
@@ -762,15 +1200,42 @@ fn pack(w: usize, h: usize, r: &[f32], g: &[f32], b: &[f32]) -> Map {
 
 // ------------------------------------------------------------------ bricklike + brick + pavers
 #[allow(clippy::too_many_arguments)]
-fn bricklike(w: usize, h: usize, tile: f32, l: f32, hh: f32, joint: f32, seed: &str, header_every: usize, warp_m: f32, tone_sd: f32, dark: f32, light: f32, stagger: f32, chips: f32) -> (Field, Field, Field) {
+fn bricklike(
+    w: usize,
+    h: usize,
+    tile: f32,
+    l: f32,
+    hh: f32,
+    joint: f32,
+    seed: &str,
+    header_every: usize,
+    warp_m: f32,
+    tone_sd: f32,
+    dark: f32,
+    light: f32,
+    stagger: f32,
+    chips: f32,
+) -> (Field, Field, Field) {
     let n = w;
     let base = seed_of(seed);
     let nc = (tile / hh).round() as i32;
     let nb = (tile / l).round() as i32;
-    let wx = Fb::from_seed(base ^ 0x1111_1111).beta(1.5).band(60.0, 900.0).f(n);
-    let wy = Fb::from_seed(base ^ 0x2222_2222).beta(1.5).band(60.0, 900.0).f(n);
-    let wy2 = Fb::from_seed(base ^ 0x3333_3333).beta(2.0).band(2.0, 14.0).f(n);
-    let chipf = Fb::from_seed(base ^ 0x4444_4444).beta(1.2).band(120.0, 1400.0).f(n);
+    let wx = Fb::from_seed(base ^ 0x1111_1111)
+        .beta(1.5)
+        .band(60.0, 900.0)
+        .f(n);
+    let wy = Fb::from_seed(base ^ 0x2222_2222)
+        .beta(1.5)
+        .band(60.0, 900.0)
+        .f(n);
+    let wy2 = Fb::from_seed(base ^ 0x3333_3333)
+        .beta(2.0)
+        .band(2.0, 14.0)
+        .f(n);
+    let chipf = Fb::from_seed(base ^ 0x4444_4444)
+        .beta(1.2)
+        .band(120.0, 1400.0)
+        .f(n);
     let mut r = Rng::new((base as u64) ^ 0xABCD_1234);
     let off_jit: Vec<f32> = (0..nc).map(|_| gauss(&mut r, joint * 0.25)).collect();
     let m = 99991usize;
@@ -819,18 +1284,38 @@ fn bricklike(w: usize, h: usize, tile: f32, l: f32, hh: f32, joint: f32, seed: &
             let mut d = fx.min(lw - fx).min(fy.min(hh - fy)) - joint * 0.5;
             d += (chipf.d[i] + 1.2).min(0.0) * 0.0012 * chips;
             let face = sstep(0.0, 0.0022, d);
-            let rel = sstep(0.0, 0.006, d) * 0.8 + rel_jit[uid] + lean[uid] * (fx / lw - 0.5) * 0.10;
+            let rel =
+                sstep(0.0, 0.006, d) * 0.8 + rel_jit[uid] + lean[uid] * (fx / lw - 0.5) * 0.10;
             ftone[i] = tone[uid];
             fface[i] = face;
             frel[i] = rel;
         }
     }
-    (Field { w, h, d: ftone }, Field { w, h, d: fface }, Field { w, h, d: frel })
+    (
+        Field { w, h, d: ftone },
+        Field { w, h, d: fface },
+        Field { w, h, d: frel },
+    )
 }
 
 fn gen_brick() -> Map {
     let n = 1024;
-    let (tone, face, rel) = bricklike(n, n, tile("brick"), 0.2, 0.065, 0.0095, "brick", 8, 0.0012, 0.15, 0.07, 0.05, 0.5, 1.0);
+    let (tone, face, rel) = bricklike(
+        n,
+        n,
+        tile("brick"),
+        0.2,
+        0.065,
+        0.0095,
+        "brick",
+        8,
+        0.0012,
+        0.15,
+        0.07,
+        0.05,
+        0.5,
+        1.0,
+    );
     let grain = Fb::new("bg").beta(0.7).lo(200.0).f(n);
     let spots = Fb::new("bs").beta(1.1).band(260.0, 1300.0).f(n);
     let region = Fb::new("br").beta(2.4).band(1.0, 10.0).f(n);
@@ -856,7 +1341,22 @@ fn gen_brick() -> Map {
 
 fn gen_pavers() -> Map {
     let n = 512;
-    let (tone, face, rel) = bricklike(n, n, tile("pavers"), 0.2, 0.1, 0.005, "pav", 0, 0.0008, 0.15, 0.08, 0.07, 0.5, 0.7);
+    let (tone, face, rel) = bricklike(
+        n,
+        n,
+        tile("pavers"),
+        0.2,
+        0.1,
+        0.005,
+        "pav",
+        0,
+        0.0008,
+        0.15,
+        0.08,
+        0.07,
+        0.5,
+        0.7,
+    );
     let g = Fb::new("pg").beta(0.7).lo(120.0).f(n);
     let mut rr = vec![0.0f32; n * n];
     let mut gg = vec![0.0f32; n * n];
@@ -892,23 +1392,32 @@ fn gen_stucco() -> Map {
         let hx = r.range(0.5, 1.9) * 0.5;
         let hy = r.range(0.3, 1.4) * 0.5;
         let dv = r.range(-0.14, 0.13);
-        rf.par_chunks_mut(n).zip(gf.par_chunks_mut(n)).enumerate().for_each(|(y, (rrow, grow))| {
-            let ym = (y as f32 + 0.5) * px_m;
-            let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
-            for x in 0..n {
-                let xm = (x as f32 + 0.5) * px_m;
-                let i = y * n + x;
-                let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
-                let d = dx.max(dy) + wb.d[i] * 0.03;
-                let k = 1.0 - sstep(-0.006, 0.006, d);
-                rrow[x] += k * dv;
-                grow[x] += k * 0.035;
-            }
-        });
+        rf.par_chunks_mut(n)
+            .zip(gf.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(y, (rrow, grow))| {
+                let ym = (y as f32 + 0.5) * px_m;
+                let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
+                for x in 0..n {
+                    let xm = (x as f32 + 0.5) * px_m;
+                    let i = y * n + x;
+                    let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
+                    let d = dx.max(dy) + wb.d[i] * 0.03;
+                    let k = 1.0 - sstep(-0.006, 0.006, d);
+                    rrow[x] += k * dv;
+                    grow[x] += k * 0.035;
+                }
+            });
     }
     drop(wb);
     // lost top coat (peel) and its rim
-    let w = warp_k(&Fb::new("s5").beta(2.1).band(3.0, 400.0).f(n), &mid, &arcs, 9.0, 9.0);
+    let w = warp_k(
+        &Fb::new("s5").beta(2.1).band(3.0, 400.0).f(n),
+        &mid,
+        &arcs,
+        9.0,
+        9.0,
+    );
     let s6 = Fb::new("s6").beta(1.2).lo(60.0).f(n);
     let mut peel = vec![0.0f32; n * n];
     let mut rim = vec![0.0f32; n * n];
@@ -983,7 +1492,8 @@ fn gen_roof() -> Map {
         for x in 0..n {
             let xm = (x as f32 + 0.5) * px_m;
             let i = y * n + x;
-            let mut rv = 0.58 + big.d[i] * 0.075 + mid.d[i] * 0.085 + brush.d[i] * 0.018 + fine.d[i] * 0.035;
+            let mut rv =
+                0.58 + big.d[i] * 0.075 + mid.d[i] * 0.085 + brush.d[i] * 0.018 + fine.d[i] * 0.035;
             let mut gv = 0.5 + mid.d[i] * 0.02 + fine.d[i] * 0.018;
             let wob = r6.d[i] * 0.012;
             let yw = ym + wob;
@@ -1003,9 +1513,21 @@ fn gen_roof() -> Map {
     }
     drop(r6);
     drop(r7);
-    let mut rf = Field { w: n, h: n, d: rfield };
-    let mut gf = Field { w: n, h: n, d: gfield };
-    let mut bf = Field { w: n, h: n, d: bfield };
+    let mut rf = Field {
+        w: n,
+        h: n,
+        d: rfield,
+    };
+    let mut gf = Field {
+        w: n,
+        h: n,
+        d: gfield,
+    };
+    let mut bf = Field {
+        w: n,
+        h: n,
+        d: bfield,
+    };
 
     // patches with smeared edges (22)
     let wbp = Fb::new("rp_e").beta(1.8).lo(12.0).f(n);
@@ -1019,21 +1541,25 @@ fn gen_roof() -> Map {
         let v = sgn * r.range(0.08, 0.24);
         let rw = r.range(0.01, 0.03);
         let rwb = r.range(0.2, 0.75);
-        rf.d.par_chunks_mut(n).zip(gf.d.par_chunks_mut(n)).zip(bf.d.par_chunks_mut(n)).enumerate().for_each(|(y, ((rrow, grow), brow))| {
-            let ym = (y as f32 + 0.5) * px_m;
-            let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
-            for x in 0..n {
-                let xm = (x as f32 + 0.5) * px_m;
-                let i = y * n + x;
-                let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
-                let d = dx.max(dy) + wbp.d[i] * 0.012;
-                let k = 1.0 - sstep(-0.004, 0.004, d);
-                rrow[x] = fmix(rrow[x], rrow[x] * 0.55 + 0.26 + v, k);
-                grow[x] += k * 0.10;
-                let edge = (-(d / rw).powi(2)).exp() * rwb;
-                brow[x] = (brow[x] * (1.0 - k * 0.8)).max(edge);
-            }
-        });
+        rf.d.par_chunks_mut(n)
+            .zip(gf.d.par_chunks_mut(n))
+            .zip(bf.d.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(y, ((rrow, grow), brow))| {
+                let ym = (y as f32 + 0.5) * px_m;
+                let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
+                for x in 0..n {
+                    let xm = (x as f32 + 0.5) * px_m;
+                    let i = y * n + x;
+                    let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
+                    let d = dx.max(dy) + wbp.d[i] * 0.012;
+                    let k = 1.0 - sstep(-0.004, 0.004, d);
+                    rrow[x] = fmix(rrow[x], rrow[x] * 0.55 + 0.26 + v, k);
+                    grow[x] += k * 0.10;
+                    let edge = (-(d / rw).powi(2)).exp() * rwb;
+                    brow[x] = (brow[x] * (1.0 - k * 0.8)).max(edge);
+                }
+            });
     }
     drop(wbp);
     // tar drags (9)
@@ -1062,7 +1588,13 @@ fn gen_roof() -> Map {
     }
     drop(wbd);
     // ponding rings, dirt, speckle, chips
-    let pond = warp_k(&Fb::new("r8").beta(2.6).band(2.0, 160.0).f(n), &mid, &brush, 6.0, 6.0);
+    let pond = warp_k(
+        &Fb::new("r8").beta(2.6).band(2.0, 160.0).f(n),
+        &mid,
+        &brush,
+        6.0,
+        6.0,
+    );
     let r9 = Fb::new("r9").beta(0.5).band(250.0, 900.0).f(n);
     let chip = {
         let r10 = Fb::new("r10").beta(1.7).band(14.0, 600.0).f(n);
@@ -1072,7 +1604,12 @@ fn gen_roof() -> Map {
     for i in 0..n * n {
         let p = pond.d[i];
         let mut ring = 0.0f32;
-        for (lv, w, a) in [(0.75f32, 0.035f32, 0.6f32), (0.92, 0.05, 0.35), (1.15, 0.03, 0.45), (1.45, 0.06, 0.3)] {
+        for (lv, w, a) in [
+            (0.75f32, 0.035f32, 0.6f32),
+            (0.92, 0.05, 0.35),
+            (1.15, 0.03, 0.45),
+            (1.45, 0.06, 0.3),
+        ] {
             ring = ring.max((-((p - lv) / w).powi(2)).exp() * a);
         }
         let dirt = sstep(0.25, 1.7, mid.d[i] * 0.55 + p * 0.75 + fine.d[i] * 0.2) * 0.85;
@@ -1088,7 +1625,9 @@ fn gen_roof() -> Map {
     // blisters: Voronoi domes at quarter resolution ×4
     let qf = n / 4;
     let c = cells(qf, qf, 9, "rb", 0.0, 24.0);
-    let bl0 = Field::from_fn(qf, qf, |_, _, x, y| sstep(0.0, 0.22, 0.22 - c.f1.d[y * qf + x]));
+    let bl0 = Field::from_fn(qf, qf, |_, _, x, y| {
+        sstep(0.0, 0.22, 0.22 - c.f1.d[y * qf + x])
+    });
     let bl = zoom(&bl0, 4);
     let r11 = Fb::new("r11").beta(2.0).band(1.0, 8.0).f(n);
     for i in 0..n * n {
@@ -1114,7 +1653,9 @@ fn gen_asphalt() -> Map {
     let s_arr: Vec<f32> = (0..m).map(|_| gauss(&mut r, 1.0)).collect();
     let inv_w = 0.75f32;
     let s = Field::from_fn(n, n, |_, _, x, y| s_arr[c.id[y * n + x] as usize]);
-    let dome = Field::from_fn(n, n, |_, _, x, y| (1.0 - c.f1.d[y * n + x] / inv_w).clamp(0.0, 1.0));
+    let dome = Field::from_fn(n, n, |_, _, x, y| {
+        (1.0 - c.f1.d[y * n + x] / inv_w).clamp(0.0, 1.0)
+    });
     drop(c.id);
     let cl = Fb::new("a1").beta(2.2).band(1.0, 80.0).f(n);
     let fine = Fb::new("a2").beta(0.6).lo(500.0).f(n);
@@ -1130,7 +1671,8 @@ fn gen_asphalt() -> Map {
             rv += 0.22 * dv * wear;
         }
         rf.d[i] = rv;
-        gf.d[i] = 0.55 + dv * 0.22 * (0.5 + wear * 0.6) * (1.0 + sv * 0.25) + fine.d[i] * 0.03 - 0.12;
+        gf.d[i] =
+            0.55 + dv * 0.22 * (0.5 + wear * 0.6) * (1.0 + sv * 0.25) + fine.d[i] * 0.03 - 0.12;
     }
     drop(s);
     drop(dome);
@@ -1153,7 +1695,11 @@ fn gen_asphalt() -> Map {
     let mut bb = vec![0.0f32; n * n];
     for i in 0..n * n {
         let tv = tl.d[i];
-        let tar = if tv > 0.08 { (tv * 1.6 - 0.35 + a5.d[i] * 0.16).clamp(0.0, 1.0) } else { 0.0 };
+        let tar = if tv > 0.08 {
+            (tv * 1.6 - 0.35 + a5.d[i] * 0.16).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let cr = crack[i];
         gf.d[i] = fmix(gf.d[i] - cr * 0.38, 0.68, tar);
         rf.d[i] = fmix(rf.d[i] - cr * 0.2, 0.12 + fine.d[i] * 0.02, tar * 0.9);
@@ -1194,8 +1740,18 @@ fn gen_sidewalk() -> Map {
             let j = 1.0 - sstep(0.003, 0.0065, d);
             df.d[i] = d;
             jf.d[i] = j;
-            rf.d[i] = 0.56 + ts_arr[cj * 4 + ci] + cl.d[i] * 0.045 + mid.d[i] * 0.045 + fine.d[i] * 0.04 + sstep(0.02, 0.0, (d - 0.035).abs()) * 0.05;
-            gf.d[i] = 0.7 + broom.d[i] * 0.035 + fine.d[i] * 0.035 + mid.d[i] * 0.015 + gs_arr[cj * 4 + ci] - j * 0.45;
+            rf.d[i] = 0.56
+                + ts_arr[cj * 4 + ci]
+                + cl.d[i] * 0.045
+                + mid.d[i] * 0.045
+                + fine.d[i] * 0.04
+                + sstep(0.02, 0.0, (d - 0.035).abs()) * 0.05;
+            gf.d[i] = 0.7
+                + broom.d[i] * 0.035
+                + fine.d[i] * 0.035
+                + mid.d[i] * 0.015
+                + gs_arr[cj * 4 + ci]
+                - j * 0.45;
         }
     }
     drop(broom);
@@ -1223,7 +1779,12 @@ fn gen_sidewalk() -> Map {
         .collect();
     let mut gum = Field::zeros(n, n);
     for sz in [5.0f32, 8.0, 11.0] {
-        let sub: Vec<(f32, f32)> = pts.iter().zip(sizes.iter()).filter(|(_, &s)| s == sz).map(|(p, _)| *p).collect();
+        let sub: Vec<(f32, f32)> = pts
+            .iter()
+            .zip(sizes.iter())
+            .filter(|(_, &s)| s == sz)
+            .map(|(p, _)| *p)
+            .collect();
         if sub.is_empty() {
             continue;
         }
@@ -1308,20 +1869,23 @@ fn gen_asph_macro() -> Map {
         let hy = r.range(1.2, 7.0) * 0.5;
         let rv = r.range(-0.28, 0.26);
         let gv = r.range(0.2, 1.0);
-        rf.d.par_chunks_mut(n).zip(gf.d.par_chunks_mut(n)).enumerate().for_each(|(y, (rrow, grow))| {
-            let ym = (y as f32 + 0.5) * px_m;
-            let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
-            for x in 0..n {
-                let xm = (x as f32 + 0.5) * px_m;
-                let i = y * n + x;
-                let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
-                let d = dx.max(dy) + wb1.d[i] * 0.012;
-                let k = 1.0 - sstep(-0.02, 0.02, d);
-                rrow[x] = fmix(rrow[x], 0.5 + rv + cl.d[i] * 0.03, k);
-                let edge = (-(d / 0.045).powi(2)).exp() * gv;
-                grow[x] = (grow[x] * (1.0 - k * 0.8)).max(edge);
-            }
-        });
+        rf.d.par_chunks_mut(n)
+            .zip(gf.d.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(y, (rrow, grow))| {
+                let ym = (y as f32 + 0.5) * px_m;
+                let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
+                for x in 0..n {
+                    let xm = (x as f32 + 0.5) * px_m;
+                    let i = y * n + x;
+                    let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
+                    let d = dx.max(dy) + wb1.d[i] * 0.012;
+                    let k = 1.0 - sstep(-0.02, 0.02, d);
+                    rrow[x] = fmix(rrow[x], 0.5 + rv + cl.d[i] * 0.03, k);
+                    let edge = (-(d / 0.045).powi(2)).exp() * gv;
+                    grow[x] = (grow[x] * (1.0 - k * 0.8)).max(edge);
+                }
+            });
     }
     drop(wb1);
     // long trenches (6)
@@ -1333,20 +1897,23 @@ fn gen_asph_macro() -> Map {
         let hx = r.range(0.5, 0.9) * 0.5;
         let hy = r.range(14.0, 30.0) * 0.5;
         let rv = r.range(-0.25, 0.2);
-        rf.d.par_chunks_mut(n).zip(gf.d.par_chunks_mut(n)).enumerate().for_each(|(y, (rrow, grow))| {
-            let ym = (y as f32 + 0.5) * px_m;
-            let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
-            for x in 0..n {
-                let xm = (x as f32 + 0.5) * px_m;
-                let i = y * n + x;
-                let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
-                let d = dx.max(dy) + wb2.d[i] * 0.01;
-                let k = 1.0 - sstep(-0.02, 0.02, d);
-                rrow[x] = fmix(rrow[x], 0.5 + rv + cl.d[i] * 0.03, k);
-                let edge = (-(d / 0.04).powi(2)).exp() * 0.8;
-                grow[x] = (grow[x] * (1.0 - k)).max(edge);
-            }
-        });
+        rf.d.par_chunks_mut(n)
+            .zip(gf.d.par_chunks_mut(n))
+            .enumerate()
+            .for_each(|(y, (rrow, grow))| {
+                let ym = (y as f32 + 0.5) * px_m;
+                let dy = ((ym - cy + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hy;
+                for x in 0..n {
+                    let xm = (x as f32 + 0.5) * px_m;
+                    let i = y * n + x;
+                    let dx = ((xm - cx + t * 0.5).rem_euclid(t) - t * 0.5).abs() - hx;
+                    let d = dx.max(dy) + wb2.d[i] * 0.01;
+                    let k = 1.0 - sstep(-0.02, 0.02, d);
+                    rrow[x] = fmix(rrow[x], 0.5 + rv + cl.d[i] * 0.03, k);
+                    let edge = (-(d / 0.04).powi(2)).exp() * 0.8;
+                    grow[x] = (grow[x] * (1.0 - k)).max(edge);
+                }
+            });
     }
     drop(wb2);
     // long sealed cracks
@@ -1376,7 +1943,12 @@ fn gen_asph_macro() -> Map {
         });
     }
     for sz in [1.5f32, 2.5, 5.0, 9.0] {
-        let sub: Vec<(f32, f32)> = pts.iter().zip(sg.iter()).filter(|(_, &s)| s == sz).map(|(p, _)| *p).collect();
+        let sub: Vec<(f32, f32)> = pts
+            .iter()
+            .zip(sg.iter())
+            .filter(|(_, &s)| s == sz)
+            .map(|(p, _)| *p)
+            .collect();
         let ws: Vec<f32> = (0..sub.len()).map(|_| r.range(0.2, 0.9)).collect();
         let sp = splat(n, n, &sub, &ws, sz);
         for i in 0..n * n {
@@ -1389,7 +1961,8 @@ fn gen_asph_macro() -> Map {
     let mo = Fb::new("mo").beta(1.2).lo(80.0).f(n);
     let m3 = Fb::new("m3").beta(2.0).band(3.0, 300.0).f(n);
     for i in 0..n * n {
-        bf.d[i] = (bf.d[i] * (1.0 + mo.d[i] * 0.25) + sstep(0.9, 2.4, m3.d[i]) * 0.45).clamp(0.0, 1.0);
+        bf.d[i] =
+            (bf.d[i] * (1.0 + mo.d[i] * 0.25) + sstep(0.9, 2.4, m3.d[i]) * 0.45).clamp(0.0, 1.0);
     }
     pack(n, n, &rf.d, &gf.d, &bf.d)
 }
@@ -1427,9 +2000,13 @@ fn gen_limestone() -> Map {
             let d = fx.min(1.2 - fx).min(fy.min(hh - fy)) + l0.d[i] * 0.0012;
             let j = 1.0 - sstep(0.003, 0.007, d);
             let pit = sstep(2.0, 2.7, l4.d[i]);
-            rr[i] = 0.56 + n1[c * 3 + k] + bed.d[i] * 0.04 + cl.d[i] * 0.05 + fine.d[i] * 0.03 - pit * 0.16 - j * 0.18;
-            gg[i] = 0.65 + fine.d[i] * 0.035 + bed.d[i] * 0.03 - pit * 0.25 - j * 0.4 + n2[c * 3 + k];
-            let soot = (sstep(0.3, 2.2, soot0.d[i]) * 0.9 + (-d.max(0.0) / 0.02).exp() * 0.25).clamp(0.0, 1.0);
+            rr[i] = 0.56 + n1[c * 3 + k] + bed.d[i] * 0.04 + cl.d[i] * 0.05 + fine.d[i] * 0.03
+                - pit * 0.16
+                - j * 0.18;
+            gg[i] =
+                0.65 + fine.d[i] * 0.035 + bed.d[i] * 0.03 - pit * 0.25 - j * 0.4 + n2[c * 3 + k];
+            let soot = (sstep(0.3, 2.2, soot0.d[i]) * 0.9 + (-d.max(0.0) / 0.02).exp() * 0.25)
+                .clamp(0.0, 1.0);
             bb[i] = soot.max(j * 0.6);
         }
     }
@@ -1465,9 +2042,21 @@ fn gen_concrete() -> Map {
             let ln = sstep(0.0718, 0.0745, fx);
             let id = c.id[i] as usize;
             let rv = rr_arr[id];
-            let hole = if rv < 0.16 { 1.0 - sstep(0.10, 0.16, c.f1.d[i] / (0.5 + rv * 6.0)) } else { 0.0 };
-            rr[i] = 0.55 + cl.d[i] * 0.06 + mid.d[i] * 0.05 + fine.d[i] * 0.03 + n1[b] + vg.d[i] * 0.025 - hole * 0.2 - ln * 0.06;
-            gg[i] = 0.65 + n2[b] + vg.d[i] * 0.025 + fine.d[i] * 0.03 - hole * 0.4 + if mid.d[i] > -0.5 { ln * 0.06 } else { 0.0 };
+            let hole = if rv < 0.16 {
+                1.0 - sstep(0.10, 0.16, c.f1.d[i] / (0.5 + rv * 6.0))
+            } else {
+                0.0
+            };
+            rr[i] = 0.55
+                + cl.d[i] * 0.06
+                + mid.d[i] * 0.05
+                + fine.d[i] * 0.03
+                + n1[b]
+                + vg.d[i] * 0.025
+                - hole * 0.2
+                - ln * 0.06;
+            gg[i] = 0.65 + n2[b] + vg.d[i] * 0.025 + fine.d[i] * 0.03 - hole * 0.4
+                + if mid.d[i] > -0.5 { ln * 0.06 } else { 0.0 };
             bb[i] = (hole * 0.9 + sstep(0.4, 2.4, bf0.d[i]) * 0.8).clamp(0.0, 1.0);
         }
     }
@@ -1506,7 +2095,8 @@ fn gen_galv() -> Map {
             rv += sc.d[i] * 0.2;
             rr[i] = rv;
             gg[i] = 0.55 + z4.d[i] * 0.10 + fine.d[i] * 0.015 - sc.d[i] * 0.2;
-            bb[i] = (sstep(0.5, 2.0, blot.d[i]) * 0.85 + sstep(2.2, 3.0, fine.d[i]) * 0.4).clamp(0.0, 1.0);
+            bb[i] = (sstep(0.5, 2.0, blot.d[i]) * 0.85 + sstep(2.2, 3.0, fine.d[i]) * 0.4)
+                .clamp(0.0, 1.0);
         }
     }
     pack(n, n, &rr, &gg, &bb)
@@ -1579,8 +2169,13 @@ fn gen_wood() -> Map {
             let butt = 1.0 - sstep(0.001, 0.004, (yy - 1.35).abs().min(yy.min(t - yy)));
             let gap = gap0.max(butt);
             let gshape = 1.0 - (fx / pw * 2.0 - 1.0).powi(2);
-            rr[i] = 0.52 + n1[pid] + gr * 0.07 + gr2 * 0.05 + cl.d[i] * 0.05 - gap * 0.4 - sat(kn.d[i]) * 0.25 - chk.d[i] * 0.2;
-            gg[i] = 0.62 + gshape * 0.12 + gr * 0.03 + gr2 * 0.04 + n2[pid] - gap * 0.55 - chk.d[i] * 0.15;
+            rr[i] = 0.52 + n1[pid] + gr * 0.07 + gr2 * 0.05 + cl.d[i] * 0.05
+                - gap * 0.4
+                - sat(kn.d[i]) * 0.25
+                - chk.d[i] * 0.2;
+            gg[i] = 0.62 + gshape * 0.12 + gr * 0.03 + gr2 * 0.04 + n2[pid]
+                - gap * 0.55
+                - chk.d[i] * 0.15;
             bb[i] = (sstep(0.2, 2.2, cl.d[i] + gr * 0.4) * 0.8 + gap * 0.9).clamp(0.0, 1.0);
         }
     }
@@ -1588,7 +2183,15 @@ fn gen_wood() -> Map {
 }
 
 // ------------------------------------------------------------------ streaks (512 × 1024, 8 m × 16 m)
-fn streak_layer(w: usize, h: usize, seed: &str, count: usize, wr: (f32, f32), lr: (f32, f32), wob: f32) -> Field {
+fn streak_layer(
+    w: usize,
+    h: usize,
+    seed: &str,
+    count: usize,
+    wr: (f32, f32),
+    lr: (f32, f32),
+    wob: f32,
+) -> Field {
     let mut r = Rng::from_str(seed);
     let mut a = Field::zeros(w, h);
     let wf = w as f32;
@@ -1684,7 +2287,8 @@ fn gen_grime() -> Map {
     for i in 0..n * n {
         rr[i] = u01(a.d[i], 2.6);
         gg[i] = u01(d.d[i] + c.d[i] * 0.12, 2.6);
-        bb[i] = (u01(c.d[i] * 0.6 + g4.d[i] * 0.6, 3.0) + sstep(2.6, 3.3, c.d[i]) * 0.4).clamp(0.0, 1.0);
+        bb[i] = (u01(c.d[i] * 0.6 + g4.d[i] * 0.6, 3.0) + sstep(2.6, 3.3, c.d[i]) * 0.4)
+            .clamp(0.0, 1.0);
     }
     pack(n, n, &rr, &gg, &bb)
 }
@@ -1702,7 +2306,9 @@ mod tests {
 
     #[test]
     fn wrap_sample_and_roll() {
-        let f = Field::from_fn(16, 16, |u, v, _, _| (u * std::f32::consts::TAU).sin() + 0.5 * (v * std::f32::consts::TAU).cos());
+        let f = Field::from_fn(16, 16, |u, v, _, _| {
+            (u * std::f32::consts::TAU).sin() + 0.5 * (v * std::f32::consts::TAU).cos()
+        });
         for j in 0..16 {
             for i in 0..16 {
                 let a = f.get_w(i, j);
@@ -1721,7 +2327,13 @@ mod tests {
 
     #[test]
     fn map_sample_wraps() {
-        let m = Map { w: 4, h: 4, px: (0..16).map(|i| [(i % 4) as f32, (i / 4) as f32, 0.5]).collect() };
+        let m = Map {
+            w: 4,
+            h: 4,
+            px: (0..16)
+                .map(|i| [(i % 4) as f32, (i / 4) as f32, 0.5])
+                .collect(),
+        };
         // texel centres at (i+.5)/4
         let a = m.sample(0.125, 0.125);
         assert!((a[0] - 0.0).abs() < 1e-5 && (a[1] - 0.0).abs() < 1e-5);
@@ -1737,7 +2349,9 @@ mod tests {
     fn maps_generated_bounded_and_deterministic() {
         let m = maps();
         for name in NAMES {
-            let map = m.get(name).unwrap_or_else(|| panic!("mapa ausente: {name}"));
+            let map = m
+                .get(name)
+                .unwrap_or_else(|| panic!("mapa ausente: {name}"));
             let (w, h) = dims(name);
             assert_eq!((map.w, map.h), (w, h), "{name}: dimensoes");
             assert_eq!(map.px.len(), w * h);
@@ -1746,14 +2360,23 @@ mod tests {
             for p in &map.px {
                 for k in 0..3 {
                     assert!(p[k].is_finite(), "{name}: nao finito");
-                    assert!(p[k] >= 0.0 && p[k] <= 1.0, "{name}: fora de [0,1]: {}", p[k]);
+                    assert!(
+                        p[k] >= 0.0 && p[k] <= 1.0,
+                        "{name}: fora de [0,1]: {}",
+                        p[k]
+                    );
                     lo[k] = lo[k].min(p[k]);
                     hi[k] = hi[k].max(p[k]);
                 }
             }
             // every channel carries some variation (not a flat placeholder)
             for k in 0..3 {
-                assert!(hi[k] - lo[k] > 0.08, "{name}: canal {k} plano ({}..{})", lo[k], hi[k]);
+                assert!(
+                    hi[k] - lo[k] > 0.08,
+                    "{name}: canal {k} plano ({}..{})",
+                    lo[k],
+                    hi[k]
+                );
             }
         }
         // determinism: regenerating a small and a big map gives identical pixels
@@ -1769,7 +2392,9 @@ mod tests {
         // left and right (top and bottom) edge columns/rows must be as close as neighbouring
         // interior columns/rows: the tile has no seam.
         let m = maps();
-        for name in ["grime", "gravel", "rust", "wood", "brick", "roof", "streaks"] {
+        for name in [
+            "grime", "gravel", "rust", "wood", "brick", "roof", "streaks",
+        ] {
             let map = m.get(name).unwrap();
             let (w, h) = (map.w, map.h);
             let col_diff = |x0: usize, x1: usize| -> f32 {
@@ -1791,16 +2416,29 @@ mod tests {
                 s / (w * 3) as f32
             };
             let seam_x = col_diff(0, w - 1);
-            let inner_x = (1..w - 1).map(|x| col_diff(x, x + 1)).fold(0.0f32, f32::max).max(col_diff(w / 2, w / 2 + 1));
+            let inner_x = (1..w - 1)
+                .map(|x| col_diff(x, x + 1))
+                .fold(0.0f32, f32::max)
+                .max(col_diff(w / 2, w / 2 + 1));
             let seam_y = row_diff(0, h - 1);
             let inner_y = row_diff(h / 2, h / 2 + 1).max(row_diff(1, 2));
             // seam difference must not exceed the local interior step by more than a small margin
-            assert!(seam_x <= inner_x * 1.5 + 0.01, "{name}: emenda horizontal: seam {seam_x} vs interior {inner_x}");
-            assert!(seam_y <= inner_y * 1.5 + 0.01, "{name}: emenda vertical: seam {seam_y} vs interior {inner_y}");
+            assert!(
+                seam_x <= inner_x * 1.5 + 0.01,
+                "{name}: emenda horizontal: seam {seam_x} vs interior {inner_x}"
+            );
+            assert!(
+                seam_y <= inner_y * 1.5 + 0.01,
+                "{name}: emenda vertical: seam {seam_y} vs interior {inner_y}"
+            );
             // and bilinear sampling is periodic
             let a = map.sample(0.0, 0.37);
             let b = map.sample(1.0, 0.37);
-            assert!((a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4 && (a[2] - b[2]).abs() < 1e-4);
+            assert!(
+                (a[0] - b[0]).abs() < 1e-4
+                    && (a[1] - b[1]).abs() < 1e-4
+                    && (a[2] - b[2]).abs() < 1e-4
+            );
         }
     }
 
@@ -1820,9 +2458,15 @@ mod tests {
             assert!((r[k] - s[k]).abs() < 1e-6);
         }
         // unknown map is neutral grey
-        assert_eq!(m.lookup("nao_existe", p, 1.0, 1.0, [0.0, 0.0], 0.0), [0.5, 0.5, 0.5]);
+        assert_eq!(
+            m.lookup("nao_existe", p, 1.0, 1.0, [0.0, 0.0], 0.0),
+            [0.5, 0.5, 0.5]
+        );
         assert!(Maps::default().get("brick").is_none());
-        assert_eq!(Maps::default().lookup("brick", p, 1.0, 1.0, [0.0, 0.0], 0.0), [0.5, 0.5, 0.5]);
+        assert_eq!(
+            Maps::default().lookup("brick", p, 1.0, 1.0, [0.0, 0.0], 0.0),
+            [0.5, 0.5, 0.5]
+        );
     }
 
     #[test]
@@ -1836,6 +2480,146 @@ mod tests {
     }
 
     #[test]
+    fn srgb_lut_and_bilinear_image_sampling() {
+        // sRGB → linear endpoints and mid grey
+        assert!((srgb_to_linear(0.0)).abs() < 1e-9);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        let gray_mid = srgb_to_linear(128.0 / 255.0);
+        assert!(
+            (gray_mid - 0.215_860_8).abs() < 1e-4,
+            "mid grey linear: {gray_mid}"
+        );
+
+        // 2×2 top-down RGBA: top row red/green, bottom row blue/white
+        let px = vec![
+            255, 0, 0, 255, // top-left (u<0.5, v>0.5)
+            0, 255, 0, 255, // top-right
+            0, 0, 255, 255, // bottom-left (u<0.5, v<0.5)
+            255, 255, 255, 255, // bottom-right
+        ];
+        let img = ImageTex::from_rgba8(2, 2, px).unwrap();
+        assert_eq!(img.w, 2);
+        assert_eq!(img.h, 2);
+        let tl = img.sample([0.25, 0.75]);
+        assert!(
+            tl[0] > 0.99 && tl[1] < 1e-4 && tl[2] < 1e-4,
+            "top-left red: {tl:?}"
+        );
+        let tr = img.sample([0.75, 0.75]);
+        assert!(tr[1] > 0.99 && tr[0] < 1e-4, "top-right green: {tr:?}");
+        let bl = img.sample([0.25, 0.25]);
+        assert!(bl[2] > 0.99 && bl[0] < 1e-4, "bottom-left blue: {bl:?}");
+        let br = img.sample([0.75, 0.25]);
+        assert!(br.iter().all(|&c| c > 0.99), "bottom-right white: {br:?}");
+        // bilinear halfway between red and green in the top row
+        let mixed = img.sample([0.5, 0.75]);
+        assert!(
+            (mixed[0] - 0.5).abs() < 1e-4 && (mixed[1] - 0.5).abs() < 1e-4 && mixed[2] < 1e-4,
+            "bilinear red/green: {mixed:?}"
+        );
+        // clamp-to-edge vs wrap at u = 1.0
+        let edge = img.sample([1.0, 0.75]);
+        assert!(
+            edge[1] > 0.99 && edge[0] < 1e-4,
+            "clamped edge stays green: {edge:?}"
+        );
+        let wrapped = img.sample_wrap([1.0, 0.75], true);
+        assert!(
+            (wrapped[0] - 0.5).abs() < 1e-4 && (wrapped[1] - 0.5).abs() < 1e-4,
+            "repeat blends green with red across seam: {wrapped:?}"
+        );
+        let rgba = img.sample_rgba([0.5, 0.75]);
+        assert!((rgba[3] - 1.0).abs() < 1e-6);
+        // mean over the four pixels is (0.5, 0.5, 0.5) in scene-linear light
+        let mean = img.mean();
+        assert!(
+            mean.iter().all(|&c| (c - 0.5).abs() < 1e-4),
+            "mean RGB: {mean:?}"
+        );
+
+        // 128 grey test through a real PNG + TextureBank cache
+        let dir = std::env::temp_dir().join(format!(
+            "cinematica_tex_test_{}_{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(dir.join("textures")).unwrap();
+        let png_path = dir.join("textures").join("gray.png");
+        let buf = image::RgbaImage::from_raw(1, 1, vec![128, 128, 128, 255]).unwrap();
+        buf.save(&png_path).unwrap();
+        let img2 = ImageTex::load(&png_path).unwrap();
+        let g = img2.sample([0.5, 0.5]);
+        assert!(
+            (g[0] - gray_mid).abs() < 1e-3,
+            "PNG sRGB→linear: {g:?} vs {gray_mid}"
+        );
+        let bank = TextureBank::with_root(&dir);
+        let s = bank.sample("textures/gray.png", [0.5, 0.5], false).unwrap();
+        assert!((s[0] - gray_mid).abs() < 1e-3);
+        assert_eq!(bank.cached_len(), 1);
+        let _ = bank.sample("textures/gray.png", [0.25, 0.5], false);
+        assert_eq!(bank.cached_len(), 1, "segunda amostra usa cache");
+        // absent image: None, callers keep their average fallback; path traversal rejected
+        assert!(bank
+            .sample("textures/missing.png", [0.5, 0.5], false)
+            .is_none());
+        assert!(bank.resolve("../fora.png").is_none());
+        let missing = TextureBank::with_root(dir.join("nao_existe"));
+        assert!(missing
+            .sample("textures/gray.png", [0.5, 0.5], false)
+            .is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn assets_textures_are_bundled_and_loadable() {
+        let root = assets_root();
+        assert!(
+            root.join("textures/r2_billboard.png").is_file(),
+            "PNG do repo ausente em {}",
+            root.display()
+        );
+        let bank = TextureBank::new();
+        let rgba = bank
+            .sample_rgba("textures/signs/bb2_strap_mask.png", [0.5, 0.5], false)
+            .expect("máscara PNG de signs deve carregar de assets/textures");
+        assert!(rgba.iter().all(|v| v.is_finite()));
+        assert!(bank.mean("textures/signs/bb2_strap_mask.png").is_some());
+        assert_eq!(bank.cached_len(), 1);
+        // todos os arquivos referenciados pelos materiais estão presentes
+        for rel in [
+            "textures/signs/bb1_art.png",
+            "textures/signs/bb1_mask.png",
+            "textures/signs/bb1_side.png",
+            "textures/signs/bb2_a.png",
+            "textures/signs/bb2_b.png",
+            "textures/signs/bb2_header.png",
+            "textures/signs/bb2_strap.png",
+            "textures/signs/bb2_strap_mask.png",
+            "textures/signs/bb2_superdrip.png",
+            "textures/signs/blade.png",
+            "textures/signs/double_ad.png",
+            "textures/signs/finance_blue.png",
+            "textures/signs/kiosk_screen.png",
+            "textures/signs/marquee.png",
+            "textures/signs/red_sign.png",
+            "textures/signs/shops.png",
+            "textures/signs/superdrip_fascia.png",
+            "textures/signs/ticker.png",
+            "textures/signs/triple_ad.png",
+            "textures/signs/vr.png",
+            "textures/signs/wrap_ad.png",
+            "textures/r2_billboard.png",
+        ] {
+            assert!(
+                root.join(rel).is_file(),
+                "faltando {}",
+                root.join(rel).display()
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "benchmark: cargo test --release -p cinematica map_generation_timing -- --ignored --nocapture"]
     fn map_generation_timing() {
         let t0 = std::time::Instant::now();
@@ -1844,8 +2628,17 @@ mod tests {
         for n in NAMES {
             let t = std::time::Instant::now();
             let _ = generate(n);
-            println!("{:12} {:>6.0} ms  ({}x{})", n, t.elapsed().as_secs_f64() * 1000.0, m.get(n).unwrap().w, m.get(n).unwrap().h);
+            println!(
+                "{:12} {:>6.0} ms  ({}x{})",
+                n,
+                t.elapsed().as_secs_f64() * 1000.0,
+                m.get(n).unwrap().w,
+                m.get(n).unwrap().h
+            );
         }
-        println!("Maps::generate total: {:.0} ms", total.as_secs_f64() * 1000.0);
+        println!(
+            "Maps::generate total: {:.0} ms",
+            total.as_secs_f64() * 1000.0
+        );
     }
 }

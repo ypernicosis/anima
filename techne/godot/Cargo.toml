@@ -1,0 +1,17 @@
+[package]
+name = "godot_ponte"
+version = "0.1.0"
+description = "Ponte de compatibilidade Godot 4 (texto) <-> formatos nativos do Anima (.tanima, .tcena, .tmat)"
+edition = "2021"
+
+[lib]
+name = "godot_ponte"
+path = "src/lib.rs"
+
+[[bin]]
+name = "godot-ponte"
+path = "src/bin/godot_ponte.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

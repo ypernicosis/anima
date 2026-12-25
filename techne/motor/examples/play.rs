@@ -36,16 +36,25 @@ fn main() {
             vec![
                 PathBuf::from("Andromeda_Kid.glb"),
                 PathBuf::from("../../Lady of Steel/arte/andromeda/modelos/Andromeda_Kid.glb"),
-                PathBuf::from("/Users/omena/Documents/Lady of Steel/arte/andromeda/modelos/Andromeda_Kid.glb"),
+                PathBuf::from(
+                    "/Users/omena/Documents/Lady of Steel/arte/andromeda/modelos/Andromeda_Kid.glb",
+                ),
             ]
         });
-    let model = candidates.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| candidates[0].clone());
+    let model = candidates
+        .iter()
+        .find(|p| p.exists())
+        .cloned()
+        .unwrap_or_else(|| candidates[0].clone());
 
     let mut window = Window::new(
         "Lady of Steel — preview jogável (motor)",
         WIN_W,
         WIN_H,
-        WindowOptions { resize: false, ..Default::default() },
+        WindowOptions {
+            resize: false,
+            ..Default::default()
+        },
     )
     .expect("janela");
     window.set_target_fps(60);
@@ -64,7 +73,11 @@ fn main() {
     engine.set_scene(0);
     engine.set_anim("idle");
     // sem painel duplo nem rótulos: é um jogo, não um filme
-    let compose = Compose { split: false, labels: false, exposure: 1.0 };
+    let compose = Compose {
+        split: false,
+        labels: false,
+        exposure: 1.0,
+    };
 
     let mut player = Player {
         pos: v3(5.5, engine.ground(5.5, 4.5), 4.5),
@@ -107,7 +120,10 @@ fn main() {
         .position(|a| a == "--shot")
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from);
-    let shot_at: usize = std::env::var("MOTOR_SHOT_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(45);
+    let shot_at: usize = std::env::var("MOTOR_SHOT_AT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(45);
 
     while window.is_open() && !window.is_key_down(Key::Escape) && frame_no < max_frames {
         frame_no += 1;
@@ -169,7 +185,8 @@ fn main() {
         }
         let running = window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
         // `--demo`: um roteiro de teste (parado, anda, vira, corre, pula)
-        let (mut ix, mut iz, mut running, mut jump_now) = (ix, iz, running, window.is_key_down(Key::Space));
+        let (mut ix, mut iz, mut running, mut jump_now) =
+            (ix, iz, running, window.is_key_down(Key::Space));
         if demo {
             let t = frame_no as f32 / 60.0;
             ix = 0.0;
@@ -276,7 +293,11 @@ fn main() {
         };
 
         // o corpo dela mexe a fumaça
-        engine.stir_at(player.pos, dir.x * player.speed * 0.06, dir.z * player.speed * 0.06);
+        engine.stir_at(
+            player.pos,
+            dir.x * player.speed * 0.06,
+            dir.z * player.speed * 0.06,
+        );
 
         // ---- câmera atrás dela ---------------------------------------------
         let focus = v3(player.pos.x, player.pos.y + 0.85, player.pos.z);
@@ -302,7 +323,11 @@ fn main() {
         if eye.y < floor {
             eye.y = floor;
         }
-        engine.cam_override = Some(Camera { eye, target: focus, fovy: 46.0 });
+        engine.cam_override = Some(Camera {
+            eye,
+            target: focus,
+            fovy: 46.0,
+        });
         engine.char_pos = player.pos;
         engine.char_yaw = player.yaw;
 
@@ -331,7 +356,7 @@ fn main() {
             g.step_fluid(1.0 / 60.0, src);
             // volume em quadro alternado: a névoa deriva devagar (0,14 m/s) e
             // reconstruir 256×80×256 todo quadro custa ~12 ms
-            if frame_no % 2 == 0 {
+            if frame_no.is_multiple_of(2) {
                 g.build_volume(look, engine.time, frame_no as u32, player.pos);
             }
             let xform = motor::render::model_matrix(
@@ -340,7 +365,11 @@ fn main() {
                 player.yaw,
                 engine.char_height,
             );
-            let cam = Camera { eye, target: focus, fovy: 46.0 };
+            let cam = Camera {
+                eye,
+                target: focus,
+                fovy: 46.0,
+            };
             let _ = &xform;
             let model = motor::render::model_matrix(
                 engine.glb.as_ref().unwrap(),
@@ -379,7 +408,7 @@ fn main() {
                 break;
             }
         }
-        if dump && frame_no % 5 == 0 {
+        if dump && frame_no.is_multiple_of(5) {
             let mut rgba = Vec::with_capacity(WIN_W * WIN_H * 4);
             for p in &buf {
                 rgba.push(((p >> 16) & 255) as u8);
@@ -394,7 +423,7 @@ fn main() {
         let render_ms = t0.elapsed().as_millis();
         acc_ms += t0.elapsed().as_secs_f64() * 1000.0;
 
-        if std::env::var("MOTOR_DEBUG").is_ok() && frame_no % 15 == 0 {
+        if std::env::var("MOTOR_DEBUG").is_ok() && frame_no.is_multiple_of(15) {
             eprintln!(
                 "f{:3} pos=({:+.2},{:+.2},{:+.2}) eye=({:+.2},{:+.2},{:+.2}) d={:.2} clip={} t={:.2} grounded={} speed={:.2}",
                 frame_no, player.pos.x, player.pos.y, player.pos.z, eye.x, eye.y, eye.z,
@@ -407,7 +436,9 @@ fn main() {
             player.speed * 3.6,
             render_ms as f32
         ));
-        window.update_with_buffer(&buf, WIN_W, WIN_H).expect("buffer");
+        window
+            .update_with_buffer(&buf, WIN_W, WIN_H)
+            .expect("buffer");
     }
     if frame_no > 1 {
         eprintln!(

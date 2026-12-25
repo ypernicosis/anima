@@ -290,7 +290,7 @@ impl ImagesState {
 
     /// The image settings kept by Techne (`ateliet/images.json`).
     pub fn settings(root: &Path) -> serde_json::Value {
-        std::fs::read_to_string(root.join(".obsidian/ateliet/images.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}))
+        std::fs::read_to_string(techne_core::vault::config_dir(root).join("ateliet/images.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}))
     }
 
     pub fn save_settings(root: &Path, patch: serde_json::Value) {
@@ -301,7 +301,7 @@ impl ImagesState {
         for (k, v) in patch.as_object().into_iter().flatten() {
             s[k] = v.clone();
         }
-        let p = root.join(".obsidian/ateliet/images.json");
+        let p = techne_core::vault::config_dir(root).join("ateliet/images.json");
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
@@ -353,7 +353,7 @@ impl ImagesState {
         self.shared = shared.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let index_path = root.join(".obsidian/ateliet/images/index.bin");
+            let index_path = techne_core::vault::config_dir(&root).join("ateliet/images/index.bin");
             let mut index = images::Index::load(&index_path, MODEL_KEY, 512);
             let found = images::scan(&Self::sources(&root, shared.as_ref(), &external));
             let entries = index.update_from_scan(&found);
@@ -376,7 +376,7 @@ impl ImagesState {
                 self.entries_gen += 1;
                 *self.index.lock().unwrap() = index;
                 #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
-                self.vision.index(self.index.clone(), self.entries.clone(), self.root.join(".obsidian/ateliet/images/index.bin"), ctx.clone());
+                self.vision.index(self.index.clone(), self.entries.clone(), techne_core::vault::config_dir(&self.root).join("ateliet/images/index.bin"), ctx.clone());
                 self.scanning = None;
                 self.shown_key = String::from("\u{0}");
                 self.selection.clear();
@@ -524,7 +524,7 @@ impl ImagesState {
                 // a model that arrived after the scan: start analysing
                 let missing = { let ix = self.index.lock().unwrap(); self.entries.iter().any(|e| !ix.has_vector(&e.key)) };
                 if missing {
-                    v.index(self.index.clone(), self.entries.clone(), self.root.join(".obsidian/ateliet/images/index.bin"), ui.ctx().clone());
+                    v.index(self.index.clone(), self.entries.clone(), techne_core::vault::config_dir(&self.root).join("ateliet/images/index.bin"), ui.ctx().clone());
                 }
             }
         }

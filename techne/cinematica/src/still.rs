@@ -28,7 +28,14 @@ pub struct StillOpts {
 
 impl Default for StillOpts {
     fn default() -> Self {
-        StillOpts { width: 1280, spp: 16, frame: None, haze: true, grade: true, bits: 16 }
+        StillOpts {
+            width: 1280,
+            spp: 16,
+            frame: None,
+            haze: true,
+            grade: true,
+            bits: 16,
+        }
     }
 }
 
@@ -47,7 +54,12 @@ impl Still {
 }
 
 /// The whole chain for one frame. `progress` receives 0..1 and a short stage label.
-pub fn render_still(project: &Project, root: &Path, opts: &StillOpts, progress: &(dyn Fn(f32, &str) + Sync)) -> Result<Still, String> {
+pub fn render_still(
+    project: &Project,
+    root: &Path,
+    opts: &StillOpts,
+    progress: &(dyn Fn(f32, &str) + Sync),
+) -> Result<Still, String> {
     let frame = opts.frame.unwrap_or_else(|| project.default_frame());
     // Procedural maps only matter when something is shaded; a sky-only project skips them.
     let has_scene = project.scene.objects.iter().any(|e| e.visible());
@@ -61,15 +73,41 @@ pub fn render_still(project: &Project, root: &Path, opts: &StillOpts, progress: 
     progress(0.05, "cena");
     let sc = scene::build(project, root, &|f, s| progress(0.05 + 0.10 * f, s));
     progress(0.15, "render");
-    let mut fr = render::render(&sc, &project.shot, project, &maps, frame, opts.width, opts.spp, &|f| progress(0.15 + 0.75 * f, "render"));
+    let mut fr = render::render(
+        &sc,
+        &project.shot,
+        project,
+        &maps,
+        frame,
+        opts.width,
+        opts.spp,
+        &|f| progress(0.15 + 0.75 * f, "render"),
+    );
     if opts.haze {
         progress(0.90, "névoa");
-        atmos::apply(&mut fr, &project.shot, &project.look.haze, &sc, project, &maps);
+        atmos::apply(
+            &mut fr,
+            &project.shot,
+            &project.look.haze,
+            &sc,
+            project,
+            &maps,
+        );
     }
     if opts.grade {
         progress(0.95, "grau");
-        grade::grade(&mut fr.rgb, fr.w, fr.h, &project.look.grade, frame.round() as u32);
+        grade::grade(
+            &mut fr.rgb,
+            fr.w,
+            fr.h,
+            &project.look.grade,
+            frame.round() as u32,
+        );
     }
     progress(1.0, "pronto");
-    Ok(Still { w: fr.w, h: fr.h, rgb: fr.rgb })
+    Ok(Still {
+        w: fr.w,
+        h: fr.h,
+        rgb: fr.rgb,
+    })
 }

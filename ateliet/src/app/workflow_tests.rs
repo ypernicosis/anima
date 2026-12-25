@@ -75,7 +75,7 @@ fn session_keeps_the_paths_of_the_windows() {
     let (mut app, root) = workspace("window-session");
     app.cfg = Some(VaultConfig::new(&root));
     app.detach_tab(0);
-    let path = root.join(".obsidian/ateliet/native-session.json");
+    let path = ateliet_core::vault::config_dir(&root).join("ateliet/native-session.json");
     let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(saved["tabs"].as_array().unwrap().len(), 0);
     assert_eq!(saved["windows"], serde_json::json!(["Nota.md"]));

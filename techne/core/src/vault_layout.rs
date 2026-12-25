@@ -4,7 +4,7 @@
 //! reading state; techne owns its native packages and the studio products.
 //! Images, audio and video are shared media: the ateliet embeds them in notes,
 //! the studios use them as sources. Each app keeps its own settings under
-//! `.obsidian/ateliet/` and `.obsidian/techne/`, and neither locks the folder.
+//! `.anima/ateliet/` and `.anima/techne/`, and neither locks the folder.
 
 use std::path::Path;
 
@@ -78,7 +78,7 @@ pub fn scan(root: &Path) -> Summary {
 }
 
 pub fn rules() -> &'static str {
-    "O cofre é um só. O ateliet cuida das notas .md (e do que está nelas); o techne cuida dos formatos .t* e dos produtos dos estúdios. Imagens, áudio e vídeo são mídia compartilhada: o ateliet usa nas notas, o techne usa como fonte. Cada app grava suas preferências em .obsidian/ateliet ou .obsidian/techne, sem locks; os watchers dos dois veem o que o outro grava."
+    "O cofre é um só. O ateliet cuida das notas .md (e do que está nelas); o techne cuida dos formatos .t* e dos produtos dos estúdios. Imagens, áudio e vídeo são mídia compartilhada: o ateliet usa nas notas, o techne usa como fonte. Cada app grava suas preferências em .anima/ateliet ou .anima/techne, sem locks; os watchers dos dois veem o que o outro grava."
 }
 
 #[cfg(test)]

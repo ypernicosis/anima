@@ -17,7 +17,7 @@ o que parou, o que está quase pronto e quanto tempo cada frente recebeu.
    do modo, não a lista de hábitos.
 2. **O cofre é a fonte da verdade.** Cada projeto é uma nota markdown. Cada
    etapa é uma linha `- [ ]`; cada sessão é uma linha de uma tabela. Nada
-   fica num banco paralelo. A nota abre no Obsidian e o Dataview pode
+   fica num banco paralelo. A nota abre no Anima e o Dataview pode
    consultá-la.
 3. **Progresso é uma lista curta, não uma nota de satisfação.** As etapas de um
    projeto são marcos de verdade. O progresso sai delas. Só quando um projeto
@@ -148,7 +148,7 @@ Ao criar um projeto, seis modelos preenchem as etapas iniciais:
 
 ### 2.5 O caderno, as tarefas e a mesa
 
-A nota do projeto cresce com seções opcionais, todas legíveis no Obsidian:
+A nota do projeto cresce com seções opcionais, todas legíveis no Anima:
 
 ```markdown
 ## Brief

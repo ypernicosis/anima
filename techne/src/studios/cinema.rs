@@ -13,15 +13,45 @@ use eframe::egui::{self, Color32, FontId, Rect, RichText, Sense, Stroke, Vec2};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
+use techne_core::anim2d::{self, Animation2D, DrawingRole, ExposureSheet};
+use techne_core::anim3d::{self, CameraPose, LightAnim, ObjectInfo, Stage3D};
+use techne_core::board::doc::BoardDoc;
 use techne_core::cinema::{CinemaPrefs, EffectLibrary, JobStatus, ProxyMode, RenderJob, RenderQueue};
 use techne_core::compositor::{
     Animated, Blend, Comp, Effect, FontFace, Interp, Interpolate, Layer, LayerKind, RenderCache,
     ShapeKind, ShapeSpec, TextSpec,
 };
+use techne_core::model::{Interp as ModelInterp, Transform as ModelTransform};
 use techne_core::motion::{
     AlignEdge, Bounds, EaseCurve, HandleSide, Response, ResponseMode, ValueCurve, PRESETS,
 };
 use techne_core::native::{Kind, Package};
+use techne_core::color::ColorGrade;
+use techne_core::nle::{Clip, ClipSource, ExportSettings, TrackKind, Transition, TransitionKind};
+
+/// Cached storyboard loaded for the 2D exposure-sheet workspace.
+pub(crate) struct Anim2dCache {
+    pub id: u64,
+    pub source: String,
+    pub doc: BoardDoc,
+}
+
+/// What the NLE timeline is dragging (clip id, kind, origin).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NleDragKind {
+    Move,
+    TrimHead,
+    TrimTail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NleDrag {
+    pub clip: u64,
+    pub kind: NleDragKind,
+    pub pointer_t0: f64,
+    pub start0: f64,
+    pub dur0: f64,
+}
 
 pub struct Cinema {
     pub downloads: crate::studios::download::Downloads,
@@ -74,7 +104,7 @@ pub struct Cinema {
     pub dirty: bool,
     /// Preview and render resolution: full, half or quarter (persisted).
     pub proxy: ProxyMode,
-    /// The persistent render queue (`.obsidian/techne/cinema-queue.json`).
+    /// The persistent render queue (`.anima/techne/cinema-queue.json`).
     pub queue: RenderQueue,
     /// Named effect presets: builtins plus the user's (persisted).
     pub presets: EffectLibrary,
@@ -117,6 +147,26 @@ pub struct Cinema {
     tick: Instant,
     draw_start: Option<[f32; 2]>,
     error: Option<String>,
+    // ── unified cinema state (3D / 2D / edit) ────────────────────────────
+    pub selected_stage: Option<u64>,
+    pub selected_anim: Option<u64>,
+    pub selected_object: Option<String>,
+    /// Object list of the selected 3D stage, cached by stage id.
+    pub stage_objects: Option<(u64, Vec<ObjectInfo>)>,
+    pub stage_obj_tf: ModelTransform,
+    pub stage_interp: ModelInterp,
+    pub stage_cam: CameraPose,
+    pub stage_cam_for: Option<u64>,
+    pub stage_key_time: Option<f32>,
+    /// Loaded storyboard and exposure sheet cache for the 2D workspace.
+    pub anim_cache: Option<Anim2dCache>,
+    pub selected_track: Option<u64>,
+    pub selected_clip: Option<u64>,
+    pub nle_drag: Option<NleDrag>,
+    /// Set by the "editar desenho na pintura" button; the app switches studio.
+    pub want_board_edit: Option<String>,
+    /// Last import note (clip/PSD approximations, etc.).
+    pub import_note: Option<String>,
 }
 
 /// Where the exit dialog wants to go when the person answers it.
@@ -335,6 +385,21 @@ impl Default for Cinema {
             tick: Instant::now(),
             draw_start: None,
             error: None,
+            selected_stage: None,
+            selected_anim: None,
+            selected_object: None,
+            stage_objects: None,
+            stage_obj_tf: ModelTransform::default(),
+            stage_interp: ModelInterp::Linear,
+            stage_cam: CameraPose::default(),
+            stage_cam_for: None,
+            stage_key_time: None,
+            anim_cache: None,
+            selected_track: None,
+            selected_clip: None,
+            nle_drag: None,
+            want_board_edit: None,
+            import_note: None,
         };
         // A composition of study for layout screenshots: three layers, keys on
         // the playhead and a few markers, made through the same API a hand uses.
@@ -439,7 +504,16 @@ impl Cinema {
             .rel
             .clone()
             .unwrap_or_else(|| Comp::rel(&self.comp.name));
-        match self.comp.save(root, &rel) {
+        let res = if rel.to_lowercase().ends_with(".tcinema") {
+            let content = serde_json::to_value(&self.comp).map_err(|e| e.to_string());
+            content.and_then(|content| {
+                let pkg = Package::new(Kind::Cinema, &self.comp.name, content).with_source(&rel);
+                pkg.save(&root.join(&rel))
+            })
+        } else {
+            self.comp.save(root, &rel)
+        };
+        match res {
             Ok(()) => {
                 self.rel = Some(rel);
                 self.dirty = false;
@@ -656,76 +730,89 @@ impl Cinema {
     pub fn open(&mut self, root: &Path, rel: &str) {
         self.error = None;
         let abs = root.join(rel);
-        match std::fs::read_to_string(&abs) {
-            Ok(text) => {
-                if rel.to_lowercase().ends_with(".tcinema") {
-                    let bytes = std::fs::read(&abs).unwrap_or_default();
-                    match Package::from_bytes(&bytes).and_then(|p| {
-                        serde_json::from_value::<Comp>(p.content).map_err(|e| e.to_string())
-                    }) {
-                        Ok(c) => {
-                            self.comp = c;
-                            self.rel = Some(Comp::rel(&self.comp.name));
-                            self.dirty = true;
-                            self.status = Some(format!("aberto de {rel}."));
-                        }
-                        Err(e) => {
-                            self.error = Some(e);
-                            return;
-                        }
-                    }
-                } else if rel.to_lowercase().ends_with(".ecproj") {
-                    match techne_core::compositor::from_ecproj(&text) {
-                        Ok(mut c) => {
-                            c.name = c.name.trim().to_string();
-                            self.rel = Some(Comp::rel(&c.name));
-                            self.comp = c;
-                            self.dirty = true;
-                            self.status = Some(format!(
-                                "importado de {rel}; salve como composição do techne."
-                            ));
-                        }
-                        Err(e) => {
-                            self.error = Some(format!("não consegui importar o .ecproj: {e}"))
-                        }
-                    }
-                } else {
-                    match Comp::load(root, rel) {
-                        Ok(c) => {
-                            self.comp = c;
-                            self.rel = Some(rel.to_string());
-                            self.dirty = false;
-                            self.status = None;
-                        }
-                        Err(e) => self.error = Some(e),
-                    }
-                }
-                self.clear_history();
-                self.discard = false;
-                self.selected = self.comp.layers.last().map(|_| self.comp.layers.len() - 1);
-                self.multi = self
-                    .selected
-                    .and_then(|i| self.comp.layers.get(i))
-                    .map(|l| vec![l.id])
-                    .unwrap_or_default();
-                self.keysel = None;
-                self.time = std::env::var("TECHNE_CINEMA_TIME")
-                    .ok()
-                    .and_then(|t| t.parse().ok())
-                    .unwrap_or(0.0);
-                self.playing = false;
-                self.cache.clear();
-                self.revision += 1;
-                self.preview = None;
-                self.preview_job = None;
-                self.tl_start = 0.0;
-                self.tl_span = 0.0;
-                self.tl_scroll = 0.0;
-                self.workspace = Workspace::Composicao;
-                self.right_tab = RightTab::Properties;
+        let low = rel.to_lowercase();
+        let loaded: Result<(Comp, Option<String>, bool), String> = (|| {
+            if low.ends_with(".tcinema") {
+            let bytes = std::fs::read(&abs).map_err(|e| format!("{rel}: {e}"))?;
+            match Package::from_bytes(&bytes)
+                .and_then(|p| serde_json::from_value::<Comp>(p.content).map_err(|e| e.to_string()))
+            {
+                Ok(c) => Ok((c, Some(format!("aberto de {rel}.")), false)),
+                Err(e) => Comp::load(root, rel)
+                    .map(|c| (c, Some(format!("aberto de {rel}.")), false))
+                    .map_err(|_| e),
             }
-            Err(e) => self.error = Some(format!("{rel}: {e}")),
+        } else {
+            let text = std::fs::read_to_string(&abs).map_err(|e| format!("{rel}: {e}"))?;
+            if low.ends_with(".ecproj") {
+                techne_core::compositor::from_ecproj(&text)
+                    .map(|mut c| {
+                        c.name = c.name.trim().to_string();
+                        (c, Some(format!("importado de {rel}; salve como composição do techne.")), true)
+                    })
+                    .map_err(|e| format!("não consegui importar o .ecproj: {e}"))
+            } else {
+                match Comp::load(root, rel) {
+                    Ok(c) => Ok((c, None, false)),
+                    Err(e) => Err(e),
+                }
+            }
+            }
+        })();
+        let (comp, status, dirty) = match loaded {
+            Ok(v) => v,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        self.comp = comp;
+        self.rel = Some(if low.ends_with(".ecproj") {
+            Comp::rel(&self.comp.name)
+        } else {
+            rel.to_string()
+        });
+        self.dirty = dirty;
+        self.status = status;
+        self.clear_history();
+        self.discard = false;
+        self.selected = self.comp.layers.last().map(|_| self.comp.layers.len() - 1);
+        self.multi = self
+            .selected
+            .and_then(|i| self.comp.layers.get(i))
+            .map(|l| vec![l.id])
+            .unwrap_or_default();
+        self.keysel = None;
+        self.time = std::env::var("TECHNE_CINEMA_TIME")
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0.0);
+        self.playing = false;
+        self.cache.clear();
+        self.revision += 1;
+        self.preview = None;
+        self.preview_job = None;
+        self.tl_start = 0.0;
+        self.tl_span = 0.0;
+        self.tl_scroll = 0.0;
+        self.selected_stage = None;
+        self.selected_anim = None;
+        self.selected_object = None;
+        self.stage_objects = None;
+        self.anim_cache = None;
+        self.selected_clip = None;
+        self.selected_track = None;
+        self.nle_drag = None;
+        self.want_board_edit = None;
+        self.import_note = None;
+        self.workspace = Workspace::Composicao;
+        self.right_tab = RightTab::Properties;
+        let env_ws = self.workspace_from_env();
+        if !env_ws && self.comp.edit.as_ref().is_some_and(|e| !e.is_empty()) {
+            self.workspace = Workspace::Edicao;
         }
+        self.auto_select_stage(root);
+        self.auto_select_anim(root);
     }
 
     pub fn create(
@@ -768,7 +855,17 @@ impl Cinema {
         self.tl_start = 0.0;
         self.tl_span = 0.0;
         self.tl_scroll = 0.0;
+        self.selected_stage = None;
+        self.selected_anim = None;
+        self.selected_object = None;
+        self.stage_objects = None;
+        self.anim_cache = None;
+        self.selected_clip = None;
+        self.selected_track = None;
+        self.nle_drag = None;
+        self.import_note = None;
         self.workspace = Workspace::Composicao;
+        self.workspace_from_env();
         self.right_tab = RightTab::Properties;
         self.bottom_tab = BottomTab::Timeline;
         self.save(root);
@@ -987,15 +1084,49 @@ impl Cinema {
         let ctx2 = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.preview_job = Some(PreviewJob { key, nearest, rx });
+        let ws = self.workspace;
+        let anim3d = if ws == Workspace::TresD {
+            self.selected_stage
+                .and_then(|id| comp.stages3d.iter().find(|s| s.id == id).cloned())
+        } else {
+            None
+        };
+        let anim2d = if ws == Workspace::DoisD {
+            self.selected_anim
+                .and_then(|id| comp.anim2d.iter().find(|a| a.id == id).cloned())
+        } else {
+            None
+        };
         std::thread::spawn(move || {
-            let mut cache = RenderCache::default();
-            let res = match comp.render(&root, t, scale, &mut cache) {
-                Some(p) => {
-                    let (w, h) = (p.width() as usize, p.height() as usize);
-                    let rgba = preview_rgba(p.data());
-                    Ok(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+            let res = if let Some(stage) = anim3d {
+                let w = ((comp.width as f32 * scale).round() as u32).max(2);
+                let h = ((comp.height as f32 * scale).round() as u32).max(2);
+                match anim3d::StageRenderer::open(&root, &stage) {
+                    Ok(mut r) => r
+                        .render_frame((t - stage.start).max(0.0), w, h)
+                        .map(|rgba| egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)),
+                    Err(e) => Err(e),
                 }
-                None => Err("não consegui desenhar o quadro".to_string()),
+            } else if let Some(anim) = anim2d {
+                let w = ((comp.width as f32 * scale).round() as u32).max(2);
+                let h = ((comp.height as f32 * scale).round() as u32).max(2);
+                match anim2d::Renderer2D::open(&root, &anim) {
+                    Ok(mut r) => r
+                        .render_at((t - anim.start).max(0.0), w, h, anim.onion, anim.light_table)
+                        .map(|rgba| egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba))
+                        .ok_or_else(|| "não consegui desenhar o quadro 2D".to_string()),
+                    Err(e) => Err(e),
+                }
+            } else {
+                let mut cache = RenderCache::default();
+                match comp.render(&root, t, scale, &mut cache) {
+                    Some(p) => {
+                        let (w, h) = (p.width() as usize, p.height() as usize);
+                        let rgba = preview_rgba(p.data());
+                        Ok(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+                    }
+                    None => Err("não consegui desenhar o quadro".to_string()),
+                }
             };
             let _ = tx.send(res);
             ctx2.request_repaint();
@@ -1061,10 +1192,20 @@ impl Cinema {
         self.queue_dirty = false;
         std::thread::spawn(move || {
             let out = root2.join(&job.output);
+            let cache_dir = techne_core::cinema::config_dir(&root2)
+                .join("cinema-cache")
+                .join(format!("job-{}", job.id));
             let res = load_comp_for(&root2, &job.comp).and_then(|comp| {
-                comp.export_scaled(&root2, &out, job.proxy.scale(), &mut |p| {
-                    let _ = tx.send(JobEvent::Progress(p));
-                })
+                comp.export_scaled_with(
+                    &root2,
+                    &out,
+                    job.proxy.scale(),
+                    job.settings.as_ref(),
+                    Some(&cache_dir),
+                    &mut |p| {
+                        let _ = tx.send(JobEvent::Progress(p));
+                    },
+                )
             });
             let _ = tx.send(JobEvent::Done(res));
         });
@@ -1169,7 +1310,7 @@ impl Cinema {
         );
         match pkg.save(&root.join(&rel)) {
             Ok(()) => {
-                self.rel = Some(Comp::rel(&self.comp.name));
+                self.rel = Some(rel.clone());
                 self.status = Some(format!("salvo em {rel}"));
                 self.dirty = false;
                 self.refresh(root);
@@ -1403,9 +1544,18 @@ impl Cinema {
     }
 
     fn step_frames(&mut self, frames: i32) {
-        let step = 1.0 / self.comp.fps.max(1.0);
+        let fps = if self.workspace == Workspace::DoisD {
+            self.selected_anim
+                .and_then(|id| self.comp.anim2d.iter().find(|a| a.id == id))
+                .map(|a| a.fps as f64)
+                .unwrap_or(self.comp.fps)
+        } else {
+            self.comp.fps
+        };
+        let step = 1.0 / fps.max(1.0);
         self.time = (self.time + frames as f64 * step).clamp(0.0, self.comp.duration);
         self.playing = false;
+        self.revision += 1;
     }
 
     fn apply_effect(&mut self, effect: Effect) {
@@ -1925,11 +2075,27 @@ impl Cinema {
                         .clamp(0.0, (total - self.tl_span).max(0.0));
                 }
             }
+            Workspace::TresD => {
+                self.right_tab = RightTab::Properties;
+                self.bottom_tab = BottomTab::Timeline;
+                self.tab = Tab::Layer;
+            }
+            Workspace::DoisD => {
+                self.right_tab = RightTab::Properties;
+                self.bottom_tab = BottomTab::Timeline;
+            }
+            Workspace::Edicao => {
+                self.right_tab = RightTab::Properties;
+                self.bottom_tab = BottomTab::Timeline;
+            }
             Workspace::Render => {
                 self.right_tab = RightTab::Preview;
                 self.bottom_tab = BottomTab::Queue;
             }
         }
+        self.revision += 1;
+        self.preview = None;
+        self.preview_job = None;
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, root: &Path) {
@@ -1947,6 +2113,16 @@ impl Cinema {
         let mut save = false;
         let mut undo = false;
         let mut redo = false;
+        let is2d = self.workspace == Workspace::DoisD;
+        let is3d = self.workspace == Workspace::TresD;
+        let is_edit = self.workspace == Workspace::Edicao;
+        let mut prev_draw = false;
+        let mut next_draw = false;
+        let mut onion = false;
+        let mut light_table = false;
+        let mut key_obj = false;
+        let mut key_cam = false;
+        let mut blade = false;
         ctx.input_mut(|i| {
             if i.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -1989,7 +2165,38 @@ impl Cinema {
                 mark_in = true;
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::O) {
-                mark_out = true;
+                if is2d {
+                    onion = true;
+                } else {
+                    mark_out = true;
+                }
+            }
+            if is2d {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::Comma) {
+                    frames -= 1;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::Period) {
+                    frames += 1;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket) {
+                    prev_draw = true;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket) {
+                    next_draw = true;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::L) {
+                    light_table = true;
+                }
+            }
+            if is3d {
+                if i.consume_key(egui::Modifiers::SHIFT, egui::Key::K) {
+                    key_cam = true;
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::K) {
+                    key_obj = true;
+                }
+            }
+            if is_edit && i.consume_key(egui::Modifiers::NONE, egui::Key::B) {
+                blade = true;
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::S) {
                 save = true;
@@ -2011,16 +2218,57 @@ impl Cinema {
             self.playing = false;
         }
         if delete {
-            self.delete_selected();
+            if is_edit {
+                self.nle_delete_selected();
+            } else if !is2d && !is3d {
+                self.delete_selected();
+            }
         }
         if duplicate {
-            self.duplicate_layer();
+            if is_edit {
+                self.nle_duplicate_selected();
+            } else if !is2d && !is3d {
+                self.duplicate_layer();
+            }
         }
-        if mark_in {
+        if mark_in && !is2d && !is3d && !is_edit {
             self.mark_in();
         }
-        if mark_out {
+        if mark_out && !is2d && !is3d && !is_edit {
             self.mark_out();
+        }
+        if onion {
+            if let Some(id) = self.selected_anim {
+                if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                    a.onion = !a.onion;
+                }
+                self.bump();
+                self.invalidate_view();
+            }
+        }
+        if light_table {
+            if let Some(id) = self.selected_anim {
+                if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                    a.light_table = !a.light_table;
+                }
+                self.bump();
+                self.invalidate_view();
+            }
+        }
+        if prev_draw {
+            self.anim_step_drawing(-1);
+        }
+        if next_draw {
+            self.anim_step_drawing(1);
+        }
+        if key_obj {
+            self.key_stage_object_at_playhead();
+        }
+        if key_cam {
+            self.key_stage_camera_at_playhead();
+        }
+        if blade {
+            self.nle_split_selected_at_playhead();
         }
         if save {
             if self.save_document(root) {
@@ -2120,7 +2368,2141 @@ impl Cinema {
         self.tab = Tab::Layer;
         self.dirty = true;
         self.status = Some("composição de estudo".into());
+        self.workspace_from_env();
     }
+}
+
+/// Absolutizes a vault-relative source path.
+fn source_abs(root: &Path, src: &str) -> PathBuf {
+    let p = Path::new(src);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    }
+}
+
+/// Makes a path vault-relative when it lives inside the vault, else keeps it
+/// absolute (the renderer resolves both).
+fn vault_source(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"))
+}
+
+fn file_stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "sem nome".into())
+}
+
+impl Cinema {
+    fn invalidate_view(&mut self) {
+        self.cache.clear();
+        self.revision += 1;
+        self.preview = None;
+        self.preview_job = None;
+    }
+
+    pub fn selected_stage_mut(&mut self) -> Option<&mut Stage3D> {
+        let id = self.selected_stage?;
+        self.comp.stages3d.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Imports a `.tmodel`/`.glb`/`.gltf`/`.obj` into the open project as a
+    /// 3D stage and selects it. Pushes one undo step.
+    pub fn import_stage3d(&mut self, root: &Path, path: &Path) -> Result<u64, String> {
+        let rel = vault_source(root, path);
+        let id = self.comp.stages3d.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        let name = file_stem(path);
+        let stage = Stage3D::from_source(root, id, &name, &rel)?;
+        self.push_undo();
+        self.comp.stages3d.push(stage);
+        self.selected_stage = Some(id);
+        self.select_stage(id, root);
+        self.bump();
+        self.status = Some(format!("cena 3D importada: {name}"));
+        Ok(id)
+    }
+
+    /// Imports a `.storyboard`, `.clip`, PSD or image as a 2D animation.
+    pub fn import_anim2d(&mut self, root: &Path, path: &Path) -> Result<u64, String> {
+        let rel = vault_source(root, path);
+        let mut anim = Animation2D::from_source(root, 1, &file_stem(path), &rel)?;
+        let id = self.comp.anim2d.iter().map(|a| a.id).max().unwrap_or(0) + 1;
+        anim.id = id;
+        self.push_undo();
+        let dur = {
+            let (doc, note) = anim2d::load_board(root, &anim.source, anim.fps)?;
+            if !note.is_empty() {
+                self.import_note = Some(note);
+            }
+            anim.total_duration(&doc)
+        };
+        self.comp.anim2d.push(anim);
+        if dur > self.comp.duration {
+            self.comp.duration = (dur * self.comp.fps).ceil() / self.comp.fps;
+        }
+        self.selected_anim = Some(id);
+        self.ensure_anim_cache(root);
+        self.bump();
+        self.status = Some(format!("animação 2D importada: {}", file_stem(path)));
+        Ok(id)
+    }
+
+    pub fn select_stage(&mut self, id: u64, root: &Path) {
+        self.selected_stage = Some(id);
+        let Some(stage) = self.comp.stages3d.iter().find(|s| s.id == id) else { return };
+        let objects = stage.object_list(root).unwrap_or_default();
+        let first = objects.first().map(|o| o.name.clone());
+        self.selected_object = first;
+        self.stage_objects = Some((id, objects));
+        self.stage_cam = stage.camera_at(self.time as f32);
+        self.stage_cam_for = Some(id);
+        let sel = self.selected_object.clone();
+        if let Some(name) = sel {
+            self.load_object_tf(&name);
+        } else {
+            self.stage_obj_tf = ModelTransform::default();
+        }
+        self.invalidate_view();
+    }
+
+    fn stage_track_tf(&self, id: u64, object: &str, time: f32) -> Option<ModelTransform> {
+        let stage = self.comp.stages3d.iter().find(|s| s.id == id)?;
+        if let Some(ot) = stage.objects.iter().find(|o| o.object == object) {
+            if let Some(tf) = ot.track.evaluate(time) {
+                return Some(tf);
+            }
+        }
+        let (_, objs) = self.stage_objects.as_ref()?;
+        objs.iter().find(|o| o.name == object).map(|o| o.transform.clone())
+    }
+
+    fn load_object_tf(&mut self, name: &str) {
+        let Some(id) = self.selected_stage else { return };
+        if let Some(tf) = self.stage_track_tf(id, name, self.time as f32) {
+            self.stage_obj_tf = tf;
+        }
+    }
+
+    pub fn key_stage_object_at_playhead(&mut self) -> bool {
+        let Some(object) = self.selected_object.clone() else { return false };
+        let time = self.time as f32;
+        let tf = self.stage_obj_tf.clone();
+        let interp = self.stage_interp;
+        let Some(stage) = self.selected_stage_mut() else { return false };
+        let ok = stage.key_object(&object, time, &tf, interp);
+        if ok {
+            self.bump();
+            self.status = Some(format!("chave de {object} em {:.2}s", time));
+        }
+        ok
+    }
+
+    pub fn key_stage_camera_at_playhead(&mut self) -> bool {
+        let time = self.time as f32;
+        let pose = self.stage_cam.clone();
+        let interp = self.stage_interp;
+        let Some(stage) = self.selected_stage_mut() else { return false };
+        let ok = stage.key_camera(time, &pose, interp);
+        if ok {
+            self.bump();
+            self.status = Some(format!("chave de câmera em {:.2}s", time));
+        }
+        ok
+    }
+
+    pub fn add_stage_light(&mut self) -> Option<usize> {
+        let id = self.selected_stage?;
+        let stage = self.comp.stages3d.iter_mut().find(|s| s.id == id)?;
+        let n = stage.lights.len() + 1;
+        let idx = stage.add_light(LightAnim { name: format!("luz {n}"), ..Default::default() });
+        self.bump();
+        Some(idx)
+    }
+
+    pub fn key_stage_light_at_playhead(&mut self, idx: usize) -> bool {
+        let t = self.time as f32;
+        let interp = self.stage_interp;
+        let Some(stage) = self.selected_stage_mut() else { return false };
+        let Some(light) = stage.lights.get_mut(idx) else { return false };
+        let loc = light.location;
+        let intensity = light.intensity;
+        let color = light.color;
+        light.location_keys.insert(techne_core::anim::TrackKey::new(t, loc, interp));
+        light.intensity_keys.insert(techne_core::anim::TrackKey::new(t, intensity, interp));
+        light.color_keys.insert(techne_core::anim::TrackKey::new(t, color, interp));
+        self.bump();
+        self.status = Some(format!("chave de luz em {:.2}s", self.time));
+        true
+    }
+
+    /// Adds the selected 3D stage (or 2D animation) to the unified timeline
+    /// at `start` with its natural duration.
+    pub fn add_stage_to_timeline(&mut self, id: u64) -> Option<u64> {
+        let stage = self.comp.stages3d.iter().find(|s| s.id == id)?.clone();
+        let start = self.time;
+        self.push_undo();
+        let edit = self.comp.ensure_edit();
+        let track = edit
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Video)
+            .map(|t| t.id)
+            .unwrap_or_else(|| edit.add_track(TrackKind::Video, "V1"));
+        let clip = edit.add_clip(track, Clip::new(&stage.name, ClipSource::Stage3D { stage: id }, start, stage.total_duration()))?;
+        self.selected_clip = Some(clip);
+        self.selected_track = Some(track);
+        self.comp.duration = self.comp.duration.max(start + stage.total_duration());
+        self.bump();
+        self.status = Some("cena 3D adicionada à linha do tempo".into());
+        Some(clip)
+    }
+
+    pub fn add_anim_to_timeline(&mut self, id: u64) -> Option<u64> {
+        let anim = self.comp.anim2d.iter().find(|a| a.id == id)?.clone();
+        let dur = self
+            .anim_cache
+            .as_ref()
+            .filter(|c| c.id == id)
+            .map(|c| anim.total_duration(&c.doc))
+            .unwrap_or(2.0)
+            .max(0.2);
+        let start = self.time;
+        self.push_undo();
+        let edit = self.comp.ensure_edit();
+        let track = edit
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Video)
+            .map(|t| t.id)
+            .unwrap_or_else(|| edit.add_track(TrackKind::Video, "V1"));
+        let clip = edit.add_clip(track, Clip::new(&anim.name, ClipSource::Animation2D { anim: id }, start, dur))?;
+        self.selected_clip = Some(clip);
+        self.selected_track = Some(track);
+        self.comp.duration = self.comp.duration.max(start + dur);
+        self.bump();
+        self.status = Some("animação 2D adicionada à linha do tempo".into());
+        Some(clip)
+    }
+
+    /// Ensures the selected 2D animation's storyboard document is loaded.
+    pub fn ensure_anim_cache(&mut self, root: &Path) {
+        let Some(anim) = self.comp.anim2d.iter().find(|a| Some(a.id) == self.selected_anim).cloned() else {
+            self.anim_cache = None;
+            return;
+        };
+        if self.anim_cache.as_ref().is_some_and(|c| c.id == anim.id && c.source == anim.source) {
+            return;
+        }
+        match anim2d::load_board(root, &anim.source, anim.fps.max(1)) {
+            Ok((doc, note)) => {
+                if !note.is_empty() {
+                    self.import_note = Some(note);
+                }
+                self.anim_cache = Some(Anim2dCache { id: anim.id, source: anim.source.clone(), doc });
+            }
+            Err(e) => {
+                self.error = Some(e);
+                self.anim_cache = None;
+            }
+        }
+    }
+
+    pub fn anim_cache_writable(&self) -> bool {
+        self.anim_cache
+            .as_ref()
+            .is_some_and(|c| c.source.to_lowercase().ends_with(".storyboard"))
+    }
+
+    /// Public alias used by tests and the UI to know if holds can be saved.
+    pub fn anim_sheet_writable(&self) -> bool {
+        self.anim_cache_writable()
+    }
+
+    pub fn anim_sheet(&self) -> Option<ExposureSheet> {
+        let cache = self.anim_cache.as_ref()?;
+        let anim = self.comp.anim2d.iter().find(|a| a.id == cache.id)?;
+        Some(anim.sheet(&cache.doc))
+    }
+
+    fn save_anim_cache(&mut self, root: &Path) -> bool {
+        let Some(cache) = self.anim_cache.as_mut() else { return false };
+        if !cache.source.to_lowercase().ends_with(".storyboard") {
+            self.status = Some("fonte não é .storyboard: holds não podem ser gravados nela".into());
+            return false;
+        }
+        let abs = source_abs(root, &cache.source);
+        match Animation2D::save_board(&mut cache.doc, &abs) {
+            Ok(()) => {
+                self.dirty = true;
+                self.invalidate_view();
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Changes a drawing's hold in the 2D workspace, saving the storyboard.
+    pub fn anim_set_hold(&mut self, root: &Path, drawing: usize, frames: u32) -> bool {
+        let Some(id) = self.selected_anim else { return false };
+        let Some(anim) = self.comp.anim2d.iter().find(|a| a.id == id).cloned() else { return false };
+        let Some(cache) = self.anim_cache.as_mut() else { return false };
+        let ok = anim.set_hold(&mut cache.doc, drawing, frames);
+        if ok {
+            let _ = self.save_anim_cache(root);
+            self.status = Some(format!("desenho {} segurado por {frames} quadros", drawing + 1));
+        }
+        ok
+    }
+
+    pub fn anim_nudge_hold(&mut self, root: &Path, drawing: usize, delta: i32) -> bool {
+        let Some(id) = self.selected_anim else { return false };
+        let Some(anim) = self.comp.anim2d.iter().find(|a| a.id == id).cloned() else { return false };
+        let Some(cache) = self.anim_cache.as_mut() else { return false };
+        let ok = anim.nudge_hold(&mut cache.doc, drawing, delta);
+        if ok {
+            let _ = self.save_anim_cache(root);
+        }
+        ok
+    }
+
+    pub fn anim_current_cell(&self) -> Option<usize> {
+        let sheet = self.anim_sheet()?;
+        let id = self.selected_anim?;
+        let anim = self.comp.anim2d.iter().find(|a| a.id == id)?;
+        sheet.cell_at_time((self.time - anim.start).max(0.0))
+    }
+
+    pub fn anim_step_drawing(&mut self, delta: i32) {
+        let Some(sheet) = self.anim_sheet() else { return };
+        if sheet.cells.is_empty() {
+            return;
+        }
+        let cur = self.anim_current_cell().unwrap_or(0) as i32;
+        let n = sheet.cells.len() as i32;
+        let next = (cur + delta).rem_euclid(n) as usize;
+        let anim_start = self.selected_anim.and_then(|id| self.comp.anim2d.iter().find(|a| a.id == id)).map(|a| a.start).unwrap_or(0.0);
+        self.time = anim_start + sheet.cells[next].start_time;
+        self.playing = false;
+        self.revision += 1;
+        self.preview = None;
+        self.preview_job = None;
+    }
+
+    pub fn anim_duplicate_drawing(&mut self, root: &Path) -> Option<usize> {
+        let cur = self.anim_current_cell()?;
+        let cache = self.anim_cache.as_mut()?;
+        let at = cache.doc.duplicate_frame(cur);
+        let _ = self.save_anim_cache(root);
+        self.status = Some(format!("desenho {} duplicado", cur + 1));
+        Some(at)
+    }
+
+    pub fn anim_delete_drawing(&mut self, root: &Path) -> bool {
+        let Some(cur) = self.anim_current_cell() else { return false };
+        let Some(cache) = self.anim_cache.as_mut() else { return false };
+        if cache.doc.frame_count() <= 1 {
+            return false;
+        }
+        cache.doc.delete_frame(cur);
+        let ok = self.save_anim_cache(root);
+        if ok {
+            self.status = Some(format!("desenho {} apagado", cur + 1));
+        }
+        ok
+    }
+
+    pub fn anim_new_drawing(&mut self, root: &Path) -> bool {
+        let cur = self.anim_current_cell().unwrap_or(0);
+        let Some(cache) = self.anim_cache.as_mut() else { return false };
+        cache.doc.add_frame(cur + 1);
+        self.save_anim_cache(root)
+    }
+
+    pub fn anim_set_role(&mut self, role: DrawingRole, layer_id: &str) -> bool {
+        let Some(id) = self.selected_anim else { return false };
+        let Some(anim) = self.comp.anim2d.iter_mut().find(|a| a.id == id) else { return false };
+        anim.set_layer_role(layer_id, role);
+        self.bump();
+        true
+    }
+
+    pub fn anim_toggle_layer_visible(&mut self, root: &Path, layer_id: &str) -> bool {
+        let Some(cache) = self.anim_cache.as_mut() else { return false };
+        let cur = cache.doc.layer(layer_id)["visible"].as_bool().unwrap_or(true);
+        cache.doc.layer_mut(layer_id)["visible"] = serde_json::json!(!cur);
+        cache.doc.mark_layer(layer_id);
+        self.save_anim_cache(root)
+    }
+
+    pub fn anim_set_fps(&mut self, fps: u32) {
+        let Some(id) = self.selected_anim else { return };
+        if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+            a.fps = fps.clamp(1, 120);
+            self.bump();
+            self.invalidate_view();
+        }
+    }
+
+    // ── unified NLE operations (called by the UI buttons and tests) ──────
+
+    pub fn nle_add_track(&mut self, kind: TrackKind) -> u64 {
+        self.push_undo();
+        let edit = self.comp.ensure_edit();
+        let name = match kind {
+            TrackKind::Video => format!("V{}", edit.tracks.iter().filter(|t| t.kind == TrackKind::Video).count() + 1),
+            TrackKind::Audio => format!("A{}", edit.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count() + 1),
+        };
+        let id = edit.add_track(kind, &name);
+        self.selected_track = Some(id);
+        self.bump();
+        id
+    }
+
+    /// Adds a clip to the selected track (or the first video/audio track
+    /// matching the source). Updates the project duration.
+    pub fn nle_add_source(&mut self, name: &str, source: ClipSource, duration: f64) -> Option<u64> {
+        self.push_undo();
+        let start = self.time.max(0.0);
+        let kind = if matches!(source, ClipSource::Audio { .. }) { TrackKind::Audio } else { TrackKind::Video };
+        let edit = self.comp.ensure_edit();
+        let track = self
+            .selected_track
+            .filter(|id| edit.tracks.iter().any(|t| t.id == *id && t.kind == kind))
+            .or_else(|| edit.tracks.iter().find(|t| t.kind == kind).map(|t| t.id))
+            .unwrap_or_else(|| edit.add_track(kind, if kind == TrackKind::Audio { "A1" } else { "V1" }));
+        let clip = edit.add_clip(track, Clip::new(name, source, start, duration.max(0.05)))?;
+        self.selected_track = Some(track);
+        self.selected_clip = Some(clip);
+        self.comp.duration = self.comp.duration.max(start + duration.max(0.05));
+        self.bump();
+        Some(clip)
+    }
+
+    pub fn nle_split_selected_at_playhead(&mut self) -> Option<u64> {
+        let id = self.selected_clip?;
+        let at = self.time;
+        let edit = self.comp.edit.as_mut()?;
+        let clip = edit.clip(id)?.clone();
+        if at <= clip.start + 1e-4 || at >= clip.end() - 1e-4 {
+            self.status = Some("playhead fora do clipe: não há onde cortar".into());
+            return None;
+        }
+        let new_id = edit.split_clip(id, at)?;
+        self.selected_clip = Some(new_id);
+        self.bump();
+        Some(new_id)
+    }
+
+    pub fn nle_slice_track_at_playhead(&mut self) -> usize {
+        let Some(edit) = self.comp.edit.as_mut() else { return 0 };
+        let track = self
+            .selected_clip
+            .and_then(|id| edit.find_clip(id).map(|(ti, _)| edit.tracks[ti].id))
+            .or(self.selected_track)
+            .or_else(|| edit.tracks.first().map(|t| t.id));
+        let Some(track) = track else { return 0 };
+        let n = edit.slice_track(track, self.time);
+        if n > 0 {
+            self.bump();
+            self.status = Some(format!("{n} clipe(s) fatiado(s) em {:.2}s", self.time));
+        }
+        n
+    }
+
+    pub fn nle_trim_selected_head_to_playhead(&mut self) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        let at = self.time;
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let Some(c) = edit.clip(id).cloned() else { return false };
+        if at >= c.end() - 0.02 {
+            return false;
+        }
+        let ok = edit.trim_clip(id, at, c.end());
+        if ok {
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_trim_selected_tail_to_playhead(&mut self) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        let at = self.time;
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let Some(c) = edit.clip(id).cloned() else { return false };
+        if at <= c.start + 0.02 {
+            return false;
+        }
+        let ok = edit.trim_clip(id, c.start, at);
+        if ok {
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_move_selected_to_playhead(&mut self) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        let at = self.time;
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let ok = edit.move_clip(id, at);
+        if ok {
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_ripple_delete_selected(&mut self) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        self.push_undo();
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let ok = edit.ripple_delete(id);
+        if ok {
+            self.selected_clip = None;
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_delete_selected(&mut self) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        self.push_undo();
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let ok = edit.remove_clip(id).is_some();
+        if ok {
+            self.selected_clip = None;
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_duplicate_selected(&mut self) -> Option<u64> {
+        let id = self.selected_clip?;
+        let edit = self.comp.edit.as_ref()?;
+        let (ti, _) = edit.find_clip(id)?;
+        let mut clip = edit.clip(id)?.clone();
+        let track_id = edit.tracks[ti].id;
+        clip.start = clip.end();
+        clip.id = 0;
+        clip.transition_in = None;
+        let dur = clip.duration;
+        self.push_undo();
+        let end = clip.start + dur;
+        let edit = self.comp.edit.as_mut()?;
+        let new_id = edit.add_clip(track_id, clip)?;
+        self.selected_clip = Some(new_id);
+        self.comp.duration = self.comp.duration.max(end);
+        self.bump();
+        Some(new_id)
+    }
+
+    pub fn nle_set_transition_in(&mut self, kind: Option<TransitionKind>, dur: f64) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        self.push_undo();
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let ok = edit.set_transition_in(id, kind.map(|k| Transition::new(k, dur.max(0.05))));
+        if ok {
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_set_transition_out(&mut self, kind: Option<TransitionKind>, dur: f64) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        self.push_undo();
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let ok = edit.set_transition_out(id, kind.map(|k| Transition::new(k, dur.max(0.05))));
+        if ok {
+            self.bump();
+        }
+        ok
+    }
+
+    pub fn nle_set_speed(&mut self, speed: f32) -> bool {
+        let Some(id) = self.selected_clip else { return false };
+        self.push_undo();
+        let Some(edit) = self.comp.edit.as_mut() else { return false };
+        let ok = edit.set_speed(id, speed);
+        if ok {
+            self.bump();
+        }
+        ok
+    }
+
+    /// Starts/ends a drag gesture on the NLE timeline (move/trim).
+    pub fn nle_begin_drag(&mut self, clip: u64, kind: NleDragKind, pointer_t: f64) {
+        let Some(c) = self.comp.edit.as_ref().and_then(|e| e.clip(clip)).cloned() else { return };
+        self.push_undo();
+        self.selected_clip = Some(clip);
+        self.nle_drag = Some(NleDrag { clip, kind, pointer_t0: pointer_t, start0: c.start, dur0: c.duration });
+    }
+
+    pub fn nle_drag_to(&mut self, pointer_t: f64) {
+        let Some(drag) = self.nle_drag else { return };
+        let dt = pointer_t - drag.pointer_t0;
+        let Some(edit) = self.comp.edit.as_mut() else { return };
+        match drag.kind {
+            NleDragKind::Move => {
+                edit.move_clip(drag.clip, drag.start0 + dt);
+            }
+            NleDragKind::TrimHead => {
+                let start = (drag.start0 + dt).clamp(0.0, drag.start0 + drag.dur0 - 0.05);
+                edit.trim_clip(drag.clip, start, drag.start0 + drag.dur0);
+            }
+            NleDragKind::TrimTail => {
+                let end = (drag.start0 + drag.dur0 + dt).max(drag.start0 + 0.05);
+                edit.trim_clip(drag.clip, drag.start0, end);
+            }
+        }
+        self.dirty = true;
+        self.revision += 1;
+        self.preview = None;
+        self.preview_job = None;
+    }
+
+    pub fn nle_end_drag(&mut self) {
+        self.nle_drag = None;
+        self.cache.clear();
+    }
+
+    /// Workspace chosen by `TECHNE_CINEMA_WORKSPACE` (screenshots / tests).
+    pub fn workspace_from_env(&mut self) -> bool {
+        if let Ok(w) = std::env::var("TECHNE_CINEMA_WORKSPACE") {
+            if let Some(ws) = Workspace::from_id(&w) {
+                self.set_workspace(ws);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Cinema {
+    fn auto_select_stage(&mut self, root: &Path) {
+        let live = self.selected_stage.is_some_and(|id| self.comp.stages3d.iter().any(|s| s.id == id));
+        if !live {
+            self.selected_stage = self.comp.stages3d.first().map(|s| s.id);
+            self.stage_objects = None;
+            self.selected_object = None;
+        }
+        if let Some(id) = self.selected_stage {
+            if self.stage_objects.as_ref().map(|(i, _)| *i) != Some(id) {
+                self.select_stage(id, root);
+            }
+        }
+    }
+
+    fn auto_select_anim(&mut self, root: &Path) {
+        let live = self.selected_anim.is_some_and(|id| self.comp.anim2d.iter().any(|a| a.id == id));
+        if !live {
+            self.selected_anim = self.comp.anim2d.first().map(|a| a.id);
+            self.anim_cache = None;
+        }
+        if self.selected_anim.is_some() {
+            self.ensure_anim_cache(root);
+        }
+    }
+
+    fn widget_vec3(ui: &mut egui::Ui, label: &str, v: &mut [f32; 3], p: Palette) -> bool {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(9.5).color(p.muted));
+            for c in 0..3 {
+                if ui.add(egui::DragValue::new(&mut v[c]).speed(0.1).fixed_decimals(2)).changed() {
+                    changed = true;
+                }
+            }
+        });
+        changed
+    }
+
+    fn source_color(source: &ClipSource, p: Palette) -> Color32 {
+        match source {
+            ClipSource::Video { .. } => mix(p.bg_secondary, Color32::from_rgb(210, 120, 60), 0.45),
+            ClipSource::Audio { .. } => mix(p.bg_secondary, Color32::from_rgb(60, 170, 150), 0.45),
+            ClipSource::Image { .. } => mix(p.bg_secondary, Color32::from_rgb(90, 150, 200), 0.4),
+            ClipSource::Title { .. } => mix(p.bg_secondary, p.text, 0.18),
+            ClipSource::Solid { .. } => mix(p.bg_secondary, Color32::from_rgb(130, 110, 180), 0.4),
+            ClipSource::Motion => mix(p.bg_secondary, p.accent_strong, 0.4),
+            ClipSource::Stage3D { .. } => mix(p.bg_secondary, Color32::from_rgb(150, 100, 200), 0.45),
+            ClipSource::Animation2D { .. } => mix(p.bg_secondary, Color32::from_rgb(90, 170, 100), 0.45),
+        }
+    }
+
+    fn anim3d_timeline(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        self.auto_select_stage(root);
+        let mut select_stage: Option<u64> = None;
+        let mut key_obj = false;
+        let mut key_cam = false;
+        let mut add_timeline = false;
+        let stage = self.selected_stage.and_then(|id| self.comp.stages3d.iter().find(|s| s.id == id)).cloned();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let cur = stage.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "nenhuma cena".into());
+            egui::ComboBox::from_id_salt("cinema-3d-stage").width(150.0).selected_text(cur).show_ui(ui, |ui| {
+                for s in &self.comp.stages3d {
+                    if ui.selectable_label(self.selected_stage == Some(s.id), &s.name).clicked() {
+                        select_stage = Some(s.id);
+                    }
+                }
+            });
+            if crate::kit::quiet(ui, None, "importar modelo 3D…", p).clicked() {
+                if let Some(f) = rfd::FileDialog::new().add_filter("modelos 3D", &["tmodel", "glb", "gltf", "obj"]).pick_file() {
+                    match self.import_stage3d(root, &f) {
+                        Ok(_) => changed = true,
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+            }
+            if let Some(s) = &stage {
+                ui.separator();
+                ui.label(RichText::new(format!("{} fps · {:.1}s", s.fps, s.duration)).size(9.5).color(p.muted));
+                ui.separator();
+                if crate::kit::quiet(ui, None, "chavear objeto", p).clicked() {
+                    key_obj = true;
+                }
+                if crate::kit::quiet(ui, None, "chavear câmera", p).clicked() {
+                    key_cam = true;
+                }
+                egui::ComboBox::from_id_salt("cinema-3d-interp").width(78.0).selected_text(self.stage_interp.label()).show_ui(ui, |ui| {
+                    for i in ModelInterp::ALL {
+                        if ui.selectable_label(self.stage_interp == i, i.label()).clicked() {
+                            self.stage_interp = i;
+                        }
+                    }
+                });
+                if crate::kit::quiet(ui, None, "→ linha do tempo", p).clicked() {
+                    add_timeline = true;
+                }
+            }
+        });
+        if let Some(id) = select_stage {
+            self.select_stage(id, root);
+        }
+        if key_obj {
+            self.key_stage_object_at_playhead();
+            changed = true;
+        }
+        if key_cam {
+            self.key_stage_camera_at_playhead();
+            changed = true;
+        }
+        if add_timeline {
+            if let Some(id) = self.selected_stage {
+                self.add_stage_to_timeline(id);
+                changed = true;
+            }
+        }
+        // dope sheet / channel list with key marks across the stage duration
+        let Some(stage) = self.selected_stage.and_then(|id| self.comp.stages3d.iter().find(|s| s.id == id)).cloned() else {
+            ui.add_space(8.0);
+            ui.label(RichText::new("nenhuma cena 3D no projeto — importe um .tmodel/.glb/.gltf/.obj").size(11.0).color(p.faint));
+            return changed;
+        };
+        let channels = stage.channels();
+        if channels.is_empty() {
+            ui.add_space(8.0);
+            ui.label(RichText::new("sem chaves ainda: escolha um objeto/câmera/luz e clique em chavear no playhead.").size(10.5).color(p.faint));
+        }
+        let dur = stage.total_duration().max(0.2) as f32;
+        let total = self.comp.duration.max(dur as f64).max(0.1) as f32;
+        egui::ScrollArea::vertical().id_salt("cinema-3d-dope").auto_shrink([false, true]).show(ui, |ui| {
+            for row in &channels {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), Sense::hover());
+                let painter = ui.painter_at(rect);
+                let label_w = 170.0;
+                painter.text(egui::pos2(rect.left() + 4.0, rect.center().y), egui::Align2::LEFT_CENTER, &row.label, FontId::proportional(10.0), p.text);
+                let x0 = rect.left() + label_w;
+                let x1 = rect.right() - 6.0;
+                painter.hline(x0..=x1, rect.center().y, Stroke::new(1.0, p.border));
+                for (t, interp) in &row.keys {
+                    let x = x0 + (*t / total).clamp(0.0, 1.0) * (x1 - x0);
+                    let col = match interp {
+                        ModelInterp::Linear => p.accent_strong,
+                        ModelInterp::Ease => Color32::from_rgb(230, 170, 80),
+                        ModelInterp::Constant => p.muted,
+                        ModelInterp::Bezier => Color32::from_rgb(180, 120, 230),
+                    };
+                    let c = egui::pos2(x, rect.center().y);
+                    painter.add(egui::Shape::convex_polygon(vec![c + egui::vec2(0.0, -4.0), c + egui::vec2(4.0, 0.0), c + egui::vec2(0.0, 4.0), c + egui::vec2(-4.0, 0.0)], col, Stroke::new(1.0, p.bg)));
+                }
+            }
+        });
+        let _ = changed;
+        false
+    }
+
+    fn anim2d_timeline(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        self.auto_select_anim(root);
+        let Some(anim_id) = self.selected_anim else {
+            ui.horizontal(|ui| {
+                if crate::kit::quiet(ui, None, "importar desenho/storyboard…", p).clicked() {
+                    if let Some(f) = rfd::FileDialog::new().add_filter("desenhos", &["storyboard", "clip", "psd", "psb", "png", "jpg", "jpeg", "webp"]).pick_file() {
+                        match self.import_anim2d(root, &f) {
+                            Ok(_) => changed = true,
+                            Err(e) => self.error = Some(e),
+                        }
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("nenhuma animação 2D no projeto — abra um storyboard do visual studio").size(11.0).color(p.faint));
+            return changed;
+        };
+        self.ensure_anim_cache(root);
+        let anim = self.comp.anim2d.iter().find(|a| a.id == anim_id).cloned();
+        let Some(anim) = anim else { return false };
+        let sheet = self.anim_sheet();
+        let writable = self.anim_cache_writable();
+        let mut select_anim: Option<u64> = None;
+        let mut toggle_onion = false;
+        let mut toggle_light = false;
+        let mut toggle_loop = false;
+        let mut add_tl = false;
+        let mut open_paint = false;
+        let mut import_anim = false;
+        let mut export_png = false;
+        let mut new_fps: Option<u32> = None;
+        let mut loop_start = anim.loop_start as i32;
+        let mut loop_end = anim.loop_end as i32;
+        let mut new_drawing = false;
+        let mut dup_drawing = false;
+        let mut del_drawing = false;
+        let mut nudge: Option<(usize, i32)> = None;
+        let mut set_doc: Option<(usize, u32)> = None;
+        let cur_cell = sheet.as_ref().and_then(|s| s.cell_at_time((self.time - anim.start).max(0.0))).unwrap_or(0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            egui::ComboBox::from_id_salt("cinema-2d-anim").width(130.0).selected_text(&anim.name).show_ui(ui, |ui| {
+                for a in &self.comp.anim2d {
+                    if ui.selectable_label(self.selected_anim == Some(a.id), &a.name).clicked() {
+                        select_anim = Some(a.id);
+                    }
+                }
+            });
+            if crate::kit::quiet(ui, None, "abrir desenho…", p).clicked() {
+                import_anim = true;
+            }
+            let mut fps = anim.fps;
+            if ui.add(egui::DragValue::new(&mut fps).range(1..=120).speed(1.0).prefix("fps ")).changed() {
+                new_fps = Some(fps);
+            }
+            if crate::kit::chip(ui, None, "papel-cebola", anim.onion, p).clicked() {
+                toggle_onion = true;
+            }
+            if crate::kit::chip(ui, None, "mesa de luz", anim.light_table, p).clicked() {
+                toggle_light = true;
+            }
+            if crate::kit::chip(ui, None, "loop", anim.loop_on, p).clicked() {
+                toggle_loop = true;
+            }
+            if anim.loop_on {
+                if ui.add(egui::DragValue::new(&mut loop_start).range(0..=999).prefix("A ")).changed() {
+                    self.set_loop_range(anim_id, loop_start as usize, loop_end as usize);
+                }
+                if ui.add(egui::DragValue::new(&mut loop_end).range(0..=999).prefix("B ")).changed() {
+                    self.set_loop_range(anim_id, loop_start as usize, loop_end as usize);
+                }
+            }
+            if crate::kit::quiet(ui, None, "novo desenho", p).clicked() {
+                new_drawing = true;
+            }
+            if crate::kit::quiet(ui, None, "duplicar", p).clicked() {
+                dup_drawing = true;
+            }
+            if crate::kit::quiet(ui, None, "apagar", p).clicked() {
+                del_drawing = true;
+            }
+            if crate::kit::quiet(ui, None, "abrir na pintura", p).clicked() {
+                open_paint = true;
+            }
+            if crate::kit::quiet(ui, None, "sequência PNG…", p).clicked() {
+                export_png = true;
+            }
+            if crate::kit::quiet(ui, None, "→ linha do tempo", p).clicked() {
+                add_tl = true;
+            }
+        });
+        if let Some(id) = select_anim {
+            self.selected_anim = Some(id);
+            self.anim_cache = None;
+            self.ensure_anim_cache(root);
+            self.invalidate_view();
+            changed = true;
+        }
+        if toggle_onion {
+            if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == anim_id) {
+                a.onion = !a.onion;
+            }
+            self.bump();
+            self.invalidate_view();
+            changed = true;
+        }
+        if toggle_light {
+            if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == anim_id) {
+                a.light_table = !a.light_table;
+            }
+            self.bump();
+            self.invalidate_view();
+            changed = true;
+        }
+        if toggle_loop {
+            if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == anim_id) {
+                a.loop_on = !a.loop_on;
+            }
+            self.bump();
+            changed = true;
+        }
+        if let Some(fps) = new_fps {
+            self.anim_set_fps(fps);
+            changed = true;
+        }
+        if import_anim {
+            if let Some(f) = rfd::FileDialog::new().add_filter("desenhos", &["storyboard", "clip", "psd", "psb", "png", "jpg", "jpeg", "webp"]).pick_file() {
+                match self.import_anim2d(root, &f) {
+                    Ok(_) => changed = true,
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        if new_drawing && writable {
+            self.anim_new_drawing(root);
+            changed = true;
+        }
+        if dup_drawing && writable {
+            self.anim_duplicate_drawing(root);
+            changed = true;
+        }
+        if del_drawing && writable {
+            self.anim_delete_drawing(root);
+            changed = true;
+        }
+        if open_paint {
+            if anim.source.to_lowercase().ends_with(".storyboard") {
+                self.want_board_edit = Some(anim.source.clone());
+            } else {
+                self.status = Some("só um .storyboard abre na pintura; .clip/PSD/imagem são fontes de leitura".into());
+            }
+        }
+        if export_png {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                match anim.export_sequence(root, &dir, 1.0, false) {
+                    Ok(files) => {
+                        self.status = Some(format!("{} PNGs exportados em {}", files.len(), dir.display()));
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        if add_tl {
+            self.add_anim_to_timeline(anim_id);
+            changed = true;
+        }
+        let fps = anim.fps.max(1) as f64;
+        let start_local = anim.start;
+        let sheet = sheet.unwrap_or_else(|| self.anim_sheet().unwrap());
+        // exposure strip: click / scrub sets the playhead
+        let (strip, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), Sense::click_and_drag());
+        let painter = ui.painter_at(strip);
+        painter.rect_filled(strip, 4.0, p.bg_secondary);
+        let plot = Rect::from_min_max(egui::pos2(strip.left() + 4.0, strip.top() + 16.0), egui::pos2(strip.right() - 4.0, strip.bottom() - 4.0));
+        let total_frames = sheet.total_frames.max(1) as f32;
+        let ppf = plot.width() / total_frames;
+        let frame_col = |f: f32| plot.left() + f * ppf;
+        if let Some((la, lb)) = sheet.loop_range_frames() {
+            let lr = Rect::from_min_max(egui::pos2(frame_col(la as f32), plot.top()), egui::pos2(frame_col(lb as f32), plot.bottom()));
+            painter.rect_filled(lr, 2.0, mix(p.bg_secondary, p.accent_strong, 0.12));
+        }
+        for (i, c) in sheet.cells.iter().enumerate() {
+            let x0 = frame_col(c.start_frame as f32);
+            let x1 = frame_col((c.start_frame + c.hold_frames) as f32);
+            let cr = Rect::from_min_max(egui::pos2(x0 + 1.0, plot.top()), egui::pos2((x1 - 1.0).max(x0 + 2.0), plot.bottom()));
+            let col = if i == cur_cell { mix(p.bg_secondary, p.accent_strong, 0.35) } else { mix(p.bg_secondary, p.text, 0.08) };
+            painter.rect_filled(cr, 3.0, col);
+            painter.rect_stroke(cr, 3.0, Stroke::new(1.0, if i == cur_cell { p.accent_strong } else { p.border }), egui::StrokeKind::Inside);
+            let label = format!("{} · {}q", i + 1, c.hold_frames);
+            if cr.width() > 24.0 {
+                painter.text(egui::pos2(cr.left() + 4.0, cr.center().y), egui::Align2::LEFT_CENTER, label, FontId::monospace(9.0), p.text);
+            }
+        }
+        // ruler ticks every 4 frames
+        let mut f = 0u32;
+        while f <= sheet.total_frames {
+            let x = frame_col(f as f32);
+            painter.vline(x, strip.top()..=strip.top() + 14.0, Stroke::new(1.0, p.border));
+            if f % 4 == 0 || sheet.total_frames <= 24 {
+                painter.text(egui::pos2(x + 2.0, strip.top() + 1.0), egui::Align2::LEFT_TOP, f.to_string(), FontId::monospace(8.5), p.faint);
+            }
+            f += if sheet.total_frames > 120 { 8 } else { 4 };
+        }
+        let play_f = (((self.time - start_local).max(0.0) * fps) as f32).clamp(0.0, total_frames);
+        let px = frame_col(play_f);
+        painter.vline(px, strip.top()..=strip.bottom(), Stroke::new(2.0, p.accent_strong));
+        if resp.clicked() || resp.dragged() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let t = (((pos.x - plot.left()) / plot.width().max(1.0)) as f64 * sheet.duration)
+                    .clamp(0.0, sheet.duration);
+                self.time = start_local + t;
+                self.playing = false;
+                self.revision += 1;
+                changed = true;
+            }
+        }
+        // exposure sheet rows + layer roles of the current drawing
+        egui::ScrollArea::vertical().id_salt("cinema-2d-sheet").auto_shrink([false, true]).show(ui, |ui| {
+            for (i, c) in sheet.cells.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let sel = i == cur_cell;
+                    if ui.selectable_label(sel, format!("{}  {}", i + 1, if c.name.is_empty() { "desenho" } else { &c.name })).clicked() {
+                        self.time = start_local + c.start_time;
+                        self.playing = false;
+                        self.revision += 1;
+                    }
+                    ui.label(RichText::new(format!("{}q", c.hold_frames)).monospace().size(9.5).color(p.muted));
+                    if writable {
+                        if ui.small_button("−").clicked() {
+                            nudge = Some((i, -1));
+                        }
+                        if ui.small_button("+").clicked() {
+                            nudge = Some((i, 1));
+                        }
+                        let mut hold = c.hold_frames;
+                        if ui.add(egui::DragValue::new(&mut hold).range(1..=999).speed(1.0).suffix(" q")).changed() {
+                            set_doc = Some((i, hold));
+                        }
+                    }
+                });
+                if i == cur_cell {
+                    for row in &c.layer_rows {
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            ui.label(RichText::new(&row.name).size(9.5).color(if row.visible { p.text } else { p.faint }));
+                            let mut role = row.role;
+                            egui::ComboBox::from_id_salt(("role", i, &row.id)).width(72.0).selected_text(role.label()).show_ui(ui, |ui| {
+                                for r in DrawingRole::ALL {
+                                    if ui.selectable_label(role == r, r.label()).clicked() {
+                                        role = r;
+                                    }
+                                }
+                            });
+                            if role != row.role {
+                                self.anim_set_role(role, &row.id);
+                                changed = true;
+                            }
+                            if ui.small_button(if row.visible { "ocultar" } else { "mostrar" }).clicked() {
+                                self.anim_toggle_layer_visible(root, &row.id);
+                                changed = true;
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        if let Some((i, d)) = nudge {
+            if writable {
+                self.anim_nudge_hold(root, i, d);
+                changed = true;
+            } else {
+                self.status = Some("fonte não é .storyboard: holds somente leitura".into());
+            }
+        }
+        if let Some((i, q)) = set_doc {
+            if writable {
+                self.anim_set_hold(root, i, q);
+                changed = true;
+            } else {
+                self.status = Some("fonte não é .storyboard: holds somente leitura".into());
+            }
+        }
+        changed
+    }
+
+    fn set_loop_range(&mut self, anim_id: u64, start: usize, end: usize) {
+        let mut hit = false;
+        if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == anim_id) {
+            a.loop_start = start;
+            a.loop_end = end.max(start);
+            hit = true;
+        }
+        if hit {
+            self.dirty = true;
+            self.invalidate_view();
+        }
+    }
+
+    fn nle_timeline(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        if self.comp.edit.is_none() {
+            ui.horizontal(|ui| {
+                if crate::kit::primary(ui, "criar linha do tempo", p).clicked() {
+                    self.push_undo();
+                    self.comp.ensure_edit();
+                    self.bump();
+                    changed = true;
+                }
+                ui.label(RichText::new("a linha unificada recebe motion, cenas 3D, animações 2D, vídeo, áudio e títulos").size(10.0).color(p.faint));
+            });
+            return changed;
+        }
+        // collect toolbar actions
+        let mut add_video = false;
+        let mut add_audio = false;
+        let mut add_source: Option<(String, ClipSource, f64)> = None;
+        let mut split = false;
+        let mut slice = false;
+        let mut trim_head = false;
+        let mut trim_tail = false;
+        let mut move_here = false;
+        let mut ripple_del = false;
+        let mut delete = false;
+        let mut duplicate = false;
+        let mut set_time: Option<f64> = None;
+        let edit = self.comp.edit.as_ref().unwrap().clone();
+        let selected_clip = edit.clip(self.selected_clip.unwrap_or(0)).cloned();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if crate::kit::quiet(ui, None, "+ faixa vídeo", p).clicked() {
+                add_video = true;
+            }
+            if crate::kit::quiet(ui, None, "+ faixa áudio", p).clicked() {
+                add_audio = true;
+            }
+            ui.separator();
+            ui.menu_button("+ clipe", |ui| {
+                if ui.button("motion (camadas da composição)").clicked() {
+                    add_source = Some(("motion".into(), ClipSource::Motion, 2.0));
+                    ui.close();
+                }
+                if ui.button("título").clicked() {
+                    add_source = Some((
+                        "título".into(),
+                        ClipSource::Title { text: TextSpec { text: "título".into(), size: 96.0, fill: [0.96, 0.94, 0.89, 1.0], ..Default::default() } },
+                        2.0,
+                    ));
+                    ui.close();
+                }
+                if ui.button("sólido").clicked() {
+                    add_source = Some(("sólido".into(), ClipSource::Solid { color: [0.16, 0.18, 0.24] }, 2.0));
+                    ui.close();
+                }
+                ui.separator();
+                for s in &self.comp.stages3d {
+                    if ui.button(format!("3D · {}", s.name)).clicked() {
+                        let dur = s.total_duration();
+                        add_source = Some((s.name.clone(), ClipSource::Stage3D { stage: s.id }, dur));
+                        ui.close();
+                    }
+                }
+                for a in &self.comp.anim2d {
+                    if ui.button(format!("2D · {}", a.name)).clicked() {
+                        let dur = self.anim_cache.as_ref().filter(|c| c.id == a.id).map(|c| a.total_duration(&c.doc)).unwrap_or(2.0);
+                        add_source = Some((a.name.clone(), ClipSource::Animation2D { anim: a.id }, dur));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui.button("vídeo…").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().add_filter("vídeos", &["mp4", "mov", "mkv", "webm", "m4v"]).pick_file() {
+                        let dur = techne_core::media::video_info(&f).map(|i| i.seconds.max(0.2)).unwrap_or(2.0);
+                        let path = vault_source(root, &f);
+                        add_source = Some((file_stem(&f), ClipSource::Video { path }, dur));
+                    }
+                    ui.close();
+                }
+                if ui.button("áudio…").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().add_filter("áudio", &["wav", "mp3", "flac", "ogg", "m4a", "aac"]).pick_file() {
+                        let dur = techne_core::daw::meta::duration(&f).max(0.2);
+                        let path = vault_source(root, &f);
+                        add_source = Some((file_stem(&f), ClipSource::Audio { path }, dur));
+                    }
+                    ui.close();
+                }
+                if ui.button("imagem…").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().add_filter("imagens", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                        let path = vault_source(root, &f);
+                        add_source = Some((file_stem(&f), ClipSource::Image { path }, 2.0));
+                    }
+                    ui.close();
+                }
+            });
+            ui.separator();
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("fatiar no playhead")).clicked() {
+                split = true;
+            }
+            if ui.add_enabled(self.comp.edit.as_ref().is_some_and(|e| !e.tracks.is_empty()), egui::Button::new("fatiar faixa")).clicked() {
+                slice = true;
+            }
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("aparar início")).clicked() {
+                trim_head = true;
+            }
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("aparar fim")).clicked() {
+                trim_tail = true;
+            }
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("mover p/ playhead")).clicked() {
+                move_here = true;
+            }
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("ripple")).clicked() {
+                ripple_del = true;
+            }
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("duplicar")).clicked() {
+                duplicate = true;
+            }
+            if ui.add_enabled(selected_clip.is_some(), egui::Button::new("apagar")).clicked() {
+                delete = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("{} faixas · {} clipes", edit.tracks.len(), edit.tracks.iter().map(|t| t.clips.len()).sum::<usize>())).size(9.0).color(p.faint));
+            });
+        });
+        if add_video {
+            self.nle_add_track(TrackKind::Video);
+            changed = true;
+        }
+        if add_audio {
+            self.nle_add_track(TrackKind::Audio);
+            changed = true;
+        }
+        if let Some((name, source, dur)) = add_source {
+            self.nle_add_source(&name, source, dur);
+            changed = true;
+        }
+        if split {
+            self.nle_split_selected_at_playhead();
+            changed = true;
+        }
+        if slice {
+            self.nle_slice_track_at_playhead();
+            changed = true;
+        }
+        if trim_head {
+            self.nle_trim_selected_head_to_playhead();
+            changed = true;
+        }
+        if trim_tail {
+            self.nle_trim_selected_tail_to_playhead();
+            changed = true;
+        }
+        if move_here {
+            self.nle_move_selected_to_playhead();
+            changed = true;
+        }
+        if ripple_del {
+            self.nle_ripple_delete_selected();
+            changed = true;
+        }
+        if delete {
+            self.nle_delete_selected();
+            changed = true;
+        }
+        if duplicate {
+            self.nle_duplicate_selected();
+            changed = true;
+        }
+        // timeline canvas
+        let edit = self.comp.edit.as_ref().unwrap().clone();
+        let total = self.comp.duration.max(edit.duration()).max(0.1);
+        let (view0, view1) = {
+            let _ = self.view_range();
+            if self.tl_span <= 0.0 || self.tl_span >= total {
+                (0.0, total)
+            } else {
+                let span = self.tl_span.clamp(0.05, total);
+                let start = self.tl_start.clamp(0.0, (total - span).max(0.0));
+                (start, start + span)
+            }
+        };
+        let ruler_h = 18.0;
+        let row_h = 30.0;
+        let label_w = 78.0;
+        let n_tracks = edit.tracks.len().max(2);
+        let canvas_h = (ruler_h + n_tracks as f32 * row_h + 4.0).max(ui.available_height().max(60.0));
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), canvas_h), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, p.bg_secondary);
+        let plot = Rect::from_min_max(egui::pos2(rect.left() + label_w, rect.top()), egui::pos2(rect.right() - 4.0, rect.bottom()));
+        let span = (view1 - view0).max(1e-3);
+        let pps = plot.width() / span as f32;
+        let time_x = |t: f64| plot.left() + ((t - view0) / span) as f32 * plot.width();
+        let x_time = |x: f32| view0 + ((x - plot.left()) / plot.width().max(1.0)) as f64 * span;
+        // ruler
+        painter.text(egui::pos2(rect.left() + 6.0, rect.top() + ruler_h / 2.0), egui::Align2::LEFT_CENTER, "faixas", FontId::monospace(8.5), p.faint);
+        let step = nice_step(80.0 / pps.max(0.01) as f64);
+        let mut s = (view0 / step).floor() * step;
+        while s <= view1 + step {
+            if s >= view0 {
+                let x = time_x(s);
+                painter.vline(x, rect.top()..=rect.top() + ruler_h, Stroke::new(1.0, p.border));
+                painter.text(egui::pos2(x + 2.0, rect.top() + 1.0), egui::Align2::LEFT_TOP, format!("{:.1}s", s), FontId::monospace(8.0), p.faint);
+            }
+            s += step;
+        }
+        painter.hline(rect.left()..=rect.right(), rect.top() + ruler_h, Stroke::new(1.0, p.border));
+        // tracks and clips
+        let mut clip_rects: Vec<(u64, TrackKind, Rect)> = Vec::new();
+        for (ti, track) in edit.tracks.iter().enumerate() {
+            let y0 = rect.top() + ruler_h + ti as f32 * row_h;
+            let row = Rect::from_min_max(egui::pos2(rect.left(), y0), egui::pos2(rect.right(), y0 + row_h));
+            if self.selected_track == Some(track.id) {
+                painter.rect_filled(row, 0.0, mix(p.bg_secondary, p.accent_strong, 0.06));
+            }
+            let prefix = if track.kind == TrackKind::Audio { "A" } else { "V" };
+            let label = if track.name.starts_with('V') || track.name.starts_with('A') {
+                track.name.clone()
+            } else {
+                format!("{prefix} {}", track.name)
+            };
+            painter.text(egui::pos2(rect.left() + 6.0, row.center().y), egui::Align2::LEFT_CENTER, label, FontId::monospace(9.5), if track.enabled { p.text } else { p.faint });
+            painter.hline(rect.left()..=rect.right(), y0 + row_h, Stroke::new(1.0, p.border));
+            for clip in &track.clips {
+                let a = clip.start;
+                let b = clip.end();
+                if b < view0 || a > view1 {
+                    continue;
+                }
+                let x0 = time_x(a).max(plot.left());
+                let x1 = time_x(b).min(plot.right()).max(x0 + 2.0);
+                let cr = Rect::from_min_max(egui::pos2(x0 + 1.0, y0 + 3.0), egui::pos2(x1 - 1.0, y0 + row_h - 3.0));
+                let col = Self::source_color(&clip.source, p);
+                painter.rect_filled(cr, 4.0, col);
+                let sel = self.selected_clip == Some(clip.id);
+                painter.rect_stroke(cr, 4.0, Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { p.accent_strong } else { p.border_strong }), egui::StrokeKind::Inside);
+                if cr.width() > 22.0 {
+                    let p_tex = painter.with_clip_rect(cr.shrink2(egui::vec2(3.0, 0.0)));
+                    p_tex.text(egui::pos2(cr.left() + 5.0, cr.center().y), egui::Align2::LEFT_CENTER, format!("{} · {:.2}s", clip.name, clip.duration), FontId::proportional(9.5), p.text);
+                }
+                if clip.transition_in.is_some() {
+                    let c = egui::pos2(cr.left() + 6.0, cr.top() + 4.0);
+                    painter.add(egui::Shape::convex_polygon(vec![c, c + egui::vec2(7.0, 0.0), c + egui::vec2(0.0, 6.0)], p.accent_strong, Stroke::NONE));
+                }
+                if clip.transition_out.is_some() {
+                    let c = egui::pos2(cr.right() - 6.0, cr.bottom() - 4.0);
+                    painter.add(egui::Shape::convex_polygon(vec![c, c + egui::vec2(-7.0, 0.0), c + egui::vec2(0.0, -6.0)], p.accent_strong, Stroke::NONE));
+                }
+                clip_rects.push((clip.id, track.kind, cr));
+            }
+        }
+        // playhead
+        let phx = time_x(self.time.clamp(0.0, total));
+        painter.vline(phx, rect.top()..=rect.bottom(), Stroke::new(2.0, p.accent_strong));
+        // interactions: select clip / scrub / drag move + trim
+        let pointer = resp.interact_pointer_pos().or(ui.input(|i| i.pointer.interact_pos()));
+        let hit = pointer.and_then(|pos| clip_rects.iter().find(|(_, _, r)| r.contains(pos)).copied());
+        if resp.clicked() {
+            if let Some((id, kind, _)) = hit {
+                self.selected_clip = Some(id);
+                if let Some(edit) = self.comp.edit.as_ref() {
+                    if let Some((ti, _)) = edit.find_clip(id) {
+                        self.selected_track = Some(edit.tracks[ti].id);
+                    }
+                }
+                let _ = kind;
+                changed = true;
+            } else if let Some(pos) = pointer {
+                if pos.x >= plot.left() && pos.y >= rect.top() + ruler_h {
+                    if let Some(ti) = Some(((pos.y - rect.top() - ruler_h) / row_h).floor() as usize)
+                        .filter(|ti| *ti < edit.tracks.len())
+                    {
+                        self.selected_track = Some(edit.tracks[ti].id);
+                    }
+                }
+                if pos.x >= plot.left() {
+                    self.time = x_time(pos.x).clamp(0.0, total);
+                    self.playing = false;
+                    self.revision += 1;
+                    changed = true;
+                }
+            }
+        }
+        if resp.drag_started() {
+            if let Some(pos) = pointer {
+                if let Some((id, kind, cr)) = clip_rects.iter().find(|(_, _, r)| r.contains(pos)).copied() {
+                    let edge = 7.0;
+                    let dk = if pos.x <= cr.left() + edge {
+                        NleDragKind::TrimHead
+                    } else if pos.x >= cr.right() - edge {
+                        NleDragKind::TrimTail
+                    } else {
+                        NleDragKind::Move
+                    };
+                    let _ = kind;
+                    let pt = x_time(pos.x);
+                    self.nle_begin_drag(id, dk, pt);
+                    changed = true;
+                } else if pos.x >= plot.left() {
+                    self.time = x_time(pos.x).clamp(0.0, total);
+                    self.revision += 1;
+                    changed = true;
+                }
+            }
+        }
+        if resp.dragged() && self.nle_drag.is_some() {
+            if let Some(pos) = pointer {
+                let pt = x_time(pos.x);
+                self.nle_drag_to(pt);
+                changed = true;
+            }
+        }
+        if resp.drag_stopped() {
+            self.nle_end_drag();
+            changed = true;
+        }
+        let _ = set_time.take();
+        changed
+    }
+}
+
+
+impl Cinema {
+    fn unified_right_panel(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        egui::Panel::top(ui.scope_id().with("cinema-right-unified-head"))
+            .exact_size(26.0)
+            .show_separator_line(false)
+            .frame(bar_frame(p))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let label = match self.workspace {
+                        Workspace::TresD => "animação 3D · inspetor",
+                        Workspace::DoisD => "animação 2D · inspetor",
+                        Workspace::Edicao => "edição · inspetor",
+                        _ => "cinema",
+                    };
+                    crate::studios::chrome::panel_head(ui, Some(crate::icons::SLIDERS_HORIZONTAL), label, p);
+                });
+            });
+        egui::CentralPanel::default().frame(panel_frame(p)).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("cinema-unified-inspector").auto_shrink([false, false]).show(ui, |ui| {
+                changed |= match self.workspace {
+                    Workspace::TresD => self.inspector_3d(ui, root, p),
+                    Workspace::DoisD => self.inspector_2d(ui, root, p),
+                    Workspace::Edicao => self.inspector_nle(ui, root, p),
+                    _ => false,
+                };
+            });
+        });
+        changed
+    }
+
+    fn inspector_3d(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        self.auto_select_stage(root);
+        ui.horizontal(|ui| {
+            if crate::kit::quiet(ui, None, "importar modelo 3D…", p).clicked() {
+                if let Some(f) = rfd::FileDialog::new().add_filter("modelos 3D", &["tmodel", "glb", "gltf", "obj"]).pick_file() {
+                    match self.import_stage3d(root, &f) {
+                        Ok(_) => changed = true,
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+            }
+        });
+        let Some(id) = self.selected_stage else {
+            ui.label(RichText::new("nenhuma cena 3D — importe um modelo do visual studio (.tmodel/.glb/.gltf/.obj)").size(10.5).color(p.faint));
+            return changed;
+        };
+        let Some(stage) = self.comp.stages3d.iter().find(|s| s.id == id).cloned() else { return changed };
+        let mut s2 = stage.clone();
+        let mut stage_changed = false;
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("{} · {}", s2.name, s2.source)).size(10.0).color(p.muted));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("fps").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut s2.fps).range(1.0..=120.0).speed(1.0)).changed() {
+                stage_changed = true;
+            }
+            ui.label(RichText::new("duração").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut s2.duration).range(0.1..=600.0).speed(0.1).suffix(" s")).changed() {
+                stage_changed = true;
+            }
+        });
+        crate::kit::hairline(ui, p);
+        crate::kit::section(ui, "objetos", p);
+        let objects = self.stage_objects.as_ref().filter(|(i, _)| *i == id).map(|(_, o)| o.clone()).unwrap_or_default();
+        let mut pick: Option<String> = None;
+        for o in &objects {
+            let sel = self.selected_object.as_deref() == Some(o.name.as_str());
+            let mark = if o.has_own_track { " · chaves" } else { "" };
+            if ui.selectable_label(sel, format!("{}{mark}", o.name)).clicked() {
+                pick = Some(o.name.clone());
+            }
+        }
+        if let Some(name) = pick {
+            self.selected_object = Some(name.clone());
+            self.load_object_tf(&name);
+            changed = true;
+        }
+        if self.selected_object.is_some() {
+            let mut tf = self.stage_obj_tf.clone();
+            let mut tf_changed = false;
+            let mut loc = tf.location.to_arr();
+            let mut rot = tf.rotation.to_arr();
+            let mut scl = tf.scale.to_arr();
+            tf_changed |= Self::widget_vec3(ui, "loc", &mut loc, p);
+            tf_changed |= Self::widget_vec3(ui, "rot", &mut rot, p);
+            tf_changed |= Self::widget_vec3(ui, "esc", &mut scl, p);
+            if tf_changed {
+                tf.location = motor::math::v3(loc[0], loc[1], loc[2]);
+                tf.rotation = motor::math::v3(rot[0], rot[1], rot[2]);
+                tf.scale = motor::math::v3(scl[0], scl[1], scl[2]);
+                self.stage_obj_tf = tf;
+                changed = true;
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("interp.").size(9.5).color(p.faint));
+                egui::ComboBox::from_id_salt("cinema-3d-insp-interp").width(90.0).selected_text(self.stage_interp.label()).show_ui(ui, |ui| {
+                    for i in ModelInterp::ALL {
+                        if ui.selectable_label(self.stage_interp == i, i.label()).clicked() {
+                            self.stage_interp = i;
+                        }
+                    }
+                });
+                if crate::kit::primary(ui, "chavear objeto", p).clicked() {
+                    self.key_stage_object_at_playhead();
+                    changed = true;
+                }
+            });
+            // keys of the selected object's track + Bezier handle editor
+            if let Some(obj) = self.selected_object.clone() {
+                let times: Vec<f32> = self
+                    .comp
+                    .stages3d
+                    .iter()
+                    .find(|s| s.id == id)
+                    .and_then(|s| s.objects.iter().find(|o| o.object == obj))
+                    .map(|o| o.track.keys.iter().map(|k| k.time).collect())
+                    .unwrap_or_default();
+                if !times.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("chaves").size(9.5).color(p.faint));
+                        for t in &times {
+                            let sel = self.stage_key_time.map(|s| (s - *t).abs() < 1e-3).unwrap_or(false);
+                            if ui.selectable_label(sel, format!("{t:.2}s")).clicked() {
+                                self.stage_key_time = Some(*t);
+                                changed = true;
+                            }
+                        }
+                    });
+                    if let Some(kt) = self.stage_key_time.filter(|kt| times.iter().any(|t| (t - *kt).abs() < 1e-3)) {
+                        let key = self
+                            .comp
+                            .stages3d
+                            .iter()
+                            .find(|s| s.id == id)
+                            .and_then(|s| s.objects.iter().find(|o| o.object == obj))
+                            .and_then(|o| o.track.key_at(kt))
+                            .cloned();
+                        if let Some(k) = key {
+                            let mut interp = k.interp;
+                            let mut ease = k.ease.clone().unwrap_or(EaseCurve::EASE_IN_OUT);
+                            let mut key_changed = false;
+                            ui.horizontal_wrapped(|ui| {
+                                for i in [ModelInterp::Linear, ModelInterp::Ease, ModelInterp::Constant, ModelInterp::Bezier] {
+                                    if ui.selectable_label(interp == i, i.label()).clicked() && interp != i {
+                                        interp = i;
+                                        if i == ModelInterp::Bezier {
+                                            if ease.bezier().is_none() {
+                                                ease = EaseCurve::EASE_IN_OUT;
+                                            }
+                                        }
+                                        key_changed = true;
+                                    }
+                                }
+                            });
+                            if interp == ModelInterp::Bezier {
+                                ui.label(RichText::new("alças Bézier (arraste na curva)").size(9.0).color(p.faint));
+                                if bezier_handle_editor(ui, &mut ease, "3d-key-ease", p) {
+                                    key_changed = true;
+                                }
+                            }
+                            if key_changed {
+                                self.push_undo();
+                                if let Some(st) = self.comp.stages3d.iter_mut().find(|s| s.id == id) {
+                                    if let Some(ot) = st.objects.iter_mut().find(|o| o.object == obj) {
+                                        if let Some(key) = ot.track.key_at_mut(kt) {
+                                            key.interp = interp;
+                                            key.ease = if interp == ModelInterp::Bezier { Some(ease.clone()) } else { None };
+                                        }
+                                    }
+                                }
+                                self.bump();
+                                self.invalidate_view();
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        crate::kit::hairline(ui, p);
+        crate::kit::section(ui, "câmera", p);
+        let mut cam = self.stage_cam.clone();
+        let mut cam_changed = false;
+        let mut l = cam.location;
+        let mut t = cam.target;
+        cam_changed |= Self::widget_vec3(ui, "pos", &mut l, p);
+        cam_changed |= Self::widget_vec3(ui, "alvo", &mut t, p);
+        cam.location = l;
+        cam.target = t;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("lente").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut cam.fov).range(5.0..=150.0).speed(0.5).suffix("°")).changed() {
+                cam_changed = true;
+            }
+            if ui.checkbox(&mut cam.ortho, "orto").changed() {
+                cam_changed = true;
+            }
+        });
+        if cam_changed {
+            self.stage_cam = cam;
+            changed = true;
+        }
+        ui.horizontal(|ui| {
+            if crate::kit::primary(ui, "chavear câmera", p).clicked() {
+                self.key_stage_camera_at_playhead();
+                changed = true;
+            }
+            if crate::kit::quiet(ui, None, "cam. base", p).clicked() {
+                self.stage_cam = s2.camera.base.clone();
+                changed = true;
+            }
+        });
+        crate::kit::hairline(ui, p);
+        ui.horizontal(|ui| {
+            crate::kit::section(ui, "luzes", p);
+            if crate::kit::quiet(ui, None, "+ luz", p).clicked() {
+                self.add_stage_light();
+                changed = true;
+            }
+        });
+        let mut key_light: Option<usize> = None;
+        let mut remove_light: Option<usize> = None;
+        for (i, light) in s2.lights.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.add(egui::TextEdit::singleline(&mut light.name).desired_width(70.0)).changed() {
+                    stage_changed = true;
+                }
+                if ui.small_button("chavear").clicked() {
+                    key_light = Some(i);
+                }
+                if ui.small_button("×").clicked() {
+                    remove_light = Some(i);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("int.").size(9.0).color(p.faint));
+                if ui.add(egui::DragValue::new(&mut light.intensity).range(0.0..=8.0).speed(0.05)).changed() {
+                    stage_changed = true;
+                }
+                let mut c = light.color;
+                let mut ch = false;
+                for v in c.iter_mut() {
+                    if ui.add(egui::DragValue::new(v).range(0.0..=1.0).speed(0.02).fixed_decimals(2)).changed() {
+                        ch = true;
+                    }
+                }
+                if ch {
+                    light.color = c;
+                    stage_changed = true;
+                }
+            });
+        }
+        if let Some(i) = key_light {
+            // key the current (edited) light values
+            if let Some(st) = self.comp.stages3d.iter_mut().find(|s| s.id == id) {
+                if let Some(light) = st.lights.get_mut(i) {
+                    let src = s2.lights.get(i).cloned().unwrap_or_default();
+                    light.name = src.name.clone();
+                    light.location = src.location;
+                    light.color = src.color;
+                    light.intensity = src.intensity;
+                }
+            }
+            self.key_stage_light_at_playhead(i);
+            changed = true;
+        }
+        if let Some(i) = remove_light {
+            if let Some(st) = self.comp.stages3d.iter_mut().find(|s| s.id == id) {
+                if i < st.lights.len() {
+                    st.lights.remove(i);
+                    self.push_undo();
+                    self.bump();
+                    changed = true;
+                }
+            }
+        }
+        if stage_changed {
+            if let Some(st) = self.comp.stages3d.iter_mut().find(|s| s.id == id) {
+                st.fps = s2.fps;
+                st.duration = s2.duration;
+                for (a, b) in st.lights.iter_mut().zip(s2.lights.iter()) {
+                    // keep keys, update base values/names edited in the panel
+                    a.name = b.name.clone();
+                    a.intensity = b.intensity;
+                    a.color = b.color;
+                    a.location = b.location;
+                }
+            }
+            self.bump();
+            changed = true;
+        }
+        ui.add_space(6.0);
+        if crate::kit::quiet(ui, None, "adicionar à linha do tempo", p).clicked() {
+            self.add_stage_to_timeline(id);
+            changed = true;
+        }
+        if let Some(note) = &self.import_note {
+            ui.add_space(4.0);
+            ui.label(RichText::new(note).size(9.5).color(p.faint));
+        }
+        changed
+    }
+
+    fn inspector_2d(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        self.auto_select_anim(root);
+        let mut import = false;
+        ui.horizontal(|ui| {
+            if crate::kit::quiet(ui, None, "abrir desenho/storyboard…", p).clicked() {
+                import = true;
+            }
+        });
+        if import {
+            if let Some(f) = rfd::FileDialog::new().add_filter("desenhos", &["storyboard", "clip", "psd", "psb", "png", "jpg", "jpeg", "webp"]).pick_file() {
+                match self.import_anim2d(root, &f) {
+                    Ok(_) => changed = true,
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        let Some(id) = self.selected_anim else {
+            ui.label(RichText::new("nenhuma animação 2D — abra um storyboard do visual studio").size(10.5).color(p.faint));
+            return changed;
+        };
+        self.ensure_anim_cache(root);
+        let Some(anim) = self.comp.anim2d.iter().find(|a| a.id == id).cloned() else { return changed };
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("{} · {}", anim.name, anim.source)).size(10.0).color(p.muted));
+        if !anim.source.to_lowercase().ends_with(".storyboard") {
+            ui.label(RichText::new("fonte importada (.clip/PSD/imagem): holds somente leitura; desenhe num .storyboard para editar.").size(9.5).color(p.faint));
+        }
+        let mut fps = anim.fps;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("fps").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut fps).range(1..=120)).changed() {
+                self.anim_set_fps(fps);
+                changed = true;
+            }
+        });
+        let mut onion = anim.onion;
+        let mut light = anim.light_table;
+        let mut loop_on = anim.loop_on;
+        let mut before = anim.onion_before as i32;
+        let mut after = anim.onion_after as i32;
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut onion, "papel-cebola").changed() {
+                if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                    a.onion = onion;
+                }
+                self.bump();
+                self.invalidate_view();
+                changed = true;
+            }
+            if ui.checkbox(&mut light, "mesa de luz").changed() {
+                if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                    a.light_table = light;
+                }
+                self.bump();
+                self.invalidate_view();
+                changed = true;
+            }
+        });
+        if onion {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("antes/depois").size(9.5).color(p.faint));
+                if ui.add(egui::DragValue::new(&mut before).range(0..=8)).changed() {
+                    if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                        a.onion_before = before.max(0) as usize;
+                    }
+                    self.bump();
+                    self.invalidate_view();
+                    changed = true;
+                }
+                if ui.add(egui::DragValue::new(&mut after).range(0..=8)).changed() {
+                    if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                        a.onion_after = after.max(0) as usize;
+                    }
+                    self.bump();
+                    self.invalidate_view();
+                    changed = true;
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut loop_on, "loop").changed() {
+                if let Some(a) = self.comp.anim2d.iter_mut().find(|a| a.id == id) {
+                    a.loop_on = loop_on;
+                }
+                self.bump();
+                changed = true;
+            }
+        });
+        if let Some(sheet) = self.anim_sheet() {
+            ui.label(RichText::new(format!("{} desenhos · {} quadros · {:.2}s · {} fps", sheet.cells.len(), sheet.total_frames, sheet.duration, sheet.fps)).size(9.5).color(p.faint));
+            if let Some(cell) = self.anim_current_cell().and_then(|i| sheet.cells.get(i)) {
+                ui.label(RichText::new(format!("desenho atual: {} · {}q ({}–{})", cell.drawing + 1, cell.hold_frames, cell.start_frame, cell.start_frame + cell.hold_frames)).size(9.5).color(p.muted));
+                for row in &cell.layer_rows {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{} · {}", row.role.label(), row.name)).size(9.5).color(p.muted));
+                        let mut role = row.role;
+                        egui::ComboBox::from_id_salt(("insp-role", &row.id)).width(78.0).selected_text(role.label()).show_ui(ui, |ui| {
+                            for r in DrawingRole::ALL {
+                                if ui.selectable_label(role == r, r.label()).clicked() {
+                                    role = r;
+                                }
+                            }
+                        });
+                        if role != row.role {
+                            self.anim_set_role(role, &row.id);
+                            changed = true;
+                        }
+                    });
+                }
+            }
+        }
+        crate::kit::hairline(ui, p);
+        ui.horizontal(|ui| {
+            if crate::kit::quiet(ui, None, "abrir na pintura", p).clicked() {
+                if anim.source.to_lowercase().ends_with(".storyboard") {
+                    self.want_board_edit = Some(anim.source.clone());
+                } else {
+                    self.status = Some("só .storyboard abre na pintura".into());
+                }
+            }
+            if crate::kit::quiet(ui, None, "→ linha do tempo", p).clicked() {
+                self.add_anim_to_timeline(id);
+                changed = true;
+            }
+        });
+        if let Some(note) = &self.import_note {
+            ui.add_space(4.0);
+            ui.label(RichText::new(note).size(9.5).color(p.faint));
+        }
+        changed
+    }
+
+    fn inspector_nle(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        let mut changed = false;
+        // project export settings
+        crate::kit::section(ui, "saída (fila / MP4)", p);
+        let mut set = self.comp.export.clone();
+        let mut set_changed = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("codec").size(9.5).color(p.faint));
+            egui::ComboBox::from_id_salt("nle-codec").width(150.0).selected_text(ExportSettings::CODECS.iter().find(|(k, _)| *k == set.codec_label()).map(|(_, l)| *l).unwrap_or("H.264")).show_ui(ui, |ui| {
+                for (k, label) in ExportSettings::CODECS {
+                    if ui.selectable_label(set.codec_label() == k, label).clicked() {
+                        set.codec = k.into();
+                        set_changed = true;
+                    }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("bitrate").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut set.bitrate_kbps).range(0..=80_000).speed(50.0).suffix(" kbps")).changed() {
+                set_changed = true;
+            }
+            ui.label(RichText::new("crf").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut set.crf).range(0..=51)).changed() {
+                set_changed = true;
+            }
+        });
+        let mut use_res = set.width.is_some() || set.height.is_some();
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut use_res, "resolução").changed() {
+                if use_res {
+                    set.width = Some(self.comp.width);
+                    set.height = Some(self.comp.height);
+                } else {
+                    set.width = None;
+                    set.height = None;
+                }
+                set_changed = true;
+            }
+            if use_res {
+                let mut w = set.width.unwrap_or(self.comp.width).max(16);
+                let mut h = set.height.unwrap_or(self.comp.height).max(16);
+                if ui.add(egui::DragValue::new(&mut w).range(16..=7680).prefix("W ")).changed() {
+                    set.width = Some(w);
+                    set_changed = true;
+                }
+                if ui.add(egui::DragValue::new(&mut h).range(16..=7680).prefix("H ")).changed() {
+                    set.height = Some(h);
+                    set_changed = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("áudio").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut set.audio_bitrate_kbps).range(32..=512).suffix(" kbps")).changed() {
+                set_changed = true;
+            }
+            ui.label(RichText::new(format!("saída: {}×{} (proxy {})", set.dims(self.comp.width, self.comp.height, 1.0).0, set.dims(self.comp.width, self.comp.height, 1.0).1, self.proxy.label())).size(9.0).color(p.faint));
+        });
+        if set_changed {
+            self.push_undo();
+            self.comp.export = set;
+            self.bump();
+            changed = true;
+        }
+        // master grade
+        crate::kit::hairline(ui, p);
+        crate::kit::section(ui, "cor · projeto", p);
+        let mut edit = self.comp.edit.clone().unwrap_or_default();
+        let mut master_changed = false;
+        master_changed |= grade_controls(ui, &mut edit.master_grade, "master", p);
+        if master_changed {
+            self.push_undo();
+            self.comp.ensure_edit().master_grade = edit.master_grade;
+            self.bump();
+            changed = true;
+        }
+        // selected track / clip
+        let edit_now = self.comp.edit.clone().unwrap_or_default();
+        crate::kit::hairline(ui, p);
+        crate::kit::section(ui, "faixa", p);
+        if let Some(tid) = self.selected_track {
+            if let Some(t) = edit_now.tracks.iter().find(|t| t.id == tid) {
+                let mut enabled = t.enabled;
+                let mut muted = t.muted;
+                let mut opacity = t.opacity;
+                let mut volume = t.volume;
+                let mut tc = false;
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut enabled, "visível").changed() { tc = true; }
+                    if t.kind == TrackKind::Audio && ui.checkbox(&mut muted, "mudo").changed() { tc = true; }
+                    if ui.add(egui::DragValue::new(&mut opacity).range(0.0..=1.0).speed(0.02).prefix("op ")).changed() { tc = true; }
+                    if t.kind == TrackKind::Audio && ui.add(egui::DragValue::new(&mut volume).range(0.0..=2.0).speed(0.02).prefix("vol ")).changed() { tc = true; }
+                });
+                if tc {
+                    self.push_undo();
+                    if let Some(track) = self.comp.edit.as_mut().and_then(|e| e.track_mut(tid)) {
+                        track.enabled = enabled;
+                        track.muted = muted;
+                        track.opacity = opacity.clamp(0.0, 1.0);
+                        track.volume = volume.clamp(0.0, 2.0);
+                    }
+                    self.bump();
+                    changed = true;
+                }
+            }
+        }
+        crate::kit::section(ui, "clipe", p);
+        let Some(cid) = self.selected_clip else {
+            ui.label(RichText::new("clique num clipe na linha do tempo para editar").size(10.0).color(p.faint));
+            return changed;
+        };
+        let Some(orig) = edit_now.clip(cid).cloned() else {
+            self.selected_clip = None;
+            return changed;
+        };
+        let mut c = orig.clone();
+        let mut cc = false;
+        let mut speed_new: Option<f32> = None;
+        ui.horizontal(|ui| {
+            if ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(160.0)).changed() { cc = true; }
+            ui.label(RichText::new(c.source.label()).size(9.0).color(p.faint));
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("início").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut c.start).range(0.0..=3600.0).speed(0.05).suffix(" s")).changed() { cc = true; }
+            ui.label(RichText::new("dur").size(9.5).color(p.faint));
+            let mut dur = c.duration.max(0.02);
+            if ui.add(egui::DragValue::new(&mut dur).range(0.02..=3600.0).speed(0.05).suffix(" s")).changed() {
+                c.duration = dur;
+                cc = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("offset").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut c.offset).range(0.0..=3600.0).speed(0.05).suffix(" s")).changed() { cc = true; }
+            ui.label(RichText::new("vel").size(9.5).color(p.faint));
+            let mut sp = c.speed;
+            if ui.add(egui::DragValue::new(&mut sp).range(0.1..=8.0).speed(0.05).suffix("×")).changed() {
+                speed_new = Some(sp);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("opac.").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut c.opacity).range(0.0..=1.0).speed(0.02)).changed() { cc = true; }
+            ui.label(RichText::new("vol").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut c.volume).range(0.0..=2.0).speed(0.02)).changed() { cc = true; }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("fade in/out").size(9.5).color(p.faint));
+            if ui.add(egui::DragValue::new(&mut c.fade_in).range(0.0..=30.0).speed(0.02).suffix(" s")).changed() { cc = true; }
+            if ui.add(egui::DragValue::new(&mut c.fade_out).range(0.0..=30.0).speed(0.02).suffix(" s")).changed() { cc = true; }
+        });
+        let mut trans_changed = false;
+        let edit_trans = |ui: &mut egui::Ui, label: &str, tr: &mut Option<Transition>, salt: &str| -> bool {
+            let mut ch = false;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).size(9.5).color(p.faint));
+                let cur = tr.as_ref().map(|t| t.kind.label()).unwrap_or("nenhuma");
+                egui::ComboBox::from_id_salt(salt).width(100.0).selected_text(cur).show_ui(ui, |ui| {
+                    if ui.selectable_label(tr.is_none(), "nenhuma").clicked() {
+                        *tr = None;
+                        ch = true;
+                    }
+                    for k in TransitionKind::ALL {
+                        if ui.selectable_label(tr.as_ref().is_some_and(|t| t.kind == k), k.label()).clicked() {
+                            let d = tr.as_ref().map(|t| t.duration).unwrap_or(0.25);
+                            *tr = Some(Transition::new(k, d));
+                            ch = true;
+                        }
+                    }
+                });
+                if let Some(t) = tr.as_mut() {
+                    if ui.add(egui::DragValue::new(&mut t.duration).range(0.05..=10.0).speed(0.01).suffix(" s")).changed() {
+                        ch = true;
+                    }
+                }
+            });
+            ch
+        };
+        trans_changed |= edit_trans(ui, "entrada", &mut c.transition_in, "nle-tr-in");
+        trans_changed |= edit_trans(ui, "saída", &mut c.transition_out, "nle-tr-out");
+        cc |= trans_changed;
+        ui.add_space(4.0);
+        cc |= grade_controls(ui, &mut c.grade, "clip", p);
+        if let Some(sp) = speed_new {
+            self.push_undo();
+            if let Some(edit) = self.comp.edit.as_mut() {
+                edit.set_speed(cid, sp);
+            }
+            self.bump();
+            changed = true;
+        } else if cc {
+            self.push_undo();
+            if let Some(clip) = self.comp.edit.as_mut().and_then(|e| e.clip_mut(cid)) {
+                *clip = c;
+                clip.duration = clip.duration.max(0.02);
+                clip.fade_in = clip.fade_in.min(clip.duration);
+                clip.fade_out = clip.fade_out.min(clip.duration);
+            }
+            self.bump();
+            changed = true;
+        }
+        let _ = root;
+        changed
+    }
+}
+
+/// Draws a small cubic curve graph with two draggable Bezier handles
+/// (normalized x in 0..1, y showing overshoot in -0.5..1.5). Returns true when
+/// a handle moved.
+fn bezier_handle_editor(ui: &mut egui::Ui, ease: &mut EaseCurve, salt: &str, p: Palette) -> bool {
+    let mut b = ease.bezier().unwrap_or([0.42, 0.0, 0.58, 1.0]);
+    let mut changed = false;
+    let size = egui::vec2(ui.available_width().clamp(140.0, 260.0), 132.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let plot = Rect::from_min_max(egui::pos2(rect.left() + 8.0, rect.top() + 8.0), egui::pos2(rect.right() - 8.0, rect.bottom() - 8.0));
+    let graph = Rect::from_min_max(plot.min, plot.max);
+    // map normalized (x, y) with y in -0.5..1.5 to the plot (top = 1.5)
+    let to_screen = |x: f32, y: f32| -> egui::Pos2 {
+        egui::pos2(graph.left() + x.clamp(0.0, 1.0) * graph.width(), graph.top() + (1.5 - y.clamp(-0.5, 1.5)) / 2.0 * graph.height())
+    };
+    let from_screen = |pos: egui::Pos2| -> (f32, f32) {
+        let x = ((pos.x - graph.left()) / graph.width().max(1.0)).clamp(0.0, 1.0);
+        let y = 1.5 - ((pos.y - graph.top()) / graph.height().max(1.0)).clamp(0.0, 1.0) * 2.0;
+        (x, y)
+    };
+    if resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let (px, py) = from_screen(pos);
+            let d0 = ((px - b[0]).powi(2) + (py - b[1]).powi(2)).sqrt();
+            let d1 = ((px - b[2]).powi(2) + (py - b[3]).powi(2)).sqrt();
+            if d0 <= d1 {
+                b[0] = px;
+                b[1] = py;
+            } else {
+                b[2] = px;
+                b[3] = py;
+            }
+            *ease = EaseCurve::Bezier { x1: b[0], y1: b[1], x2: b[2], y2: b[3] };
+            changed = true;
+        }
+    }
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, p.bg_secondary);
+    painter.rect_stroke(graph, 2.0, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    // reference: 0, .5, 1 horizontal lines and linear diagonal
+    for v in [0.0f32, 0.5, 1.0] {
+        let y = to_screen(0.0, v).y;
+        painter.hline(graph.left()..=graph.right(), y, Stroke::new(0.5, p.border));
+    }
+    painter.line_segment([to_screen(0.0, 0.0), to_screen(1.0, 1.0)], Stroke::new(0.7, p.faint));
+    // curve
+    let curve = EaseCurve::Bezier { x1: b[0], y1: b[1], x2: b[2], y2: b[3] };
+    let mut pts = Vec::with_capacity(33);
+    for i in 0..=32 {
+        let t = i as f32 / 32.0;
+        pts.push(to_screen(t, curve.eval(t)));
+    }
+    for w in pts.windows(2) {
+        painter.line_segment([w[0], w[1]], Stroke::new(1.6, p.accent_strong));
+    }
+    let p0 = to_screen(0.0, 0.0);
+    let p3 = to_screen(1.0, 1.0);
+    let h0 = to_screen(b[0], b[1]);
+    let h1 = to_screen(b[2], b[3]);
+    painter.line_segment([p0, h0], Stroke::new(1.0, p.muted));
+    painter.line_segment([p3, h1], Stroke::new(1.0, p.muted));
+    painter.circle_filled(h0, 4.5, p.accent_strong);
+    painter.circle_filled(h1, 4.5, p.accent_strong);
+    painter.circle_filled(p0, 2.5, p.text);
+    painter.circle_filled(p3, 2.5, p.text);
+    let _ = salt;
+    changed
+}
+
+/// Basic colour controls shared by the clip/project inspectors.
+fn grade_controls(ui: &mut egui::Ui, g: &mut ColorGrade, salt: &str, p: Palette) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("exposição").size(9.5).color(p.faint));
+        if ui.add(egui::DragValue::new(&mut g.exposure).range(-4.0..=4.0).speed(0.02).suffix(" ev")).changed() { changed = true; }
+        ui.label(RichText::new("contraste").size(9.5).color(p.faint));
+        if ui.add(egui::DragValue::new(&mut g.contrast).range(0.0..=3.0).speed(0.02)).changed() { changed = true; }
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("saturação").size(9.5).color(p.faint));
+        if ui.add(egui::DragValue::new(&mut g.saturation).range(0.0..=3.0).speed(0.02)).changed() { changed = true; }
+        ui.label(RichText::new("temp.").size(9.5).color(p.faint));
+        if ui.add(egui::DragValue::new(&mut g.temperature).range(-1.0..=1.0).speed(0.02)).changed() { changed = true; }
+        if ui.add(egui::DragValue::new(&mut g.tint).range(-1.0..=1.0).speed(0.02).prefix("tint ")).changed() { changed = true; }
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("LUT .cube").size(9.5).color(p.faint));
+        let mut path = g.lut.clone().unwrap_or_default();
+        if ui.add(egui::TextEdit::singleline(&mut path).id_salt(format!("lut-{salt}")).desired_width(130.0).hint_text("vault/…/look.cube")).changed() {
+            g.lut = if path.trim().is_empty() { None } else { Some(path.trim().to_string()) };
+            changed = true;
+        }
+        if ui.small_button("…").clicked() {
+            if let Some(f) = rfd::FileDialog::new().add_filter("LUT .cube", &["cube"]).pick_file() {
+                g.lut = Some(f.to_string_lossy().into_owned());
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 fn probe(root: &Path, rel: &str) -> ProjectRow {
@@ -2212,14 +4594,20 @@ pub enum Workspace {
     Inicial,
     Composicao,
     Animacao,
+    TresD,
+    DoisD,
+    Edicao,
     Render,
 }
 
 impl Workspace {
-    pub const ALL: [Workspace; 4] = [
+    pub const ALL: [Workspace; 7] = [
         Workspace::Inicial,
         Workspace::Composicao,
         Workspace::Animacao,
+        Workspace::TresD,
+        Workspace::DoisD,
+        Workspace::Edicao,
         Workspace::Render,
     ];
     pub fn label(self) -> &'static str {
@@ -2227,8 +4615,24 @@ impl Workspace {
             Workspace::Inicial => "inicial",
             Workspace::Composicao => "composição",
             Workspace::Animacao => "animação",
+            Workspace::TresD => "3d",
+            Workspace::DoisD => "2d",
+            Workspace::Edicao => "edição",
             Workspace::Render => "render",
         }
+    }
+
+    pub fn from_id(id: &str) -> Option<Workspace> {
+        Some(match id.trim().to_lowercase().as_str() {
+            "inicial" | "start" => Workspace::Inicial,
+            "composicao" | "composição" | "comp" => Workspace::Composicao,
+            "animacao" | "animação" | "motion" => Workspace::Animacao,
+            "3d" | "tresd" | "3d-animation" => Workspace::TresD,
+            "2d" | "doisd" | "xsheet" => Workspace::DoisD,
+            "edicao" | "edição" | "edit" | "nle" => Workspace::Edicao,
+            "render" | "fila" => Workspace::Render,
+            _ => return None,
+        })
     }
 }
 
@@ -4566,7 +6970,7 @@ impl Cinema {
         act
     }
 
-    fn project_panel(&mut self, ui: &mut egui::Ui, p: Palette) -> Option<String> {
+    fn project_panel(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<String> {
         let mut open = None;
         let mut new_comp = false;
         ui.horizontal(|ui| {
@@ -4720,6 +7124,67 @@ impl Cinema {
                     .size(9.5)
                     .color(p.faint),
             );
+        }
+        crate::kit::hairline(ui, p);
+        crate::kit::section(ui, "recursos do cinema", p);
+        let mut imp_stage = false;
+        let mut imp_anim = false;
+        ui.horizontal(|ui| {
+            if crate::kit::quiet(ui, None, "+ modelo 3D", p).on_hover_text("importa .tmodel/.glb/.gltf/.obj do visual studio").clicked() {
+                imp_stage = true;
+            }
+            if crate::kit::quiet(ui, None, "+ desenho 2D", p).on_hover_text("abre .storyboard/.clip/PSD/imagem").clicked() {
+                imp_anim = true;
+            }
+        });
+        if imp_stage {
+            if let Some(f) = rfd::FileDialog::new().add_filter("modelos 3D", &["tmodel", "glb", "gltf", "obj"]).pick_file() {
+                match self.import_stage3d(root, &f) {
+                    Ok(_) => {
+                        self.workspace = Workspace::TresD;
+                        self.right_tab = RightTab::Properties;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        if imp_anim {
+            if let Some(f) = rfd::FileDialog::new().add_filter("desenhos", &["storyboard", "clip", "psd", "psb", "png", "jpg", "jpeg", "webp"]).pick_file() {
+                match self.import_anim2d(root, &f) {
+                    Ok(_) => {
+                        self.workspace = Workspace::DoisD;
+                        self.right_tab = RightTab::Properties;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+        let mut pick_stage = None;
+        for st in &self.comp.stages3d {
+            let sel = self.selected_stage == Some(st.id);
+            if ui.selectable_label(sel, format!("3D · {}", st.name)).clicked() {
+                pick_stage = Some(st.id);
+            }
+        }
+        if let Some(id) = pick_stage {
+            self.select_stage(id, root);
+            self.workspace = Workspace::TresD;
+            self.right_tab = RightTab::Properties;
+        }
+        let mut pick_anim = None;
+        for a in &self.comp.anim2d {
+            let sel = self.selected_anim == Some(a.id);
+            if ui.selectable_label(sel, format!("2D · {}", a.name)).clicked() {
+                pick_anim = Some(a.id);
+            }
+        }
+        if let Some(id) = pick_anim {
+            self.selected_anim = Some(id);
+            self.anim_cache = None;
+            self.ensure_anim_cache(root);
+            self.invalidate_view();
+            self.workspace = Workspace::DoisD;
+            self.right_tab = RightTab::Properties;
         }
         if new_comp {
             self.request_new_comp();
@@ -5325,6 +7790,9 @@ impl Cinema {
     }
 
     fn right_panel(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
+        if matches!(self.workspace, Workspace::TresD | Workspace::DoisD | Workspace::Edicao) {
+            return self.unified_right_panel(ui, root, p);
+        }
         let mut changed = false;
         egui::Panel::top(ui.scope_id().with("cinema-right-tabs"))
             .exact_size(26.0)
@@ -6153,7 +8621,7 @@ impl Cinema {
         changed
     }
 
-    fn bottom_panel(&mut self, ui: &mut egui::Ui, p: Palette) -> bool {
+    fn bottom_panel(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> bool {
         let mut export = false;
         egui::Panel::top(ui.scope_id().with("cinema-bottom-tabs"))
             .exact_size(26.0)
@@ -6172,9 +8640,20 @@ impl Cinema {
         egui::CentralPanel::default()
             .frame(panel_frame(p))
             .show(ui, |ui| match self.bottom_tab {
-                BottomTab::Timeline => {
-                    self.timeline(ui, p);
-                }
+                BottomTab::Timeline => match self.workspace {
+                    Workspace::TresD => {
+                        export |= self.anim3d_timeline(ui, root, p);
+                    }
+                    Workspace::DoisD => {
+                        export |= self.anim2d_timeline(ui, root, p);
+                    }
+                    Workspace::Edicao => {
+                        export |= self.nle_timeline(ui, root, p);
+                    }
+                    _ => {
+                        self.timeline(ui, p);
+                    }
+                },
                 BottomTab::Queue => {
                     export = self.render_queue(ui, p);
                 }
@@ -7112,7 +9591,7 @@ impl App {
             .show_separator_line(true)
             .frame(panel_frame(p))
             .show(ui, |ui| {
-                export = st.cinema.bottom_panel(ui, p);
+                export = st.cinema.bottom_panel(ui, &root, p);
             });
         let mut open_project = None;
         egui::Panel::left(ui.scope_id().with("cinema-project"))
@@ -7122,7 +9601,7 @@ impl App {
             .show_separator_line(true)
             .frame(panel_frame(p))
             .show(ui, |ui| {
-                open_project = st.cinema.project_panel(ui, p);
+                open_project = st.cinema.project_panel(ui, &root, p);
             });
         let mut changed = false;
         egui::Panel::right(ui.scope_id().with("cinema-right"))
@@ -7227,6 +9706,19 @@ impl App {
                 "vídeo baixado para a pasta escolhida.".into()
             });
         }
+        if let Some(rel) = st.cinema.want_board_edit.take() {
+            st.cinema.save(&root);
+            match st.visual.open(&root, &rel) {
+                Ok(()) => {
+                    st.visual.tab = crate::studios::visual::Tab::Paint;
+                    st.visual.tool = None;
+                    st.kind = crate::studios::Kind::Visual;
+                    st.cinema.playing = false;
+                    return true;
+                }
+                Err(e) => st.cinema.error = Some(e),
+            }
+        }
         st.cinema.settle_undo_gesture(&ctx);
         if let Some(choice) = st.cinema.leave_dialog(&ctx, p) {
             match st.cinema.resolve_leave(choice, &root) {
@@ -7244,6 +9736,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use techne_core::board::compose::Pictures;
 
     fn comp_com_tres() -> Cinema {
         let mut c = Cinema::default();
@@ -7719,7 +10212,7 @@ mod tests {
         assert!(c.queue.set_progress(a, 0.4));
         assert!(c.queue.mark_done(b));
         c.save_state(d.path());
-        assert!(d.path().join(".obsidian/techne/cinema-queue.json").is_file());
+        assert!(techne_core::vault::config_dir(d.path()).join("techne/cinema-queue.json").is_file());
 
         // another Cinema opens the same vault: the queue comes back
         let mut c2 = Cinema::default();
@@ -7789,7 +10282,7 @@ mod tests {
 
         // the proxy choice is saved in the vault config and restored
         c.save_state(d.path());
-        assert!(d.path().join(".obsidian/techne/cinema.json").is_file());
+        assert!(techne_core::vault::config_dir(d.path()).join("techne/cinema.json").is_file());
         let mut c2 = Cinema::default();
         c2.refresh(d.path());
         assert_eq!(c2.proxy, ProxyMode::Quarter);
@@ -7889,7 +10382,7 @@ mod tests {
         assert!(c.presets.save_user("vazio", &[]).is_err());
         c.prefs_dirty = true;
         c.save_state(d.path());
-        assert!(d.path().join(".obsidian/techne/cinema.json").is_file());
+        assert!(techne_core::vault::config_dir(d.path()).join("techne/cinema.json").is_file());
 
         // another session opens the same vault
         let mut c2 = Cinema::default();
@@ -8105,4 +10598,244 @@ mod tests {
             "faltam 0 não existe em ui: {label}"
         );
     }
+
+    fn cena_e_desenho_no_cofre(root: &Path) {
+        use techne_core::model::{io as mio, Main, Primitive};
+        let mut main = Main::new();
+        let id = main.add_primitive(Primitive::Cube, 1.5);
+        if let Some(o) = main.object_mut(id) {
+            o.name = "cubo".into();
+        }
+        mio::save(&main, &root.join("cubo.tmodel")).unwrap();
+        let mut doc = BoardDoc::new("animatic", 64, 36, techne_core::board::doc::PAPER, 12);
+        doc.board["frames"][0]["duration"] = serde_json::json!(4);
+        let l0 = doc.active_layer(0);
+        doc.tile_mut(&l0, 0, 0).dab(16.0, 16.0, 4.0, 1.0, [220, 30, 30], 1.0, techne_core::board::tile::DabMode::Over);
+        let n = doc.add_frame(1);
+        doc.board["frames"][n]["duration"] = serde_json::json!(8);
+        let l1 = doc.active_layer(n);
+        doc.tile_mut(&l1, 0, 0).dab(44.0, 20.0, 4.0, 1.0, [30, 30, 220], 1.0, techne_core::board::tile::DabMode::Over);
+        let mut pics = Pictures::default();
+        doc.save(&root.join("desenho.storyboard"), |d, i| techne_core::board::compose::thumbnail_png(d, &mut pics, i)).unwrap();
+    }
+
+    #[test]
+    fn o_visual_alimenta_3d_e_2d_e_a_linha_do_tempo_unificada() {
+        use motor::math::v3;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        cena_e_desenho_no_cofre(root);
+        let mut c = Cinema::default();
+        c.create(root, "unificado", 96, 54, 12.0, 2.0);
+
+        // importa o modelo 3D do visual e anima objeto/câmera/luz
+        let sid = c.import_stage3d(root, &root.join("cubo.tmodel")).unwrap();
+        assert_eq!(c.comp.stages3d.len(), 1);
+        assert_eq!(c.selected_stage, Some(sid));
+        c.time = 0.0;
+        c.stage_obj_tf = ModelTransform { location: v3(-1.0, 0.0, 0.0), ..Default::default() };
+        c.stage_interp = ModelInterp::Linear;
+        assert!(c.key_stage_object_at_playhead());
+        c.time = 1.0;
+        c.stage_obj_tf.location = v3(1.0, 0.0, 0.0);
+        assert!(c.key_stage_object_at_playhead());
+        assert!(c.key_stage_camera_at_playhead());
+        let li = c.add_stage_light().unwrap();
+        assert!(c.key_stage_light_at_playhead(li));
+        let stage = c.comp.stages3d.iter().find(|s| s.id == sid).unwrap();
+        assert_eq!(stage.objects[0].track.len(), 2);
+        assert_eq!(stage.camera.location.len(), 1);
+        assert_eq!(stage.lights[li].intensity_keys.len(), 1);
+        let chans = stage.channels();
+        assert!(chans.iter().any(|r| r.label == "cubo · transform"));
+        assert!(chans.iter().any(|r| r.label.starts_with("câmera")));
+        assert!(chans.iter().any(|r| r.label.starts_with("luz")));
+
+        // importa o desenho 2D do visual e edita holds/loop/papel
+        c.time = 0.0;
+        let aid = c.import_anim2d(root, &root.join("desenho.storyboard")).unwrap();
+        assert_eq!(c.comp.anim2d.len(), 1);
+        assert_eq!(c.selected_anim, Some(aid));
+        let sheet = c.anim_sheet().unwrap();
+        assert_eq!((sheet.cells[0].hold_frames, sheet.cells[1].hold_frames), (4, 8));
+        assert_eq!(sheet.cells[1].start_frame, 4);
+        assert!(c.anim_sheet_writable());
+        assert!(c.anim_nudge_hold(root, 0, 2));
+        assert_eq!(c.anim_sheet().unwrap().cells[0].hold_frames, 6);
+        let saved = BoardDoc::open(&root.join("desenho.storyboard")).unwrap();
+        assert_eq!(saved.frame(0)["duration"], serde_json::json!(6));
+        // papel-cebola e mesa de luz persistidos no projeto
+        if let Some(a) = c.comp.anim2d.iter_mut().find(|a| a.id == aid) {
+            a.onion = true;
+            a.light_table = true;
+        }
+        c.bump();
+        // passos de animador: quadro e desenho
+        c.set_workspace(Workspace::DoisD);
+        c.time = 0.0;
+        c.anim_step_drawing(1);
+        assert!((c.time - 0.5).abs() < 1e-6, "desenho 2 começa no quadro 6 a 12 fps: {}", c.time);
+        c.anim_step_drawing(-1);
+        assert!(c.time.abs() < 1e-6);
+        c.step_frames(1);
+        assert!((c.time - 1.0 / 12.0).abs() < 1e-6, "arrow anda 1/fps da animação 2D");
+        // render direto do Comp inclui as camadas de motion (ainda sem timeline)
+        let mut cache = RenderCache::default();
+        assert!(c.comp.render(root, 0.2, 0.5, &mut cache).is_some());
+
+        // adiciona 3D, 2D e motion à linha unificada
+        c.time = 0.0;
+        let c3d = c.add_stage_to_timeline(sid).unwrap();
+        c.time = 0.6;
+        let c2d = c.add_anim_to_timeline(aid).unwrap();
+        c.time = 1.2;
+        let cm = c.nle_add_source("motion", ClipSource::Motion, 0.4).unwrap();
+        assert_ne!(c3d, c2d);
+        assert_ne!(c2d, cm);
+        let edit = c.comp.edit.as_ref().unwrap();
+        assert_eq!(edit.tracks.iter().map(|t| t.clips.len()).sum::<usize>(), 3);
+        // corta o clipe de motion no playhead 1.4, depois ripple delete
+        c.time = 1.4;
+        c.selected_clip = Some(cm);
+        let right = c.nle_split_selected_at_playhead().unwrap();
+        assert!(c.comp.edit.as_ref().unwrap().clip(right).unwrap().start > 1.39);
+        assert!(c.nle_ripple_delete_selected());
+        assert!(c.comp.edit.as_ref().unwrap().clip(cm).unwrap().duration <= 0.21);
+        // move/aparar/velocidade/transição pelo estado de UI
+        c.selected_clip = Some(c2d);
+        c.time = 1.1;
+        assert!(c.nle_trim_selected_tail_to_playhead());
+        assert!(c.nle_set_transition_in(Some(TransitionKind::CrossDissolve), 0.15));
+        assert!(c.nle_set_transition_out(Some(TransitionKind::DipToBlack), 0.1));
+        let dur_before = c.comp.edit.as_ref().unwrap().clip(c2d).unwrap().duration;
+        assert!(c.nle_set_speed(2.0));
+        assert!((c.comp.edit.as_ref().unwrap().clip(c2d).unwrap().duration - dur_before / 2.0).abs() < 1e-6);
+        // arrastar clipe (gesto do NLE) move e depois termina
+        c.selected_clip = Some(cm);
+        c.nle_begin_drag(cm, NleDragKind::Move, 1.2);
+        c.nle_drag_to(1.4);
+        c.nle_end_drag();
+        assert!((c.comp.edit.as_ref().unwrap().clip(cm).unwrap().start - 1.4).abs() < 1e-4);
+        // preview da timeline unificada renderiza
+        let mut cache = RenderCache::default();
+        assert!(c.comp.render(root, 0.2, 0.5, &mut cache).is_some());
+        assert!(c.comp.render(root, 0.8, 0.5, &mut cache).is_some());
+
+        // salva .tcinema (pacote atômico) e reabre sem perdas
+        c.rel = Some("Filmes/unificado.tcinema".into());
+        assert!(c.save_document(root), "{:?}", c.error);
+        assert!(root.join("Filmes/unificado.tcinema").is_file());
+        assert!(matches!(Package::load(&root.join("Filmes/unificado.tcinema")).unwrap().manifest.kind, Kind::Cinema));
+        let before = serde_json::to_value(&c.comp).unwrap();
+        let mut c2 = Cinema::default();
+        c2.refresh(root);
+        c2.open(root, "Filmes/unificado.tcinema");
+        assert!(c2.error.is_none(), "{:?}", c2.error);
+        assert_eq!(c2.workspace, Workspace::Edicao);
+        assert_eq!(serde_json::to_value(&c2.comp).unwrap(), before);
+        assert_eq!(c2.selected_stage, Some(sid));
+        assert_eq!(c2.selected_anim, Some(aid));
+        assert!(c2.stage_objects.is_some());
+        assert!(c2.anim_cache.is_some());
+        assert_eq!(c2.anim_sheet().unwrap().cells[0].hold_frames, 6);
+    }
+
+    #[test]
+    fn o_projeto_unificado_exporta_pela_fila_e_reabre() {
+        let Some(_) = techne_core::board::export::ffmpeg_path() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        cena_e_desenho_no_cofre(root);
+        // vídeo e áudio de apoio
+        let video = root.join("video.mp4");
+        assert!(make_test_video(&video));
+        let rate = 48000u32;
+        let mut tone = vec![0.0f32; rate as usize];
+        for i in 0..rate as usize {
+            tone[i] = (i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 0.25;
+        }
+        techne_core::daw::render::write_wav(&root.join("tom.wav"), &tone, rate, techne_core::daw::render::Depth::Pcm16).unwrap();
+
+        let mut c = Cinema::default();
+        c.create(root, "aceite fila", 96, 54, 10.0, 1.0);
+        // motion: camada sólida
+        let li = c.comp.add(LayerKind::Solid { color: [0.1, 0.7, 0.2] });
+        c.comp.layers[li].transform.position = Animated::new([48.0, 27.0]);
+        c.comp.layers[li].transform.scale = Animated::new([50.0, 50.0]);
+        // 3D e 2D importados dos assets do visual
+        let sid = c.import_stage3d(root, &root.join("cubo.tmodel")).unwrap();
+        c.time = 0.0;
+        c.stage_obj_tf = ModelTransform { location: motor::math::v3(-1.0, 0.0, 0.0), ..Default::default() };
+        assert!(c.key_stage_object_at_playhead());
+        c.time = 1.0;
+        c.stage_obj_tf.location = motor::math::v3(1.0, 0.0, 0.0);
+        assert!(c.key_stage_object_at_playhead());
+        let aid = c.import_anim2d(root, &root.join("desenho.storyboard")).unwrap();
+        // timeline: motion, 3D, 2D, vídeo + título + áudio
+        c.time = 0.0;
+        c.nle_add_source("motion", ClipSource::Motion, 0.3);
+        c.time = 0.3;
+        c.add_stage_to_timeline(sid);
+        c.time = 0.6;
+        c.add_anim_to_timeline(aid);
+        c.time = 0.9;
+        c.nle_add_source("vídeo", ClipSource::Video { path: "video.mp4".into() }, 0.3);
+        let title_track = c.nle_add_track(TrackKind::Video);
+        c.time = 0.0;
+        c.selected_track = Some(title_track);
+        c.nle_add_source("título", ClipSource::Title { text: TextSpec { text: "aceite".into(), size: 18.0, fill: [1.0, 1.0, 1.0, 1.0], ..Default::default() } }, 1.0);
+        let audio_track = c.nle_add_track(TrackKind::Audio);
+        c.selected_track = Some(audio_track);
+        c.time = 0.0;
+        let ac = c.nle_add_source("tom", ClipSource::Audio { path: "tom.wav".into() }, 1.0).unwrap();
+        if let Some(clip) = c.comp.edit.as_mut().and_then(|e| e.clip_mut(ac)) {
+            clip.volume = 0.5;
+            clip.fade_out = 0.2;
+        }
+        // configuração de saída + fila
+        c.comp.export = ExportSettings { codec: "h264".into(), bitrate_kbps: 500, crf: 18, width: Some(64), height: Some(36), audio_bitrate_kbps: 128 };
+        c.rel = Some("Filmes/aceite-fila.tcinema".into());
+        c.refresh(root);
+        let id = c.enqueue_current().expect("enfileira projeto unificado");
+        let job = c.queue.get(id).unwrap().clone();
+        assert_eq!(job.output, "Filmes/aceite-fila.mp4");
+        assert_eq!(job.dims(), (64, 36), "resolução configurada no job");
+        assert_eq!(job.settings.as_ref().unwrap().bitrate_kbps, 500);
+        c.pump_queue(root);
+        let mut waited = 0;
+        while c.busy() && waited < 4000 {
+            std::thread::sleep(Duration::from_millis(10));
+            c.poll_export(root);
+            waited += 1;
+        }
+        let job = c.queue.get(id).unwrap();
+        assert_eq!(job.status, JobStatus::Done, "{:?} {:?}", job.status, job.error);
+        let out = root.join(&job.output);
+        assert!(out.is_file());
+        let info = techne_core::media::video_info(&out).unwrap();
+        assert_eq!((info.width, info.height), (64, 36), "{info:?}");
+        assert!(info.audio, "o filme leva o áudio da timeline");
+        assert!(info.seconds > 0.8, "{info:?}");
+        let cache_dir = techne_core::cinema::config_dir(root).join("cinema-cache").join(format!("job-{id}"));
+        assert!(!cache_dir.exists(), "cache do job é limpo depois do sucesso");
+        // reabre o .tcinema salvo pela fila sem perdas
+        let mut c2 = Cinema::default();
+        c2.refresh(root);
+        c2.open(root, "Filmes/aceite-fila.tcinema");
+        assert!(c2.error.is_none(), "{:?}", c2.error);
+        assert_eq!(serde_json::to_value(&c2.comp).unwrap(), serde_json::to_value(&c.comp).unwrap());
+        assert_eq!(c2.comp.export.width, Some(64));
+        assert_eq!(c2.comp.edit.as_ref().unwrap().tracks.len(), 3);
+    }
+
+    fn make_test_video(path: &Path) -> bool {
+        let Some(ff) = techne_core::board::export::ffmpeg_path() else { return false };
+        techne_core::util::command(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=96x54:r=10:d=1", "-pix_fmt", "yuv420p"])
+            .arg(path)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
 }

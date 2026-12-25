@@ -361,7 +361,7 @@ impl QuadroEditor {
         self.changed();
     }
 
-    /// The file changed on disk (the Obsidian plugin saved it): read it
+    /// The file changed on disk (the Anima plugin saved it): read it
     /// again when nothing here is waiting to be saved.
     fn watch_disk(&mut self) {
         if self.last_check.elapsed() < Duration::from_millis(1500) {

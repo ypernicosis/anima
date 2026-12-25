@@ -162,7 +162,7 @@ impl Vault {
         self.files.iter().filter(|e| !e.folder && e.path.to_lowercase().ends_with(".md"))
     }
 
-    /// Resolve a link target to a vault path (Obsidian's rules, from the index).
+    /// Resolve a link target to a vault path (Anima's rules, from the index).
     pub fn resolve(&self, link: &str, source: &str) -> Option<String> {
         let target = link.split('#').next().unwrap_or(link);
         if target.is_empty() {

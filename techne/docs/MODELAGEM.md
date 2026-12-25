@@ -163,6 +163,7 @@ soltos e normalizar os índices.
 | **inset** | encolhe cada face para o centro, cria o anel de quads e o miolo, com profundidade opcional | `bmesh.rs` |
 | **subdividir** | insere o ponto médio em cada aresta que toca a seleção, atualiza os vizinhos e transforma cada face em um quad por canto | `bmesh.rs` |
 | **corte em anel** | caminha pelo anel de quads opostos, insere os pontos médios e divide cada quad em dois, selecionando o novo anel de arestas | `bmesh.rs` |
+| **faca (bisect)** | corta cada face que cruza um plano pelos pontos de interseção das arestas, cria os vértices/arestas do corte e os deixa selecionados; `bisect_plane(ponto, normal)` devolve quantas faces foram divididas (`0` = o plano não cruza a malha). Na UI, o arrasto de tela vira plano da câmera: perspectiva usa o plano pelo olho com `cross(d1, d2)`; ortográfica usa `cross(d, o2 - o1)` passando por `o1`; linha nula ou degenerada não corta | `bmesh.rs` |
 | **juntar** | funde os vértices selecionados no centro, remove faces degeneradas e compacta | `bmesh.rs` |
 | **preencher** | ordena um anel fechado de arestas e cria um n-gon com a orientação oposta ao vizinho | `bmesh.rs` |
 | **excluir** | remove as faces tocadas pela seleção (face, aresta ou vértice) e compacta | `bmesh.rs` |
@@ -186,6 +187,7 @@ pub enum Modifier {
     Array { count: u32, offset: [f32; 3] },
     Solidify { thickness: f32 },
     Bevel { width: f32 },
+    Boolean { op: BooleanOp, with: Id },
 }
 ```
 
@@ -201,6 +203,13 @@ pub enum Modifier {
 - **chanfro**: encolhe cada face, liga cada aresta com um quad e fecha cada
   canto com um polígono; uma passada, que é o que um blockout de hard surface
   pede.
+- **booleano**: união, subtração (`Subtract`) ou interseção (`Intersect`)
+  contra outro objeto de malha, via CSG por BSP em `boolean.rs`. O alvo é
+  avaliado (inclusive com os modificadores dele) e levado ao espaço local do
+  objeto pelo transform relativo; alvo ausente, não-malha, autorreferência ou
+  ciclo deixam a malha passar intacta. Na UI o chip "booleano" nasce com
+  subtração e alvo no primeiro outro objeto de malha, e o painel troca operação
+  e alvo por chips/combo sem sair da pilha.
 
 A pilha é uma lista no objeto; o painel permite subir, descer e remover. O
 modo editar mostra a malha original; o modo objeto mostra o resultado
@@ -221,7 +230,12 @@ O techne faz o mesmo com menos cerimônia:
   `loop_cut`, `delete_selected`, ...), chamados pela UI ou pelos atalhos;
 - o **modal** é o `DragKind`: `Transform`, `Extrude`, `Inset`, com um clone da
   malha ou dos transforms no início. Cada quadro restaura o original e
-  reaplica o valor do arrasto; soltar fecha o operador;
+  reaplica o valor do arrasto; soltar fecha o operador. A **faca** é um gesto
+  próprio: o arrasto desenha a linha na tela e, ao soltar, `knife_plane`
+  converte a linha no plano de corte, `BMesh::bisect_plane` corta a malha em
+  edição e só aí um snapshot de undo é empilhado (linha que não cruza não
+  suja a pilha). Em modo objeto com malha ativa, o gesto entra em edição
+  automaticamente;
 - o **undo** é um snapshot do `Main` (objetos, malhas, materiais, coleções,
   `next_id`) antes da operação. É o “memfile undo” do Blender em escala de
   brinquedo, não um log de comandos: simples, previsível e suficiente para
@@ -241,17 +255,31 @@ O modo modelagem translada isso para o egui:
 menus:     arquivo · editar · adicionar · render · janela · ajuda
 workspaces: layout | modelagem | escultura | uv | sombreamento | animação | render
 cabeçalho: objeto | editar   vértice | aresta | face   malha · snap
-rail:      selecionar, mover, girar, escalar, extrudar, inset, corte em anel, medir
+rail:      selecionar, mover, girar, escalar, extrudar, inset, corte em anel, faca, medir
 centro:    viewport (grade, eixos, faces, fios, pontos, gizmo, anel em preview,
-           gizmo de navegação X/Y/Z no canto, câmera/luz, sombreamento)
-direita:   outliner + objeto | modificador | material | cena
+           gizmo de navegação X/Y/Z no canto, câmera/luz, sombreamento);
+           no workspace render, a prévia do quadro com checker se transparente
+direita:   outliner + objeto | modificador | material | cena | render
 rodapé:    linha do tempo (250 quadros, playhead) + modo, objeto, v/a/f, desfazer
 ```
 
-`layout`, `modelagem` e `sombreamento` mudam o painel e a visão; `escultura`,
-`uv`, `animação` e `render` aparecem apagados com "em breve", porque o motor
-ainda não os tem. O mesmo critério vale para a faca no rail. A linha do tempo
-é uma régua real: move o quadro e toca, mas não há avaliação de chaves ainda.
+Todos os workspaces estão ativos. `layout`, `modelagem` e `sombreamento`
+mudam o painel e a visão; `escultura` aplica os seis pincéis (inflar,
+suavizar, puxar, desenhar, achatar, pinçar) sobre a malha ativa com raio e
+força; `uv` abre o editor 2D com projeções por vértice e arrasto; `animação`
+usa a linha do tempo (250 quadros a 24 fps) que grava e avalia chaves de
+transform por objeto; `render` abre o painel do quadro com presets de
+resolução (1280×720, 1920×1080, 2560×1440, 3840×2160 — e largura/altura
+livres), AA 1x/2x/4x, fundo escuro/claro/transparente, prévia em worker
+limitada a 960 px e `salvar PNG…` na resolução cheia (worker + gravação
+atômica). O render é o rasterizador de software deste módulo com
+supersampling e redução por box filter, sem grade, eixos, seleção ou
+wireframe; não é Cycles/Eevee.
+
+A **faca** fica no rail e no atalho `K`: arrastar uma linha sobre a malha
+corta pelo plano da linha e da câmera (`faca: N face(s) cortada(s)`), com um
+passo de undo; em modo objeto com malha ativa o gesto entra em modo editar
+sozinho.
 
 A câmera orbital usa `yaw`, `pitch` e `distance` em torno de um alvo; o
 `Home` enquadra. O botão do meio orbita, `Shift` + botão do meio move, a roda
@@ -309,6 +337,7 @@ atravessam os dois modos.
 | `.tmodel` | a cena de modelagem em JSON: objetos, transforms, pilha, materiais e arrays de vértices/faces |
 | `.obj` | a cena avaliada e transformada, um grupo por objeto |
 | `.stl` | a cena triangulada, ASCII (binário pelo núcleo) |
+| `.glb` | cena avaliada em glTF 2.0 binário: malhas visíveis com modificadores aplicados, normais, UVs quando existem, materiais PBR básicos e transforms dos nós; sem câmeras, luzes, skin ou animação |
 | `.storyboard` | o documento da pintura (páginas, camadas, referências, tiles) |
 | `.renda.json` | a receita da renda |
 
@@ -322,16 +351,14 @@ transform.
 
 O estudo é honesto sobre o limite. Ainda não há:
 
-- sculpt, UV unwrap, weight paint, texture paint;
-- corte por faca (o rail mostra o botão apagado) e corte por laço além do anel de quads;
-- animação de objeto (keyframes de transform) e drivers;
-- bibliotecas linkadas, overrides, geometria nodal;
-- bevel com vários segmentos e propagação de cantos (o chanfro é de uma
-  passada);
-- booleanas, remesh, shrinkwrap, curve modifiers;
-- Cycles/Eevee: o viewport é um rasterizador de software, não um renderizador
-  fisicamente baseado; para o produto final, OBJ/STL vão para o Blender ou
-  para o motor do dev.
+- **UV unwrap/seams**: o editor UV projeta a camada (planar, box, esfera) e deixa arrastar vértices, mas não abre costuras nem faz unwrap;
+- **weight paint, texture paint e multiresolução**: a escultura é por vértices na malha base, com seis pincéis e decaimento radial; o material guarda imagem de textura, mas o rasterizador ainda não amostra textura por face;
+- **drivers** e animação além das chaves de transform por objeto (sem shape keys, deformação ou animação de material). O motor de chaves saiu para `core/src/anim.rs` (compartilhado com o cinema): `Interp` agora tem também `Bezier` com alças `ease`, e `Track<T>` genérica atende câmera/luz no palco 3D do cinema; o arquivo `.tmodel` antigo continua abrindo com defaults;
+- bibliotecas linkadas, overrides e geometria nodal;
+- **chanfro com vários segmentos** e propagação de cantos (o chanfro é de uma passada);
+- remesh, shrinkwrap, curve modifiers e modificadores de deformação;
+- **render fisicamente baseado**: o render atual é o rasterizador de software com luz de estúdio, z-buffer, normais suaves e AA por supersampling; não há Cycles/Eevee, sombras projetadas, reflexo/refração, GI, DOF, motion blur nem render de animação;
+- **GLB** não exporta câmeras, luzes, skinning, animação nem texturas (a importação também ignora texturas e animações do glTF).
 
 A arquitetura, porém, já é a certa para crescer: `Main` + `BMesh` +
 `Modifier` + depsgraph + operadores + contexto. Um modificador novo é um

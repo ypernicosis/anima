@@ -3,7 +3,7 @@
 //! One habit is one markdown note. Its frontmatter says what it is (name,
 //! cadence, target, colour, icon) and a table under `## Registros` holds the
 //! days. Everything the Ateliet does not write is kept as it was, so the note
-//! stays readable (and editable) in Obsidian.
+//! stays readable (and editable) in Anima.
 
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use regex::Regex;

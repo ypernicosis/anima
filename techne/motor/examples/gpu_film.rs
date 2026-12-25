@@ -45,10 +45,30 @@ fn main() {
     gpu.seed_fluid();
 
     let variants = [
-        Variant { terrain: Terrain::Hills, mode: Mode::Column, label: "Hills · Column", fog_height: 2.4 },
-        Variant { terrain: Terrain::Hills, mode: Mode::Layers, label: "Hills · Layers", fog_height: 3.0 },
-        Variant { terrain: Terrain::Flat, mode: Mode::Column, label: "Flat · Column", fog_height: 2.4 },
-        Variant { terrain: Terrain::Flat, mode: Mode::Layers, label: "Flat · Layers", fog_height: 3.0 },
+        Variant {
+            terrain: Terrain::Hills,
+            mode: Mode::Column,
+            label: "Hills · Column",
+            fog_height: 2.4,
+        },
+        Variant {
+            terrain: Terrain::Hills,
+            mode: Mode::Layers,
+            label: "Hills · Layers",
+            fog_height: 3.0,
+        },
+        Variant {
+            terrain: Terrain::Flat,
+            mode: Mode::Column,
+            label: "Flat · Column",
+            fog_height: 2.4,
+        },
+        Variant {
+            terrain: Terrain::Flat,
+            mode: Mode::Layers,
+            label: "Flat · Layers",
+            fog_height: 3.0,
+        },
     ];
 
     let bytes: &'static [u8] = Box::leak(
@@ -60,22 +80,29 @@ fn main() {
     let face = motor::text::Face::new(bytes).expect("fonte");
 
     // atalhos de iteração: MOTOR_ONLY=0 (variante) e MOTOR_SECS=0.4
-    let only: Option<usize> = std::env::var("MOTOR_ONLY").ok().and_then(|v| v.parse().ok());
-    let secs = std::env::var("MOTOR_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(secs);
+    let only: Option<usize> = std::env::var("MOTOR_ONLY")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let secs = std::env::var("MOTOR_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(secs);
     let total = (secs * FPS) as usize;
     let mut frame_no = 0usize;
     for (vi, v) in variants.iter().enumerate() {
         if let Some(o) = only {
-            if o != vi { continue; }
+            if o != vi {
+                continue;
+            }
         }
         let mut look = Look {
-            terrain: v.terrain.clone(),
-            mode: v.mode.clone(),
+            terrain: v.terrain,
+            mode: v.mode,
             fog_height: v.fog_height,
             ..Default::default()
         };
         look.span = 48.0;
-        look.fog_height = look.fog_height * 0.95;
+        look.fog_height *= 0.95;
         look.density = 9.0;
         look.near_clear = std::env::var("MOTOR_NEAR")
             .ok()
@@ -86,12 +113,27 @@ fn main() {
         look.fog_planes = 0.35;
         look.ground = [0.075, 0.070, 0.062];
         look.fog_gain = 3.0;
-        look.bias = std::env::var("MOTOR_BIAS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(2.0);
-        look.amb_shade = std::env::var("MOTOR_SHADE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        look.fill = std::env::var("MOTOR_FILL").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.40);
+        look.bias = std::env::var("MOTOR_BIAS")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(2.0);
+        look.amb_shade = std::env::var("MOTOR_SHADE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0);
+        look.fill = std::env::var("MOTOR_FILL")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.40);
         // deslocamento lateral dos puffs (reusa o vento, que ficou livre)
-        let ox = std::env::var("MOTOR_OFFX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        let oz = std::env::var("MOTOR_OFFZ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        let ox = std::env::var("MOTOR_OFFX")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0);
+        let oz = std::env::var("MOTOR_OFFZ")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.0);
         look.wind = motor::v3(ox, 0.0, oz);
         println!("OFF = {:?}", look.wind);
         // cada variante começa com o campo semeado: senão a fumaça acumula
@@ -122,7 +164,11 @@ fn main() {
             let ground = engine.ground(0.0, 0.0);
             let focus = motor::v3(0.0, ground + 0.95, 0.0);
             let eye = motor::v3(orbit.sin() * 5.4, ground + 3.6, orbit.cos() * 5.4);
-            let cam = Camera { eye, target: focus, fovy: 44.0 };
+            let cam = Camera {
+                eye,
+                target: focus,
+                fovy: 44.0,
+            };
 
             t_anim += 1.0 / FPS;
             // o campo de fluidos precisa andar, senão a névoa não tem corpo
@@ -133,24 +179,40 @@ fn main() {
             // não crescer de um quadro para o outro
             // campo congelado no regime: o solver concentra densidade com o
             // tempo, então só o ruído anima a nuvem
-            if false { gpu.step_fluid(1.0 / 60.0, [0.0, 0.0, 0.0, 0.0]); }
+            if false {
+                gpu.step_fluid(1.0 / 60.0, [0.0, 0.0, 0.0, 0.0]);
+            }
             engine.anim_t = t_anim % 0.667;
             let model_m = model_matrix(&glb, motor::v3(0.0, ground, 0.0), 0.5, engine.char_height);
 
             // dois painéis: sem e com "stir"
             let mut panel: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
-            for k in 0..2 {
+            for (k, slot) in panel.iter_mut().enumerate() {
                 look.stir = if k == 1 { 1.0 } else { 0.0 };
-                let cx = std::env::var("MOTOR_CX").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-                let cz = std::env::var("MOTOR_CZ").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                let cx = std::env::var("MOTOR_CX")
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                let cz = std::env::var("MOTOR_CZ")
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0);
                 gpu.build_volume(&look, t, frame_no as u32, motor::v3(cx, ground, cz));
-                if !doll {
-                    gpu.draw_char(&glb, engine.anim.as_ref(), engine.anim_t, &model_m, eye, &cam, look.sun, k == 1);
-                } else {
-                    gpu.draw_char(&glb, engine.anim.as_ref(), engine.anim_t, &model_m, eye, &cam, look.sun, k == 1);
-                }
-                let expo = std::env::var("MOTOR_EXP").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.86);
-                panel[k] = gpu.frame(eye, focus, &look, motor::v3(0.0, ground, 0.0), expo);
+                gpu.draw_char(
+                    &glb,
+                    engine.anim.as_ref(),
+                    engine.anim_t,
+                    &model_m,
+                    eye,
+                    &cam,
+                    look.sun,
+                    k == 1,
+                );
+                let expo = std::env::var("MOTOR_EXP")
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.86);
+                *slot = gpu.frame(eye, focus, &look, motor::v3(0.0, ground, 0.0), expo);
             }
             // junta os painéis e escreve
             let mut rgba = vec![0u8; W * 2 * H * 4];
@@ -168,12 +230,47 @@ fn main() {
             let paper = [0.95, 0.94, 0.91];
             for k in 0..2 {
                 let x0 = (k * W) as f32;
-                let title = if k == 0 { "Stable Fluids" } else { "Stable Fluids + Stir" };
-                face.draw(&mut rgba, W * 2, H, title, x0 + 22.0, 34.0, 19.0, 0.5, paper, 0.95);
-                face.draw(&mut rgba, W * 2, H, &v.label.to_uppercase(), x0 + 23.0, 52.0, 10.0, 2.2, paper, 0.62);
-                motor::text::hairline(&mut rgba, W * 2, H, x0 + 23.0, 59.0, x0 + 23.0 + 120.0, paper, 0.22);
+                let title = if k == 0 {
+                    "Stable Fluids"
+                } else {
+                    "Stable Fluids + Stir"
+                };
+                face.draw(
+                    &mut rgba,
+                    W * 2,
+                    H,
+                    title,
+                    x0 + 22.0,
+                    34.0,
+                    19.0,
+                    0.5,
+                    paper,
+                    0.95,
+                );
+                face.draw(
+                    &mut rgba,
+                    W * 2,
+                    H,
+                    &v.label.to_uppercase(),
+                    x0 + 23.0,
+                    52.0,
+                    10.0,
+                    2.2,
+                    paper,
+                    0.62,
+                );
+                motor::text::hairline(
+                    &mut rgba,
+                    W * 2,
+                    H,
+                    x0 + 23.0,
+                    59.0,
+                    x0 + 23.0 + 120.0,
+                    paper,
+                    0.22,
+                );
             }
-            if f % 15 == 0 || f == total - 1 {
+            if f.is_multiple_of(15) || f == total - 1 {
                 if let Some(img) = image::RgbaImage::from_raw((W * 2) as u32, H as u32, rgba) {
                     img.save(out.join(format!("v{}f{:03}.png", vi, f))).ok();
                 }

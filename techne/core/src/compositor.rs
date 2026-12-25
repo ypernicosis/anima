@@ -8,7 +8,10 @@
 //! except the ffmpeg process that encodes the video.
 
 use ab_glyph::{Font, FontRef};
+use crate::anim2d::Animation2D;
+use crate::anim3d::Stage3D;
 use crate::motion::{Bounds, EaseCurve, Response};
+use crate::nle::{ExportSettings, NleTimeline};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tiny_skia::{
@@ -337,7 +340,7 @@ impl Default for TextAlign {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TextSpec {
     pub text: String,
     #[serde(default)]
@@ -528,6 +531,25 @@ pub struct Comp {
     pub markers: Vec<f64>,
     #[serde(default)]
     pub next_id: u64,
+    /// Native project format marker (`.tcinema` package content v2).
+    #[serde(default = "cinema_format")]
+    pub format: String,
+    /// Output configuration (codec, bitrate/CRF, optional resolution).
+    #[serde(default)]
+    pub export: ExportSettings,
+    /// 3D stages available to the unified timeline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages3d: Vec<Stage3D>,
+    /// 2D frame-by-frame animations available to the unified timeline.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anim2d: Vec<Animation2D>,
+    /// Unified NLE timeline. `None` keeps the classic motion-only comp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<NleTimeline>,
+}
+
+fn cinema_format() -> String {
+    "techne.tcinema/2".into()
 }
 
 fn fps30() -> f64 {
@@ -542,13 +564,60 @@ fn black() -> [f32; 4] {
 
 impl Default for Comp {
     fn default() -> Self {
-        Comp { name: "composição".into(), width: 1080, height: 1920, fps: 30.0, duration: 5.0, background: black(), layers: Vec::new(), audio: String::new(), markers: Vec::new(), next_id: 1 }
+        Comp {
+            name: "composição".into(),
+            width: 1080,
+            height: 1920,
+            fps: 30.0,
+            duration: 5.0,
+            background: black(),
+            layers: Vec::new(),
+            audio: String::new(),
+            markers: Vec::new(),
+            next_id: 1,
+            format: cinema_format(),
+            export: ExportSettings::default(),
+            stages3d: Vec::new(),
+            anim2d: Vec::new(),
+            edit: None,
+        }
     }
 }
 
 impl Comp {
     pub fn new(name: &str, width: u32, height: u32, fps: f64, duration: f64) -> Comp {
-        Comp { name: name.into(), width: width.max(2), height: height.max(2), fps: fps.max(1.0), duration: duration.max(0.1), background: black(), layers: Vec::new(), audio: String::new(), markers: Vec::new(), next_id: 1 }
+        Comp {
+            name: name.into(),
+            width: width.max(2),
+            height: height.max(2),
+            fps: fps.max(1.0),
+            duration: duration.max(0.1),
+            background: black(),
+            layers: Vec::new(),
+            audio: String::new(),
+            markers: Vec::new(),
+            next_id: 1,
+            format: cinema_format(),
+            export: ExportSettings::default(),
+            stages3d: Vec::new(),
+            anim2d: Vec::new(),
+            edit: None,
+        }
+    }
+
+    /// True when the unified timeline has clips and is the active picture.
+    pub fn has_unified_timeline(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| !e.is_empty())
+    }
+
+    /// Ensures a unified timeline exists, creating the default video track.
+    pub fn ensure_edit(&mut self) -> &mut NleTimeline {
+        if self.edit.is_none() {
+            let mut tl = NleTimeline::new();
+            tl.add_track(crate::nle::TrackKind::Video, "V1");
+            self.edit = Some(tl);
+        }
+        self.edit.as_mut().unwrap()
     }
 
     pub fn add(&mut self, kind: LayerKind) -> usize {
@@ -562,7 +631,11 @@ impl Comp {
     }
 
     pub fn duration_real(&self) -> f64 {
-        self.layers.iter().map(|l| l.end(self.duration)).fold(self.duration, f64::max).max(0.1)
+        let mut d = self.layers.iter().map(|l| l.end(self.duration)).fold(self.duration, f64::max);
+        if let Some(edit) = &self.edit {
+            d = d.max(edit.duration());
+        }
+        d.max(0.1)
     }
 
     pub fn rel(name: &str) -> String {
@@ -844,11 +917,13 @@ const INTER_ITALIC: &[u8] = include_bytes!("../../assets/fonts/Inter-Italic.ttf"
 #[derive(Default)]
 pub struct RenderCache {
     images: std::collections::HashMap<String, Pixmap>,
+    pub(crate) nle: crate::nle::NleCache,
 }
 
 impl RenderCache {
     pub fn clear(&mut self) {
         self.images.clear();
+        self.nle.clear();
     }
 }
 
@@ -950,6 +1025,21 @@ fn text_path(spec: &TextSpec, size_scale: f32) -> Option<tiny_skia::Path> {
         }
     }
     if any { builder.finish() } else { None }
+}
+
+/// Renders a title (TextSpec) centred on a transparent frame as straight
+/// RGBA. Used by the NLE title clips and reusable by other studio views.
+pub fn render_title_rgba(spec: &TextSpec, w: u32, h: u32, size_scale: f32) -> Option<Vec<u8>> {
+    let w = w.max(1);
+    let h = h.max(1);
+    let mut out = Pixmap::new(w, h)?;
+    let path = text_path(spec, size_scale.clamp(0.05, 16.0))?;
+    let t = SkTransform::from_translate(w as f32 / 2.0, h as f32 / 2.0);
+    out.fill_path(&path, &paint(spec.fill, 1.0), FillRule::Winding, t, None);
+    if spec.stroke_width > 0.0 && spec.stroke[3] > 0.0 {
+        out.stroke_path(&path, &paint(spec.stroke, 1.0), &Stroke { width: spec.stroke_width * size_scale, ..Default::default() }, t, None);
+    }
+    Some(crate::board::tile::unpremultiply(out.data()))
 }
 
 fn shape_path(kind: &ShapeKind, scale: f32) -> Option<tiny_skia::Path> {
@@ -1167,7 +1257,20 @@ impl Comp {
     }
 
     /// Renders one frame at `time`, at `scale` (1.0 is the comp size).
+    /// When the project has a unified timeline with clips, the NLE renders
+    /// it; otherwise the classic motion layers render as before.
     pub fn render(&self, root: &Path, time: f64, scale: f32, cache: &mut RenderCache) -> Option<Pixmap> {
+        if let Some(edit) = &self.edit {
+            if !edit.is_empty() {
+                return crate::nle::render_timeline_pixmap(self, edit, root, time, scale, cache);
+            }
+        }
+        self.render_motion_layers(root, time, scale, cache)
+    }
+
+    /// Renders only the motion layers of the composition (the source used by
+    /// the `Motion` clip of the unified timeline, and by classic comps).
+    pub fn render_motion_layers(&self, root: &Path, time: f64, scale: f32, cache: &mut RenderCache) -> Option<Pixmap> {
         let scale = scale.clamp(0.05, 4.0);
         let w = ((self.width as f32 * scale).round() as u32).max(1);
         let h = ((self.height as f32 * scale).round() as u32).max(1);
@@ -1295,6 +1398,39 @@ impl Comp {
     /// Like `export`, but renders at `scale` (the proxy mode's scale, 1.0 for
     /// full size) and calls `progress` with 0..=1 after every frame.
     pub fn export_scaled(&self, root: &Path, out: &Path, scale: f32, progress: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
+        self.export_scaled_with(root, out, scale, None, None, progress)
+    }
+
+    /// Export with explicit settings (codec/bitrate/resolution), an optional
+    /// per-frame cache directory for resumed renders, and progress. The
+    /// unified timeline uses the NLE exporter; classic comps use the direct
+    /// compositor pipe with the same output settings.
+    pub fn export_scaled_with(
+        &self,
+        root: &Path,
+        out: &Path,
+        scale: f32,
+        settings: Option<&ExportSettings>,
+        cache_dir: Option<&Path>,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, String> {
+        if let Some(edit) = &self.edit {
+            if !edit.is_empty() {
+                let set = settings.unwrap_or(&self.export);
+                return crate::nle::export_unified_mp4(self, edit, root, out, scale, Some(set), cache_dir, progress);
+            }
+        }
+        self.export_legacy_scaled(root, out, scale, settings.unwrap_or(&self.export), progress)
+    }
+
+    fn export_legacy_scaled(
+        &self,
+        root: &Path,
+        out: &Path,
+        scale: f32,
+        settings: &ExportSettings,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, String> {
         let ff = crate::board::export::ffmpeg_path().ok_or_else(|| {
             let hint = if cfg!(windows) { "winget install Gyan.FFmpeg" } else if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "sudo apt install ffmpeg" };
             format!("Para exportar o filme, instale o ffmpeg ({hint}).")
@@ -1302,9 +1438,8 @@ impl Comp {
         if let Some(dir) = out.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let scale = scale.clamp(0.25, 1.0);
-        let w = (((self.width as f32 * scale).round() as u32) & !1).max(2);
-        let h = (((self.height as f32 * scale).round() as u32) & !1).max(2);
+        let scale = scale.clamp(0.05, 1.0);
+        let (w, h) = settings.dims(self.width, self.height, scale);
         let fps = self.fps.clamp(1.0, 120.0);
         let mut cmd = crate::util::command(&ff);
         cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &format!("{fps:.3}"), "-i", "-"]);
@@ -1314,9 +1449,12 @@ impl Comp {
         } else { None };
         if let Some(a) = &audio {
             cmd.arg("-i").arg(a);
-            cmd.args(["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-shortest"]);
+            cmd.args(["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", &format!("{}k", settings.audio_bitrate_kbps.max(32)), "-shortest"]);
         }
-        cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
+        for a in settings.ffmpeg_codec_args() {
+            cmd.arg(a);
+        }
+        cmd.args(["-movflags", "+faststart"]);
         cmd.arg(out);
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
@@ -1326,9 +1464,10 @@ impl Comp {
         let mut cache = RenderCache::default();
         let (wu, hu) = (w as usize, h as usize);
         let mut rgba = vec![0u8; wu * hu * 4];
+        let render_scale = w as f32 / self.width.max(1) as f32;
         for i in 0..total {
             let t = i as f64 / fps;
-            let frame = self.render(root, t, scale, &mut cache).ok_or("não consegui desenhar o quadro")?;
+            let frame = self.render(root, t, render_scale, &mut cache).ok_or("não consegui desenhar o quadro")?;
             // tiny-skia stores premultiplied pixels; ffmpeg wants straight RGBA.
             // Copied cell by cell so an odd composition size crops to the even
             // encoder size instead of shifting rows.
@@ -1358,7 +1497,11 @@ impl Comp {
     }
 
     pub fn export_rel(rel: &str) -> String {
-        rel.trim_end_matches(".comp.json").trim_end_matches(".ecproj").to_string() + ".mp4"
+        rel.trim_end_matches(".comp.json")
+            .trim_end_matches(".ecproj")
+            .trim_end_matches(".tcinema")
+            .to_string()
+            + ".mp4"
     }
 }
 

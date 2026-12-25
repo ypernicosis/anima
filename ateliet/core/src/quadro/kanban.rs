@@ -1,4 +1,4 @@
-//! The Kanban plugin's markdown (obsidian-kanban's `list` format), read
+//! The Kanban plugin's markdown (anima-kanban's `list` format), read
 //! the way the plugin reads it and written the way it writes it, so a file
 //! saved here and one saved by the plugin are the same text. The Quadro's
 //! own data goes in `%% ateliet:quadro %%` just before the settings: the

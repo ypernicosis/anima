@@ -121,7 +121,11 @@ pub fn material_base_color(name: &str) -> [f32; 3] {
     }
     // the kit's own stub rule: rng(name).random(3) * .25 + .3
     let mut r = Rng::from_str(name);
-    [0.3 + 0.25 * r.f32(), 0.3 + 0.25 * r.f32(), 0.3 + 0.25 * r.f32()]
+    [
+        0.3 + 0.25 * r.f32(),
+        0.3 + 0.25 * r.f32(),
+        0.3 + 0.25 * r.f32(),
+    ]
 }
 
 /// Material slot name for an object material of a `.tmodel`: known engine material keeps its name,
@@ -149,17 +153,27 @@ pub fn import_tmodel(path: &Path, seed: i64) -> Result<Vec<Part>, String> {
         if obj.kind != ObjectKind::Mesh || !obj.visible {
             continue;
         }
-        let Some(bm) = main.eval_mesh(obj.id) else { continue };
+        let Some(bm) = main.eval_mesh(obj.id) else {
+            continue;
+        };
         if bm.faces.is_empty() || bm.verts.is_empty() {
             continue;
         }
-        let name = if obj.name.trim().is_empty() { format!("objeto_{}", oi + 1) } else { obj.name.clone() };
+        let name = if obj.name.trim().is_empty() {
+            format!("objeto_{}", oi + 1)
+        } else {
+            obj.name.clone()
+        };
         // world matrix in the model's Y-up space, then C · M · C⁻¹ in the engine's Z-up space
         let mut w = [0.0f32; 16];
         w.copy_from_slice(&obj.transform.matrix().m);
         let m_engine = c.mul(Mat4(w)).mul(Mat4::r(-90.0, 0));
         let flip = det3(m_engine) < 0.0;
-        let verts: Vec<V3> = bm.verts.iter().map(|v| m_engine.point(yup_to_zup([v.co.x, v.co.y, v.co.z]))).collect();
+        let verts: Vec<V3> = bm
+            .verts
+            .iter()
+            .map(|v| m_engine.point(yup_to_zup([v.co.x, v.co.y, v.co.z])))
+            .collect();
         let base_rnd = frac(scene_rng.f32() + Rng::from_str(&format!("{seed}:{name}:{oi}")).f32());
         let mut rnd_stream = Rng::from_str(&format!("faces:{seed}:{name}:{oi}"));
         let mut slots: Vec<String> = Vec::new();
@@ -170,7 +184,10 @@ pub fn import_tmodel(path: &Path, seed: i64) -> Result<Vec<Part>, String> {
             if f.verts.len() < 3 || f.verts.iter().any(|&i| i as usize >= verts.len()) {
                 continue;
             }
-            let mat = obj.materials.get(f.material as usize).and_then(|id| main.materials.iter().find(|m| m.id == *id));
+            let mat = obj
+                .materials
+                .get(f.material as usize)
+                .and_then(|id| main.materials.iter().find(|m| m.id == *id));
             let mname = match mat {
                 Some(m) => imported_slot_name(&m.name, m.base_color),
                 None => const_name(obj.color),
@@ -190,12 +207,26 @@ pub fn import_tmodel(path: &Path, seed: i64) -> Result<Vec<Part>, String> {
                 v.reverse();
             }
             let uv = box_uv(&verts, &v);
-            faces.push(Face { v, uv, mat: slot, rnd: slot_rnd[slot as usize], smooth: f.smooth });
+            faces.push(Face {
+                v,
+                uv,
+                mat: slot,
+                rnd: slot_rnd[slot as usize],
+                smooth: f.smooth,
+            });
         }
         if faces.is_empty() {
             continue;
         }
-        parts.push(Part { name, mesh: Mesh { verts, faces, slots }, rnd: base_rnd });
+        parts.push(Part {
+            name,
+            mesh: Mesh {
+                verts,
+                faces,
+                slots,
+            },
+            rnd: base_rnd,
+        });
     }
     if parts.is_empty() {
         return Err("o modelo não tem objetos de malha visíveis".into());
@@ -247,10 +278,15 @@ pub fn export_tmodel(scene: &Scene, path: &Path) -> Result<(), String> {
             local_ids.push(id);
             mesh_slot_to_local.push(0);
         }
-        let wverts: Vec<_> = o.mesh.verts.iter().map(|&v| {
-            let p = zup_to_yup(o.matrix.point(v));
-            mv3(p[0], p[1], p[2])
-        }).collect();
+        let wverts: Vec<_> = o
+            .mesh
+            .verts
+            .iter()
+            .map(|&v| {
+                let p = zup_to_yup(o.matrix.point(v));
+                mv3(p[0], p[1], p[2])
+            })
+            .collect();
         let mut faces: Vec<Vec<u32>> = Vec::with_capacity(o.mesh.faces.len());
         let mut fmats: Vec<u16> = Vec::with_capacity(o.mesh.faces.len());
         let mut fsmooth: Vec<bool> = Vec::with_capacity(o.mesh.faces.len());
@@ -270,7 +306,11 @@ pub fn export_tmodel(scene: &Scene, path: &Path) -> Result<(), String> {
         for (i, f) in bm.faces.iter_mut().enumerate() {
             f.smooth = fsmooth.get(i).copied().unwrap_or(false);
         }
-        let name = if o.name.trim().is_empty() { format!("objeto_{}", count + 1) } else { o.name.clone() };
+        let name = if o.name.trim().is_empty() {
+            format!("objeto_{}", count + 1)
+        } else {
+            o.name.clone()
+        };
         main.add_mesh_object_with_materials(name, bm, local_ids);
         count += 1;
     }
@@ -282,7 +322,16 @@ pub fn export_tmodel(scene: &Scene, path: &Path) -> Result<(), String> {
 
 /// OBJ/MTL material token: only `[A-Za-z0-9_.-]` (everything else becomes `_`).
 fn token(name: &str, fallback: &str) -> String {
-    let t: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
+    let t: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let t = t.trim_matches('_').to_string();
     if t.is_empty() {
         fallback.to_string()
@@ -296,17 +345,28 @@ fn token(name: &str, fallback: &str) -> String {
 /// colours and `Kd`/`Ks`/`d`. Written atomically (temp file + rename).
 pub fn export_obj(scene: &Scene, path: &Path) -> Result<(), String> {
     let mtl_path = path.with_extension("mtl");
-    let mtl_file = mtl_path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "cena.mtl".into());
+    let mtl_file = mtl_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "cena.mtl".into());
     let mut tokens: Vec<String> = Vec::new();
     let mut token_of: HashMap<String, String> = HashMap::new();
     let mut token_used: HashMap<String, usize> = HashMap::new();
-    let intern = |slot: &str, tokens: &mut Vec<String>, token_of: &mut HashMap<String, String>, token_used: &mut HashMap<String, usize>| -> String {
+    let intern = |slot: &str,
+                  tokens: &mut Vec<String>,
+                  token_of: &mut HashMap<String, String>,
+                  token_used: &mut HashMap<String, usize>|
+     -> String {
         if let Some(t) = token_of.get(slot) {
             return t.clone();
         }
         let base = token(slot, "material");
         let n = token_used.entry(base.clone()).or_insert(0);
-        let t = if *n == 0 { base.clone() } else { format!("{base}__{n}") };
+        let t = if *n == 0 {
+            base.clone()
+        } else {
+            format!("{base}__{n}")
+        };
         *n += 1;
         tokens.push(slot.to_string());
         token_of.insert(slot.to_string(), t.clone());
@@ -318,7 +378,12 @@ pub fn export_obj(scene: &Scene, path: &Path) -> Result<(), String> {
             if f.v.len() < 3 {
                 continue;
             }
-            let slot = o.mesh.slots.get(f.mat as usize).map(String::as_str).unwrap_or("concrete_clean");
+            let slot = o
+                .mesh
+                .slots
+                .get(f.mat as usize)
+                .map(String::as_str)
+                .unwrap_or("concrete_clean");
             intern(slot, &mut tokens, &mut token_of, &mut token_used);
         }
     }
@@ -341,7 +406,12 @@ pub fn export_obj(scene: &Scene, path: &Path) -> Result<(), String> {
                 continue;
             }
             if cur != Some(f.mat) {
-                let slot = o.mesh.slots.get(f.mat as usize).map(String::as_str).unwrap_or("concrete_clean");
+                let slot = o
+                    .mesh
+                    .slots
+                    .get(f.mat as usize)
+                    .map(String::as_str)
+                    .unwrap_or("concrete_clean");
                 if let Some(t) = token_of.get(slot) {
                     let _ = writeln!(body, "usemtl {t}");
                 }
@@ -366,13 +436,19 @@ pub fn export_obj(scene: &Scene, path: &Path) -> Result<(), String> {
         return Err("a cena não tem geometria para exportar".into());
     }
     let mut obj = String::with_capacity(body.len() + 128);
-    let _ = writeln!(obj, "# techne cinematica — cena (eixos da engine: +Z para cima, metros)");
+    let _ = writeln!(
+        obj,
+        "# techne cinematica — cena (eixos da engine: +Z para cima, metros)"
+    );
     let _ = writeln!(obj, "mtllib {mtl_file}");
     obj.push_str(&body);
 
     let mut mtl = String::from("# techne cinematica — materiais\n");
     for slot in &tokens {
-        let t = token_of.get(slot).cloned().unwrap_or_else(|| "material".into());
+        let t = token_of
+            .get(slot)
+            .cloned()
+            .unwrap_or_else(|| "material".into());
         let c = material_base_color(slot);
         let glass = slot.starts_with("glass");
         let metal = slot.starts_with("metal_");
@@ -413,7 +489,13 @@ mod tests {
 
     fn temp_path(ext: &str) -> std::path::PathBuf {
         let n = CONTADOR.fetch_add(1, Ordering::SeqCst);
-        std::env::temp_dir().join(format!("cinematica_teste_{}_{}_{}.{}", std::process::id(), n, 2026, ext))
+        std::env::temp_dir().join(format!(
+            "cinematica_teste_{}_{}_{}.{}",
+            std::process::id(),
+            n,
+            2026,
+            ext
+        ))
     }
 
     #[test]
@@ -425,7 +507,9 @@ mod tests {
         // C · p = yup_to_zup(p) e C · M · C⁻¹ coincide com a conversão direta
         let c = c_yup_to_zup();
         let q = c.point(p);
-        assert!((q[0] - z[0]).abs() < 1e-5 && (q[1] - z[1]).abs() < 1e-5 && (q[2] - z[2]).abs() < 1e-5);
+        assert!(
+            (q[0] - z[0]).abs() < 1e-5 && (q[1] - z[1]).abs() < 1e-5 && (q[2] - z[2]).abs() < 1e-5
+        );
         let m = trs([10.0, 2.0, -4.0], [20.0, 35.0, -15.0], [1.0, 1.0, 1.0]);
         let e = c.mul(m).mul(Mat4::r(-90.0, 0));
         let a = e.point(yup_to_zup([0.3, 0.7, -1.1]));
@@ -438,13 +522,34 @@ mod tests {
     #[test]
     fn export_e_import_tmodel_ida_e_volta() {
         let mut b = Builder::new("rt");
-        b.boxm([0.0, 0.0, 0.0], [2.0, 1.0, 3.0], "limestone", 0.05, None, Some(0.4), "");
-        b.quad([0.0, 0.0, 3.0], [2.0, 0.0, 3.0], [2.0, 1.0, 3.0], [0.0, 1.0, 3.0], "__const:0.2000,0.4000,0.6000", None, Some(0.7));
+        b.boxm(
+            [0.0, 0.0, 0.0],
+            [2.0, 1.0, 3.0],
+            "limestone",
+            0.05,
+            None,
+            Some(0.4),
+            "",
+        );
+        b.quad(
+            [0.0, 0.0, 3.0],
+            [2.0, 0.0, 3.0],
+            [2.0, 1.0, 3.0],
+            [0.0, 1.0, 3.0],
+            "__const:0.2000,0.4000,0.6000",
+            None,
+            Some(0.7),
+        );
         let mesh = b.build();
         let tris = mesh.ntris();
         let mat = trs([15.0, -8.0, 2.5], [0.0, 0.0, 90.0], [1.0, 1.0, 1.0]);
         let scene = Scene {
-            objects: vec![Object { name: "torre_teste".into(), mesh: Arc::new(mesh), matrix: mat, obj_rnd: 0.3 }],
+            objects: vec![Object {
+                name: "torre_teste".into(),
+                mesh: Arc::new(mesh),
+                matrix: mat,
+                obj_rnd: 0.3,
+            }],
             errors: vec![],
         };
         let p = temp_path("tmodel");
@@ -455,8 +560,20 @@ mod tests {
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].name, "torre_teste");
         assert_eq!(parts[0].mesh.ntris(), tris);
-        assert!(parts[0].mesh.slots.iter().any(|s| s == "limestone"), "{:?}", parts[0].mesh.slots);
-        assert!(parts[0].mesh.slots.iter().any(|s| s == "__const:0.2000,0.4000,0.6000"), "{:?}", parts[0].mesh.slots);
+        assert!(
+            parts[0].mesh.slots.iter().any(|s| s == "limestone"),
+            "{:?}",
+            parts[0].mesh.slots
+        );
+        assert!(
+            parts[0]
+                .mesh
+                .slots
+                .iter()
+                .any(|s| s == "__const:0.2000,0.4000,0.6000"),
+            "{:?}",
+            parts[0].mesh.slots
+        );
         // os vértices importados (Z-up) coincidem com o mundo da cena original
         let src = &scene.objects[0].mesh.verts;
         let dst = &parts[0].mesh.verts;
@@ -476,14 +593,30 @@ mod tests {
     #[test]
     fn import_avalia_modificadores_e_converte_yup_para_zup() {
         let mut main = Main::new();
-        let bm = BMesh::from_parts(vec![mv3(0.0, 0.0, 0.0), mv3(1.0, 0.0, 0.0), mv3(1.0, 1.0, 0.0), mv3(0.0, 1.0, 0.0)], vec![vec![0, 1, 2, 3]], Some(vec![0]));
+        let bm = BMesh::from_parts(
+            vec![
+                mv3(0.0, 0.0, 0.0),
+                mv3(1.0, 0.0, 0.0),
+                mv3(1.0, 1.0, 0.0),
+                mv3(0.0, 1.0, 0.0),
+            ],
+            vec![vec![0, 1, 2, 3]],
+            Some(vec![0]),
+        );
         let mid = main.add_material("meu_material", [0.8, 0.2, 0.1]);
         let id = main.add_mesh_object_with_materials("quad", bm, vec![mid]);
         {
             let o = main.object_mut(id).unwrap();
             // no modelagem o up é +Y: sobe 5 m
-            o.transform = Transform { location: mv3(2.0, 5.0, -3.0), rotation: mv3(0.0, 0.0, 0.0), scale: mv3(1.0, 1.0, 1.0) };
-            o.modifiers.push(Modifier::Array { count: 3, offset: [0.0, 1.0, 0.0] });
+            o.transform = Transform {
+                location: mv3(2.0, 5.0, -3.0),
+                rotation: mv3(0.0, 0.0, 0.0),
+                scale: mv3(1.0, 1.0, 1.0),
+            };
+            o.modifiers.push(Modifier::Array {
+                count: 3,
+                offset: [0.0, 1.0, 0.0],
+            });
         }
         let p = temp_path("tmodel");
         mio::save(&main, &p).unwrap();
@@ -491,13 +624,25 @@ mod tests {
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].mesh.faces.len(), 3, "array de 3 cópias");
         // material desconhecido vira __const com a cor base
-        assert_eq!(parts[0].mesh.slots, vec!["__const:0.8000,0.2000,0.1000".to_string()]);
+        assert_eq!(
+            parts[0].mesh.slots,
+            vec!["__const:0.8000,0.2000,0.1000".to_string()]
+        );
         // quad local 1×1 em XY do modelagem, 3 cópias ao longo de +Y (up do modelagem):
         // mundo Y-up x 2..3, y 5..8, z -3  →  engine Z-up x 2..3, y = 3, z 5..8
         let (lo, hi) = parts[0].mesh.bounds();
-        assert!((lo[0] - 2.0).abs() < 1e-4 && (hi[0] - 3.0).abs() < 1e-4, "x: {lo:?} {hi:?}");
-        assert!((lo[1] - 3.0).abs() < 1e-4 && (hi[1] - 3.0).abs() < 1e-4, "y: {lo:?} {hi:?}");
-        assert!((lo[2] - 5.0).abs() < 1e-4 && (hi[2] - 8.0).abs() < 1e-4, "z: {lo:?} {hi:?}");
+        assert!(
+            (lo[0] - 2.0).abs() < 1e-4 && (hi[0] - 3.0).abs() < 1e-4,
+            "x: {lo:?} {hi:?}"
+        );
+        assert!(
+            (lo[1] - 3.0).abs() < 1e-4 && (hi[1] - 3.0).abs() < 1e-4,
+            "y: {lo:?} {hi:?}"
+        );
+        assert!(
+            (lo[2] - 5.0).abs() < 1e-4 && (hi[2] - 8.0).abs() < 1e-4,
+            "z: {lo:?} {hi:?}"
+        );
         let _ = std::fs::remove_file(&p);
     }
 
@@ -505,8 +650,23 @@ mod tests {
     fn export_obj_escreve_mtl_uv_e_materiais() {
         let mut b = Builder::new("obj");
         b.boxx([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], "brick_tan");
-        b.quad_unit([0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [1.0, 1.0, 2.0], [0.0, 1.0, 2.0], "signal red", None);
-        let scene = Scene { objects: vec![Object { name: "caixa 1".into(), mesh: Arc::new(b.build()), matrix: Mat4::t(1.0, 0.0, 0.0), obj_rnd: 0.5 }], errors: vec![] };
+        b.quad_unit(
+            [0.0, 0.0, 2.0],
+            [1.0, 0.0, 2.0],
+            [1.0, 1.0, 2.0],
+            [0.0, 1.0, 2.0],
+            "signal red",
+            None,
+        );
+        let scene = Scene {
+            objects: vec![Object {
+                name: "caixa 1".into(),
+                mesh: Arc::new(b.build()),
+                matrix: Mat4::t(1.0, 0.0, 0.0),
+                obj_rnd: 0.5,
+            }],
+            errors: vec![],
+        };
         let p = temp_path("obj");
         export_obj(&scene, &p).unwrap();
         let obj = std::fs::read_to_string(&p).unwrap();
@@ -520,7 +680,10 @@ mod tests {
         assert_eq!(obj.lines().filter(|l| l.starts_with("v ")).count(), 12);
         // mundo: caixa transladada em +1 em X
         assert!(obj.contains("v 2.0000 "), "{obj}");
-        assert!(mtl.contains("newmtl brick_tan") && mtl.contains("newmtl signal_red"), "{mtl}");
+        assert!(
+            mtl.contains("newmtl brick_tan") && mtl.contains("newmtl signal_red"),
+            "{mtl}"
+        );
         assert!(mtl.contains("Kd "));
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(p.with_extension("mtl"));
@@ -530,10 +693,15 @@ mod tests {
     fn cores_e_nomes_const() {
         assert_eq!(const_name([0.2, 0.4, 0.6]), "__const:0.2000,0.4000,0.6000");
         let c = parse_const("__const:0.25,0.5,0.125").unwrap();
-        assert!((c[0] - 0.25).abs() < 1e-6 && (c[1] - 0.5).abs() < 1e-6 && (c[2] - 0.125).abs() < 1e-6);
+        assert!(
+            (c[0] - 0.25).abs() < 1e-6 && (c[1] - 0.5).abs() < 1e-6 && (c[2] - 0.125).abs() < 1e-6
+        );
         assert!(parse_const("limestone").is_none());
         assert!(imported_slot_name("limestone", [0.1, 0.1, 0.1]) == "limestone");
         assert!(imported_slot_name("xpto", [0.1, 0.2, 0.3]).starts_with("__const:"));
-        assert!(imported_slot_name("__const:0.1000,0.2000,0.3000", [0.1, 0.2, 0.3]) == "__const:0.1000,0.2000,0.3000");
+        assert!(
+            imported_slot_name("__const:0.1000,0.2000,0.3000", [0.1, 0.2, 0.3])
+                == "__const:0.1000,0.2000,0.3000"
+        );
     }
 }

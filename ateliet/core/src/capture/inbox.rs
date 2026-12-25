@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn imports_and_empties() {
         let root = std::env::temp_dir().join(format!("ateliet-inbox-{}", crate::journal::short_id()));
-        let inbox = dir(&root.join(".obsidian"));
+        let inbox = dir(&root.join(crate::vault::CONFIG_DIR));
         std::fs::create_dir_all(&inbox).unwrap();
         std::fs::write(inbox.join("a.json"), r#"{"text":"Um trecho.","source":{"title":"Livro","author":"Autora"},"origin":"leitor"}"#).unwrap();
         std::fs::write(inbox.join("nota.txt"), "Texto solto").unwrap();

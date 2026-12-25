@@ -26,10 +26,24 @@ fn renders_a_frame_without_a_model() {
     for _ in 0..24 {
         e.update(1.0 / 60.0);
     }
-    let f = e.frame(96, 54, &Compose { split: true, labels: false, exposure: 1.0 });
+    let f = e.frame(
+        96,
+        54,
+        &Compose {
+            split: true,
+            labels: false,
+            exposure: 1.0,
+        },
+    );
     assert_eq!(f.rgba.len(), 96 * 54 * 4);
-    assert!(f.rgba.chunks_exact(4).all(|p| p[3] == 255));
-    let bright = f.rgba.chunks_exact(4).filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30).count();
+    assert!(f.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+    let bright = f
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30)
+        .count();
     assert!(bright > 96 * 54 / 4, "frame ficou preto");
 }
 
@@ -42,7 +56,10 @@ fn fluid_keeps_a_blob_alive() {
         f.step();
     }
     let after: f32 = f.d.iter().sum();
-    assert!(after > before * 0.35, "a fumaça evaporou: {after} de {before}");
+    assert!(
+        after > before * 0.35,
+        "a fumaça evaporou: {after} de {before}"
+    );
 }
 
 #[test]

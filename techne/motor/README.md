@@ -13,7 +13,14 @@ motor/
 ├── src/scene.rs   cenas, caminho de câmera, composição do quadro
 ├── src/text.rs    a letra do ateliet (versalete, fio de cabelo)
 ├── src/film.rs    o filme de demonstração (cartão + três cenas pareadas)
-└── src/mod.rs     a API: `Engine`, `Compose`, `Frame`, `load_glb`, `card`
+├── src/project.rs projeto `.tanima` (raiz do jogo, gravidade, cenas)
+├── src/cena.rs    cena `.tcena` (`anima.cena`): nós, primitivas, luzes, corpos
+├── src/material.rs material `.tmat` (`anima.material`)
+├── src/mesh3d.rs  primitivas, `.glb` e `.tmodel` para o preview
+├── src/world.rs   runtime + física 3D determinística + gatilhos + câmera
+├── src/preview3d.rs preview software RGBA (z-buffer, luz direcional)
+├── src/game.rs    bundle `anima.game` v2 (exportar/importar)
+└── src/mod.rs     a API: `Engine`, `Compose`, `Frame`, `load_glb`, `card`, `World`, `Project`, `Cena`
 ```
 
 ## Por que em CPU
@@ -123,3 +130,192 @@ com os números, está em [VOLUME.md](VOLUME.md).
 - **reprojeção temporal** e filtro bilateral para sumir com a banda dos degradês.
 - **textura 3D de ruído** em vez do fbm procedural.
 - sombra suave por PCF no mapa do sol e um piso de mármore de verdade.
+
+
+## Engine de jogos 3D (`motor` como núcleo)
+
+Além do render de filme (que continua intacto), o crate agora é o núcleo da
+engine de jogos 3D própria do anima: formatos nativos em JSON, runtime com
+física determinística, preview em CPU e bundle de jogo. **Nada aqui usa janela
+nem GPU** no caminho de preview/física.
+
+### Formatos nativos
+
+Todos são JSON com `format`, `version` e `meta` livre (para preservar dados de
+origem, por exemplo do Godot). Os loaders aplicam defaults nos campos
+opcionais e validam o documento com mensagens claras.
+
+**Projeto `.tanima`** (`src/project.rs`):
+
+```json
+{
+  "format": "anima.projeto", "version": 1, "name": "Meu Jogo",
+  "main_scene": "cenas/main.tcena", "scenes": ["cenas/main.tcena"],
+  "assets_dir": "assets", "physics": { "gravity": 9.8 }, "meta": {}
+}
+```
+
+Defaults: `name: "projeto"`, `main_scene: "cenas/main.tcena"`,
+`scenes: [main_scene]`, `assets_dir: "assets"`, `physics.gravity: 9.8`,
+`meta: {}`. Validação: formato/versão, nome e `main_scene` não vazios,
+`main_scene` presente em `scenes`, gravidade finita.
+
+**Cena `.tcena`** (`src/cena.rs`, `format: "anima.cena"`, `version: 1`):
+
+```json
+{
+  "format": "anima.cena", "version": 1, "name": "main",
+  "nodes": [{
+    "id": "n0", "name": "Main", "kind": "node3d", "parent": null,
+    "transform": { "translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1] },
+    "visible": true, "mesh": null, "material": null, "primitive": null,
+    "script": null, "camera": null, "light": null, "collision": null,
+    "body": null, "meta": {}
+  }],
+  "meta": {}
+}
+```
+
+- `kind` exatos: `node3d`, `mesh_instance`, `camera`, `directional_light`,
+  `omni_light`, `spot_light`, `static_body`, `character_body`, `rigid_body`,
+  `area`, `collision_shape`, `environment`, `marker`, `script`.
+- `rotation` é quatérnio `[x, y, z, w]`; `mesh`, `material` e `script` são
+  caminhos relativos (resolvidos na raiz do projeto ou em `assets_dir`).
+- `primitive`: `{ "type": "box", "size": [x,y,z] }` |
+  `{ "type": "sphere", "radius": r }` | `{ "type": "plane", "size": [x,z] }` |
+  `{ "type": "capsule", "radius": r, "height": h }`.
+- `camera`: `{ "fov": 75.0, "near": 0.05, "far": 1000.0, "active": true }`.
+- `light`: `{ "color": [r,g,b], "energy": 1.0, "range": 10.0, "angle": 45.0 }`.
+- `collision`: `{ "shape": "box"|"sphere"|"capsule", "size": [x,y,z]?,
+  "radius": r?, "height": h?, "trigger": false }`.
+- `body`: `{ "mass": 1.0, "speed": 5.0, "run": 8.0, "jump": 4.5, "gravity": null }`.
+- Validação: ids únicos e não vazios, `parent` existente ou `null`, sem
+  ciclos, kinds válidos na desserialização, números finitos e dimensões
+  positivas.
+
+**Material `.tmat`** (`src/material.rs`, `format: "anima.material"`, `version: 1`):
+
+```json
+{
+  "format": "anima.material", "version": 1, "name": "parede",
+  "albedo": [0.8, 0.8, 0.8, 1.0], "albedo_texture": null,
+  "metallic": 0.0, "roughness": 0.8, "emission": [0, 0, 0], "meta": {}
+}
+```
+
+**Assets**: `.glb` (glTF 2.0, via `gltf.rs`) e `.tmodel` (leitura mínima do
+JSON `techne.tmodel`: objetos com `verts`, `faces`, `location`, `rotation`
+Euler em graus, `scale`, `color`, `visible`). A cena referencia
+`"mesh": "modelos/caixa.glb"` ou `"modelos/peca.tmodel"`; o caminho é
+procurado na raiz do projeto e depois em `assets_dir`.
+
+**Bundle `anima.game` v2** (`src/game.rs`): pasta com `manifest.json`:
+
+```json
+{
+  "format": "anima.game", "version": 2, "engine": "anima-engine-3d",
+  "name": "Meu Jogo", "main_scene": "cenas/main.tcena", "nodes": 4,
+  "project": "jogo.tanima", "scenes": ["cenas/main.tcena"],
+  "materials": ["assets/materiais/parede.tmat"],
+  "assets": ["assets/modelos/caixa.glb"], "scripts": [],
+  "missing": [], "meta": {}
+}
+```
+
+`export_game(project_path, out_dir)` copia o `.tanima` normalizado, as cenas,
+os materiais, as texturas de material, os assets e os scripts referenciados
+preservando os caminhos relativos dentro da raiz do projeto. Referências que
+não existem (ou estão fora da raiz) não quebram a exportação: entram em
+`missing`. `import_game(dir)` devolve `ImportedGame { manifest, project, world,
+root }`; `import_project(dir)` e `import_world(dir)` leem só uma das partes.
+
+### API pública nova
+
+```rust
+use motor::{export_game, import_game, render_preview, PlayerInput, Project, World};
+use std::path::Path;
+
+// carregar e rodar o jogo (passo fixo de 1/60 s com acumulador)
+let mut world = World::from_project(Path::new("jogo.tanima"))?;
+let input = PlayerInput { frente: 1.0, direita: 0.0, pular: false, yaw: 0.0, pitch: 0.2 };
+for _ in 0..120 {
+    world.update(1.0 / 60.0, &input);
+}
+let frame = render_preview(&world, 480, 270); // Frame RGBA em CPU, sem janela/GPU
+frame.write_png(Path::new("preview.png"))?;
+
+// exportar e reimportar o bundle de jogo
+let manifest = export_game(Path::new("jogo.tanima"), Path::new("saida/jogo"))?;
+let imported = import_game(Path::new("saida/jogo"))?;
+let _ = (imported.project, imported.world, manifest);
+```
+
+Módulos e pontos de entrada:
+
+- `project`: `Project` (`load`/`save`/`from_json`/`validate`), `PhysicsConfig`,
+  `resolve_existing`, `safe_relative`.
+- `cena`: `Cena`, `Node`, `NodeKind`, `Transform`, `PrimitiveDef`,
+  `CameraDef`, `LightDef`, `CollisionDef`, `CollisionShape`, `BodyDef`
+  (`load`/`save`/`from_json`/`validate`).
+- `material`: `Material` (`load`/`save`/`from_json`/`validate`).
+- `mesh3d`: `Mesh3d`, `Vertex3d`, `box_mesh`, `sphere_mesh`, `plane_mesh`,
+  `capsule_mesh`, `primitive_mesh`, `load_mesh`, `load_mesh_resolved`.
+- `world`: `World`, `PlayerInput`, `GameCamera`, `Shape`, `NodeState`,
+  `CharacterController`, `RigidBodyState`, `AreaState`, `TriggerEvent`,
+  `FIXED_DT`, `resolve_mover`.
+  - `World::from_project(path)` / `World::from_project_and_scene(project,
+    cena, root)`; `update(dt, &input)` (acumulador, máx. 8 passos),
+    `update_running(dt, &input, correr)`, `step_fixed(dt, &input)`,
+    `update_camera(&input)`, `camera() -> GameCamera`,
+    `take_events() -> Vec<TriggerEvent>`, `character_pos()`,
+    `set_character_pos(pos)`, `node_state(id)`, `node_position(id)`,
+    `missing_assets`.
+  - `PlayerInput { frente, direita, pular, yaw, pitch }`; `yaw = 0` olha para
+    **+Z**; `direita` positiva anda para a direita do personagem (frente × cima).
+  - Física: gravidade do projeto (ou `body.gravity`), `CharacterBody` com
+    andar/correr/pular (cápsula; caixa vira cápsula equivalente), `StaticBody`
+    imóvel, `RigidBody` com gravidade simples, `Area` como gatilho de
+    entrada/saída (eventos `{ area, node, entered }`), colisão
+    cápsula/esfera/caixa contra caixa/esfera/cápsula. O primeiro
+    `character_body` da cena é o controlador ativo.
+  - Câmera: primeiro nó `camera` com `active: true` (olha para o **-Z** local,
+    convenção Godot); sem câmera, acompanhamento em terceira pessoa atrás do
+    personagem usando `yaw`/`pitch` do último input.
+- `preview3d`: `render_preview(&world, w, h) -> Frame` e `preview_frame`
+  (atalho). Rasterizador CPU com z-buffer, corte no plano próximo, luz
+  direcional (primeiro `directional_light`, ou sol padrão), piso quadriculado
+  e eixos. Desenha primitivas, malhas `.glb`/`.tmodel` e uma cápsula/caixa de
+  depuração para corpos sem malha (personagem em laranja).
+- `game`: `export_game`, `import_game`, `import_project`, `import_world`,
+  `load_manifest`, `GameManifest`, `ImportedGame`.
+
+### Limitações honestas
+
+- **Física**: colisores são AABB/esferas/cápsulas verticais alinhados aos eixos
+  do mundo; rotação de nó é ignorada na colisão e escala de nó não é aplicada
+  ao colisor (as dimensões vêm de `collision`). Não há corpo rígido com
+  rotação/angular, colisão entre dois `RigidBody`, juntas, ragdoll nem
+  colisão de personagem com outros personagens (só um `character_body` ativo).
+  `Area` só reage ao personagem.
+- **Personagem**: o controlador é uma cápsula vertical; um `collision` do tipo
+  caixa é aproximado por cápsula (raio = metade do maior lado XZ). Pular
+  segurado pula de novo ao aterrissar (não há trava de borda). `body.run` só é
+  usado via `update_running`.
+- **Preview**: é um rasterizador de triângulos opaco e simples — sem
+  transparência, sem texturas (de `.glb` nem `albedo_texture` de `.tmat`), sem
+  skinning/animação (`.glb` é desenhado na pose de repouso), sem sombras e
+  com apenas uma luz direcional (as outras luzes são ignoradas). O piso
+  quadriculado e os eixos são auxiliares fixos do preview (o piso fica em
+  `y = -0.02`; o piso da cena deve ficar em `y = 0`).
+- **Malhas**: `.tmodel` é lido de forma mínima (sem modificadores, instâncias,
+  UVs ou animação). `.glb` usa o parser existente (`gltf.rs`), agora também
+  mapeando nó→malha para montar a pose de repouso. `.gltf` separado não é lido.
+- **Bundle**: só copia arquivos que estejam dentro da raiz do projeto (ou
+  resolvidos por `assets_dir`); caminhos absolutos/fora da raiz e arquivos
+  ausentes são registrados em `missing` e não são copiados. Scripts são
+  apenas copiados, não executados. O bundle é a pasta v2 da engine 3D; não
+  recria o runner 2D antigo.
+- **`.tcena`**: aqui é o formato de cena da engine 3D (`anima.cena`), distinto
+  do `.tcena` de filme (`techne.tcena`) da crate `cinematica`.
+- **Câmera de nó**: usa a transformação de mundo do nó (translação e rotação
+  dos pais são compostas até a raiz).

@@ -57,7 +57,7 @@ comportamento, não como dependência.
 | ideia | onde aparece no techne |
 | --- | --- |
 | item/clip é uma janela no arquivo, nunca um corte destrutivo | `daw::session::Clip { source, start, offset, length, fade_in, fade_out, gain_db }` |
-| cache de picos por arquivo | `daw::peaks` grava `*.tpk` em `.obsidian/techne/waveforms/` |
+| cache de picos por arquivo | `daw::peaks` grava `*.tpk` em `.anima/techne/waveforms/` |
 | snap com override | combo de snap + `Alt` durante o arrasto |
 | fades nos handles | cantos superiores do clipe puxam fade in/out |
 | slice tool | `S` divide o clipe no cursor; botão no inspetor |

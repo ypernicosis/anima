@@ -52,7 +52,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The built-in Dataview, Templater and Calendar tools (`core/src/dataview/`, `core/src/script/`, `core/src/calendar.rs`, `src/dv.rs`, `src/templater.rs`, `src/daily.rs`) reimplement the query language, script APIs and behaviour of the Dataview (https://github.com/blacksmithgu/obsidian-dataview), Templater (https://github.com/SilentVoid13/Templater) and Calendar (https://github.com/liamcain/obsidian-calendar-plugin) plugins for Obsidian, all distributed under the MIT License, so that notes written for them keep working. No code from those projects is included.
+The built-in Dataview, Templater and Calendar tools (`core/src/dataview/`, `core/src/script/`, `core/src/calendar.rs`, `src/dv.rs`, `src/templater.rs`, `src/daily.rs`) reimplement the query language, script APIs and behaviour of the Dataview (https://github.com/blacksmithgu/anima-dataview), Templater (https://github.com/SilentVoid13/Templater) and Calendar (https://github.com/liamcain/anima-calendar-plugin) plugins for Anima, all distributed under the MIT License, so that notes written for them keep working. No code from those projects is included.
 
 The audio plugin host (`core/src/daw/plugin.rs`) uses the truce-rack crates (https://github.com/truce-audio/truce-rack, MIT OR Apache-2.0) for VST3 and Audio Unit discovery/processing. The VST3 bindings come from the `vst3` crate (MIT OR Apache-2.0). No Steinberg SDK code is vendored. Audio Unit access uses the `objc2` bindings (MIT OR Apache-2.0).
 
@@ -76,6 +76,32 @@ unchanged under `assets/zeron/parallax/` (see `third_party/zeron`), and are
 composed with per-depth pointer parallax in `src/wallpaper/parallax.rs`. Anthropic's `theme-examples` plugin informed the kinds of scenes (a
 pastoral scene with a feathered reading column, printed dunes, a koi pond);
 no scene code is copied.
+
+The cinematica crate (`cinematica/`, procedural city engine) is an independent Rust port inspired by [cinematic-city-blender](https://github.com/0xGoldTooth/cinematic-city-blender) (MIT License, Copyright (c) 2026 the Cinematic City Blender contributors). The preset files `cinematica/exemplos/kit/harbour/{shot,look}.json` and `cinematica/exemplos/kit/village/{shot,look}.json` are unmodified copies of that repository's `examples/` files, included under the MIT License (see `cinematica/exemplos/kit/LEIA-ME.md` for the full notice). The `pessoas` and `veiculos` generators (and the shot/look compatibility API) are original Rust implementations inspired by the repository's `source/assets/people.py`, `vehicles.py` and material palettes; no Python code is copied or executed. The repository's MIT License is reproduced below:
+
+```text
+MIT License
+
+Copyright (c) 2026 the Cinematic City Blender contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Interfaces studied (behaviour, not code)
 

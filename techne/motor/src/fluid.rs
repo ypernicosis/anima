@@ -5,6 +5,8 @@
 //! raymarcher later extrudes it into a volume, which is what makes it read as
 //! smoke instead of a carpet.
 
+#![allow(clippy::too_many_arguments)]
+
 #[inline]
 fn ix(w: usize, h: usize, i: isize, j: isize) -> usize {
     let i = i.rem_euclid(w as isize) as usize;
@@ -20,11 +22,24 @@ fn set_bnd(w: usize, h: usize, b: usize, x: &mut [f32]) {
     let neg = b == 1;
     for j in 0..h {
         x[j * w] = if neg { -x[j * w + 1] } else { x[j * w + 1] };
-        x[j * w + w - 1] = if neg { -x[j * w + w - 2] } else { x[j * w + w - 2] };
+        x[j * w + w - 1] = if neg {
+            -x[j * w + w - 2]
+        } else {
+            x[j * w + w - 2]
+        };
     }
 }
 
-fn diffuse(w: usize, h: usize, dt: f32, b: usize, x: &mut [f32], x0: &[f32], diff: f32, iters: usize) {
+fn diffuse(
+    w: usize,
+    h: usize,
+    dt: f32,
+    b: usize,
+    x: &mut [f32],
+    x0: &[f32],
+    diff: f32,
+    iters: usize,
+) {
     let a = dt * diff * (w * h) as f32;
     if a <= 1e-9 {
         x.copy_from_slice(x0);
@@ -129,7 +144,12 @@ impl Fluid {
     }
 
     pub fn clear(&mut self) {
-        for x in self.u.iter_mut().chain(self.v.iter_mut()).chain(self.d.iter_mut()) {
+        for x in self
+            .u
+            .iter_mut()
+            .chain(self.v.iter_mut())
+            .chain(self.d.iter_mut())
+        {
             *x = 0.0;
         }
         self.p.fill(0.0);
@@ -188,7 +208,8 @@ impl Fluid {
         for j in 1..h - 1 {
             for i in 1..w - 1 {
                 let k = j * w + i;
-                self.curl[k] = (self.v[k + 1] - self.v[k - 1] - self.u[k + w] + self.u[k - w]) * 0.5;
+                self.curl[k] =
+                    (self.v[k + 1] - self.v[k - 1] - self.u[k + w] + self.u[k - w]) * 0.5;
             }
         }
         for j in 2..h - 2 {

@@ -239,7 +239,7 @@ pub struct App {
     pub settings_open: bool,
     pub readable: bool,
     pub default_mode: Mode,
-    /// Editing shows the note rendered except the block being edited (Obsidian's Live Preview).
+    /// Editing shows the note rendered except the block being edited (Anima's Live Preview).
     pub live_preview: bool,
     pub locale: String,
     pub hotkeys: Vec<(String, KeyboardShortcut)>,
@@ -388,6 +388,8 @@ impl App {
         self.windows.clear();
         self.window_in_flight = None;
         config::remember_vault(&root);
+        // `VaultConfig::new` resolve a pasta de configuração e migra a legada
+        // para `.anima` quando for a única existente.
         let cfg = VaultConfig::new(&root);
         self.appearance = Appearance::load(&cfg);
         self.wallpaper = crate::wallpaper::Wallpaper::load(&cfg);
@@ -1076,7 +1078,7 @@ impl App {
         self.save_session();
     }
 
-    /// Open a file in a pane beside the one in use (Obsidian's "Open to the
+    /// Open a file in a pane beside the one in use (Anima's "Open to the
     /// right"); the new pane is the one in use. The note in use opens a
     /// second time.
     pub fn open_beside(&mut self, path: &str) {
@@ -2534,7 +2536,7 @@ impl App {
     }
 
     /// Where files brought into notes go: the images setting's import
-    /// folder, else Obsidian's attachment folder (`/` the root, `./` the
+    /// folder, else Anima's attachment folder (`/` the root, `./` the
     /// note's folder), else the note's folder.
     pub fn attachment_folder(&self) -> String {
         let Some(v) = &self.vault else { return String::new() };

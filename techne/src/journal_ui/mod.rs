@@ -62,7 +62,7 @@ pub struct Cx<'a> {
     pub caches: &'a mut Caches,
     pub palette: crate::theme::Palette,
     pub images: &'a mut crate::images_ui::ImagesState,
-    /// The vault's config folder (`.obsidian`).
+    /// The vault's config folder (`.anima`).
     pub config_dir: Option<PathBuf>,
     /// Where pictures from outside the vault are copied.
     pub attach: String,
@@ -728,7 +728,7 @@ impl Book {
         }
     }
 
-    /// Pages changed on disk (by Obsidian) and not here: read again.
+    /// Pages changed on disk (by Anima) and not here: read again.
     pub fn watch_disk(&mut self, out: &mut Vec<Out>) {
         if self.drag.is_some() || self.editing.is_some() {
             return;

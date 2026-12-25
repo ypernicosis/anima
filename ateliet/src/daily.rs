@@ -1,5 +1,5 @@
 //! Daily notes: the note of a date, created from the template of the daily
-//! notes settings (`daily-notes.json`, shared with Obsidian).
+//! notes settings (`daily-notes.json`, shared with Anima).
 
 use crate::config::VaultConfig;
 use crate::vault::Vault;
@@ -29,7 +29,7 @@ impl DailySettings {
     }
 }
 
-/// `{{date}}`, `{{date:FORMAT}}`, `{{time}}` and `{{title}}` (Obsidian's core templates).
+/// `{{date}}`, `{{date:FORMAT}}`, `{{time}}` and `{{title}}` (Anima's core templates).
 pub fn apply_template_vars(text: &str, title: &str, date_fmt: &str, locale: &str, when: chrono::NaiveDateTime) -> String {
     let loc = datefmt::locale(locale);
     let now = datefmt::now();

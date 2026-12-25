@@ -126,7 +126,7 @@ pub fn resolve_dir(root: &Path, folder: &str) -> PathBuf {
 
 /// The folder chosen for downloads (one per vault), as typed or picked.
 pub fn folder_path(root: &Path) -> PathBuf {
-    root.join(".obsidian/techne/download-folder.txt")
+    crate::vault::config_dir(root).join("techne").join("download-folder.txt")
 }
 
 pub fn load_folder(root: &Path) -> Option<String> {
@@ -169,7 +169,7 @@ pub fn download(req: &Request, root: &Path) -> Result<(PathBuf, String), String>
 }
 
 pub fn history_path(root: &Path) -> PathBuf {
-    root.join(".obsidian/techne/downloads.json")
+    crate::vault::config_dir(root).join("techne").join("downloads.json")
 }
 
 pub fn load_history(root: &Path) -> Vec<Record> {

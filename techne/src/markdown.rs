@@ -1,4 +1,4 @@
-//! Markdown → a small document tree (with Obsidian's wikilinks, embeds, tags,
+//! Markdown → a small document tree (with Anima's wikilinks, embeds, tags,
 //! callouts, highlights, inline fields and custom task statuses), drawn with
 //! egui. A paragraph is one laid-out text block, so it wraps and selects like
 //! text; links inside it are found from the click position.
@@ -82,7 +82,7 @@ static WIKI: Lazy<Regex> = Lazy::new(|| Regex::new(r"(!?)\[\[([^\[\]\n]+?)\]\]")
 static TASK: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[(.)\]\s?").unwrap());
 static CALLOUT: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\[!([^\]\s]+)\]([+-]?)\s*").unwrap());
 
-/// Rewrite Obsidian syntax CommonMark does not know into links pulldown-cmark
+/// Rewrite Anima syntax CommonMark does not know into links pulldown-cmark
 /// parses (line numbers are kept: no newline is added or removed).
 fn prepare(text: &str) -> String {
     let prep = syntax::prepare(text);
@@ -534,7 +534,7 @@ impl<'a> Builder<'a> {
         match ev {
             Event::Text(t) => out.push(Inline::Text(t.to_string(), *style)),
             Event::Code(t) => out.push(Inline::Code(t.to_string())),
-            // a single line break shows as one, as in Obsidian (without strict line breaks)
+            // a single line break shows as one, as in Anima (without strict line breaks)
             Event::SoftBreak => out.push(Inline::Break),
             Event::HardBreak => out.push(Inline::Break),
             Event::InlineMath(m) => out.push(Inline::Math(m.to_string())),

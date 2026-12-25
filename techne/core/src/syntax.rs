@@ -1,4 +1,4 @@
-//! Obsidian-flavoured syntax that CommonMark does not know about:
+//! Anima-flavoured syntax that CommonMark does not know about:
 //! frontmatter, `%%comments%%`, `[[wikilinks]]`, `#tags`, `^block-ids`,
 //! `> [!callouts]` and `==highlights==`.
 
@@ -115,7 +115,7 @@ pub fn comment_ranges(text: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
     out
 }
 
-/// Obsidian-normalised source: frontmatter and comments blanked out (offsets kept).
+/// Anima-normalised source: frontmatter and comments blanked out (offsets kept).
 pub struct Prepared {
     pub masked: String,
     pub frontmatter: Option<Frontmatter>,
@@ -158,7 +158,7 @@ pub fn split_wikilink(inner: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// What Obsidian shows for a link without alias: `Note > Heading`.
+/// What Anima shows for a link without alias: `Note > Heading`.
 pub fn link_display(target: &str) -> String {
     if let Some((file, sub)) = target.split_once('#') {
         let parts: Vec<&str> = sub.split('#').filter(|s| !s.is_empty()).collect();

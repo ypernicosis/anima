@@ -26,7 +26,7 @@ impl Default for Config {
 
 impl Config {
     pub fn path(root: &Path) -> PathBuf {
-        root.join(".obsidian/techne/opencode.json")
+        crate::vault::config_dir(root).join("techne").join("opencode.json")
     }
 
     pub fn load(root: &Path) -> Config {

@@ -4,7 +4,7 @@
 //! that line. The tracker only chooses what to show (Today, Overdue, Upcoming,
 //! No date) and adds new tasks to the daily note. Dates can come from inline
 //! fields (`[due:: 2026-12-01]`, the emoji-free form the tracker writes) or
-//! from the emoji syntax of the Obsidian Tasks plugin, which the index
+//! from the emoji syntax of the Anima Tasks plugin, which the index
 //! already understands.
 
 use crate::dataview::index::Index;

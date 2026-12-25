@@ -93,7 +93,7 @@ resolvendo. Na aba plugins, **renderizar projeto FL (.flp)**:
 
 1. pede o `.flp`;
 2. cria uma pasta de saída temporária dentro do cofre
-   (`.obsidian/techne/fl-render/`) e limpa o conteúdo anterior;
+   (`.anima/techne/fl-render/`) e limpa o conteúdo anterior;
 3. roda o FL em background com `-O` apontando para essa pasta, espera o
    WAV estabilizar e o copia para `Áudio/FL Studio/` no cofre;
 4. apaga a pasta temporária e importa o WAV como faixa da sessão, já no
@@ -113,7 +113,7 @@ projeto.
 
 ## Varrer de novo
 
-O catálogo fica em `.obsidian/techne/plugins.json` e é carregado na próxima
+O catálogo fica em `.anima/techne/plugins.json` e é carregado na próxima
 sessão. O botão de recarregar no cabeçalho da lista força uma nova varredura.
 A varredura roda numa thread separada; carregar/ativar um plugin para ler
 parâmetros também.

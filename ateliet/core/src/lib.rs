@@ -1,6 +1,6 @@
 //! Ateliet core: everything that does not depend on the window system.
 //!
-//! - `text`     — line index with UTF-16 positions (what Obsidian plugins expect)
+//! - `text`     — line index with UTF-16 positions (what Anima plugins expect)
 //! - `metadata` — markdown → `CachedMetadata` (links, tags, headings, sections …)
 //! - `render`   — markdown → HTML blocks for the reading view
 //! - `vault`    — file listing / stat helpers

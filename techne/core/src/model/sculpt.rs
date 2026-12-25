@@ -5,9 +5,12 @@
 //! uses the same radial falloff — `(1 - (d / radius)^2)^2` — so a dab fades
 //! smoothly to zero at the rim and never leaves a step:
 //!
-//! - **inflate** pushes the vertices along their normals;
+//! - **inflate** pushes the vertices along their own normals;
 //! - **smooth** relaxes each vertex toward the average of its edge neighbours;
-//! - **grab** pulls the vertices with the pointer drag.
+//! - **grab** pulls the vertices with the pointer drag;
+//! - **draw** displaces the region along the average normal of the dab;
+//! - **flatten** pulls the vertices toward the dab's weighted mean plane;
+//! - **pinch** slides the vertices tangentially toward (or away from) the centre.
 //!
 //! A brush returns how many vertices it touched so the UI can say something
 //! useful when the dab misses the mesh.
@@ -20,17 +23,29 @@ pub enum SculptBrush {
     Inflate,
     Smooth,
     Grab,
+    Draw,
+    Flatten,
+    Pinch,
 }
 
 impl SculptBrush {
-    pub const ALL: [SculptBrush; 3] =
-        [SculptBrush::Inflate, SculptBrush::Smooth, SculptBrush::Grab];
+    pub const ALL: [SculptBrush; 6] = [
+        SculptBrush::Inflate,
+        SculptBrush::Smooth,
+        SculptBrush::Grab,
+        SculptBrush::Draw,
+        SculptBrush::Flatten,
+        SculptBrush::Pinch,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             SculptBrush::Inflate => "inflar",
             SculptBrush::Smooth => "suavizar",
             SculptBrush::Grab => "puxar",
+            SculptBrush::Draw => "desenhar",
+            SculptBrush::Flatten => "achatar",
+            SculptBrush::Pinch => "pinçar",
         }
     }
 }
@@ -76,9 +91,28 @@ pub fn adjacency(bm: &BMesh) -> Vec<Vec<u32>> {
     adj
 }
 
+/// Falloff-weighted average normal of the vertices inside the dab, normalised.
+/// Falls back to +Z when the normals cancel out.
+fn region_average_normal(bm: &BMesh, normals: &[V3], center: V3, radius: f32) -> V3 {
+    let mut acc = V3::default();
+    for (i, v) in bm.verts.iter().enumerate() {
+        let w = falloff((v.co - center).len(), radius);
+        if w > 0.0 {
+            if let Some(n) = normals.get(i) {
+                acc += *n * w;
+            }
+        }
+    }
+    if acc.len() > 1e-12 {
+        acc.norm()
+    } else {
+        v3(0.0, 0.0, 1.0)
+    }
+}
+
 /// Applies one brush dab centred at `center` (local mesh coordinates).
 /// `drag` is the local displacement for [`SculptBrush::Grab`] and ignored by
-/// the other two. Returns the number of vertices actually moved.
+/// the other brushes. Returns the number of vertices actually moved.
 pub fn apply_brush(
     bm: &mut BMesh,
     brush: SculptBrush,
@@ -87,12 +121,19 @@ pub fn apply_brush(
     strength: f32,
     drag: V3,
 ) -> usize {
-    if bm.verts.is_empty() || radius <= 1e-6 || strength <= 0.0 {
+    if bm.verts.is_empty() || radius <= 1e-6 || !strength.is_finite() {
         return 0;
     }
-    let strength = strength.clamp(0.0, 1.0);
+    if brush == SculptBrush::Pinch {
+        if strength == 0.0 {
+            return 0;
+        }
+    } else if strength <= 0.0 {
+        return 0;
+    }
     match brush {
         SculptBrush::Inflate => {
+            let strength = strength.clamp(0.0, 1.0);
             let normals = bm.vert_normals();
             let mut moved = 0;
             for (i, v) in bm.verts.iter_mut().enumerate() {
@@ -106,6 +147,7 @@ pub fn apply_brush(
             moved
         }
         SculptBrush::Smooth => {
+            let strength = strength.clamp(0.0, 1.0);
             let adj = adjacency(bm);
             let old: Vec<V3> = bm.verts.iter().map(|v| v.co).collect();
             let mut moved = 0;
@@ -125,6 +167,7 @@ pub fn apply_brush(
             moved
         }
         SculptBrush::Grab => {
+            let strength = strength.clamp(0.0, 1.0);
             let mut moved = 0;
             if drag.len() < 1e-9 {
                 return 0;
@@ -135,6 +178,70 @@ pub fn apply_brush(
                     continue;
                 }
                 v.co += drag * (strength * w);
+                moved += 1;
+            }
+            moved
+        }
+        SculptBrush::Draw => {
+            let strength = strength.clamp(0.0, 1.0);
+            let normals = bm.vert_normals();
+            let normal = region_average_normal(bm, &normals, center, radius);
+            let mut moved = 0;
+            for v in bm.verts.iter_mut() {
+                let w = falloff((v.co - center).len(), radius);
+                if w <= 0.0 {
+                    continue;
+                }
+                v.co += normal * (radius * strength * 0.25 * w);
+                moved += 1;
+            }
+            moved
+        }
+        SculptBrush::Flatten => {
+            let strength = strength.clamp(0.0, 1.0);
+            let normals = bm.vert_normals();
+            let normal = region_average_normal(bm, &normals, center, radius);
+            let mut sum = V3::default();
+            let mut wsum = 0.0f32;
+            for v in &bm.verts {
+                let w = falloff((v.co - center).len(), radius);
+                if w <= 0.0 {
+                    continue;
+                }
+                sum += v.co * w;
+                wsum += w;
+            }
+            if wsum <= 0.0 {
+                return 0;
+            }
+            let plane = sum * (1.0 / wsum);
+            let mut moved = 0;
+            for v in bm.verts.iter_mut() {
+                let w = falloff((v.co - center).len(), radius);
+                if w <= 0.0 {
+                    continue;
+                }
+                let dist = (v.co - plane).dot(normal);
+                let t = (strength * w).clamp(0.0, 1.0);
+                v.co += normal * (-dist * t);
+                moved += 1;
+            }
+            moved
+        }
+        SculptBrush::Pinch => {
+            let strength = strength.clamp(-1.0, 1.0);
+            let normals = bm.vert_normals();
+            let normal = region_average_normal(bm, &normals, center, radius);
+            let mut moved = 0;
+            for v in bm.verts.iter_mut() {
+                let w = falloff((v.co - center).len(), radius);
+                if w <= 0.0 {
+                    continue;
+                }
+                let to_center = center - v.co;
+                // Remove the normal component so the pinch stays tangential.
+                let tangent = to_center - normal * to_center.dot(normal);
+                v.co += tangent * (strength * w * 0.5);
                 moved += 1;
             }
             moved
@@ -375,5 +482,197 @@ mod tests {
         assert!(n > 0);
         let after = roughness(&bm);
         assert!(after < before, "{before} -> {after}");
+    }
+
+    #[test]
+    fn todos_os_pinceis_tem_rotulos_e_estao_em_all() {
+        assert_eq!(SculptBrush::ALL.len(), 6);
+        for brush in SculptBrush::ALL {
+            assert!(!brush.label().is_empty());
+        }
+        assert_eq!(SculptBrush::Draw.label(), "desenhar");
+        assert_eq!(SculptBrush::Flatten.label(), "achatar");
+        assert_eq!(SculptBrush::Pinch.label(), "pinçar");
+        assert!(SculptBrush::ALL.contains(&SculptBrush::Draw));
+        assert!(SculptBrush::ALL.contains(&SculptBrush::Flatten));
+        assert!(SculptBrush::ALL.contains(&SculptBrush::Pinch));
+    }
+
+    #[test]
+    fn desenhar_move_a_regiao_na_normal_media() {
+        let mut bm = BMesh::uv_sphere(16, 8, 1.0);
+        let center = v3(1.0, 0.0, 0.0);
+        let radius = 0.6;
+        let strength = 0.8;
+        let before: Vec<V3> = bm.verts.iter().map(|v| v.co).collect();
+        let before_normals = bm.vert_normals();
+        let n = apply_brush(
+            &mut bm,
+            SculptBrush::Draw,
+            center,
+            radius,
+            strength,
+            V3::default(),
+        );
+        assert!(n > 0, "o dab deveria acertar a esfera");
+        let mut dir: Option<V3> = None;
+        let mut moved_inside = 0;
+        for (i, v) in bm.verts.iter().enumerate() {
+            let w = falloff((before[i] - center).len(), radius);
+            if w > 0.0 {
+                let disp = v.co - before[i];
+                assert!(disp.len() > 0.0, "vértice {i} dentro do raio não se moveu");
+                let d = disp.norm();
+                if let Some(first) = dir {
+                    assert!(
+                        first.dot(d) > 1.0 - 1e-4,
+                        "todos os vértices deveriam seguir a direção média: {first:?} vs {d:?}"
+                    );
+                } else {
+                    dir = Some(d);
+                }
+                let expected = radius * strength * 0.25 * w;
+                assert!(
+                    (disp.len() - expected).abs() < 1e-4,
+                    "deslocamento {:.4} difere do esperado {expected:.4}",
+                    disp.len()
+                );
+                moved_inside += 1;
+            } else {
+                assert_eq!(v.co, before[i], "vértice {i} fora do raio não deve mover");
+            }
+        }
+        assert!(moved_inside > 0);
+        let dir = dir.unwrap();
+        assert!(
+            dir.dot(center) > 0.5,
+            "draw deve empurrar para fora da superfície: {dir:?}"
+        );
+        // Distinto de Inflate: ao menos um vértice não segue a própria normal.
+        let differs = bm.verts.iter().enumerate().any(|(i, _)| {
+            falloff((before[i] - center).len(), radius) > 0.0
+                && 1.0 - before_normals[i].dot(dir) > 1e-4
+        });
+        assert!(differs, "draw deve usar a normal média, não a normal individual");
+    }
+
+    #[test]
+    fn achatar_aproxima_a_regiao_do_plano_medio() {
+        let mut bm = BMesh::grid(4, 4, 2.0);
+        for v in bm.verts.iter_mut() {
+            let r2 = v.co.x * v.co.x + v.co.y * v.co.y;
+            v.co.z = 0.8 * (1.0 - r2).max(0.0);
+        }
+        bm.rebuild_edges();
+        let center = V3::default();
+        let radius = 1.2;
+        let strength = 1.0;
+        let before: Vec<V3> = bm.verts.iter().map(|v| v.co).collect();
+        let normals = bm.vert_normals();
+        let mut nacc = V3::default();
+        let mut psum = V3::default();
+        let mut wsum = 0.0f32;
+        for (i, co) in before.iter().enumerate() {
+            let w = falloff((*co - center).len(), radius);
+            if w > 0.0 {
+                nacc += normals[i] * w;
+                psum += *co * w;
+                wsum += w;
+            }
+        }
+        let normal = nacc.norm();
+        let plane = psum * (1.0 / wsum);
+        let n = apply_settings(
+            &mut bm,
+            &SculptSettings {
+                brush: SculptBrush::Flatten,
+                radius,
+                strength,
+            },
+            center,
+            V3::default(),
+        );
+        assert!(n > 0, "o dab deveria acertar a grade");
+        let mut before_sum = 0.0f32;
+        let mut after_sum = 0.0f32;
+        let mut moved = 0;
+        for (i, v) in bm.verts.iter().enumerate() {
+            let w = falloff((before[i] - center).len(), radius);
+            if w <= 0.0 {
+                assert_eq!(v.co, before[i], "vértice {i} fora do raio não deve mover");
+                continue;
+            }
+            let d0 = (before[i] - plane).dot(normal).abs();
+            let d1 = (v.co - plane).dot(normal).abs();
+            assert!(
+                d1 <= d0 + 1e-5,
+                "vértice {i} deveria se aproximar do plano: {d0} -> {d1}"
+            );
+            if (v.co - before[i]).len() > 1e-5 {
+                let disp = v.co - before[i];
+                assert!(
+                    disp.cross(normal).len() < 1e-4,
+                    "flatten deve mover ao longo da normal: {disp:?}"
+                );
+                moved += 1;
+            }
+            before_sum += d0;
+            after_sum += d1;
+        }
+        assert!(moved > 0, "achatar deveria mover vértices");
+        assert!(
+            after_sum < before_sum * 0.95,
+            "a distância total ao plano deveria cair: {before_sum} -> {after_sum}"
+        );
+    }
+
+    #[test]
+    fn pinchar_puxa_tangencialmente_para_o_centro_com_forca_negativa_oposta() {
+        for (strength, inward) in [(0.8f32, true), (-0.5f32, false)] {
+            let mut bm = BMesh::grid(4, 4, 2.0);
+            let center = V3::default();
+            let radius = 0.9;
+            let before: Vec<V3> = bm.verts.iter().map(|v| v.co).collect();
+            let n = apply_brush(
+                &mut bm,
+                SculptBrush::Pinch,
+                center,
+                radius,
+                strength,
+                V3::default(),
+            );
+            assert!(n > 0, "strength {strength}");
+            let mut changed = 0;
+            for (i, v) in bm.verts.iter().enumerate() {
+                let w = falloff((before[i] - center).len(), radius);
+                if w <= 0.0 {
+                    assert_eq!(v.co, before[i], "vértice {i} fora do raio não deve mover");
+                    continue;
+                }
+                assert!(
+                    (v.co.z - before[i].z).abs() < 1e-5,
+                    "pinch não deve mudar a altura: {} -> {}",
+                    before[i].z,
+                    v.co.z
+                );
+                let r0 = (before[i] - center).len();
+                let r1 = (v.co - center).len();
+                if r0 > 1e-5 {
+                    if inward {
+                        assert!(
+                            r1 < r0,
+                            "vértice {i} deveria se aproximar do centro: {r0} -> {r1}"
+                        );
+                    } else {
+                        assert!(
+                            r1 > r0,
+                            "vértice {i} deveria se afastar com força negativa: {r0} -> {r1}"
+                        );
+                    }
+                    changed += 1;
+                }
+            }
+            assert!(changed > 0);
+        }
     }
 }

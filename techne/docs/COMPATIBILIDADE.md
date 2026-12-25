@@ -7,13 +7,13 @@ de trabalho do ateliet. O que muda é a tela.
 
 | superfície | onde | quem lê e grava |
 | --- | --- | --- |
-| cofre | a pasta com `.obsidian/`, o mesmo formato do Obsidian | ateliet, techne |
+| cofre | a pasta com `.anima/`, o formato de cofre do Anima | ateliet, techne |
 | notas | `*.md`, frontmatter, wikilinks, chamadas, Dataview | ateliet, techne |
 | storyboard | `*.storyboard` (zip: `board.json`, tiles, `thumbs/`, `preview.png`) | ateliet, techne |
-| coleções de imagens | `.obsidian/ateliet/images.json` | ateliet, techne |
-| índice de imagens (CLIP) | `.obsidian/ateliet/images/index.bin` | ateliet, techne |
-| moodboards | `.obsidian/ateliet/moodboard.json` | ateliet, techne |
-| configurações das ferramentas | `.obsidian/ateliet/*.json` | ateliet, techne |
+| coleções de imagens | `.anima/ateliet/images.json` | ateliet, techne |
+| índice de imagens (CLIP) | `.anima/ateliet/images/index.bin` | ateliet, techne |
+| moodboards | `.anima/ateliet/moodboard.json` | ateliet, techne |
+| configurações das ferramentas | `.anima/ateliet/*.json` | ateliet, techne |
 | cofres recentes | `~/.config/ateliet/ateliet.json` | ateliet, techne |
 | miniaturas | `~/Library/Caches/ateliet/thumbnails` (macOS) | ateliet, techne |
 

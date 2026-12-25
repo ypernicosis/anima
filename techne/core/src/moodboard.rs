@@ -3,7 +3,7 @@
 //! its format and live where it kept them (the plugin's storage in the shared
 //! library, `data/plugins/moodboard.json`), so boards made in either app open
 //! in the other. Without a shared library they go to the vault
-//! (`.obsidian/ateliet/moodboard.json`), in the same format.
+//! (`.anima/ateliet/moodboard.json`), in the same format.
 //!
 //! The store is one JSON object: `index` (the list of boards), `board:<id>`
 //! (one document each) and `prefs`. A board keeps pictures by Pictogrep's
@@ -338,7 +338,7 @@ impl Store {
     pub fn locate(shared: Option<&crate::pictogrep::Home>, vault_root: &Path) -> Store {
         match shared.and_then(|h| crate::pictogrep::storage_path(h, PLUGIN_ID)) {
             Some(path) => Store { path },
-            None => Store { path: vault_root.join(".obsidian/ateliet/moodboard.json") },
+            None => Store { path: crate::vault::config_dir(vault_root).join("ateliet/moodboard.json") },
         }
     }
 

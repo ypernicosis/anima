@@ -30,3 +30,104 @@
 - graph editor completo além do painel EaseIt; A/B de thumbnail; colunas
   configuráveis do projeto.
 - áudio da composição na linha do tempo (o campo existe no motor, sem UI).
+
+
+## nova rodada — cinema unificado (3D + 2D + motion + NLE)
+
+### feito
+
+- **motor de chaves compartilhado** — `core/src/anim.rs`: `Interp`
+  (linear/suave/constante/bézier), `Track<T>` genérica, `Keyframe` com `ease`
+  Bézier (alças `x1,y1,x2,y2`), avaliação clampada; `model/anim.rs` virou
+  fachada e `.tmodel` antigo continua abrindo igual. Testes em
+  `anim::tests::*` e `model::anim::tests::bezier_com_alcas_entra_e_sobrevive_ao_json`.
+- **animação 3D** — `core/src/anim3d.rs`: `Stage3D` carrega `.tmodel`,
+  `.glb`/`.gltf` (importa clipes de animação glTF como actions) e OBJ; trilha
+  de transform por objeto (reusa `AnimTrack`), câmera (posição/alvo/lente),
+  luzes (posição/intensidade/cor), dope sheet/lista de canais (`channels()`),
+  render pelo rasterizador do `model` (`StageRenderer`). Importância prática:
+  `Stage3D::from_source`, `key_object`, `key_camera`, `apply_to_main`,
+  `render_rgba`. No cinema: workspace **3d**, preview no viewer, timeline de
+  canais com losangos, inspetor de objeto/câmera/luzes, editor de curva com
+  **alças Bézier arrastáveis** para a chave selecionada (4 interpolações),
+  atalhos `K`/`Shift+K`, botão “→ linha do tempo”.
+  Prova: `anim3d::tests::*` (4 testes), `cinema.rs` teste
+  `o_visual_alimenta_3d_e_2d_e_a_linha_do_tempo_unificada`, screenshot
+  `cinema-anim3d.png`.
+- **animação 2D quadro a quadro** — `core/src/anim2d.rs`: fonte
+  `.storyboard`, `.clip`, PSD/PSB e imagens; folha de exposição (holds em
+  quadros, start_frame/start_time, loop A/B com wrap, camadas com papéis
+  `arte-final`/`cor`/`fundo`/`outra` por heurística ou atribuição manual);
+  `Renderer2D` com cache; papel-cebola e mesa de luz pelo compositor do
+  storyboard; edição de hold (+/−/DragValue), loop, papéis, visibilidade,
+  novo/duplicar/apagar desenho; gravação atômica no `.storyboard` de origem
+  (fontes importadas `.clip`/PSD/imagem são somente leitura para holds);
+  export de sequência PNG; preview no viewer com papel-cebola. Workspace
+  **2d**, atalhos de animador (`,`/`.` quadro, `[`/`]` desenho, `O`
+  papel-cebola, `L` mesa de luz, espaço tocar), “abrir na pintura” e
+  “→ linha do tempo”. Prova: `anim2d::tests::*` (7 testes), teste de UI acima,
+  screenshot `cinema-anim2d.png`.
+- **motion design nativo** — `.tcinema` passa a ser pacote versionado
+  `techne.tcinema/2` em `content.json` (`Comp` com `format`, `export`,
+  `stages3d`, `anim2d`, `edit` opcionais; arquivos antigos carregam com
+  defaults). `save_document`/`save_native` gravam pacote atômico para
+  `.tcinema`; `open` lê o pacote (com fallback para JSON plano legado).
+  Composições de motion entram na timeline como clipe `Motion`; `.ecproj`
+  continua importando/exportando o subconjunto EffectCraft. Prova:
+  `o_pacote_tcinema_leva_camadas_chaves_e_marcadores` (existente),
+  `accepts_projeto_unificado_ida_e_volta_sem_perdas`,
+  `o_visual_alimenta...` (round-trip de `.tcinema` com todas as seções).
+- **edição de vídeo/cinema (NLE)** — `core/src/nle.rs` + `core/src/color.rs`:
+  faixas de vídeo/áudio, clipes com fonte motion/3D/2D/vídeo/áudio/imagem/
+  título/sólido, operações cortar/fatiar/aparar cabeça-cauda/mover/ripple
+  delete/ripple trim/velocidade/transições (dissolver, dip to black, wipe),
+  fades e volume por clipe/faixa, títulos (`render_title_rgba` com Inter),
+  cor básica (exposição/contraste/saturação/temperatura/tinta) + curvas de
+  tom + LUT 3D `.cube` com cache, preview/proxy e cache de quadros por job
+  para retomada. Export MP4 via ffmpeg com codec (h264/h265/vp9), bitrate/CRF,
+  resolução configurável e áudio misturado pelo decoder do DAW; a fila
+  persiste um snapshot de `ExportSettings` em cada `RenderJob`. UI workspace
+  **edição**: timeline com faixas/clipes coloridos, seleção, arrastar para
+  mover e aparar nas bordas, toolbar de fatiar/aparar/mover/ripple/duplicar/
+  apagar, menu “+ clipe”, inspetor de clipe/faixa/cor e saída; atalho `B`
+  (fatiar no playhead), `Delete`, `⌘D`. Prova: `nle::tests::*` (7 testes,
+  incluindo `fluxo_de_aceite_3d_2d_motion_video_audio_salva_exporta_e_reabre`),
+  `color::tests::*` (3), app `o_projeto_unificado_exporta_pela_fila_e_reabre`,
+  screenshot `cinema-edicao.png`.
+- **fila de render** — `RenderJob` ganhou `settings: Option<ExportSettings>`;
+  `dims()` respeita a resolução configurada e o proxy; worker chama
+  `Comp::export_scaled_with(..., cache_dir, ...)`; cache
+  `config/techne/cinema-cache/job-<id>/frame_XXXXXXXX.rgba` é reutilizado em
+  retomada e apagado no sucesso. Prova: teste de fila existente + teste de UI
+  de aceite + `nle::tests::cache_de_quadros_retoma_sem_redesenhar`.
+- **agente de limpeza** — `tools/cleanup/clean-workspace-targets.sh` limpa
+  apenas `target/` Cargo do workspace quando há <25 GiB livres, cargo/rustc
+  parados e quietude >180 s; agendado a cada 5 min nesta sessão. (Não confundir
+  com o `anima-clean` de Documents/Developer, que não cobre `~/anima`.)
+
+### fora / lacunas honestas
+
+- **3D**: armature/skinning, shape keys/morph targets e blending NLA completo
+  não existem (glTF skin/morph ainda são ignorados na importação; o que entra
+  é animação de transform de nós como clipes/actions). Câmera/luz têm chaves
+  no núcleo e na UI, mas o editor de alças Bézier da UI cobre só tracks de
+  objeto (o `Track<T>` de câmera/luz suporta `set_bezier_at` via API).
+  Luzes atuam como exposição/tinta no rasterizador de software (o `model` tem
+  rig fixo de três luzes, sem sombras por luz). O `.tmodel` continua sem
+  exportar câmera/luz; o palco 3D mora no projeto do cinema.
+- **2D**: desenhar/editar traços continua no visual studio (“abrir na
+  pintura”); o cinema cuida de x-sheet, holds, loop, papéis, onion/light
+  table, reprodução e export. GIF não foi implementado (saem PNGs por desenho
+  e MP4/WebM pela timeline/fila). Fontes `.clip`/PSD/imagem não gravam holds
+  de volta no formato de origem.
+- **Motion**: `.ecproj` exporta só o subconjunto EffectCraft clássico (as
+  seções unificadas ficam no `.tcinema`); o editor de curvas Bézier arrastáveis
+  da UI continua o EaseIt/ValueCurve de camadas motion (o 3D tem o seu para
+  objeto; 2D usa holds discretos).
+- **NLE**: áudio embutido em clipe de vídeo não é extraído automaticamente
+  para a mixagem (use um clipe de áudio ou ponha o vídeo numa faixa de áudio);
+  transições são de entrada/saída entre clipes sequenciais da mesma faixa;
+  curvas de tom existem no core/grade por clipe, mas a UI do inspetor expõe
+  sliders + LUT (editor gráfico de curvas de projeto fica no EaseIt); o cache
+  de retomada é por job (quadros RGBA), não um cache semântico por clipe;
+  codecs além de h264/h265/vp9 e legendas/multicâmera ficam fora.

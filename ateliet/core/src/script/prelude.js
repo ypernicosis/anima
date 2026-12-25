@@ -88,7 +88,7 @@ class Link {
   equals(o) {
     return o instanceof Link && o.path === this.path && o.subpath === this.subpath;
   }
-  obsidianLink() {
+  animaLink() {
     const t = this.path.replace(/\.md$/, "") + (this.subpath ? "#" + this.subpath : "");
     return this.display ? `${t}|${this.display}` : t;
   }
@@ -96,7 +96,7 @@ class Link {
     return this.path.split("/").pop().replace(/\.md$/, "");
   }
   markdown() {
-    return (this.embed ? "!" : "") + "[[" + this.obsidianLink() + "]]";
+    return (this.embed ? "!" : "") + "[[" + this.animaLink() + "]]";
   }
   toString() {
     return this.markdown();
@@ -1151,7 +1151,7 @@ function makeTp(cfg, ops) {
       },
     },
     user: {},
-    obsidian: {},
+    anima: {},
     app: undefined,
   };
   return tp;

@@ -83,7 +83,11 @@ fn blur_rgb(src: &[[f32; 3]], w: usize, h: usize, sigma: f32, wrap: bool) -> Vec
                 let mut a = [0f32; 3];
                 for (t, &kv) in ks.iter().enumerate() {
                     let xi = x as i32 + t as i32 - r;
-                    let xi = if wrap { xi.rem_euclid(w as i32) as usize } else { idx_clamp(xi, w) };
+                    let xi = if wrap {
+                        xi.rem_euclid(w as i32) as usize
+                    } else {
+                        idx_clamp(xi, w)
+                    };
                     let p = row[xi];
                     a[0] += p[0] * kv;
                     a[1] += p[1] * kv;
@@ -99,7 +103,11 @@ fn blur_rgb(src: &[[f32; 3]], w: usize, h: usize, sigma: f32, wrap: bool) -> Vec
             let mut a = [0f32; 3];
             for (t, &kv) in k.iter().enumerate() {
                 let yi = y as i32 + t as i32 - r;
-                let yi = if wrap { yi.rem_euclid(h as i32) as usize } else { idx_clamp(yi, h) };
+                let yi = if wrap {
+                    yi.rem_euclid(h as i32) as usize
+                } else {
+                    idx_clamp(yi, h)
+                };
                 let p = tmp[yi * w + x];
                 a[0] += p[0] * kv;
                 a[1] += p[1] * kv;
@@ -149,8 +157,12 @@ fn blur_rgb_wide(src: &[[f32; 3]], w: usize, h: usize, s: f32) -> Vec<[f32; 3]> 
     });
     let small = blur_rgb(&small, wb, hb, s / k as f32, false);
     // bilinear upsample: yy = clip((y + 0.5)/k - 0.5, 0, hb - 1)
-    let ys: Vec<f32> = (0..h).map(|y| ((y as f32 + 0.5) / k as f32 - 0.5).clamp(0.0, (hb - 1) as f32)).collect();
-    let xs: Vec<f32> = (0..w).map(|x| ((x as f32 + 0.5) / k as f32 - 0.5).clamp(0.0, (wb - 1) as f32)).collect();
+    let ys: Vec<f32> = (0..h)
+        .map(|y| ((y as f32 + 0.5) / k as f32 - 0.5).clamp(0.0, (hb - 1) as f32))
+        .collect();
+    let xs: Vec<f32> = (0..w)
+        .map(|x| ((x as f32 + 0.5) / k as f32 - 0.5).clamp(0.0, (wb - 1) as f32))
+        .collect();
     let mut out = vec![[0f32; 3]; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, orow)| {
         let yy = ys[y];
@@ -192,7 +204,11 @@ fn blur_gray(buf: &mut [f32], w: usize, h: usize, sigma: f32, wrap: bool) {
             let mut a = 0.0;
             for (t, &kv) in k.iter().enumerate() {
                 let xi = x as i32 + t as i32 - r;
-                let xi = if wrap { xi.rem_euclid(w as i32) as usize } else { idx_clamp(xi, w) };
+                let xi = if wrap {
+                    xi.rem_euclid(w as i32) as usize
+                } else {
+                    idx_clamp(xi, w)
+                };
                 a += src[xi] * kv;
             }
             orow[x] = a;
@@ -203,7 +219,11 @@ fn blur_gray(buf: &mut [f32], w: usize, h: usize, sigma: f32, wrap: bool) {
             let mut a = 0.0;
             for (t, &kv) in k.iter().enumerate() {
                 let yi = y as i32 + t as i32 - r;
-                let yi = if wrap { yi.rem_euclid(h as i32) as usize } else { idx_clamp(yi, h) };
+                let yi = if wrap {
+                    yi.rem_euclid(h as i32) as usize
+                } else {
+                    idx_clamp(yi, h)
+                };
                 a += tmp[yi * w + x] * kv;
             }
             orow[x] = a;
@@ -299,7 +319,11 @@ pub fn grade(rgb: &mut [[f32; 3]], w: usize, h: usize, g: &Grade, frame_index: u
             for c in 0..3 {
                 let xv = c3[c] * (shadow[c] * (1.0 - t) + high[c] * t);
                 let f = filmic((xv - black).max(0.0));
-                row[x][c] = if f <= 0.0031308 { 12.92 * f } else { 1.055 * f.max(1e-7).powf(1.0 / 2.4) - 0.055 };
+                row[x][c] = if f <= 0.0031308 {
+                    12.92 * f
+                } else {
+                    1.055 * f.max(1e-7).powf(1.0 / 2.4) - 0.055
+                };
             }
         }
     });
@@ -307,7 +331,9 @@ pub fn grade(rgb: &mut [[f32; 3]], w: usize, h: usize, g: &Grade, frame_index: u
     // ---------------- 8. grain
     if g.grain != 0.0 {
         let sigma = 0.45 * s.max(1.0).powf(0.55);
-        let mut rng = Rng::new(0x4752_4149_4E00_u64 ^ (frame_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut rng = Rng::new(
+            0x4752_4149_4E00_u64 ^ (frame_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        );
         let mut noise = vec![0f32; n];
         // Box–Muller standard normal, deterministic from the frame seed
         for v in noise.iter_mut() {
@@ -318,7 +344,11 @@ pub fn grade(rgb: &mut [[f32; 3]], w: usize, h: usize, g: &Grade, frame_index: u
         blur_gray(&mut noise, w, h, sigma, true);
         let nn = n as f64;
         let mean = noise.iter().map(|&v| v as f64).sum::<f64>() / nn;
-        let var = noise.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / nn;
+        let var = noise
+            .iter()
+            .map(|&v| (v as f64 - mean).powi(2))
+            .sum::<f64>()
+            / nn;
         let inv_std = 1.0 / (var.sqrt().max(1e-9)) as f32;
         let grain = g.grain;
         rgb.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -327,7 +357,11 @@ pub fn grade(rgb: &mut [[f32; 3]], w: usize, h: usize, g: &Grade, frame_index: u
                 let l = (p[0] + p[1] + p[2]) / 3.0;
                 let gw = grain * (0.35 + 1.2 * (l * (1.0 - l)).clamp(0.0, 1.0).sqrt());
                 let d = noise[y * w + x] * inv_std * gw;
-                row[x] = [(p[0] + d).clamp(0.0, 1.0), (p[1] + d).clamp(0.0, 1.0), (p[2] + d).clamp(0.0, 1.0)];
+                row[x] = [
+                    (p[0] + d).clamp(0.0, 1.0),
+                    (p[1] + d).clamp(0.0, 1.0),
+                    (p[2] + d).clamp(0.0, 1.0),
+                ];
             }
         });
     } else {
@@ -350,13 +384,21 @@ pub fn save_png(path: &Path, w: usize, h: usize, rgb: &[[f32; 3]], bits: u8) -> 
     if bits >= 16 {
         let img = image::ImageBuffer::<image::Rgb<u16>, _>::from_fn(w as u32, h as u32, |x, y| {
             let p = rgb[(y as usize).min(h - 1) * w + (x as usize).min(w - 1)];
-            image::Rgb([(sat(p[0]) * 65535.0 + 0.5) as u16, (sat(p[1]) * 65535.0 + 0.5) as u16, (sat(p[2]) * 65535.0 + 0.5) as u16])
+            image::Rgb([
+                (sat(p[0]) * 65535.0 + 0.5) as u16,
+                (sat(p[1]) * 65535.0 + 0.5) as u16,
+                (sat(p[2]) * 65535.0 + 0.5) as u16,
+            ])
         });
         img.save(path).map_err(|e| e.to_string())
     } else {
         let img = image::ImageBuffer::<image::Rgb<u8>, _>::from_fn(w as u32, h as u32, |x, y| {
             let p = rgb[(y as usize).min(h - 1) * w + (x as usize).min(w - 1)];
-            image::Rgb([(sat(p[0]) * 255.0 + 0.5) as u8, (sat(p[1]) * 255.0 + 0.5) as u8, (sat(p[2]) * 255.0 + 0.5) as u8])
+            image::Rgb([
+                (sat(p[0]) * 255.0 + 0.5) as u8,
+                (sat(p[1]) * 255.0 + 0.5) as u8,
+                (sat(p[2]) * 255.0 + 0.5) as u8,
+            ])
         });
         img.save(path).map_err(|e| e.to_string())
     }
@@ -367,7 +409,20 @@ mod tests {
     use super::*;
 
     fn neutral() -> Grade {
-        Grade { exposure: 1.0, contrast: 1.0, pivot: 0.32, sat: 1.0, shadow: [1.0; 3], high: [1.0; 3], vig: 0.0, burn: 0.0, grain: 0.0, glow: 0.0, lift: 0.0, black: 0.0 }
+        Grade {
+            exposure: 1.0,
+            contrast: 1.0,
+            pivot: 0.32,
+            sat: 1.0,
+            shadow: [1.0; 3],
+            high: [1.0; 3],
+            vig: 0.0,
+            burn: 0.0,
+            grain: 0.0,
+            glow: 0.0,
+            lift: 0.0,
+            black: 0.0,
+        }
     }
 
     fn srgb_of_filmic(x: f32) -> f32 {
@@ -393,9 +448,21 @@ mod tests {
         }
         // soft toe: a tiny value stays tiny; the shoulder rolls off instead of clipping hard
         assert!(filmic(0.001) < 0.003);
-        assert!(filmic(0.3) > 0.25 && filmic(0.3) < 0.42, "mid tone: {}", filmic(0.3));
-        assert!(filmic(1.0) > 0.6 && filmic(1.0) < 0.75, "bright: {}", filmic(1.0));
-        assert!(filmic(2.0) > 0.8 && filmic(2.0) < 0.98, "very bright: {}", filmic(2.0));
+        assert!(
+            filmic(0.3) > 0.25 && filmic(0.3) < 0.42,
+            "mid tone: {}",
+            filmic(0.3)
+        );
+        assert!(
+            filmic(1.0) > 0.6 && filmic(1.0) < 0.75,
+            "bright: {}",
+            filmic(1.0)
+        );
+        assert!(
+            filmic(2.0) > 0.8 && filmic(2.0) < 0.98,
+            "very bright: {}",
+            filmic(2.0)
+        );
         // negative input is clamped like np.maximum(x, 0)
         assert_eq!(filmic(-3.0), 0.0);
     }
@@ -411,7 +478,11 @@ mod tests {
             let want = srgb_of_filmic(l + 0.02 * l).clamp(0.0, 1.0);
             for p in &img {
                 for c in 0..3 {
-                    assert!((p[c] - want).abs() < 1e-4, "L={l}: got {} want {want}", p[c]);
+                    assert!(
+                        (p[c] - want).abs() < 1e-4,
+                        "L={l}: got {} want {want}",
+                        p[c]
+                    );
                 }
             }
         }
@@ -422,10 +493,12 @@ mod tests {
         let (w, h) = (96usize, 40usize);
         let mut g = Grade::default();
         g.grain = 0.01;
-        let base: Vec<[f32; 3]> = (0..w * h).map(|i| {
-            let t = i as f32 / (w * h) as f32;
-            [0.05 + 0.5 * t, 0.15 + 0.3 * (1.0 - t), 0.25]
-        }).collect();
+        let base: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let t = i as f32 / (w * h) as f32;
+                [0.05 + 0.5 * t, 0.15 + 0.3 * (1.0 - t), 0.25]
+            })
+            .collect();
         let mut a = base.clone();
         let mut b = base.clone();
         let mut c = base.clone();
@@ -435,7 +508,9 @@ mod tests {
         grade(&mut c, w, h, &g, 13);
         assert_ne!(a, c, "grain changes with the frame");
         // all values are display-referred, finite, within 0..1
-        assert!(a.iter().all(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0)));
+        assert!(a
+            .iter()
+            .all(|p| p.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0)));
     }
 
     #[test]
@@ -448,7 +523,15 @@ mod tests {
         gz.grain = 0.0;
         let l_dark = 0.006f32;
         let l_mid = 0.20f32;
-        let base: Vec<[f32; 3]> = (0..w * h).map(|i| if i % w < w / 2 { [l_dark; 3] } else { [l_mid; 3] }).collect();
+        let base: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                if i % w < w / 2 {
+                    [l_dark; 3]
+                } else {
+                    [l_mid; 3]
+                }
+            })
+            .collect();
         let mut a = base.clone();
         let mut z = base.clone();
         grade(&mut a, w, h, &g, 5);
@@ -470,12 +553,19 @@ mod tests {
         let vm = var(w / 2, w);
         let ld = z[0][0];
         let lm = z[w / 2][0];
-        assert!(ld < 0.2 && lm > 0.4 && lm < 0.6, "patches at 0.1 and 0.5: {ld} {lm}");
+        assert!(
+            ld < 0.2 && lm > 0.4 && lm < 0.6,
+            "patches at 0.1 and 0.5: {ld} {lm}"
+        );
         // strength ratio ≈ ((0.35+1.2√(0.5·0.5)) / (0.35+1.2√(ld(1−ld))))²
         let wm = 0.35 + 1.2 * (lm * (1.0 - lm)).sqrt();
         let wd = 0.35 + 1.2 * (ld * (1.0 - ld)).sqrt();
         let want = (wm / wd).powi(2);
-        assert!(vm > vd * want * 0.8 && vm < vd * want * 1.25, "grain variance ratio: got {}, want ≈ {want}", vm / vd);
+        assert!(
+            vm > vd * want * 0.8 && vm < vd * want * 1.25,
+            "grain variance ratio: got {}, want ≈ {want}",
+            vm / vd
+        );
     }
 
     #[test]
@@ -489,8 +579,14 @@ mod tests {
         grade(&mut img, w, h, &g, 1);
         let centre = img[(h / 2) * w + w / 2];
         let corner = img[0];
-        assert!(corner[0] < centre[0] * 0.7, "vignette: corner {corner:?} vs centre {centre:?}");
-        assert!(centre[0] > 0.35 && centre[0] < 0.95, "centre mid-grey after grade: {centre:?}");
+        assert!(
+            corner[0] < centre[0] * 0.7,
+            "vignette: corner {corner:?} vs centre {centre:?}"
+        );
+        assert!(
+            centre[0] > 0.35 && centre[0] < 0.95,
+            "centre mid-grey after grade: {centre:?}"
+        );
         // burn darkens the two corners specifically
         let mut gb = g.clone();
         gb.burn = 1.0;
@@ -500,8 +596,14 @@ mod tests {
         let tl = img2[0]; // u ≈ -1, v ≈ -1
         let tr = img2[w - 1]; // u ≈ +1, v ≈ -1
         let bl = img2[(h - 1) * w]; // u ≈ -1, v ≈ +1 (not burned)
-        assert!(tl[0] < img[0][0] && tr[0] < img[w - 1][0], "burn must darken the two top corners");
-        assert!((bl[0] - img[(h - 1) * w][0]).abs() < 0.02, "bottom-left is not a burn area");
+        assert!(
+            tl[0] < img[0][0] && tr[0] < img[w - 1][0],
+            "burn must darken the two top corners"
+        );
+        assert!(
+            (bl[0] - img[(h - 1) * w][0]).abs() < 0.02,
+            "bottom-left is not a burn area"
+        );
         // black offset lowers output; exposure raises it
         let mut gh = g.clone();
         gh.exposure = 3.0;
@@ -529,16 +631,23 @@ mod tests {
         grade(&mut star0, gw, gh, &gz, 1);
         let near = star[120 * gw + 243];
         let near0 = star0[120 * gw + 243];
-        assert!(near[0] > near0[0] + 0.05, "glow should bleed into the neighbour: {near:?} vs {near0:?}");
+        assert!(
+            near[0] > near0[0] + 0.05,
+            "glow should bleed into the neighbour: {near:?} vs {near0:?}"
+        );
         // and far from the highlight nothing changes
         let far = star[10 * gw + 10];
         let far0 = star0[10 * gw + 10];
-        assert!((far[0] - far0[0]).abs() < 1e-4, "glow is local: {far:?} vs {far0:?}");
+        assert!(
+            (far[0] - far0[0]).abs() < 1e-4,
+            "glow is local: {far:?} vs {far0:?}"
+        );
     }
 
     #[test]
     fn save_png_roundtrip_8_and_16() {
-        let dir = std::env::temp_dir().join(format!("cinematica_grade_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cinematica_grade_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let img = vec![[0.2f32, 0.5, 0.8]; 8 * 4];
         for bits in [8u8, 16u8] {

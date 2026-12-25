@@ -106,7 +106,7 @@ pub(crate) fn studio_for_digit(key: eframe::egui::Key) -> Option<Kind> {
 }
 
 /// What the person touched last, kept across launches in
-/// `.obsidian/techne/hub.json` so the hub can offer one continuation.
+/// `.anima/techne/hub.json` so the hub can offer one continuation.
 #[derive(Clone, Debug, Default)]
 pub struct Recent {
     pub studio: Option<Kind>,
@@ -153,7 +153,7 @@ impl Recent {
     }
 
     fn path(root: &Path) -> std::path::PathBuf {
-        root.join(".obsidian").join("techne").join("hub.json")
+        techne_core::vault::config_dir(root).join("techne").join("hub.json")
     }
 
     pub(crate) fn load(root: &Path) -> Recent {
@@ -233,7 +233,7 @@ pub struct Studio {
     /// The unified undo/redo history shared by every studio.
     pub history: history::History,
     /// The dockable panel workspace of the open studio, saved per studio in
-    /// the vault (`.obsidian/techne/workspaces/<studio>.json`).
+    /// the vault (`.anima/techne/workspaces/<studio>.json`).
     pub dock: dock::Dock,
 }
 
@@ -724,7 +724,7 @@ mod tests {
     fn um_produto_de_cada_estudio_atravessa_para_a_obra() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
-        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(techne_core::vault::config_dir(root)).unwrap();
         std::fs::create_dir_all(root.join("Livros")).unwrap();
         std::fs::write(
             root.join("Livros/romance.md"),

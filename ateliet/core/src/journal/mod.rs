@@ -5,7 +5,7 @@
 //! A notebook is a folder: an index note (`journal: caderno` in its
 //! frontmatter: size, paper, columns, cover, bookmark) and one note per page
 //! (`journal: página`, with its number in `pagina`). A page keeps what is
-//! text in its body, one `## ^j-<id>` section per item, so Obsidian, the
+//! text in its body, one `## ^j-<id>` section per item, so Anima, the
 //! search and Dataview read it as a note; where things are (box, rotation,
 //! layer, crop, look) goes in a `%% ateliet:journal %%` comment at the end,
 //! as the Quadro does with Kanban boards.

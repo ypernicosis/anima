@@ -140,7 +140,7 @@ pub fn render_span(abs: &Path, from: usize, to: usize, max_side: u32) -> Result<
     }).collect())
 }
 
-/// Frames as an animated PNG (it plays in Obsidian and in browsers).
+/// Frames as an animated PNG (it plays in Anima and in browsers).
 pub fn apng(frames: &[(RgbaImage, f32)]) -> Vec<u8> {
     let imgs: Vec<(u32, u32, Vec<u8>)> = frames.iter().map(|(i, _)| (i.width(), i.height(), i.as_raw().clone())).collect();
     let delays: Vec<(u16, u16)> = frames.iter().map(|(_, d)| ((d * 1000.0).round().clamp(1.0, 65535.0) as u16, 1000)).collect();

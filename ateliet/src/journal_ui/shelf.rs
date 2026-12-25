@@ -46,7 +46,7 @@ impl Journal {
                     });
                 });
                 ui.add_space(4.0);
-                ui.label(RichText::new("Cada caderno é uma pasta de notas: uma por página, legíveis no Obsidian.").size(12.5).color(p.faint));
+                ui.label(RichText::new("Cada caderno é uma pasta de notas: uma por página, legíveis no Anima.").size(12.5).color(p.faint));
                 ui.add_space(26.0);
                 let Some(list) = self.shelf.clone() else {
                     ui.label(RichText::new("Procurando cadernos…").size(13.0).color(p.faint));

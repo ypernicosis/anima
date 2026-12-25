@@ -3,7 +3,7 @@
 //!
 //! As pilhas vivas pertencem aos estúdios do techne: cada um guarda seus
 //! próprios retratos. O que atravessa o processo é o diário das entradas —
-//! estúdio, origem, ação e alvo — em `.obsidian/techne/history.json` dentro
+//! estúdio, origem, ação e alvo — em `.anima/techne/history.json` dentro
 //! do cofre. A anima lê e limpa esse diário sem abrir janela.
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Onde o diário mora, relativo à raiz do cofre.
-pub const REL_PATH: &str = ".obsidian/techne/history.json";
+pub const REL_PATH: &str = ".anima/techne/history.json";
 
 /// Uma ação registrada no histórico unificado.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +96,7 @@ fn now_ms() -> u64 {
 
 /// O caminho do diário para a raiz do cofre.
 pub fn path(root: &Path) -> PathBuf {
-    root.join(REL_PATH)
+    crate::config_dir(root).join("techne").join("history.json")
 }
 
 /// Lê o diário. Ausente ou corrompido vira um diário vazio: histórico não é
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn o_diario_vai_e_volta_pelo_cofre() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(d.path().join(".obsidian")).unwrap();
+        std::fs::create_dir_all(crate::config_dir(d.path())).unwrap();
         let log = Log {
             version: 1,
             updated_ms: 0,
@@ -209,7 +209,7 @@ mod tests {
         assert!(!path(d.path()).exists());
         clear(d.path()).unwrap(); // limpar de novo não é erro
 
-        std::fs::create_dir_all(d.path().join(".obsidian/techne")).unwrap();
+        std::fs::create_dir_all(crate::config_dir(d.path()).join("techne")).unwrap();
         std::fs::write(path(d.path()), "{ não é json").unwrap();
         assert!(load(d.path()).is_empty(), "corrompido não derruba a anima");
     }

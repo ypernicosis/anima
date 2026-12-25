@@ -2,12 +2,12 @@
 //! infinite canvas. Three file formats open in it and are written back in
 //! the same format:
 //!
-//! - `kanban`     — a note with `kanban-plugin: board` (obsidian-kanban):
+//! - `kanban`     — a note with `kanban-plugin: board` (anima-kanban):
 //!                  `##` columns, `- [ ]` cards, `**Complete**`, the archive
 //!                  and `%% kanban:settings %%`; what only the Quadro has
 //!                  (drawings, loose cards, where the columns are) goes in a
 //!                  `%% ateliet:quadro %%` comment the plugin skips.
-//! - `excalidraw` — `.excalidraw.md` (obsidian-excalidraw-plugin, with the
+//! - `excalidraw` — `.excalidraw.md` (anima-excalidraw-plugin, with the
 //!                  `## Drawing` json or LZString `compressed-json`) and plain
 //!                  `.excalidraw` JSON; unknown fields are kept.
 //! - `element` · `rough` · `card` · `lz` · `export` — the drawing model, the

@@ -1,4 +1,4 @@
-//! Ateliet: the same vault, notes and built-in tools as Obsidian, drawn with
+//! Ateliet: the same vault, notes and built-in tools as Anima, drawn with
 //! egui, with a separate native video companion on macOS (no GTK).
 
 // A GUI app, not a console one: without this Windows opens a terminal window
@@ -49,9 +49,10 @@ mod work_video;
 use std::path::PathBuf;
 
 /// `ateliet <vault>` opens that vault, `ateliet <note>` opens the vault that
-/// contains the note (the nearest folder with `.obsidian`, or the note's own
-/// folder), and no argument reopens the last vault. This is what a desktop
-/// entry or a file manager passes when the app is chosen for a note.
+/// contains the note (the nearest folder with `.anima` or the legacy config
+/// folder, or the note's own folder), and no argument reopens the last vault.
+/// This is what a desktop entry or a file manager passes when the app is
+/// chosen for a note.
 fn vault_and_note(arg: Option<PathBuf>) -> (Option<PathBuf>, Option<String>) {
     let Some(path) = arg else { return (config::last_vault(), None) };
     let path = dunce::canonicalize(&path).unwrap_or(path);
@@ -63,7 +64,7 @@ fn vault_and_note(arg: Option<PathBuf>) -> (Option<PathBuf>, Option<String>) {
     }
     let mut root = path.parent();
     while let Some(dir) = root {
-        if dir.join(".obsidian").is_dir() {
+        if ateliet_core::vault::has_config_dir(dir) {
             return (Some(dir.to_path_buf()), Some(ateliet_core::vault::rel_path(dir, &path)));
         }
         root = dir.parent();

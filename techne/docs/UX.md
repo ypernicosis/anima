@@ -69,7 +69,7 @@ observações honestas:
 - `1`..`5` não trocam de estúdio no editor de modelo, porque lá `1`/`2`/`3`
   são modos de seleção do blender. é uma exceção deliberada, não um bug.
 - a faixa `continuar` guarda o último toque em
-  `.obsidian/techne/hub.json`. sem esse arquivo, ela cai na obra com `updated`
+  `.anima/techne/hub.json`. sem esse arquivo, ela cai na obra com `updated`
   mais recente e, sem obra, no arquivo de estúdio com `mtime` mais recente.
 - a contagem de ações não mede o tempo de mira; por isso a coluna de ganho
   registra quando a varredura sumiu, mesmo com o mesmo número de cliques.
@@ -110,11 +110,19 @@ observações honestas:
   `kit::group`; «excluir a obra» afastada, em `danger_quiet`, com dois
   cliques; «nova obra» cancela com `esc`; «enviar para obra» ordena por
   `updated` e aceita `esc`/`enter`; trilho 32 px e olho 28 px.
-- **dev** (`studios/dev.rs`): paleta com `↑/↓`/PgUp/PgDn e `enter` sobre o
-  item selecionado; consulta vazia com 5 comandos fixos + até 7 + «mais N»;
+- **dev** (`studios/dev.rs`, `studios/dev/jogo3d.rs`): três áreas no
+  seletor superior — `engine` (workspaces `jogo 3d` e `cidade cinemática`),
+  `ide` e `pcb`; paleta com `↑/↓`/PgUp/PgDn e `enter` sobre o item
+  selecionado; consulta vazia com 5 comandos fixos + até 7 + «mais N»;
   `⌘P`/`⇧⌘P` abrem a paleta; `exit_dialog` salva com `enter`; `esc` sai da
-  ferramenta e limpa a seleção; «apagar nó» foi para o menu de contexto com
-  confirmação em dois cliques; `play` na ponta direita do `jogo`.
+  ferramenta e limpa a seleção; no Jogo 3D o `play` fica na barra da cena
+  (`f5` jogar, `f6` pausar/seguir, `f8` parar) e «apagar nó e filhos» usa
+  confirmação em dois cliques. O diálogo de saída inclui o projeto 3D
+  ("projeto 3D") quando sujo; salvar um projeto novo sem caminho grava em
+  `<cofre>/Dev/jogo3d/projeto.tanima`, e descartar recarrega o salvo (ou o
+  starter limpo). Exportar bundle escolhe a pasta-pai e cria uma subpasta
+  única `<slug>-anima-game`; o starter do play usa a câmera de acompanhamento
+  (`camera.active = false`), com a câmera ativa de nó tendo prioridade.
 - **cinema** (`studios/cinema.rs`): um só botão de exportar preenchido (barra
   × fila conforme a aba); faixa `done_row` «filme exportado» com «abrir» e
   «mostrar na pasta»; transporte 32/28, timeline 28, olho 24; composição nova
@@ -153,10 +161,50 @@ observações honestas:
 - **áudio**: render FL (pgrep/preparo de pastas) dentro da thread; parada de
   gravação assíncrona (`StopJob` + `try_wait` no poll, deadline 2 s);
   `done_row` «render do FL pronto» em `plugins_ui.rs`.
-- **dev**: esquema com 6 chips fixos + `glyph_menu` «mais símbolos…» (12 no
-  total), contadores no tooltip; GLSL e «como usar» em «detalhes técnicos
-  (GLSL)» fechado; aba «assetlib» → «luz»; teste dos 6 símbolos.
+- **dev**: esquema (PCB) com 6 chips fixos + `glyph_menu` «mais símbolos…»
+  (12 no total), contadores no tooltip; a antiga aba de luz de sprite saiu do
+  dev (segue no cinema); testes dos 6 símbolos e do novo Jogo 3D (`.tanima`/
+  `.tcena`/`.tmat`, preview CPU, play e bundle `anima.game` v2).
+- **modelagem** (`studios/model.rs`): todos os workspaces ativos — render
+  com presets de resolução, AA 1x/2x/4x, fundo escuro/claro/transparente,
+  prévia em worker limitada a 960 px e `salvar PNG…` em worker com gravação
+  atômica; rail com faca (`K`) no lugar do botão «em breve»; modificador
+  booleano com chips de operação e combo de alvo; menu arquivo exporta `.glb`;
+  escultura com os seis pincéis.
 - **scriptorium e tracker**: «novo livro» só é primário com a estante vazia;
   «focar» do cabeçalho da obra vira `kit::button` (o primário é «focar nesta
   etapa»).
 - **vault core**: `write_atomic_bytes` com `sync_all` + `sync_dir`.
+
+## 7. pcb (fase 2)
+
+- **três palcos, quatro abas**: `esquema · placa · montagem` na barra do
+  projeto; inspetor com `objeto · redes · camadas · verificação`; biblioteca
+  (`B`/`A`) e simulação (`F6`) em drawers; `fabricar…` abre uma folha de
+  pré-voo e saída. O chip de verificação na barra mostra erros/avisos e leva
+  ao painel; clicar num achado chama `go_to_finding` (seleciona, centraliza e
+  marca o lugar).
+- **teclado**: `⌘K`/`⌘P` busca unificada (`>` comando, `@` peça, `#` rede,
+  `!` problema, `/` menu); `⌘Z`/`⇧⌘Z` undo/redo de esquema+placa+regras;
+  `⌘S` salva; `F8` revisa/atualiza a placa; `W` fio, `L` rótulo, `A`
+  biblioteca/pegada, `X` trilha, `V` via (na rota: via + troca de camada),
+  `R` gira, `PgUp`/`PgDn` camada ativa, `Del` apaga, `F` enquadra, `Esc`
+  cancela gesto/ferramenta e depois limpa a seleção; roda = zoom no ponteiro,
+  botão do meio ou `Espaço`+arrastar = pan. Na montagem, `↑/↓` navega e
+  `Espaço` marca soldado.
+- **revisão antes de aplicar**: `atualizar placa` (F8), importar KiCad e novo
+  projeto mostram folha com o que muda; `Enter` aplica, `Esc` cancela;
+  pegadas fora do esquema são mantidas. Novo/importar copiam o PCB atual para
+  `Dev/backups/<data>-pcb/` antes de substituir.
+- **autosave e undo**: cada edição aplicada agenda autosave atômico (300 ms)
+  com indicador `salvo/salvando…/não salvou`; campos do inspetor confirmam no
+  blur/Enter e viram um passo de undo; cancelar rota/fio restaura o estado
+  anterior.
+- **estados**: vazio do esquema aponta `A`/`⌘K`; placa vazia aponta `F8`;
+  verificação distingue `desatualizado`, `sem resultados`, `tudo em ordem` e
+  `relatório parcial` (zonas preservadas); simulação lista o que não suporta
+  e mostra o motivo do erro; fabricação mostra pré-voo e `done_row` com
+  `abrir pasta`.
+- **dados**: ver [PCB.md](PCB.md) e [FORMATOS.md](FORMATOS.md). Limitações da
+  fase 2 (sem zonas editáveis, arcos, >2 camadas, autorouter, import
+  `.kicad_sch`, Gerber viewer ou 3D) estão declaradas em [PCB.md](PCB.md).

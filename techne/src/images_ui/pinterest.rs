@@ -38,7 +38,7 @@ impl ImagesState {
     fn data_dir(&self) -> PathBuf {
         match &self.shared {
             Some(h) => h.data(),
-            None => self.root.join(".obsidian").join("ateliet"),
+            None => techne_core::vault::config_dir(&self.root).join("ateliet"),
         }
     }
 

@@ -136,7 +136,7 @@ impl Pictures {
         let root = self.root.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let index_path = root.join(".obsidian/ateliet/images/index.bin");
+            let index_path = ateliet_core::vault::config_dir(&root).join("ateliet/images/index.bin");
             let mut index = images::Index::load(&index_path, "", 0);
             let found = images::scan(&[images::Source::vault(root)]);
             let entries = index.update_from_scan(&found);

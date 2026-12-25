@@ -13,41 +13,80 @@ pub const fn v3(x: f32, y: f32, z: f32) -> V3 {
 
 impl std::ops::Add for V3 {
     type Output = V3;
-    fn add(self, o: V3) -> V3 { v3(self.x + o.x, self.y + o.y, self.z + o.z) }
+    fn add(self, o: V3) -> V3 {
+        v3(self.x + o.x, self.y + o.y, self.z + o.z)
+    }
 }
 impl std::ops::Sub for V3 {
     type Output = V3;
-    fn sub(self, o: V3) -> V3 { v3(self.x - o.x, self.y - o.y, self.z - o.z) }
+    fn sub(self, o: V3) -> V3 {
+        v3(self.x - o.x, self.y - o.y, self.z - o.z)
+    }
 }
 impl std::ops::Mul<f32> for V3 {
     type Output = V3;
-    fn mul(self, s: f32) -> V3 { v3(self.x * s, self.y * s, self.z * s) }
+    fn mul(self, s: f32) -> V3 {
+        v3(self.x * s, self.y * s, self.z * s)
+    }
 }
 impl std::ops::Mul<V3> for V3 {
     type Output = V3;
-    fn mul(self, o: V3) -> V3 { v3(self.x * o.x, self.y * o.y, self.z * o.z) }
+    fn mul(self, o: V3) -> V3 {
+        v3(self.x * o.x, self.y * o.y, self.z * o.z)
+    }
 }
 impl std::ops::AddAssign for V3 {
-    fn add_assign(&mut self, o: V3) { self.x += o.x; self.y += o.y; self.z += o.z; }
+    fn add_assign(&mut self, o: V3) {
+        self.x += o.x;
+        self.y += o.y;
+        self.z += o.z;
+    }
 }
 impl std::ops::MulAssign<f32> for V3 {
-    fn mul_assign(&mut self, s: f32) { self.x *= s; self.y *= s; self.z *= s; }
+    fn mul_assign(&mut self, s: f32) {
+        self.x *= s;
+        self.y *= s;
+        self.z *= s;
+    }
 }
 impl std::ops::Neg for V3 {
     type Output = V3;
-    fn neg(self) -> V3 { v3(-self.x, -self.y, -self.z) }
+    fn neg(self) -> V3 {
+        v3(-self.x, -self.y, -self.z)
+    }
 }
 
 impl V3 {
-    pub fn dot(self, o: V3) -> f32 { self.x * o.x + self.y * o.y + self.z * o.z }
-    pub fn cross(self, o: V3) -> V3 {
-        v3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
+    pub fn dot(self, o: V3) -> f32 {
+        self.x * o.x + self.y * o.y + self.z * o.z
     }
-    pub fn len(self) -> f32 { self.dot(self).sqrt() }
-    pub fn norm(self) -> V3 { let l = self.len(); if l > 1e-20 { self * (1.0 / l) } else { self } }
-    pub fn lerp(self, o: V3, t: f32) -> V3 { self + (o - self) * t }
-    pub fn maxc(self, m: f32) -> V3 { v3(self.x.max(m), self.y.max(m), self.z.max(m)) }
-    pub fn to_arr(self) -> [f32; 3] { [self.x, self.y, self.z] }
+    pub fn cross(self, o: V3) -> V3 {
+        v3(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
+    }
+    pub fn len(self) -> f32 {
+        self.dot(self).sqrt()
+    }
+    pub fn norm(self) -> V3 {
+        let l = self.len();
+        if l > 1e-20 {
+            self * (1.0 / l)
+        } else {
+            self
+        }
+    }
+    pub fn lerp(self, o: V3, t: f32) -> V3 {
+        self + (o - self) * t
+    }
+    pub fn maxc(self, m: f32) -> V3 {
+        v3(self.x.max(m), self.y.max(m), self.z.max(m))
+    }
+    pub fn to_arr(self) -> [f32; 3] {
+        [self.x, self.y, self.z]
+    }
 }
 
 /// Row-major 4x4. `Mul` composes like matrix*matrix with column vectors.
@@ -57,13 +96,18 @@ pub struct M4 {
 }
 
 impl Default for M4 {
-    fn default() -> Self { M4::identity() }
+    fn default() -> Self {
+        M4::identity()
+    }
 }
 
 impl M4 {
     pub fn identity() -> M4 {
         let mut m = [0.0f32; 16];
-        m[0] = 1.0; m[5] = 1.0; m[10] = 1.0; m[15] = 1.0;
+        m[0] = 1.0;
+        m[5] = 1.0;
+        m[10] = 1.0;
+        m[15] = 1.0;
         M4 { m }
     }
     pub fn from_cols(c: [[f32; 4]; 4]) -> M4 {
@@ -79,7 +123,9 @@ impl M4 {
     pub fn col(&self, i: usize) -> [f32; 4] {
         [self.m[i], self.m[4 + i], self.m[8 + i], self.m[12 + i]]
     }
-    pub fn at(&self, r: usize, c: usize) -> f32 { self.m[r * 4 + c] }
+    pub fn at(&self, r: usize, c: usize) -> f32 {
+        self.m[r * 4 + c]
+    }
 
     pub fn mul(&self, o: &M4) -> M4 {
         let mut r = [0.0f32; 16];
@@ -120,40 +166,74 @@ impl M4 {
         let m = &self.m;
         let mut inv = [0.0f32; 16];
         inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
-            + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+            + m[9] * m[7] * m[14]
+            + m[13] * m[6] * m[11]
+            - m[13] * m[7] * m[10];
         inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15]
-            - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+            - m[8] * m[7] * m[14]
+            - m[12] * m[6] * m[11]
+            + m[12] * m[7] * m[10];
         inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15]
-            + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+            + m[8] * m[7] * m[13]
+            + m[12] * m[5] * m[11]
+            - m[12] * m[7] * m[9];
         inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14]
-            - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+            - m[8] * m[6] * m[13]
+            - m[12] * m[5] * m[10]
+            + m[12] * m[6] * m[9];
         inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15]
-            - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+            - m[9] * m[3] * m[14]
+            - m[13] * m[2] * m[11]
+            + m[13] * m[3] * m[10];
         inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15]
-            + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+            + m[8] * m[3] * m[14]
+            + m[12] * m[2] * m[11]
+            - m[12] * m[3] * m[10];
         inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15]
-            - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+            - m[8] * m[3] * m[13]
+            - m[12] * m[1] * m[11]
+            + m[12] * m[3] * m[9];
         inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14]
-            + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+            + m[8] * m[2] * m[13]
+            + m[12] * m[1] * m[10]
+            - m[12] * m[2] * m[9];
         inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15]
-            + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+            + m[5] * m[3] * m[14]
+            + m[13] * m[2] * m[7]
+            - m[13] * m[3] * m[6];
         inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15]
-            - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+            - m[4] * m[3] * m[14]
+            - m[12] * m[2] * m[7]
+            + m[12] * m[3] * m[6];
         inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15]
-            + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+            + m[4] * m[3] * m[13]
+            + m[12] * m[1] * m[7]
+            - m[12] * m[3] * m[5];
         inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14]
-            - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+            - m[4] * m[2] * m[13]
+            - m[12] * m[1] * m[6]
+            + m[12] * m[2] * m[5];
         inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11]
-            - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+            - m[5] * m[3] * m[10]
+            - m[9] * m[2] * m[7]
+            + m[9] * m[3] * m[6];
         inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11]
-            + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+            + m[4] * m[3] * m[10]
+            + m[8] * m[2] * m[7]
+            - m[8] * m[3] * m[6];
         inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11]
-            - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+            - m[4] * m[3] * m[9]
+            - m[8] * m[1] * m[7]
+            + m[8] * m[3] * m[5];
         inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10]
-            + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+            + m[4] * m[2] * m[9]
+            + m[8] * m[1] * m[6]
+            - m[8] * m[2] * m[5];
         let det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
         let idet = if det.abs() > 1e-20 { 1.0 / det } else { 0.0 };
-        for v in inv.iter_mut() { *v *= idet; }
+        for v in inv.iter_mut() {
+            *v *= idet;
+        }
         M4 { m: inv }
     }
 
@@ -165,10 +245,22 @@ impl M4 {
         let (wx, wy, wz) = (w * x2, w * y2, w * z2);
         M4 {
             m: [
-                (1.0 - (yy + zz)) * s.x, (xy - wz) * s.x, (xz + wy) * s.x, t.x,
-                (xy + wz) * s.y, (1.0 - (xx + zz)) * s.y, (yz - wx) * s.y, t.y,
-                (xz - wy) * s.z, (yz + wx) * s.z, (1.0 - (xx + yy)) * s.z, t.z,
-                0.0, 0.0, 0.0, 1.0,
+                (1.0 - (yy + zz)) * s.x,
+                (xy - wz) * s.y,
+                (xz + wy) * s.z,
+                t.x,
+                (xy + wz) * s.x,
+                (1.0 - (xx + zz)) * s.y,
+                (yz - wx) * s.z,
+                t.y,
+                (xz - wy) * s.x,
+                (yz + wx) * s.y,
+                (1.0 - (xx + yy)) * s.z,
+                t.z,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
             ],
         }
     }
@@ -179,10 +271,22 @@ impl M4 {
         let u = s.cross(f);
         M4 {
             m: [
-                s.x, s.y, s.z, -s.dot(eye),
-                u.x, u.y, u.z, -u.dot(eye),
-                -f.x, -f.y, -f.z, f.dot(eye),
-                0.0, 0.0, 0.0, 1.0,
+                s.x,
+                s.y,
+                s.z,
+                -s.dot(eye),
+                u.x,
+                u.y,
+                u.z,
+                -u.dot(eye),
+                -f.x,
+                -f.y,
+                -f.z,
+                f.dot(eye),
+                0.0,
+                0.0,
+                0.0,
+                1.0,
             ],
         }
     }
@@ -192,10 +296,8 @@ impl M4 {
         let m = &self.m;
         let r = M4 {
             m: [
-                m[0], m[4], m[8], 0.0,
-                m[1], m[5], m[9], 0.0,
-                m[2], m[6], m[10], 0.0,
-                0.0, 0.0, 0.0, 1.0,
+                m[0], m[4], m[8], 0.0, m[1], m[5], m[9], 0.0, m[2], m[6], m[10], 0.0, 0.0, 0.0,
+                0.0, 1.0,
             ],
         };
         let mut t = r;
@@ -209,10 +311,22 @@ impl M4 {
         let f = 1.0 / (fovy_deg.to_radians() * 0.5).tan();
         M4 {
             m: [
-                f / aspect, 0.0, 0.0, 0.0,
-                0.0, f, 0.0, 0.0,
-                0.0, 0.0, (far + near) / (near - far), 2.0 * far * near / (near - far),
-                0.0, 0.0, -1.0, 0.0,
+                f / aspect,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                f,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                (far + near) / (near - far),
+                2.0 * far * near / (near - far),
+                0.0,
+                0.0,
+                -1.0,
+                0.0,
             ],
         }
     }
@@ -220,10 +334,22 @@ impl M4 {
     pub fn ortho(l: f32, r: f32, b: f32, t: f32, n: f32, f: f32) -> M4 {
         M4 {
             m: [
-                2.0 / (r - l), 0.0, 0.0, -(r + l) / (r - l),
-                0.0, 2.0 / (t - b), 0.0, -(t + b) / (t - b),
-                0.0, 0.0, -2.0 / (f - n), -(f + n) / (f - n),
-                0.0, 0.0, 0.0, 1.0,
+                2.0 / (r - l),
+                0.0,
+                0.0,
+                -(r + l) / (r - l),
+                0.0,
+                2.0 / (t - b),
+                0.0,
+                -(t + b) / (t - b),
+                0.0,
+                0.0,
+                -2.0 / (f - n),
+                -(f + n) / (f - n),
+                0.0,
+                0.0,
+                0.0,
+                1.0,
             ],
         }
     }
@@ -256,6 +382,8 @@ pub fn quat_slerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
         a[2] * ca + bb[2] * cb,
         a[3] * ca + bb[3] * cb,
     ];
-    let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3]).sqrt().max(1e-9);
+    let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3])
+        .sqrt()
+        .max(1e-9);
     [r[0] / l, r[1] / l, r[2] / l, r[3] / l]
 }

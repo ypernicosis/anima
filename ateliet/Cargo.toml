@@ -4,7 +4,7 @@ members = [".", "core"]
 [package]
 name = "ateliet"
 version = "0.2.0"
-description = "A minimal, Obsidian-compatible markdown workshop"
+description = "A minimal, Anima-compatible markdown workshop"
 build = "build.rs"
 edition = "2021"
 default-run = "ateliet"

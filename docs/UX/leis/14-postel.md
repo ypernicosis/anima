@@ -3,6 +3,11 @@
 > prescrição do vídeo: **previna erros de forma proativa**. em uma linha: seja liberal no que aceita (quando o sentido continua claro), conservador no que
 > envia. origem em jon postel (RFC 761, 1980), traduzida para UI por yablonski (*laws of ux*, cap. 5). auditoria de 2026-12-20 sobre `crates/anima`, `ateliet/`
 > e `techne/`; nada aqui foi medido em teste com usuários ainda.
+>
+> **nota (24/12/2026):** as referências a `studios/dev/game.rs` e `game/*`
+> abaixo são da auditoria original; esse fluxo 2D foi removido e substituído
+> pelo workspace Jogo 3D (`studios/dev/jogo3d.rs`) da Engine 3D. O princípio de
+> Postel continua valendo para o código atual.
 
 ## 1. o que é
 
@@ -86,7 +91,7 @@ config/JSON/CLI = 0; (c) idempotência: `norm(norm(x)) == norm(x)`; (d) toda men
    == 6` depois de `trim_start_matches('#')`: `"aééa"` tem 6 bytes, não tem fronteira de char em 2, e o load de `appearance.json` (`techne/src/config.rs:165`,
    `ateliet/src/config.rs:186`) panica em vez de cair no azul padrão. `techne_core::moodboard::parse_hex` (`techne/core/src/moodboard.rs:285-288`) valida
    `is_ascii_hexdigit` e é seguro; nenhum dos dois aceita `#fff` nem `#rrggbbaa`.
-9. **JSON inválido em `dev.json` e em `.obsidian/*.json`.** `techne/src/studios/dev.rs:542-545` faz `read_to_string(...).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()` e `save()` (`dev.rs:674-698`) reescreve `Cfg` por cima: pasta, comando e modo somem. no vault, `VaultConfig::read` devolve `Value::Null`
+9. **JSON inválido em `dev.json` e em `.anima/*.json`.** `techne/src/studios/dev.rs:542-545` faz `read_to_string(...).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()` e `save()` (`dev.rs:674-698`) reescreve `Cfg` por cima: pasta, comando e modo somem. no vault, `VaultConfig::read` devolve `Value::Null`
    (`techne/src/config.rs:95`, `ateliet/src/config.rs:109`) e `merge` troca o arquivo corrompido por `{}` (`techne/src/config.rs:101-103`,
    `ateliet/src/config.rs:117-119`), apagando as chaves que não conhece.
 10. **`TECHNE_DEV_TAB=Código` é ignorado.** `apply_legacy_tab` usa `t.trim().to_ascii_lowercase()` (`techne/src/studios/dev.rs:636`), então `"Código"` vira

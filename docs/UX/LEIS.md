@@ -120,7 +120,7 @@ cargo fmt --all --check (workspace raiz)                ok
   `refresh` síncrono no techne; o hub ainda faz um `stat` por quadro para
   `Bridge::found()` (binário do ateliet); a gravação de sessão do techne e o
   estado dos estúdios ainda não têm debounce; o `--continue` do techne só
-  retoma o que está em `.obsidian/techne/hub.json`.
+  retoma o que está em `.anima/techne/hub.json`.
 - **tokens e raios** (semelhança): `design/TOKENS.md` pede raio 2 em
   controles; os kits usam raio 7 (`BTN_RADIUS`/`CHIP_RADIUS`) e raio 8 em
   poucos contêineres. unificar raios/cores ao `TOKENS.md` fica para uma

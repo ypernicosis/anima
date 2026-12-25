@@ -42,7 +42,7 @@ misturadas com a imagem original pela intensidade.
   (512 no Condado) e ampliadas com NEAREST; as do Zeron usam o módulo
   `parallax.rs` e as imagens em camadas. 12 fps.
 - **Imagem/GIF**: o crate `image`; GIF animado com os atrasos do arquivo. A
-  imagem escolhida é copiada para `.obsidian/ateliet/wallpaper/` (como o
+  imagem escolhida é copiada para `.anima/ateliet/wallpaper/` (como o
   `wallpaper.keep` do Zeron), para o original poder mudar de lugar ou sumir;
   a cópia antiga é apagada quando outra imagem a substitui ou o fundo é
   removido.
@@ -104,7 +104,7 @@ texto miúdo continuar legível.
 
 ## Onde ficam as configurações
 
-`.obsidian/ateliet/wallpaper.json`:
+`.anima/ateliet/wallpaper.json`:
 
 ```json
 {

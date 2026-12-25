@@ -73,7 +73,7 @@ sólido: **espera perceptível quebra o fluxo; abaixo do limiar, o usuário cont
   **a3 · o padrão certo já existe:** `poll_update` (`main.rs:1019-1044` drena com `try_recv`; `1072` pede repaint em
   120 ms); falta só progresso fracionário no canal.
 - **a4 · partida síncrona.** `Config::load()` (`main.rs:51`) → `legacy_vault()` (`anima-core/src/lib.rs:673-702`) lê
-  configs antigas e varre `Documents` (`read_dir` + teste `.obsidian`); `Anima::new` (`main.rs:811-812`) chama
+  configs antigas e varre `Documents` (`read_dir` + teste `.anima`); `Anima::new` (`main.rs:811-812`) chama
   `discover` duas vezes (env, `current_exe`, `~/Applications`, `/Applications`, `Programs`, `PATH`; `lib.rs:290-328`).
 - **a5 · botões sem estado pressionado.** `paint_button` (`main.rs:683-743`) só recebe `hover: bool` e escolhe a cor
   por `enabled/primary/hover` (`707-727`), sem `is_pointer_button_down_on()`: vale para "abrir" (`1410-1425`),

@@ -1,0 +1,71 @@
+[gd_scene format=3 uid="uid://colisoesmain"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_1"]
+size = Vector3(1, 2, 3)
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_1"]
+radius = 0.75
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1"]
+radius = 0.4
+height = 1.6
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_1"]
+radius = 0.3
+height = 2.4
+
+[sub_resource type="WorldBoundaryShape3D" id="WorldBoundaryShape3D_1"]
+plane = Plane(0, 1, 0, 0)
+
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_1"]
+points = PackedVector3Array(0, 0, 0, 1, 0, 0, 0, 1, 0)
+
+[sub_resource type="ConcavePolygonShape3D" id="ConcavePolygonShape3D_1"]
+faces = PackedVector3Array(0, 0, 0, 1, 0, 0, 0, 1, 0)
+
+[sub_resource type="SeparationRayShape3D" id="SeparationRayShape3D_1"]
+length = 2.0
+slide_on_slope = true
+
+[node name="Main" type="Node3D"]
+
+[node name="Caixa" type="CollisionShape3D" parent="."]
+shape = SubResource("BoxShape3D_1")
+
+[node name="Esfera" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape3D_1")
+
+[node name="Capsula" type="CollisionShape3D" parent="."]
+shape = SubResource("CapsuleShape3D_1")
+
+[node name="Cilindro" type="CollisionShape3D" parent="."]
+shape = SubResource("CylinderShape3D_1")
+
+[node name="Limite" type="CollisionShape3D" parent="."]
+shape = SubResource("WorldBoundaryShape3D_1")
+
+[node name="Convexo" type="CollisionShape3D" parent="."]
+shape = SubResource("ConvexPolygonShape3D_1")
+
+[node name="Concavo" type="CollisionShape3D" parent="."]
+shape = SubResource("ConcavePolygonShape3D_1")
+
+[node name="Raio" type="CollisionShape3D" parent="."]
+shape = SubResource("SeparationRayShape3D_1")
+
+[node name="Camera" type="Camera3D" parent="."]
+projection = 1
+size = 4.5
+fov = 50.0
+near = 0.1
+far = 600.0
+current = true
+
+[node name="Lanterna" type="SpotLight3D" parent="."]
+light_color = Color(1, 0.9, 0.8, 1)
+light_energy = 2.5
+shadow_enabled = true
+spot_range = 15.0
+spot_angle = 32.0
+spot_attenuation = 1.0
+spot_angle_attenuation = 0.5

@@ -1,5 +1,5 @@
 //! Storyboards on a page, each as one thing: a span of its timeline as an
-//! animation (an animated PNG, which Obsidian plays too, and the Journal
+//! animation (an animated PNG, which Anima plays too, and the Journal
 //! plays on the page) or one of its frames as a picture. The span is cut by
 //! frame or by time in a small window with the storyboard playing in it. The
 //! item remembers where it came from (`storyboard`, `de`, `ate`, `animado`),

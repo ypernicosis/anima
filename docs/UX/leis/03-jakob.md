@@ -6,7 +6,7 @@
 
 ## 1. o que é
 
-**definição.** «os usuários passam a maior parte do tempo em outros sites. isso significa que preferem que o seu site funcione do mesmo jeito que todos os outros que já conhecem» (nielsen, 2000, tradução nossa). em desktop, troque «sites» por «apps»: ninguém chega ao ateliet ou ao techne zerado; chega com o finder, o navegador, o obsidian, o godot, o zed e o blender nos dedos.
+**definição.** «os usuários passam a maior parte do tempo em outros sites. isso significa que preferem que o seu site funcione do mesmo jeito que todos os outros que já conhecem» (nielsen, 2000, tradução nossa). em desktop, troque «sites» por «apps»: ninguém chega ao ateliet ou ao techne zerado; chega com o finder, o navegador, o anima, o godot, o zed e o blender nos dedos.
 
 **origem.** nielsen formulou a lei em 2000, no artigo *end of web design*, como «jakob's law of the internet user experience». ele insiste que não é lei votada nem invenção de lista: «descreve como as coisas são» (vídeo da nng, 2017). em 2023 reafirmou que vale para qualquer domínio em que a pessoa usa muitos apps diferentes — o seu é só mais um.
 
@@ -25,7 +25,7 @@ convenções de desktop (macos primeiro; entre parênteses, onde o app de refer�
 | desfazer / refazer | ⌘Z / ⇧⌘Z (blender, zed, godot) | o usuário testa sem medo |
 | buscar | ⌘F; no projeto ⇧⌘F (zed, godot) | mesma tecla em todo app |
 | preferências | ⌘, (godot, zed, blender) | um só lugar para configurar |
-| fechar aba / arquivo | ⌘W (godot, zed, obsidian) | fecha o que está na frente |
+| fechar aba / arquivo | ⌘W (godot, zed, anima) | fecha o que está na frente |
 | cancelar / voltar | esc fecha modal, cancela ferramenta, limpa seleção (kicad) | saída de emergência sempre viva |
 | confirmar | enter dispara a ação primária (abrir, salvar, criar) | o botão primário é o default |
 | mover foco | tab / ⇧tab, com anel de foco visível | teclado alcança tudo |
@@ -36,7 +36,7 @@ convenções de desktop (macos primeiro; entre parênteses, onde o app de refer�
 
 apps que a casa imita (o «outro site» de quem usa a suíte):
 
-- **obsidian (ateliet):** ⌘P comandos, ⌘O ir para arquivo, ⌘, opções, ⌘F buscar, ⌘W fechar aba, menu de contexto no clique direito. o ateliet já segue quase tudo (`ateliet/src/commands.rs:129-148`).
+- **anima (ateliet):** ⌘P comandos, ⌘O ir para arquivo, ⌘, opções, ⌘F buscar, ⌘W fechar aba, menu de contexto no clique direito. o ateliet já segue quase tudo (`ateliet/src/commands.rs:129-148`).
 - **godot (dev/jogo):** f5 roda o projeto, f6 a cena, f8 para; abas 2d/3d/script/assetlib; árvore + inspetor + saída; paleta ⇧⌘P. no mac o godot remapeia play para ⌘B; a suíte mantém f5/f6/f8 e ensina no tooltip (`techne/src/studios/dev.rs:1642-1658`) — divergência visível, aceitável.
 - **zed (dev/código):** ⇧⌘P paleta, ⌘P ir para arquivo, ⌘F buscar, ⇧⌘F buscar no projeto, ⌘S salvar, ⌘` terminal, ⌘, opções.
 - **kicad (dev/placa):** esc cancela a ferramenta ativa e volta à seleção; outro esc limpa a seleção; x roteia trilha, a adiciona símbolo, w desenha fio; clique direito abre contexto.
@@ -46,7 +46,7 @@ apps que a casa imita (o «outro site» de quem usa a suíte):
 critérios mensuráveis (medidos por leitura hoje):
 
 - **70** linhas com `Ctrl+` literal em strings de `ateliet/src`, `techne/src` e `crates/anima/src` (26 + 44 + 0); `format_shortcut` aparece 10 vezes e só em paletas e configurações. num mac, menu dizendo «Ctrl+C» está errado: o reflexo é ⌘C. meta: **0**.
-- **2** atalhos para a mesma paleta: ⌘P no ateliet e nas notas (`ateliet/src/commands.rs:465-468`), ⇧⌘P no dev (`techne/src/studios/dev.rs:2832-2833`). cada app copia a sua referência (obsidian usa ⌘P; zed e godot, ⇧⌘P), mas dentro da suíte a mesma paleta troca de tecla conforme o estúdio. meta: aceitar as duas nos dois lugares.
+- **2** atalhos para a mesma paleta: ⌘P no ateliet e nas notas (`ateliet/src/commands.rs:465-468`), ⇧⌘P no dev (`techne/src/studios/dev.rs:2832-2833`). cada app copia a sua referência (anima usa ⌘P; zed e godot, ⇧⌘P), mas dentro da suíte a mesma paleta troca de tecla conforme o estúdio. meta: aceitar as duas nos dois lugares.
 - **0** chamadas a `widget_info` em ateliet e techne: botões e linhas pintados à mão não têm rótulo de acessibilidade.
 - meta de aceite: todo modal fecha com esc e confirma com enter; toda paleta aceita ↑↓/enter/esc; todo ícone crítico tem tooltip com a tecla quando houver.
 
@@ -74,7 +74,7 @@ sinais de que a lei está sendo violada (procure em qualquer tela nova):
 **o que já fala jakob:**
 
 - **anima, teclado do lançador:** `1` ateliet, `2` techne, enter abre, `t` tema, esc sai (`crates/anima/src/main.rs:1681-1707`), tudo escrito no rodapé (`:1601`); duplo clique no cartão abre (`:1426-1428`) e o botão diz «abrir  ↵» (`:1414`). o modal de atualização fecha por `modal.should_close()` (`:1190`). bom.
-- **ateliet, atalhos padrão:** ⌘N, ⌘E, ⌘S, ⌘W, ⌘F, ⌥⌘F, ⇧⌘F, ⌘O, **⌘,**, ⌘⇧J, ⌘⇧T, ⌃tab/⌃⇧tab (`ateliet/src/commands.rs:126-150`). o editor ainda aceita `hotkeys.json` no formato do obsidian (`:225-247`).
+- **ateliet, atalhos padrão:** ⌘N, ⌘E, ⌘S, ⌘W, ⌘F, ⌥⌘F, ⇧⌘F, ⌘O, **⌘,**, ⌘⇧J, ⌘⇧T, ⌃tab/⌃⇧tab (`ateliet/src/commands.rs:126-150`). o editor ainda aceita `hotkeys.json` no formato do anima (`:225-247`).
 - **ateliet, paleta modelo:** ↑↓ (`:641-646`), enter executa e consome a tecla (`:773-782`), esc fecha (`:649`), atalhos como keycaps via `format_shortcut` (`:584-590`), rodapé «↑↓ navegar · ↵ executar · esc fechar» (`:758-767`). é a referência interna a copiar.
 - **ateliet, diálogos e gestos:** `ask_dialog` confirma com enter e cancela com esc (`ateliet/src/panels.rs:1681-1686`); esc fecha configurações (`:1758`, tooltip `:1793`), limpa seleção na árvore (`:420-422`) e fecha busca (`ateliet/src/commands.rs:459-463`); clique do meio fecha aba (`ateliet/src/panels.rs:1311-1313`).
 - **techne, índice que ensina:** «1–5 abrem direto» (`techne/src/studios/home.rs:650`), hub consome `1..5`, enter/c e n (`:714-753`), rodapé em keycaps (`:542-551`, `techne/src/studios/chrome.rs:153-197`), «o número é o atalho» (`home.rs:246`); esc volta da obra (`home.rs:790-796`, rodapé `:805`).

@@ -5,7 +5,7 @@
 //! Keys are vault-relative paths (`Anexos/gato.jpg`) for pictures inside the
 //! vault and absolute paths for pictures in external folders. Everything
 //! derived from a picture is rebuildable; only the vectors are expensive, so
-//! they are kept in the vault (`.obsidian/ateliet/images/index.bin`) and
+//! they are kept in the vault (`.anima/ateliet/images/index.bin`) and
 //! survive renames through the content digest.
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
@@ -131,7 +131,7 @@ pub fn describe(source: &Source, abs: &Path) -> Option<Found> {
     Some(Found { key, abs: abs.to_path_buf(), folder, mtime, created, size: meta.len(), external: source.external, origin: source.origin })
 }
 
-/// Every picture under the sources. Dot-folders (`.obsidian`, `.trash`,
+/// Every picture under the sources. Dot-folders (`.anima`, `.trash`,
 /// `.git` …) and `node_modules` are skipped, like the vault listing does.
 pub fn scan(sources: &[Source]) -> Vec<Found> {
     let mut out: Vec<Found> = sources
@@ -564,10 +564,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ateliet-scan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Anexos")).unwrap();
-        fs::create_dir_all(dir.join(".obsidian")).unwrap();
+        let config = dir.join(crate::vault::CONFIG_DIR);
+        fs::create_dir_all(&config).unwrap();
         let img = DynamicImage::new_rgb8(30, 20);
         img.save(dir.join("Anexos/a.png")).unwrap();
-        img.save(dir.join(".obsidian/hidden.png")).unwrap();
+        img.save(config.join("hidden.png")).unwrap();
         fs::write(dir.join("note.md"), "x").unwrap();
         let found = scan(&[Source::vault(dir.clone())]);
         assert_eq!(found.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), vec!["Anexos/a.png"]);

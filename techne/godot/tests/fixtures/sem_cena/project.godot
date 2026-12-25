@@ -1,0 +1,8 @@
+; Projeto sem nenhuma cena .tscn.
+
+config_version=5
+
+[application]
+
+config/name="Sem Cena"
+run/main_scene="res://nao_existe.tscn"

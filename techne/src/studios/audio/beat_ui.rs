@@ -65,7 +65,7 @@ impl Audio {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
         ui.add_space(10.0);
-        ui.label(egui::RichText::new("Cada passo é um sample do cofre. Toque com o botão acima e monte um beat de quatro trilhas;\no arquivo é salvo em .obsidian/techne/beat.json e fica para a próxima sessão.").size(11.5).color(p.faint));
+        ui.label(egui::RichText::new("Cada passo é um sample do cofre. Toque com o botão acima e monte um beat de quatro trilhas;\no arquivo é salvo em .anima/techne/beat.json e fica para a próxima sessão.").size(11.5).color(p.faint));
         ui.add_space(8.0);
         ui.label(egui::RichText::new("O sequenciador é um rascunho: para um beat no arranjo, grave os samples como faixas e use o mixer\ne o snap de 1/16 do arranjo — os dois compartilham a mesma saída de áudio.").size(10.5).color(p.faint));
     }

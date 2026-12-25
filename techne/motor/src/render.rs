@@ -4,6 +4,8 @@
 //! One image is built per call, no GPU: the studio can render a still in the UI
 //! thread and a whole sequence from a worker.
 
+#![allow(clippy::too_many_arguments)]
+
 use super::gltf::{Anim, Glb, Prim};
 use super::math::{v3, M4, V3};
 
@@ -194,7 +196,12 @@ impl Heights {
                 h[j * n + i] = terrain_h(look, x, z);
             }
         }
-        Heights { n, min, inv: n as f32 / size, h }
+        Heights {
+            n,
+            min,
+            inv: n as f32 / size,
+            h,
+        }
     }
 
     #[inline(always)]
@@ -224,7 +231,12 @@ pub struct CharBuf {
 
 impl CharBuf {
     fn new(w: usize, h: usize) -> CharBuf {
-        CharBuf { w, h, t: vec![f32::MAX; w * h], col: vec![[0.0; 3]; w * h] }
+        CharBuf {
+            w,
+            h,
+            t: vec![f32::MAX; w * h],
+            col: vec![[0.0; 3]; w * h],
+        }
     }
 }
 
@@ -308,26 +320,40 @@ pub fn rasterize(
             let w4 = p.weights[i];
             let mut acc = v3(0.0, 0.0, 0.0);
             let mut accn = v3(0.0, 0.0, 0.0);
+            let mut used = false;
             for k in 0..4 {
                 if w4[k] <= 0.0 {
                     continue;
                 }
-                let m = skin[j[k] as usize];
+                let m = skin
+                    .get(j[k] as usize)
+                    .copied()
+                    .unwrap_or_else(M4::identity);
                 acc += m.point(p.pos[i]) * w4[k];
                 accn += m.dir(p.nrm[i]) * w4[k];
+                used = true;
+            }
+            if !used {
+                let m = skin.first().copied().unwrap_or_else(M4::identity);
+                acc = m.point(p.pos[i]);
+                accn = m.dir(p.nrm[i]);
             }
             let pw = xform.point(acc);
             let pn = xform.dir(accn).norm();
             pts.push(pw);
             nrm.push(pn);
             let clip = vp.point4(pw);
-            let iw = if clip[3].abs() < 1e-6 { 1e6 } else { 1.0 / clip[3] };
+            let iw = if clip[3].abs() < 1e-6 {
+                1e6
+            } else {
+                1.0 / clip[3]
+            };
             let sx = (clip[0] * iw * 0.5 + 0.5) * w as f32;
             let sy = (1.0 - (clip[1] * iw * 0.5 + 0.5)) * h as f32;
             scr.push([sx, sy, clip[3], iw]);
         }
         let idx = &p.idx;
-        for tri in idx.chunks_exact(3) {
+        for tri in idx.as_chunks::<3>().0 {
             let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
             let (pa, pb, pc) = (scr[a], scr[b], scr[c]);
             if pa[2] <= 0.02 || pb[2] <= 0.02 || pc[2] <= 0.02 {
@@ -390,7 +416,7 @@ pub fn rasterize(
             let y = (i / w) as f32;
             let d = cam.ray(x + 0.5, y + 0.5, w as f32, h as f32);
             let fwd = (cam.target - cam.eye).norm();
-            *tt = *tt / d.dot(fwd).max(1e-3);
+            *tt /= d.dot(fwd).max(1e-3);
         }
     }
     buf
@@ -420,17 +446,31 @@ pub fn shadow_map(
             let j = p.joints[i];
             let w4 = p.weights[i];
             let mut acc = v3(0.0, 0.0, 0.0);
+            let mut used = false;
             for k in 0..4 {
                 if w4[k] <= 0.0 {
                     continue;
                 }
-                acc += skin[j[k] as usize].point(p.pos[i]) * w4[k];
+                let m = skin
+                    .get(j[k] as usize)
+                    .copied()
+                    .unwrap_or_else(M4::identity);
+                acc += m.point(p.pos[i]) * w4[k];
+                used = true;
+            }
+            if !used {
+                let m = skin.first().copied().unwrap_or_else(M4::identity);
+                acc = m.point(p.pos[i]);
             }
             let pw = xform.point(acc);
             let clip = vp.point4(pw);
-            scr.push([(clip[0] * 0.5 + 0.5) * res as f32, (1.0 - (clip[1] * 0.5 + 0.5)) * res as f32, clip[2]]);
+            scr.push([
+                (clip[0] * 0.5 + 0.5) * res as f32,
+                (1.0 - (clip[1] * 0.5 + 0.5)) * res as f32,
+                clip[2],
+            ]);
         }
-        for tri in p.idx.chunks_exact(3) {
+        for tri in p.idx.as_chunks::<3>().0 {
             let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
             let (pa, pb, pc) = (scr[a], scr[b], scr[c]);
             let minx = pa[0].min(pb[0]).min(pc[0]).floor().max(0.0) as isize;
@@ -500,8 +540,7 @@ impl ShadowQuery<'_> {
 
 #[inline]
 fn hash3(x: i32, y: i32, z: i32) -> f32 {
-    let mut h = (x as u32)
-        .wrapping_mul(374761393)
+    let mut h = (x as u32).wrapping_mul(374761393)
         ^ (y as u32).wrapping_mul(668265263)
         ^ (z as u32).wrapping_mul(2246822519);
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
@@ -514,7 +553,11 @@ pub fn noise3(p: V3) -> f32 {
     let yi = p.y.floor();
     let zi = p.z.floor();
     let f = v3(p.x - xi, p.y - yi, p.z - zi);
-    let s = v3(f.x * f.x * (3.0 - 2.0 * f.x), f.y * f.y * (3.0 - 2.0 * f.y), f.z * f.z * (3.0 - 2.0 * f.z));
+    let s = v3(
+        f.x * f.x * (3.0 - 2.0 * f.x),
+        f.y * f.y * (3.0 - 2.0 * f.y),
+        f.z * f.z * (3.0 - 2.0 * f.z),
+    );
     let (xi, yi, zi) = (xi as i32, yi as i32, zi as i32);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let c = |dx: i32, dy: i32, dz: i32| hash3(xi + dx, yi + dy, zi + dz);

@@ -1,19 +1,20 @@
-//! Dev studio: four explicit modes with the grammar of their references.
+//! Dev studio: três áreas com a gramática de suas referências.
 //!
-//! - **jogo** — Godot: `2d | 3d | script | luz`, play/pause/stop, scene
-//!   tree, viewport, inspector and the bottom panel (saída, depuração,
-//!   animação). The game project (`Dev/jogo.json`) is the source of truth.
-//! - **código** — Zed: file tree, tabs, breadcrumbs, line numbers, real syntax
-//!   colour, modification gutter, command palette and find. A node's script
-//!   opens here; saving reloads the scene.
-//! - **placa** — KiCad: `esquema | placa | biblioteca`, tool rail, layer panel
-//!   with colours, DRC and ratsnest. The EDA engine is the existing one.
-//! - **motor** — cidade cinemática: o crate `cinematica` (`.tcena` em
-//!   `Dev/cenas/`, look, texturas procedurais, render em CPU e exportação de
-//!   `.tmodel`/`.obj`), desenhado em `cine.rs`.
+//! - **engine** — a engine 3D própria (`motor`), dividida em dois workspaces:
+//!   **jogo 3d** (`.tanima`/`.tcena`/`.tmat`, árvore, inspetor, preview
+//!   software, play e bundle `anima.game` v2, em `jogo3d.rs`) e **cidade
+//!   cinemática** (o crate `cinematica`, `.tcena` de filme em `Dev/cenas/`,
+//!   look, texturas procedurais, render em CPU e exportação de
+//!   `.tmodel`/`.obj`, em `cine.rs`).
+//! - **ide** — Zed: file tree, tabs, breadcrumbs, line numbers, real syntax
+//!   colour, modification gutter, command palette, find, terminal e LSP.
+//! - **pcb** — KiCad: `esquema | placa | biblioteca | simulação`, rail de
+//!   ferramentas, camadas com cores, DRC e ratsnest. A EDA engine é a de
+//!   `techne_core::eda`.
 //!
-//! The EDA model lives in `techne_core::eda`; the game scene in `game.rs`; the
-//! text engine (buffers, tree, tokenizer) in `text.rs`.
+//! O projeto 2D antigo (`Dev/jogo.json`) não é mais carregado: o arquivo é
+//! preservado no cofre e a interface só avisa que o formato foi aposentado.
+//! O texto do IDE vive em `text.rs`; a prancha/EDA em `board_*`.
 
 mod board_drc;
 mod board_lib;
@@ -23,128 +24,182 @@ mod code_lsp;
 mod code_parse;
 mod code_search;
 mod code_terminal;
-mod game;
+mod jogo3d;
+mod pcb_ui;
 mod text;
 
 use crate::app::App;
 use crate::studios::{header, Studio};
 use crate::theme::Palette;
-use eframe::egui::{self, Color32};
-use game::{GameScene, NodeKind, NodeMotion, PlayInput, Runner};
-use std::collections::BTreeSet;
+use board_lib::library_match;
+#[allow(unused_imports)]
+use board_lib::{LIB_FOOTPRINTS, LIB_SYMBOLS};
+use eframe::egui;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use board_lib::library_match;
-#[allow(unused_imports)]
-use board_lib::{LIB_FOOTPRINTS, LIB_SYMBOLS};
 use techne_core::dev::{solve, Circuit, Part, Solution};
 use techne_core::eda::{
-    from_kicad_pcb, Comp, DrcError, DrcReport, DrcRules, Label, Layer, Pcb, Schematic, Symbol,
-    Track, Via, Wire,
+    Comp, DrcError, DrcReport, DrcRules, Label, Layer, Pcb, Schematic, Symbol, Track, Via, Wire,
 };
+use techne_core::native::Package;
 use techne_core::spice::AnalysisResult;
-use techne_core::native::{Kind as NativeKind, Package};
 use text::{Buffer, Lang};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
+    /// Engine própria: jogos 3D (`.tanima`/`.tcena`/`.tmat`) + cidade cinemática.
     #[default]
-    Jogo,
-    Codigo,
-    Placa,
-    Motor,
+    Engine,
+    /// IDE: código, terminal, busca e LSP.
+    Ide,
+    /// PCB: esquema, placa, biblioteca e simulação.
+    Pcb,
 }
 
 impl Mode {
     pub fn key(self) -> &'static str {
         match self {
-            Mode::Jogo => "jogo",
-            Mode::Codigo => "codigo",
-            Mode::Placa => "placa",
-            Mode::Motor => "motor",
+            Mode::Engine => "engine",
+            Mode::Ide => "ide",
+            Mode::Pcb => "pcb",
         }
     }
 
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Jogo => "jogo",
-            Mode::Codigo => "código",
-            Mode::Placa => "placa",
-            Mode::Motor => "motor",
+            Mode::Engine => "engine",
+            Mode::Ide => "ide",
+            Mode::Pcb => "pcb",
         }
     }
 
     #[allow(dead_code)]
     pub fn icon(self) -> &'static str {
         match self {
-            Mode::Jogo => crate::icons::PUZZLE,
-            Mode::Codigo => crate::icons::CODE,
-            Mode::Placa => crate::icons::COMPONENT,
-            Mode::Motor => crate::icons::LANDMARK,
+            Mode::Engine => crate::icons::PUZZLE,
+            Mode::Ide => crate::icons::CODE,
+            Mode::Pcb => crate::icons::COMPONENT,
         }
     }
 
     pub fn index(self) -> usize {
         match self {
-            Mode::Jogo => 0,
-            Mode::Codigo => 1,
-            Mode::Placa => 2,
-            Mode::Motor => 3,
+            Mode::Engine => 0,
+            Mode::Ide => 1,
+            Mode::Pcb => 2,
         }
     }
 
     pub fn from_index(i: usize) -> Mode {
         match i {
-            1 => Mode::Codigo,
-            2 => Mode::Placa,
-            3 => Mode::Motor,
-            _ => Mode::Jogo,
+            1 => Mode::Ide,
+            2 => Mode::Pcb,
+            _ => Mode::Engine,
+        }
+    }
+
+    /// Aceita as chaves novas (`engine`, `ide`, `pcb`) e as antigas do
+    /// `dev.json`: `jogo`/`game` caem em Engine/Jogo 3D, `motor`/`cinematica`
+    /// em Engine/Cidade cinemática, `codigo`/`code` em IDE e `placa`/`pcb` em
+    /// PCB (veja `EngineWorkspace::from_legacy_key`).
+    #[allow(dead_code)]
+    pub fn from_key(s: &str) -> Option<Mode> {
+        decode_mode_key(s).map(|(mode, _)| mode)
+    }
+
+    /// Decodifica a chave antiga e devolve o workspace implícito, quando há.
+    pub fn decode_key(s: &str) -> Option<(Mode, Option<EngineWorkspace>)> {
+        decode_mode_key(s)
+    }
+}
+
+fn decode_mode_key(s: &str) -> Option<(Mode, Option<EngineWorkspace>)> {
+    let key = normalize_key(s);
+    match key.as_str() {
+        "engine" => Some((Mode::Engine, None)),
+        "ide" | "codigo" | "code" | "zed" => Some((Mode::Ide, None)),
+        "pcb" | "placa" | "board" | "kicad" => Some((Mode::Pcb, None)),
+        _ => {
+            let ws = EngineWorkspace::from_legacy_mode(&key)?;
+            Some((Mode::Engine, Some(ws)))
+        }
+    }
+}
+
+/// Os dois workspaces da área Engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum EngineWorkspace {
+    #[default]
+    Jogo3D,
+    Cidade,
+}
+
+impl EngineWorkspace {
+    pub fn key(self) -> &'static str {
+        match self {
+            EngineWorkspace::Jogo3D => "jogo3d",
+            EngineWorkspace::Cidade => "cidade",
         }
     }
 
     #[allow(dead_code)]
-    pub fn from_key(s: &str) -> Option<Mode> {
-        match s.trim().to_ascii_lowercase().replace('ó', "o").as_str() {
-            "jogo" | "game" | "godot" => Some(Mode::Jogo),
-            "codigo" | "code" | "zed" | "código" => Some(Mode::Codigo),
-            "placa" | "board" | "kicad" | "pcb" => Some(Mode::Placa),
-            "motor" | "engine" | "cinematica" | "cine" | "cidade" => Some(Mode::Motor),
+    pub fn label(self) -> &'static str {
+        match self {
+            EngineWorkspace::Jogo3D => "jogo 3d",
+            EngineWorkspace::Cidade => "cidade cinemática",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            EngineWorkspace::Jogo3D => 0,
+            EngineWorkspace::Cidade => 1,
+        }
+    }
+
+    pub fn from_index(i: usize) -> EngineWorkspace {
+        if i == 1 {
+            EngineWorkspace::Cidade
+        } else {
+            EngineWorkspace::Jogo3D
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_key(s: &str) -> Option<EngineWorkspace> {
+        match normalize_key(s).as_str() {
+            "jogo3d" | "jogo" | "game" | "godot" | "3d" | "cena3d" | "jogo 3d" | "jogo_3d" => {
+                Some(EngineWorkspace::Jogo3D)
+            }
+            "cidade" | "cinematica" | "cine" | "motor" | "city" | "engine" => {
+                Some(EngineWorkspace::Cidade)
+            }
+            _ => None,
+        }
+    }
+
+    /// Chave antiga do `mode` que carrega um workspace implícito. `"engine"`
+    /// é a chave nova genérica e por isso não aparece aqui.
+    pub fn from_legacy_mode(s: &str) -> Option<EngineWorkspace> {
+        match normalize_key(s).as_str() {
+            "jogo" | "game" | "godot" | "jogo3d" | "3d" => Some(EngineWorkspace::Jogo3D),
+            "motor" | "cinematica" | "cine" | "cidade" => Some(EngineWorkspace::Cidade),
             _ => None,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum GameView {
-    #[default]
-    TwoD,
-    ThreeD,
-    Script,
-    Assets,
-}
-
-impl GameView {
-    pub fn index(self) -> usize {
-        match self {
-            GameView::TwoD => 0,
-            GameView::ThreeD => 1,
-            GameView::Script => 2,
-            GameView::Assets => 3,
-        }
-    }
-
-    pub fn from_index(i: usize) -> GameView {
-        match i {
-            1 => GameView::ThreeD,
-            2 => GameView::Script,
-            3 => GameView::Assets,
-            _ => GameView::TwoD,
-        }
-    }
+fn normalize_key(s: &str) -> String {
+    s.trim()
+        .to_ascii_lowercase()
+        .replace('ó', "o")
+        .replace('á', "a")
+        .replace('é', "e")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -152,7 +207,10 @@ pub enum PlacaView {
     Esquema,
     #[default]
     Placa,
+    Montagem,
+    /// Legacy tab key: opens the library drawer over the current stage.
     Biblioteca,
+    /// Legacy tab key: opens the simulation drawer in the schematic.
     Sim,
 }
 
@@ -160,7 +218,8 @@ impl PlacaView {
     pub fn index(self) -> usize {
         match self {
             PlacaView::Esquema => 0,
-            PlacaView::Biblioteca => 2,
+            PlacaView::Montagem => 2,
+            PlacaView::Biblioteca => 3,
             _ => 1,
         }
     }
@@ -168,7 +227,17 @@ impl PlacaView {
     pub fn from_index(i: usize) -> PlacaView {
         match i {
             0 => PlacaView::Esquema,
-            2 => PlacaView::Biblioteca,
+            2 => PlacaView::Montagem,
+            3 => PlacaView::Biblioteca,
+            _ => PlacaView::Placa,
+        }
+    }
+
+    /// One of the three real stages (`esquema`, `placa`, `montagem`).
+    pub fn stage(self) -> PlacaView {
+        match self {
+            PlacaView::Esquema | PlacaView::Sim => PlacaView::Esquema,
+            PlacaView::Montagem => PlacaView::Montagem,
             _ => PlacaView::Placa,
         }
     }
@@ -178,6 +247,7 @@ impl PlacaView {
         match s.trim().to_ascii_lowercase().replace('ó', "o").as_str() {
             "esquema" | "schematic" | "sch" => Some(PlacaView::Esquema),
             "placa" | "board" | "pcb" => Some(PlacaView::Placa),
+            "montagem" | "assembly" | "solda" => Some(PlacaView::Montagem),
             "biblioteca" | "library" | "lib" => Some(PlacaView::Biblioteca),
             "sim" | "simulacao" | "spice" => Some(PlacaView::Sim),
             _ => None,
@@ -185,12 +255,20 @@ impl PlacaView {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum BottomTab {
-    #[default]
-    Saida,
-    Depuracao,
-    Animacao,
+/// A snapshot of the whole PCB document for the unified undo stack.
+#[derive(Clone)]
+pub(crate) struct PcbSnap {
+    pub schematic: Schematic,
+    pub pcb: Pcb,
+    pub rules: DrcRules,
+}
+
+/// Data kept for the small line chart of transient/sweep results.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SimPlot {
+    pub title: String,
+    pub x: Vec<f64>,
+    pub series: Vec<(String, Vec<f64>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -198,6 +276,7 @@ pub enum SchTool {
     Select,
     Place(Symbol),
     Wire,
+    Label,
     Rotate,
     Delete,
 }
@@ -209,6 +288,8 @@ pub enum PcbTool {
     Via,
     Delete,
 }
+
+type TrackDrag = (usize, egui::Pos2, (f32, f32), (f32, f32));
 
 /// A door that can leave with unsaved buffers: the answer decides.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -268,60 +349,27 @@ struct Cfg {
     schematic: String,
     #[serde(default)]
     pcb: String,
+    /// Chave nova `engine | ide | pcb`; chaves antigas são aceitas na leitura.
     #[serde(default)]
     mode: String,
-}
-
-/// The dev studio's own engine viewport: a worker owns the simulation and the
-/// renderer, the UI only uploads the last frame as a texture.
-pub struct Motor {
-    pub tx: Option<mpsc::Sender<MotorCmd>>,
-    pub rx: Option<Receiver<MotorMsg>>,
-    pub tex: Option<egui::TextureHandle>,
-    pub scene: usize,
-    pub playing: bool,
-    pub status: String,
-    pub model: Option<PathBuf>,
-    pub size: (usize, usize),
-}
-
-pub enum MotorCmd {
-    Scene(usize),
-    Play(bool),
-    #[allow(dead_code)]
-    Shot,
-    Export(PathBuf),
-}
-
-pub enum MotorMsg {
-    Frame(usize, usize, Vec<u8>),
-    Status(String),
-}
-
-impl Default for Motor {
-    fn default() -> Self {
-        Motor {
-            tx: None,
-            rx: None,
-            tex: None,
-            scene: 0,
-            playing: true,
-            status: String::new(),
-            model: None,
-            size: (480, 270),
-        }
-    }
+    /// Workspace da Engine: `jogo3d | cidade`.
+    #[serde(default)]
+    engine_workspace: String,
+    /// Caminho do último projeto `.tanima` aberto (relativo ao cofre ou absoluto).
+    #[serde(default)]
+    jogo3d_project: String,
 }
 
 pub struct Dev {
     pub mode: Mode,
-    pub game_view: GameView,
+    pub engine_ws: EngineWorkspace,
     pub placa_view: PlacaView,
-    pub bottom: BottomTab,
-    pub motor: Motor,
-    /// O modo **motor**: a cidade cinemática (`cinematica`), em `cine.rs`.
+    /// Workspace Jogo 3D da Engine (projeto `.tanima`, cena `.tcena`, preview e play).
+    pub jogo3d: jogo3d::Jogo3D,
+    /// Cidade cinemática da Engine (`cinematica`), em `cine.rs`.
     pub cine: cine::CineState,
-    pub light: crate::studios::light::LightTool,
+    /// Aviso discreto quando o antigo `Dev/jogo.json` ainda existe no cofre.
+    pub legacy_notice: Option<String>,
     pub folder: Option<PathBuf>,
     folder_from_env: bool,
     files: Vec<String>,
@@ -331,7 +379,6 @@ pub struct Dev {
     pub output: String,
     running: Option<Receiver<String>>,
     child: Option<Arc<Mutex<Option<std::process::Child>>>>,
-    paused: bool,
     pub command: String,
     pub schematic: Schematic,
     pub pcb: Pcb,
@@ -350,6 +397,8 @@ pub struct Dev {
     pub show_ratsnest: bool,
     pub show_refs: bool,
     pub show_grid: bool,
+    /// Edge.Cuts visibility, separate from the grid.
+    pub show_edge: bool,
     pub show_top: bool,
     pub show_bottom: bool,
     pub label_text: String,
@@ -367,8 +416,6 @@ pub struct Dev {
     pub drc_rules: DrcRules,
     pub drc_report: DrcReport,
     pub user_library: board_lib::UserLibrary,
-    pub scene: GameScene,
-    pub sel_node: Option<u64>,
     pub expanded: BTreeSet<String>,
     pub palette_open: bool,
     pub palette_query: String,
@@ -384,30 +431,89 @@ pub struct Dev {
     lsp: code_lsp::LspPanel,
     /// Lines (0-based fold heads) collapsed in the active editor.
     folded: BTreeSet<usize>,
-    pub anim_time: f32,
-    pub anim_playing: bool,
     drag_comp: Option<(usize, egui::Pos2, f32, f32)>,
     drag_fp: Option<(usize, egui::Pos2, f32, f32)>,
     drag_pad: Option<(usize, usize, egui::Pos2, f32, f32)>,
-    drag_track: Option<(usize, egui::Pos2, (f32, f32), (f32, f32))>,
-    drag_node: Option<(u64, egui::Pos2, f32, f32)>,
+    drag_track: Option<TrackDrag>,
+    drag_via: Option<(usize, egui::Pos2, f32, f32)>,
     pcb_zoom: f32,
-    /// Scene snapshots before add/delete/move/rename, newest last.
-    scene_undo: Vec<GameScene>,
-    scene_redo: Vec<GameScene>,
-    /// Board snapshots before moving a track/pad/footprint or routing.
-    pcb_undo: Vec<Pcb>,
-    pcb_redo: Vec<Pcb>,
-    /// What the scene and board stacks tell the unified history.
-    pub(crate) scene_history: crate::studios::history::Feed,
+    /// Screen pan of each canvas (pixels) around the fitted centre.
+    pub pcb_pan: egui::Vec2,
+    pub sch_pan: egui::Vec2,
+    /// Unified PCB undo/redo: schematic + board together.
+    pcb_undo: Vec<PcbSnap>,
+    pcb_redo: Vec<PcbSnap>,
+    /// What the board stack tells the unified history.
     pub(crate) pcb_history: crate::studios::history::Feed,
-    /// One frame had an explicit snapshot: don't add a second at the end.
-    scene_pushed: bool,
-    /// The embedded runner that the play button drives.
-    pub play: Runner,
-    /// The line debugger of the game scripts (depuração tab).
-    pub game_debug: game::debug::Debugger,
     library_query: String,
+    /// Inspector tab on the right dock: 0 objeto, 1 redes, 2 camadas, 3 verificação.
+    pub inspector_tab: u8,
+    /// Library drawer (opened by `B` or the top-bar button).
+    pub library_open: bool,
+    /// Value placed with the armed symbol.
+    pub sch_place_value: String,
+    /// Footprint armed for placement (name, template).
+    pub arm_fp: Option<(String, techne_core::eda::Footprint)>,
+    /// Simulation drawer in the schematic.
+    pub sim_open: bool,
+    pub sim_derived: Option<techne_core::eda::sim::Derived>,
+    pub sim_manual: bool,
+    /// Fabrication review sheet.
+    pub fab_open: bool,
+    pub fab_report: Option<techne_core::eda::fab::FabReport>,
+    /// Verification (ERC / DRC / parity) state.
+    pub erc_report: DrcReport,
+    pub parity_report: DrcReport,
+    pub checks_stale: bool,
+    /// Temporary marker of the last finding jumped to: (x, y, label).
+    pub finding_marker: Option<(f32, f32, String)>,
+    /// Cross-probed net highlight.
+    pub sel_net: Option<String>,
+    /// Assembly stage: soldered checkboxes and selection.
+    pub montagem: BTreeMap<String, bool>,
+    pub montagem_sel: Option<String>,
+    pub montagem_query: String,
+    /// Review-before-apply sheets.
+    pub sync_preview: Option<(Pcb, techne_core::eda::SyncReport)>,
+    pub import_preview: Option<(Pcb, techne_core::eda::kicad::ImportReport, String)>,
+    pub new_project_open: bool,
+    pub new_name: String,
+    pub new_w: String,
+    pub new_h: String,
+    /// Unified search palette for the PCB area.
+    pub pcb_palette_open: bool,
+    pub pcb_palette_query: String,
+    pub pcb_palette_sel: usize,
+    /// Placement/routing gesture bases for cancel and single-step undo.
+    pub route_base: Option<Box<PcbSnap>>,
+    pub wire_base: Option<Box<PcbSnap>>,
+    /// Snapshot captured when a property field gains focus; pushed on change.
+    pub edit_before: Option<Box<PcbSnap>>,
+    pub edit_label: String,
+    pub edit_changed: bool,
+    /// Autosave/checks state.
+    pcb_dirty: bool,
+    pcb_last_edit: Option<std::time::Instant>,
+    pcb_saved_at: Option<String>,
+    pcb_save_error: Option<String>,
+    pcb_check_due: Option<std::time::Instant>,
+    /// Camera focus request (world mm) from palette/finding.
+    pub focus_pcb: Option<(f32, f32)>,
+    pub focus_sch: Option<(f32, f32)>,
+    /// More stage/inspector state.
+    pub sel_via: Option<usize>,
+    pub sel_label: Option<usize>,
+    drag_label: Option<(usize, egui::Pos2, f32, f32)>,
+    pub sch_dirty: bool,
+    pub net_query: String,
+    /// Verification tab: 0 ERC, 1 DRC, 2 parity.
+    pub check_tab: u8,
+    pub rules_reset_armed: bool,
+    pub library_recent: Vec<String>,
+    pub track_width: f32,
+    pub via_size: f32,
+    pub via_drill: f32,
+    pub sim_plot: Option<SimPlot>,
     /// A door of the dev studio waiting for the unsaved-changes answer.
     exit_ask: Option<ExitAsk>,
 }
@@ -435,24 +541,23 @@ impl Default for Dev {
         });
         let schematic = Schematic::add_demo();
         let mut pcb = Pcb::new("placa", 100.0, 80.0);
-        pcb.update_from_schematic(&schematic);
+        // The demo board starts as generated from the schematic (origin esquema).
+        let _ = pcb.sync_from_schematic(
+            &schematic,
+            &board_lib::template_map(&board_lib::UserLibrary::default()),
+        );
         let drc_rules = DrcRules::default();
         let drc = pcb.drc_with(&drc_rules);
         let drc_report = DrcReport::from_violations(drc.clone());
-        let scene = GameScene::demo();
-        let sel_node = scene
-            .nodes
-            .iter()
-            .find(|n| n.name == "player")
-            .map(|n| n.id);
+        let erc_report = DrcReport::from_violations(schematic.erc());
+        let parity_report = DrcReport::from_violations(pcb.parity(&schematic));
         Dev {
-            mode: Mode::Jogo,
-            game_view: GameView::TwoD,
+            mode: Mode::Engine,
+            engine_ws: EngineWorkspace::Jogo3D,
             placa_view: PlacaView::Placa,
-            bottom: BottomTab::Saida,
-            motor: Motor::default(),
+            jogo3d: jogo3d::Jogo3D::default(),
             cine: cine::CineState::default(),
-            light: crate::studios::light::LightTool::default(),
+            legacy_notice: None,
             folder: None,
             folder_from_env: false,
             files: Vec::new(),
@@ -462,7 +567,6 @@ impl Default for Dev {
             output: String::new(),
             running: None,
             child: None,
-            paused: false,
             command: "cargo run".into(),
             schematic,
             pcb,
@@ -481,6 +585,7 @@ impl Default for Dev {
             show_ratsnest: true,
             show_refs: true,
             show_grid: true,
+            show_edge: true,
             show_top: true,
             show_bottom: true,
             label_text: String::new(),
@@ -495,8 +600,6 @@ impl Default for Dev {
             drc_rules,
             drc_report,
             user_library: board_lib::UserLibrary::default(),
-            scene,
-            sel_node,
             expanded: BTreeSet::new(),
             palette_open: false,
             palette_query: String::new(),
@@ -510,31 +613,77 @@ impl Default for Dev {
             terminal: code_terminal::Terminal::new(),
             lsp: code_lsp::LspPanel::default(),
             folded: BTreeSet::new(),
-            anim_time: 0.0,
-            anim_playing: false,
             drag_comp: None,
             drag_fp: None,
             drag_pad: None,
             drag_track: None,
-            drag_node: None,
+            drag_via: None,
             pcb_zoom: 1.0,
-            scene_undo: Vec::new(),
-            scene_redo: Vec::new(),
+            pcb_pan: egui::Vec2::ZERO,
+            sch_pan: egui::Vec2::ZERO,
             pcb_undo: Vec::new(),
             pcb_redo: Vec::new(),
-            scene_history: crate::studios::history::Feed::fresh(),
             pcb_history: crate::studios::history::Feed::fresh(),
-            scene_pushed: false,
-            play: Runner::default(),
-            game_debug: game::debug::Debugger::default(),
             library_query: String::new(),
+            inspector_tab: 0,
+            library_open: false,
+            sch_place_value: String::new(),
+            arm_fp: None,
+            sim_open: false,
+            sim_derived: None,
+            sim_manual: false,
+            fab_open: false,
+            fab_report: None,
+            erc_report,
+            parity_report,
+            checks_stale: false,
+            finding_marker: None,
+            sel_net: None,
+            montagem: BTreeMap::new(),
+            montagem_sel: None,
+            montagem_query: String::new(),
+            sync_preview: None,
+            import_preview: None,
+            new_project_open: false,
+            new_name: String::new(),
+            new_w: "100".into(),
+            new_h: "80".into(),
+            pcb_palette_open: false,
+            pcb_palette_query: String::new(),
+            pcb_palette_sel: 0,
+            route_base: None,
+            wire_base: None,
+            edit_before: None,
+            edit_label: String::new(),
+            edit_changed: false,
+            pcb_dirty: false,
+            pcb_last_edit: None,
+            pcb_saved_at: None,
+            pcb_save_error: None,
+            pcb_check_due: None,
+            focus_pcb: None,
+            focus_sch: None,
+            sel_via: None,
+            sel_label: None,
+            drag_label: None,
+            sch_dirty: false,
+            net_query: String::new(),
+            check_tab: 1,
+            rules_reset_armed: false,
+            library_recent: Vec::new(),
+            track_width: 0.25,
+            via_size: 0.8,
+            via_drill: 0.4,
+            sim_plot: None,
             exit_ask: None,
         }
     }
 }
 
 fn cfg_path(root: &Path) -> PathBuf {
-    root.join(".obsidian/techne/dev.json")
+    techne_core::vault::config_dir(root)
+        .join("techne")
+        .join("dev.json")
 }
 
 /// The six symbols always visible on the schematic bar (Hick: one row, six
@@ -616,83 +765,158 @@ impl Dev {
         }
         self.user_library = board_lib::UserLibrary::load(root);
         self.drc_rules = board_drc::load(root);
-        if let Ok(text) = std::fs::read_to_string(root.join("Dev/jogo.json")) {
-            if let Ok(s) = serde_json::from_str::<GameScene>(&text) {
-                if !s.nodes.is_empty() {
-                    self.scene = s;
-                }
+        self.legacy_notice = root.join("Dev/jogo.json").is_file().then(|| {
+            "Dev/jogo.json (projeto 2D antigo) foi aposentado; o arquivo permanece preservado no cofre.".to_string()
+        });
+        self.montagem = std::fs::read_to_string(root.join("Dev/montagem.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| serde_json::from_value(v["soldados"].clone()).ok())
+            .unwrap_or_default();
+        if let Some(v) = std::fs::read_to_string(root.join("Dev/preferencias-pcb.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        {
+            if let Some(f) = v["track_width"].as_f64() {
+                self.track_width = (f as f32).clamp(0.1, 4.0);
+            }
+            if let Some(f) = v["via_size"].as_f64() {
+                self.via_size = (f as f32).clamp(0.4, 2.0);
+            }
+            if let Some(f) = v["via_drill"].as_f64() {
+                self.via_drill = (f as f32).clamp(0.2, 1.5);
+            }
+            if let Some(arr) = v["library_recent"].as_array() {
+                self.library_recent = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .take(6)
+                    .collect();
+            }
+            if let Some(t) = v["inspector_tab"].as_u64() {
+                self.inspector_tab = (t as u8).min(3);
             }
         }
-        self.scene.normalize();
-        self.sel_node = self.scene.selected_or_first(self.sel_node);
-        self.drc = self.pcb.drc_with(&self.drc_rules);
-        self.drc_report = DrcReport::from_violations(self.drc.clone());
+        self.recompute_checks();
+        self.pcb_dirty = false;
+        self.pcb_last_edit = None;
+        self.pcb_check_due = None;
+        self.pcb_save_error = None;
+        self.pcb_saved_at = Some("salvo".into());
         if self.solution.is_none() {
             self.solution = solve(&self.circuit).ok();
         }
-        self.mode = std::env::var("TECHNE_DEV_MODE")
+        // Chave nova (`engine`/`ide`/`pcb`) ou antiga (`jogo`/`motor`/
+        // `codigo`/`placa`) — a antiga pode trazer o workspace implícito.
+        // Um `mode: "engine"` antigo, sem `engine_workspace`, era a cidade
+        // cinemática (o antigo valor de `from_key("engine")`); o formato novo
+        // sempre grava `engine_workspace`, então não há ambiguidade.
+        let env_mode = std::env::var("TECHNE_DEV_MODE")
             .ok()
-            .and_then(|s| Mode::from_key(&s))
-            .or_else(|| Mode::from_key(&cfg.mode))
-            .unwrap_or(Mode::Jogo);
+            .and_then(|s| Mode::decode_key(&s));
+        let cfg_ws = EngineWorkspace::from_key(&cfg.engine_workspace);
+        let cfg_mode = if normalize_key(&cfg.mode) == "engine" && cfg_ws.is_none() {
+            Some((Mode::Engine, Some(EngineWorkspace::Cidade)))
+        } else {
+            Mode::decode_key(&cfg.mode)
+        };
+        let (mode, ws_override) = env_mode.or(cfg_mode).unwrap_or((Mode::Engine, None));
+        self.mode = mode;
+        self.engine_ws = ws_override.or(cfg_ws).unwrap_or_default();
+        self.jogo3d = jogo3d::Jogo3D::default();
+        if !cfg.jogo3d_project.trim().is_empty() {
+            let path = PathBuf::from(&cfg.jogo3d_project);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            };
+            if path.is_file() {
+                match jogo3d::Jogo3D::load_project(&path) {
+                    Ok(loaded) => self.jogo3d = loaded,
+                    Err(e) => {
+                        self.jogo3d.status =
+                            format!("não consegui abrir o projeto 3D {}: {e}", path.display());
+                    }
+                }
+            } else {
+                self.jogo3d.status =
+                    format!("projeto 3D do dev.json não encontrado: {}", path.display());
+            }
+        }
         if let Ok(t) = std::env::var("TECHNE_DEV_TAB") {
             self.apply_legacy_tab(&t);
         }
         if let Ok(open) = std::env::var("TECHNE_DEV_OPEN") {
             self.open_file(root, &open);
-        } else if self.mode == Mode::Codigo {
-            if let Some(rel) = self.selected_script() {
-                self.open_file(root, &rel);
-            }
         }
         // A screenshot driver can start the play already running; the input
-        // itself comes from `TECHNE_DEV_PLAY` in `advance_play`.
-        if std::env::var("TECHNE_DEV_PLAY").is_ok() && game::player_id(&self.scene).is_some() {
-            self.play = Runner::start(&self.scene);
+        // itself comes from `TECHNE_DEV_PLAY` in `Jogo3D::advance_play`.
+        if std::env::var("TECHNE_DEV_PLAY").is_ok() {
+            if let Err(e) = self.jogo3d.play_start(root) {
+                self.jogo3d.status = format!("play automático não iniciou: {e}");
+            }
         }
     }
 
     /// The old `TECHNE_DEV_TAB` names still open the right workspace.
     fn apply_legacy_tab(&mut self, t: &str) {
-        let t = t.trim().to_ascii_lowercase();
-        match t.as_str() {
-            "placa" | "board" | "pcb" => {
-                self.mode = Mode::Placa;
+        match normalize_key(t).as_str() {
+            "placa" | "board" | "pcb" | "kicad" => {
+                self.mode = Mode::Pcb;
                 self.placa_view = PlacaView::Placa;
             }
             "esquema" | "schematic" | "sch" => {
-                self.mode = Mode::Placa;
+                self.mode = Mode::Pcb;
                 self.placa_view = PlacaView::Esquema;
             }
             "biblioteca" | "library" | "lib" => {
-                self.mode = Mode::Placa;
+                self.mode = Mode::Pcb;
                 self.placa_view = PlacaView::Biblioteca;
             }
-            "sim" | "simulacao" => {
-                self.mode = Mode::Placa;
+            "montagem" | "assembly" | "solda" => {
+                self.mode = Mode::Pcb;
+                self.placa_view = PlacaView::Montagem;
+            }
+            "sim" | "simulacao" | "spice" => {
+                self.mode = Mode::Pcb;
                 self.placa_view = PlacaView::Sim;
             }
-            "projeto" | "code" | "codigo" => self.mode = Mode::Codigo,
-            "script" => {
-                self.mode = Mode::Codigo;
+            "projeto" | "code" | "codigo" | "zed" | "ide" | "script" => {
+                self.mode = Mode::Ide;
             }
-            "motor" | "engine" => {
-                self.mode = Mode::Jogo;
-                self.game_view = GameView::ThreeD;
+            "motor" | "cinematica" | "cine" | "cidade" => {
+                self.mode = Mode::Engine;
+                self.engine_ws = EngineWorkspace::Cidade;
             }
-            "luz" | "light" | "assetlib" | "assets" => {
-                self.mode = Mode::Jogo;
-                self.game_view = GameView::Assets;
+            "filme" | "previa" | "preview" | "movie" => {
+                self.mode = Mode::Engine;
+                self.engine_ws = EngineWorkspace::Jogo3D;
+                self.jogo3d.tab = jogo3d::JogoTab::Filme;
             }
-            "jogo" | "game" | "2d" => {
-                self.mode = Mode::Jogo;
-                self.game_view = GameView::TwoD;
+            "jogo3d" | "jogo" | "game" | "godot" | "3d" | "cena3d" | "engine" | "luz" | "light"
+            | "assetlib" | "assets" | "2d" => {
+                self.mode = Mode::Engine;
+                self.engine_ws = EngineWorkspace::Jogo3D;
             }
             _ => {}
         }
     }
 
     pub fn save(&mut self, root: &Path) {
+        // Grava primeiro o projeto 3D (inclusive um projeto novo sem .tanima,
+        // em `Dev/jogo3d/projeto.tanima`) para o dev.json já guardar o caminho.
+        self.save_jogo3d(root);
+        let project_rel = self
+            .jogo3d
+            .project_path
+            .as_ref()
+            .map(|p| {
+                p.strip_prefix(root)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| p.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
         let cfg = Cfg {
             folder: if self.folder_from_env {
                 String::new()
@@ -709,6 +933,8 @@ impl Dev {
                 .clone()
                 .unwrap_or_else(|| "Dev/placa.json".into()),
             mode: self.mode.key().into(),
+            engine_workspace: self.engine_ws.key().into(),
+            jogo3d_project: project_rel,
         };
         if let Some(dir) = cfg_path(root).parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -718,34 +944,44 @@ impl Dev {
             &serde_json::to_string_pretty(&cfg).unwrap_or_default(),
         );
         let _ = std::fs::create_dir_all(root.join("Dev"));
-        let _ = write_atomic(
-            &root.join("Dev/esquema.json"),
-            &serde_json::to_string_pretty(&self.schematic).unwrap_or_default(),
-        );
-        let _ = write_atomic(
-            &root.join("Dev/circuito.json"),
-            &serde_json::to_string_pretty(&self.circuit).unwrap_or_default(),
-        );
-        let _ = self.user_library.save(root);
-        let _ = board_drc::save(root, &self.drc_rules);
-        self.save_scene(root);
-        if let Some(rel) = &self.pcb_rel {
-            let _ = self.pcb.save(root, rel);
-        } else {
-            let rel = "Dev/placa.json";
-            if self.pcb.save(root, rel).is_ok() {
-                self.pcb_rel = Some(rel.into());
-            }
-        }
+        let _ = self.pcb_save_now(root);
         self.save_buffers(root);
     }
 
-    fn save_scene(&mut self, root: &Path) {
-        let _ = std::fs::create_dir_all(root.join("Dev"));
-        let _ = write_atomic(
-            &root.join("Dev/jogo.json"),
-            &serde_json::to_string_pretty(&self.scene).unwrap_or_default(),
-        );
+    /// Salva o projeto 3D: se ainda é novo (sem `.tanima`), grava em
+    /// `<root>/Dev/jogo3d/projeto.tanima` para não descartar em troca de
+    /// modo/workspace/saída.
+    fn save_jogo3d(&mut self, root: &Path) {
+        if self.jogo3d.project_path.is_none() {
+            if !self.jogo3d.has_unsaved() {
+                return;
+            }
+            let path = root.join("Dev/jogo3d/projeto.tanima");
+            if let Err(e) = self.jogo3d.save_as(&path) {
+                self.jogo3d.status = format!("não consegui salvar o projeto 3D: {e}");
+            }
+            return;
+        }
+        if let Err(e) = self.jogo3d.save(root) {
+            self.jogo3d.status = format!("não consegui salvar o projeto 3D: {e}");
+        }
+    }
+
+    /// Recarrega o projeto 3D salvo (ou volta ao starter) ao descartar.
+    fn discard_jogo3d(&mut self) {
+        if let Some(path) = self.jogo3d.project_path.clone() {
+            if path.is_file() {
+                if let Ok(mut loaded) = jogo3d::Jogo3D::load_project(&path) {
+                    let motor = std::mem::take(&mut self.jogo3d.motor);
+                    loaded.motor = motor;
+                    self.jogo3d = loaded;
+                    return;
+                }
+            }
+        }
+        let motor = std::mem::take(&mut self.jogo3d.motor);
+        self.jogo3d = jogo3d::Jogo3D::default();
+        self.jogo3d.motor = motor;
     }
 
     /// Writes every open buffer that differs from its file; returns how many
@@ -768,143 +1004,346 @@ impl Dev {
         saved
     }
 
-    fn reload_scene(&mut self, root: &Path) {
-        if let Ok(text) = std::fs::read_to_string(root.join("Dev/jogo.json")) {
-            if let Ok(s) = serde_json::from_str::<GameScene>(&text) {
-                if !s.nodes.is_empty() {
-                    self.scene = s;
-                    self.scene.normalize();
-                    self.sel_node = self.scene.selected_or_first(self.sel_node);
-                }
-            }
-        }
-    }
-
     // ── desfazer ────────────────────────────────────────────────────────
 
-    /// How many snapshots each stack keeps.
-    const HISTORY: usize = 64;
-
-    fn remember_scene(&mut self) {
-        if self.scene_undo.last() == Some(&self.scene) {
-            return;
-        }
-        if self.scene_undo.len() >= Self::HISTORY {
-            self.scene_undo.remove(0);
-        }
-        self.scene_undo.push(self.scene.clone());
-        self.scene_redo.clear();
-        self.scene_history.push("editar cena");
-        self.scene_pushed = true;
-    }
-
-    fn scene_changed(&mut self, before: &GameScene) -> bool {
-        if &self.scene == before {
-            return false;
-        }
-        if !self.scene_pushed {
-            if self.scene_undo.len() >= Self::HISTORY {
-                self.scene_undo.remove(0);
-            }
-            self.scene_undo.push(before.clone());
-            self.scene_redo.clear();
-            self.scene_history.push("editar cena");
-        }
-        true
-    }
-
     pub(crate) fn undo_scene(&mut self, root: &Path) -> bool {
-        let Some(prev) = self.scene_undo.pop() else {
-            self.status = Some("nada para desfazer na cena.".into());
-            return false;
-        };
-        self.scene_redo.push(self.scene.clone());
-        self.scene = prev;
-        self.scene.normalize();
-        self.sel_node = self.scene.selected_or_first(self.sel_node);
-        self.save_scene(root);
-        self.play.stop();
-        self.scene_history.note_undo();
-        self.status = Some("cena restaurada.".into());
-        true
+        self.jogo3d.undo_scene(root)
     }
 
     pub(crate) fn redo_scene(&mut self, root: &Path) -> bool {
-        let Some(next) = self.scene_redo.pop() else {
-            self.status = Some("nada para refazer na cena.".into());
-            return false;
-        };
-        self.scene_undo.push(self.scene.clone());
-        self.scene = next;
-        self.scene.normalize();
-        self.sel_node = self.scene.selected_or_first(self.sel_node);
-        self.save_scene(root);
-        self.play.stop();
-        self.scene_history.note_redo();
-        self.status = Some("cena refeita.".into());
-        true
+        self.jogo3d.redo_scene(root)
     }
 
+    fn snap(&self) -> PcbSnap {
+        PcbSnap {
+            schematic: self.schematic.clone(),
+            pcb: self.pcb.clone(),
+            rules: self.drc_rules.clone(),
+        }
+    }
+
+    /// Captures the whole PCB document (schematic + board) before an edit.
+    #[allow(dead_code)]
     fn remember_pcb(&mut self) {
-        if self.pcb_undo.last() == Some(&self.pcb) {
-            return;
-        }
-        if self.pcb_undo.len() >= Self::HISTORY {
-            self.pcb_undo.remove(0);
-        }
-        self.pcb_undo.push(self.pcb.clone());
-        self.pcb_redo.clear();
-        self.pcb_history.push("editar placa");
+        self.remember_pcb_label("editar placa");
     }
 
-    fn save_pcb(&mut self, root: &Path) {
-        if let Some(rel) = &self.pcb_rel {
-            let _ = self.pcb.save(root, rel);
-        } else {
-            let rel = "Dev/placa.json";
-            if self.pcb.save(root, rel).is_ok() {
-                self.pcb_rel = Some(rel.into());
+    pub(crate) fn remember_pcb_label(&mut self, label: &str) {
+        let snap = self.snap();
+        if let Some(last) = self.pcb_undo.last() {
+            if last.schematic == snap.schematic && last.pcb == snap.pcb {
+                return;
             }
         }
+        if self.pcb_undo.len() >= 128 {
+            self.pcb_undo.remove(0);
+        }
+        self.pcb_undo.push(snap);
+        self.pcb_redo.clear();
+        self.pcb_history.push(label);
+    }
+
+    /// Pushes an already captured snapshot (used by field edits that only
+    /// commit to history when the value actually changes).
+    pub(crate) fn push_pcb_snapshot(&mut self, snap: PcbSnap, label: &str) {
+        if self.pcb_undo.len() >= 128 {
+            self.pcb_undo.remove(0);
+        }
+        self.pcb_undo.push(snap);
+        self.pcb_redo.clear();
+        self.pcb_history.push(label);
+    }
+
+    /// Marks the PCB document changed and arms autosave + idle checks.
+    pub(crate) fn pcb_touch(&mut self) {
+        self.pcb_dirty = true;
+        self.pcb_last_edit = Some(std::time::Instant::now());
+        self.checks_stale = true;
+        self.schedule_checks();
+    }
+
+    /// Marks a field edit as changed; the snapshot captured on focus becomes
+    /// one undo step the first time the field really changes.
+    pub(crate) fn pcb_field_changed(&mut self, label: &str) {
+        if !self.edit_changed {
+            self.edit_changed = true;
+            if let Some(before) = self.edit_before.take() {
+                self.push_pcb_snapshot(*before, label);
+            }
+        }
+        self.pcb_touch();
+    }
+
+    /// Called when a property widget gains focus: remembers the pre-edit state.
+    pub(crate) fn pcb_field_focus(&mut self, label: &str) {
+        if self.edit_before.is_none() {
+            self.edit_before = Some(Box::new(self.snap()));
+            self.edit_label = label.to_string();
+            self.edit_changed = false;
+        }
+    }
+
+    /// Called when a property widget loses focus: commits save + checks.
+    pub(crate) fn pcb_field_blur(&mut self, root: &Path) {
+        self.edit_before = None;
+        if self.edit_changed {
+            self.edit_changed = false;
+            self.pcb_save_now(root);
+            self.recompute_checks();
+        }
+    }
+
+    pub(crate) fn schedule_checks(&mut self) {
+        self.pcb_check_due =
+            Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
+    }
+
+    /// Recomputes ERC, DRC and parity (all three are cheap on this model).
+    pub(crate) fn recompute_checks(&mut self) {
+        self.drc_report = board_drc::run(&self.pcb, &self.drc_rules);
+        self.drc = self.drc_report.violations.clone();
+        let erc = techne_core::eda::checks::apply_severities(self.schematic.erc(), &self.drc_rules);
+        let parity = techne_core::eda::checks::apply_severities(
+            self.pcb.parity(&self.schematic),
+            &self.drc_rules,
+        );
+        self.erc_report = DrcReport::from_violations(erc);
+        self.parity_report = DrcReport::from_violations(parity);
+        self.checks_stale = false;
+        self.pcb_check_due = None;
+    }
+
+    /// Saves the small UI preferences (tool widths, library recents, tab).
+    pub(crate) fn save_pcb_prefs(&self, root: &Path) {
+        let doc = serde_json::json!({
+            "track_width": self.track_width,
+            "via_size": self.via_size,
+            "via_drill": self.via_drill,
+            "library_recent": self.library_recent,
+            "inspector_tab": self.inspector_tab,
+        });
+        let _ = write_atomic(
+            &root.join("Dev/preferencias-pcb.json"),
+            &serde_json::to_string_pretty(&doc).unwrap_or_default(),
+        );
+    }
+
+    #[allow(dead_code)]
+    fn save_pcb(&mut self, root: &Path) {
+        let _ = self.pcb_save_now(root);
+    }
+
+    /// Writes every PCB-area file that belongs to the project, atomically.
+    /// Keeps the dirty flag and surfaces the error when a write fails.
+    pub(crate) fn pcb_save_now(&mut self, root: &Path) -> bool {
+        let _ = std::fs::create_dir_all(root.join("Dev"));
+        let mut errors: Vec<String> = Vec::new();
+        let write = |errors: &mut Vec<String>, rel: &str, text: &str| {
+            if let Err(e) = write_atomic(&root.join(rel), text) {
+                errors.push(format!("{rel}: {e}"));
+            }
+        };
+        write(
+            &mut errors,
+            "Dev/esquema.json",
+            &serde_json::to_string_pretty(&self.schematic).unwrap_or_default(),
+        );
+        write(
+            &mut errors,
+            "Dev/circuito.json",
+            &serde_json::to_string_pretty(&self.circuit).unwrap_or_default(),
+        );
+        if let Err(e) = self.user_library.save(root) {
+            errors.push(e);
+        }
+        if let Err(e) = board_drc::save(root, &self.drc_rules) {
+            errors.push(e);
+        }
+        write(
+            &mut errors,
+            "Dev/montagem.json",
+            &serde_json::to_string_pretty(&serde_json::json!({
+                "soldados": self.montagem,
+            }))
+            .unwrap_or_default(),
+        );
+        write(
+            &mut errors,
+            "Dev/preferencias-pcb.json",
+            &serde_json::to_string_pretty(&serde_json::json!({
+                "track_width": self.track_width,
+                "via_size": self.via_size,
+                "via_drill": self.via_drill,
+                "library_recent": self.library_recent,
+                "inspector_tab": self.inspector_tab,
+            }))
+            .unwrap_or_default(),
+        );
+        let rel = self
+            .pcb_rel
+            .clone()
+            .unwrap_or_else(|| "Dev/placa.json".into());
+        match self.pcb.save(root, &rel) {
+            Ok(()) => {
+                if self.pcb_rel.is_none() {
+                    self.pcb_rel = Some(rel);
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+        if let Some(e) = errors.first() {
+            self.pcb_save_error = Some(e.clone());
+            self.status = Some(format!("não consegui salvar o PCB: {e}"));
+            false
+        } else {
+            self.pcb_dirty = false;
+            self.pcb_save_error = None;
+            self.pcb_saved_at = Some(chrono::Local::now().format("%H:%M").to_string());
+            true
+        }
+    }
+
+    /// Autosave debounce and idle verification, called once per frame.
+    pub(crate) fn pcb_poll(&mut self, ctx: &egui::Context, root: &Path) {
+        let now = std::time::Instant::now();
+        if self.pcb_dirty
+            && self
+                .pcb_last_edit
+                .is_some_and(|t| now.duration_since(t) >= std::time::Duration::from_millis(300))
+        {
+            self.pcb_save_now(root);
+        }
+        if let Some(due) = self.pcb_check_due {
+            if now >= due {
+                self.recompute_checks();
+            }
+        }
+        if self.pcb_dirty || self.pcb_check_due.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+    }
+
+    /// Copies the current PCB files into `Dev/backups/<timestamp>-pcb/`
+    /// before a new project or an import replaces them.
+    pub(crate) fn backup_pcb(&mut self, root: &Path) -> Result<String, String> {
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let mut rel = format!("Dev/backups/{stamp}-pcb");
+        let mut n = 1;
+        while root.join(&rel).exists() {
+            rel = format!("Dev/backups/{stamp}-{n}-pcb");
+            n += 1;
+        }
+        let dir = root.join(&rel);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut candidates = vec![
+            "Dev/esquema.json".to_string(),
+            "Dev/circuito.json".to_string(),
+            "Dev/biblioteca.json".to_string(),
+            "Dev/drc-regras.json".to_string(),
+            "Dev/montagem.json".to_string(),
+            self.pcb_rel
+                .clone()
+                .unwrap_or_else(|| "Dev/placa.json".into()),
+        ];
+        candidates.push("Dev/placa.json".into());
+        for rel_file in candidates {
+            let src = root.join(&rel_file);
+            if src.is_file() {
+                let name = rel_file.replace('/', "_");
+                let _ = std::fs::copy(&src, dir.join(name));
+            }
+        }
+        Ok(rel)
     }
 
     pub(crate) fn undo_pcb(&mut self, root: &Path) -> bool {
         let Some(prev) = self.pcb_undo.pop() else {
-            self.status = Some("nada para desfazer na placa.".into());
+            self.status = Some("nada para desfazer no PCB.".into());
             return false;
         };
-        self.pcb_redo.push(self.pcb.clone());
-        self.pcb = prev;
-        self.recompute_drc();
-        self.save_pcb(root);
+        self.pcb_redo.push(self.snap());
+        self.schematic = prev.schematic;
+        self.pcb = prev.pcb;
+        self.drc_rules = prev.rules;
+        self.sanitize_selection();
+        self.recompute_checks();
+        self.pcb_save_now(root);
         self.pcb_history.note_undo();
-        self.status = Some("placa restaurada.".into());
+        self.status = Some("desfeito.".into());
         true
     }
 
     pub(crate) fn redo_pcb(&mut self, root: &Path) -> bool {
         let Some(next) = self.pcb_redo.pop() else {
-            self.status = Some("nada para refazer na placa.".into());
+            self.status = Some("nada para refazer no PCB.".into());
             return false;
         };
-        self.pcb_undo.push(self.pcb.clone());
-        self.pcb = next;
-        self.recompute_drc();
-        self.save_pcb(root);
+        self.pcb_undo.push(self.snap());
+        self.schematic = next.schematic;
+        self.pcb = next.pcb;
+        self.drc_rules = next.rules;
+        self.sanitize_selection();
+        self.recompute_checks();
+        self.pcb_save_now(root);
         self.pcb_history.note_redo();
-        self.status = Some("placa refeita.".into());
+        self.status = Some("refeito.".into());
         true
     }
 
-    /// Empties the scene, board and code stacks and tells the unified history.
+    /// Keeps selections inside the current document after undo/redo/sync.
+    fn sanitize_selection(&mut self) {
+        if self
+            .sel_comp
+            .is_some_and(|i| i >= self.schematic.comps.len())
+        {
+            self.sel_comp = None;
+        }
+        if self.sel_fp.is_some_and(|i| i >= self.pcb.footprints.len()) {
+            self.sel_fp = None;
+        }
+        if self.sel_track.is_some_and(|i| i >= self.pcb.tracks.len()) {
+            self.sel_track = None;
+        }
+        if let Some((fi, pi)) = self.sel_pad {
+            let ok = self
+                .pcb
+                .footprints
+                .get(fi)
+                .is_some_and(|f| pi < f.pads.len());
+            if !ok {
+                self.sel_pad = None;
+            }
+        }
+        if self
+            .sel_comp
+            .is_some_and(|i| i >= self.schematic.comps.len())
+        {
+            self.sel_comp = None;
+        }
+        if self
+            .sel_label
+            .is_some_and(|i| i >= self.schematic.labels.len())
+        {
+            self.sel_label = None;
+        }
+        if self.sel_via.is_some_and(|i| i >= self.pcb.vias.len()) {
+            self.sel_via = None;
+        }
+        if self
+            .montagem_sel
+            .as_ref()
+            .is_some_and(|r| !self.pcb.footprints.iter().any(|f| &f.reference == r))
+        {
+            self.montagem_sel = None;
+        }
+    }
+
+    /// Empties the scene 3D, board and code stacks and tells the unified history.
     pub(crate) fn clear_undo(&mut self) {
-        self.scene_undo.clear();
-        self.scene_redo.clear();
-        self.scene_history.clear();
+        self.jogo3d.clear_undo();
         self.pcb_undo.clear();
         self.pcb_redo.clear();
         self.pcb_history.clear();
-        self.scene_pushed = false;
         for b in &mut self.buffers {
             b.clear_history();
         }
@@ -932,6 +1371,10 @@ impl Dev {
         self.buffers.iter().filter(|b| b.dirty()).count()
     }
 
+    fn has_unsaved_work(&self) -> bool {
+        self.unsaved_buffers() > 0 || self.jogo3d.has_unsaved()
+    }
+
     fn discard_buffers(&mut self) {
         for b in &mut self.buffers {
             b.discard_changes();
@@ -942,16 +1385,20 @@ impl Dev {
     /// `exit_ask` set; the caller performs the leave.
     fn exit_dialog(&mut self, ctx: &egui::Context, p: Palette) -> Option<AskChoice> {
         let ask = self.exit_ask?;
-        let n = self.unsaved_buffers();
         let mut answer = None;
         let mut close = false;
-        let names: Vec<String> = self
+        let mut names: Vec<String> = self
             .buffers
             .iter()
             .filter(|b| b.dirty())
             .map(|b| b.rel.clone())
-            .take(5)
             .collect();
+        if self.jogo3d.has_unsaved() {
+            names.push("projeto 3D".into());
+        }
+        let n = names.len();
+        let extra = n.saturating_sub(5);
+        names.truncate(5);
         egui::Window::new("alterações não salvas")
             .id(egui::Id::unique("dev-exit-ask"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -968,7 +1415,9 @@ impl Dev {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(crate::kit::icon(crate::icons::TRIANGLE_ALERT, 16.0).color(p.accent_strong));
+                    ui.label(
+                        crate::kit::icon(crate::icons::TRIANGLE_ALERT, 16.0).color(p.accent_strong),
+                    );
                     ui.label(
                         egui::RichText::new(match ask {
                             ExitAsk::Home => "sair para techne",
@@ -989,11 +1438,16 @@ impl Dev {
                     .color(p.text),
                 );
                 for name in &names {
-                    ui.label(egui::RichText::new(format!("· {name}")).monospace().size(10.5).color(p.muted));
-                }
-                if n > names.len() {
                     ui.label(
-                        egui::RichText::new(format!("… e mais {}.", n - names.len()))
+                        egui::RichText::new(format!("· {name}"))
+                            .monospace()
+                            .size(10.5)
+                            .color(p.muted),
+                    );
+                }
+                if extra > 0 {
+                    ui.label(
+                        egui::RichText::new(format!("… e mais {extra}."))
                             .size(10.5)
                             .color(p.faint),
                     );
@@ -1003,7 +1457,8 @@ impl Dev {
                     if crate::kit::primary(ui, "salvar", p).clicked() {
                         answer = Some(AskChoice::Save);
                     }
-                    if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "descartar", p).clicked() {
+                    if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "descartar", p).clicked()
+                    {
                         answer = Some(AskChoice::Discard);
                     }
                     if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
@@ -1061,13 +1516,14 @@ impl Dev {
         self.insert_library_symbol_value(root, symbol, value)
     }
 
-    fn insert_library_symbol_value(
+    pub(crate) fn insert_library_symbol_value(
         &mut self,
         root: &Path,
         symbol: Symbol,
         value: Option<String>,
     ) -> usize {
         let (x, y) = self.free_schematic_spot();
+        self.remember_pcb_label("inserir símbolo");
         let i = self.schematic.add(symbol, x, y);
         if let Some(v) = value {
             if !v.is_empty() {
@@ -1075,10 +1531,9 @@ impl Dev {
             }
         }
         self.sel_comp = Some(i);
-        let _ = write_atomic(
-            &root.join("Dev/esquema.json"),
-            &serde_json::to_string_pretty(&self.schematic).unwrap_or_default(),
-        );
+        self.pcb_touch();
+        self.recompute_checks();
+        self.pcb_save_now(root);
         let n = self.schematic.comps.len();
         self.status = Some(format!(
             "{} inserido no esquema · {n} componentes.",
@@ -1097,6 +1552,7 @@ impl Dev {
         format!("{prefix}1")
     }
 
+    #[allow(dead_code)]
     fn free_board_spot(&self) -> (f32, f32) {
         let mut y = 8.0;
         while y < self.pcb.height - 5.0 {
@@ -1114,22 +1570,28 @@ impl Dev {
             }
             y += 5.0;
         }
-        (snap(self.pcb.width / 2.0, 1.25), snap(self.pcb.height / 2.0, 1.25))
+        (
+            snap(self.pcb.width / 2.0, 1.25),
+            snap(self.pcb.height / 2.0, 1.25),
+        )
     }
 
-    fn insert_library_footprint(&mut self, root: &Path, name: &str) -> Option<usize> {
+    #[allow(dead_code)]
+    pub(crate) fn insert_library_footprint(&mut self, root: &Path, name: &str) -> Option<usize> {
         let view = board_lib::find_footprint(&self.user_library, name)?;
         let reference = self.next_reference(&view.prefix);
         let (x, y) = self.free_board_spot();
-        self.remember_pcb();
+        self.remember_pcb_label("inserir pegada");
         let fp = board_lib::make_footprint(&view, &reference, x, y);
         let pads = fp.pads.len();
         self.pcb.footprints.push(fp);
+        self.pcb.keep_footprint(&reference, "placa");
         self.sel_fp = Some(self.pcb.footprints.len() - 1);
         self.sel_pad = None;
         self.sel_track = None;
-        self.recompute_drc();
-        self.save_pcb(root);
+        self.recompute_checks();
+        self.pcb_touch();
+        self.pcb_save_now(root);
         self.status = Some(format!(
             "{reference} ({}) inserida na placa · {pads} pads.",
             view.name
@@ -1217,13 +1679,7 @@ impl Dev {
             }
         };
         if written {
-            if rel.starts_with("Dev/jogo/") {
-                self.save_scene(root);
-                self.reload_scene(root);
-                self.status = Some(format!("{rel} salvo · cena recarregada."));
-            } else {
-                self.status = Some(format!("{rel} salvo."));
-            }
+            self.status = Some(format!("{rel} salvo."));
         }
         written
     }
@@ -1257,79 +1713,6 @@ impl Dev {
         self.list_files();
         self.open_file(root, &name);
         self.new_file.clear();
-    }
-
-    fn selected_script(&self) -> Option<String> {
-        let id = self.scene.selected_or_first(self.sel_node)?;
-        self.scene.node(id).and_then(|n| n.script.clone())
-    }
-
-    fn open_node_script(&mut self, root: &Path, id: u64) {
-        let Some(node) = self.scene.node(id).cloned() else {
-            return;
-        };
-        let Some(rel) = node.script.clone() else {
-            self.new_node_script(root, id);
-            return;
-        };
-        let path = self.base(root).join(&rel);
-        if !path.is_file() {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let stub = script_stub(&node.name, node.kind);
-            if let Err(e) = write_atomic(&path, &stub) {
-                self.status = Some(format!("não consegui criar {rel}: {e}"));
-                return;
-            }
-        }
-        self.open_file(root, &rel);
-        self.mode = Mode::Codigo;
-        self.status = Some(format!("script de {} aberto.", node.name));
-    }
-
-    fn new_node_script(&mut self, root: &Path, id: u64) {
-        let Some(node) = self.scene.node(id).cloned() else {
-            return;
-        };
-        let stem = slug(&node.name);
-        let rel = format!("Dev/jogo/scripts/{stem}.gd");
-        let path = self.base(root).join(&rel);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if !path.exists() {
-            if let Err(e) = write_atomic(&path, &script_stub(&node.name, node.kind)) {
-                self.status = Some(format!("não consegui criar {rel}: {e}"));
-                return;
-            }
-        }
-        if let Some(n) = self.scene.node_mut(id) {
-            n.script = Some(rel.clone());
-        }
-        self.save_scene(root);
-        self.open_file(root, &rel);
-        self.mode = Mode::Codigo;
-        self.status = Some(format!("{rel} criado e aberto."));
-    }
-
-    fn pick_node_script(&mut self, root: &Path, id: u64) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("script", &["gd", "rs", "js"])
-            .pick_file()
-        else {
-            return;
-        };
-        let base = self.base(root).to_path_buf();
-        let rel = path
-            .strip_prefix(&base)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| path.to_string_lossy().into_owned());
-        if let Some(n) = self.scene.node_mut(id) {
-            n.script = Some(rel.clone());
-        }
-        self.save_scene(root);
-        self.status = Some(format!("script: {rel}"));
     }
 
     fn run(&mut self) {
@@ -1414,10 +1797,8 @@ impl Dev {
             }
         });
         self.child = Some(shared);
-        self.paused = false;
         self.running = Some(rx);
         self.status = Some(format!("rodando · {cmd}"));
-        self.bottom = BottomTab::Saida;
     }
 
     fn run_game(&mut self, root: &Path) {
@@ -1429,9 +1810,6 @@ impl Dev {
     }
 
     fn stop(&mut self) {
-        if self.play.active {
-            self.play_stop();
-        }
         if let Some(shared) = &self.child {
             if let Ok(mut slot) = shared.lock() {
                 if let Some(child) = slot.as_mut() {
@@ -1440,118 +1818,7 @@ impl Dev {
             }
         }
         self.child = None;
-        self.paused = false;
         self.status = Some("parado.".into());
-    }
-
-    fn toggle_pause(&mut self) {
-        if self.play.active {
-            self.play.paused = !self.play.paused;
-            self.status = Some(if self.play.paused {
-                "play pausado.".into()
-            } else {
-                "play seguindo.".into()
-            });
-            self.bottom = BottomTab::Saida;
-            return;
-        }
-        let Some(shared) = &self.child else {
-            self.anim_playing = !self.anim_playing;
-            return;
-        };
-        let Ok(mut slot) = shared.lock() else { return };
-        let Some(child) = slot.as_mut() else { return };
-        let pid = child.id();
-        let signal = if self.paused { "-CONT" } else { "-STOP" };
-        #[cfg(unix)]
-        {
-            let _ = std::process::Command::new("kill")
-                .args([signal, &pid.to_string()])
-                .status();
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = signal;
-        }
-        self.paused = !self.paused;
-        self.status = Some(if self.paused {
-            "pausado.".into()
-        } else {
-            "seguindo.".into()
-        });
-    }
-
-    // ── play: o runner embutido ────────────────────────────────────────
-
-    fn log_play(&mut self, text: &str) {
-        if self.output.len() > 16_000 {
-            self.output.drain(..6_000);
-        }
-        self.output.push_str(&format!("\n{text}\n"));
-    }
-
-    fn play_start(&mut self, _root: &Path) {
-        if game::player_id(&self.scene).is_none() {
-            self.status = Some("a cena não tem player para o play.".into());
-            return;
-        }
-        self.play = Runner::start(&self.scene);
-        self.bottom = BottomTab::Saida;
-        self.status = Some("play · física 2d · setas/A-D, espaço pula.".into());
-        let state = self.play.state();
-        self.log_play(&format!("$ play 2d\n{state}"));
-    }
-
-    fn play_stop(&mut self) {
-        let was = self.play.active;
-        let state = self.play.state();
-        self.play.stop();
-        self.status = Some("play parado · player resetado.".into());
-        if was {
-            self.log_play(&format!("{state}\n— play parado · reset —"));
-        }
-    }
-
-    /// Steps the runner once per frame with the keyboard (or the screenshot
-    /// driver, `TECHNE_DEV_PLAY=direita|esquerda|pulo`).
-    fn advance_play(&mut self, ctx: &egui::Context, _root: &Path) {
-        if !self.play.active || self.play.paused {
-            return;
-        }
-        let typing = ctx.egui_wants_keyboard_input();
-        let mut input = PlayInput::default();
-        if !typing {
-            ctx.input(|i| {
-                input.left = i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::A);
-                input.right = i.key_down(egui::Key::ArrowRight) || i.key_down(egui::Key::D);
-                input.jump = i.key_down(egui::Key::Space)
-                    || i.key_down(egui::Key::ArrowUp)
-                    || i.key_down(egui::Key::W);
-            });
-        }
-        if let Ok(auto) = std::env::var("TECHNE_DEV_PLAY") {
-            match auto.to_lowercase().as_str() {
-                "direita" | "right" => input.right = true,
-                "esquerda" | "left" => input.left = true,
-                "pulo" | "jump" => input.jump = true,
-                _ => {}
-            }
-        }
-        let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
-        let ev = self.play.step(&self.scene, dt, input);
-        if ev.jumped {
-            self.log_play(&format!("pulo · t {:.2}s", self.play.time));
-        }
-        if ev.landed {
-            self.log_play(&format!("pousou · t {:.2}s", self.play.time));
-        }
-        for name in &ev.entered {
-            self.log_play(&format!("área · {name} · t {:.2}s", self.play.time));
-        }
-        for name in &ev.exited {
-            self.log_play(&format!("saiu de {name} · t {:.2}s", self.play.time));
-        }
-        ctx.request_repaint_after(Duration::from_millis(16));
     }
 
     fn poll_run(&mut self, ctx: &egui::Context) {
@@ -1575,1249 +1842,57 @@ impl Dev {
         }
     }
 
+    #[allow(dead_code)]
     fn update_pcb(&mut self) {
-        self.pcb.update_from_schematic(&self.schematic);
+        let templates = board_lib::template_map(&self.user_library);
+        let report = self.pcb.sync_from_schematic(&self.schematic, &templates);
+        self.recompute_checks();
         self.status = Some(format!(
-            "placa atualizada: {} pegadas, {} pads.",
+            "placa atualizada ({}) · {} pegadas, {} pads.",
+            report.summary(),
             self.pcb.footprints.len(),
             self.pcb.pad_worlds().len()
         ));
     }
 
+    #[allow(dead_code)]
     fn recompute_drc(&mut self) {
         self.drc_report = board_drc::run(&self.pcb, &self.drc_rules);
         self.drc = self.drc_report.violations.clone();
     }
 
+    #[allow(dead_code)]
     fn drc(&mut self) {
-        self.recompute_drc();
+        self.recompute_checks();
         let (errors, warnings) = drc_summary(&self.drc);
         self.status = Some(format!("DRC: {errors} erros, {warnings} avisos."));
     }
 
     fn export_board(&mut self, root: &Path, kind: &str) {
-        let stem = self
-            .pcb_rel
-            .clone()
-            .unwrap_or_else(|| "Dev/placa.json".into());
-        let stem = stem.trim_end_matches(".json");
-        let (path, text) = match kind {
-            "kicad" => (format!("{stem}.kicad_pcb"), self.pcb.to_kicad_pcb()),
-            "svg" => (format!("{stem}.svg"), self.pcb.to_svg()),
-            "gbr-top" => (format!("{stem}-F_Cu.gbr"), self.pcb.to_gerber(Layer::Top)),
-            _ => (
-                format!("{stem}-B_Cu.gbr"),
-                self.pcb.to_gerber(Layer::Bottom),
-            ),
+        let slug = techne_core::techne::slug(&self.pcb.name);
+        let dir = format!("Dev/fabricacao/{slug}");
+        let files = techne_core::eda::fab::fab_files(&self.pcb, &slug);
+        let want = match kind {
+            "kicad" => format!("{slug}.kicad_pcb"),
+            "svg" => format!("{slug}.svg"),
+            "gbr-top" => "F_Cu.gbr".into(),
+            "gbr-bot" => "B_Cu.gbr".into(),
+            "mask-top" => "F_Mask.gbr".into(),
+            "mask-bot" => "B_Mask.gbr".into(),
+            "edge" => "Edge_Cuts.gbr".into(),
+            "drill" => "furos.drl".into(),
+            "bom" => "bom.csv".into(),
+            "pos" => "posicao.csv".into(),
+            _ => String::new(),
         };
-        let abs = root.join(&path);
-        if let Some(d) = abs.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        match write_atomic(&abs, &text) {
+        let Some((name, bytes)) = files.into_iter().find(|(n, _)| n == &want) else {
+            self.status = Some(format!("exportação desconhecida: {kind}"));
+            return;
+        };
+        let path = format!("{dir}/{name}");
+        match write_atomic_bytes(&root.join(&path), &bytes) {
             Ok(()) => self.status = Some(format!("exportado: {path}")),
             Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
-        }
-    }
-
-    // ── jogo ────────────────────────────────────────────────────────────
-
-    fn jogo(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        self.scene_pushed = false;
-        // ⌘Z/⌘⇧Z restore whole scene snapshots (add, delete, move, rename).
-        // While a text field owns the keyboard, the field keeps its own undo.
-        if !ui.ctx().egui_wants_keyboard_input() {
-            let mut undo = false;
-            let mut redo = false;
-            ui.input_mut(|i| {
-                let cmd_shift = egui::Modifiers { command: true, shift: true, ..Default::default() };
-                let ctrl_shift = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
-                let cmd = egui::Modifiers::COMMAND;
-                let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
-                redo = i.consume_key(cmd_shift, egui::Key::Z)
-                    || i.consume_key(ctrl_shift, egui::Key::Z);
-                undo = !redo
-                    && (i.consume_key(cmd, egui::Key::Z) || i.consume_key(ctrl, egui::Key::Z));
-            });
-            if redo {
-                self.redo_scene(root);
-            } else if undo {
-                self.undo_scene(root);
-            }
-        }
-        self.advance_play(ui.ctx(), root);
-        let before_scene = self.scene.clone();
-
-        let mut run = false;
-        let mut stop = false;
-        let mut pause = false;
-        let mut export = false;
-        let mut key_run = false;
-        let mut key_stop = false;
-        let mut key_pause = false;
-        if !ui.ctx().egui_wants_keyboard_input() {
-            ui.input_mut(|i| {
-                key_run = i.consume_key(egui::Modifiers::NONE, egui::Key::F5);
-                key_pause = i.consume_key(egui::Modifiers::NONE, egui::Key::F6);
-                key_stop = i.consume_key(egui::Modifiers::NONE, egui::Key::F8);
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            let items = [("", "2d"), ("", "3d"), ("", "script"), ("", "luz")];
-            if let Some(i) = crate::kit::tabs(ui, &items, self.game_view.index(), p) {
-                self.game_view = GameView::from_index(i);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                if crate::kit::icon_button(ui, crate::icons::PLAY, "play (f5)", false, p).clicked() {
-                    run = true;
-                }
-                let paused = (self.play.active && self.play.paused)
-                    || (!self.play.active && self.paused);
-                let pause_icon = if paused {
-                    crate::icons::PLAY
-                } else {
-                    crate::icons::PAUSE
-                };
-                if crate::kit::icon_button(ui, pause_icon, "pausar / seguir (f6)", false, p).clicked()
-                {
-                    pause = true;
-                }
-                ui.separator();
-                if crate::kit::icon_button(ui, crate::icons::CIRCLE_STOP, "parar (f8)", false, p)
-                    .clicked()
-                {
-                    stop = true;
-                }
-                if crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), "exportar", p).clicked() {
-                    export = true;
-                }
-                let name = self.scene.name.clone();
-                ui.label(
-                    egui::RichText::new(format!("cena · {name}"))
-                        .monospace()
-                        .size(9.5)
-                        .color(p.faint),
-                );
-            });
-        });
-        crate::kit::hairline(ui, p);
-
-        let full = fill_rect(ui);
-        let bottom_h = 168.0;
-        let body = egui::Rect::from_min_max(
-            full.min,
-            egui::pos2(full.max.x, (full.max.y - bottom_h).max(full.min.y + 180.0)),
-        );
-        let tree_w = 240.0;
-        let side_w = 268.0;
-        let tree = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + tree_w, body.max.y));
-        let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
-        let center = egui::Rect::from_min_max(
-            egui::pos2(tree.max.x + 1.0, body.min.y),
-            egui::pos2(side.min.x - 1.0, body.max.y),
-        );
-        let bottom = egui::Rect::from_min_max(egui::pos2(full.min.x, body.max.y + 1.0), full.max);
-        ui.painter().vline(
-            tree.max.x,
-            body.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.painter().vline(
-            side.min.x,
-            body.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.painter().hline(
-            full.x_range(),
-            body.max.y,
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(tree.shrink2(egui::vec2(6.0, 5.0))),
-            |ui| {
-                self.game_tree(ui, root, p);
-            },
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(center.shrink2(egui::vec2(0.0, 0.0))),
-            |ui| match self.game_view {
-                GameView::TwoD => self.game_view2d(ui, root, p),
-                GameView::ThreeD => self.motor_ui(ui, root, p),
-                GameView::Script => self.game_scripts(ui, root, p),
-                GameView::Assets => self.assets(ui, root, p),
-            },
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(8.0, 5.0))),
-            |ui| {
-                self.game_inspector(ui, root, p);
-            },
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(bottom.shrink2(egui::vec2(8.0, 4.0))),
-            |ui| {
-                self.game_bottom(ui, root, p);
-            },
-        );
-
-        self.scene_changed(&before_scene);
-        if export {
-            let dir = game::export_dir_for(self.base(root), &self.scene.name);
-            let live = if self.play.active { Some(&self.play) } else { None };
-            match game::export_game(&self.scene, live, self.base(root), &dir) {
-                Ok(manifest) => {
-                    let rel = dir
-                        .strip_prefix(self.base(root))
-                        .map(|p| p.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_else(|_| dir.to_string_lossy().into_owned());
-                    let line = format!(
-                        "exportado: {rel} · {} nós · {} sólidos · {} áreas · {} scripts",
-                        manifest.nodes,
-                        manifest.solids,
-                        manifest.triggers,
-                        manifest
-                            .scripts
-                            .iter()
-                            .filter(|s| s.file.is_some())
-                            .count()
-                    );
-                    self.status = Some(line.clone());
-                    self.log_play(&format!("$ exportar\n{line}"));
-                }
-                Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
-            }
-        }
-        if run || key_run {
-            self.play_start(root);
-        }
-        if stop || key_stop {
-            self.stop();
-        }
-        if pause || key_pause {
-            self.toggle_pause();
-        }
-    }
-
-    fn game_tree(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let arm_id = egui::Id::unique("dev-game-tree-delete-arm");
-        let mut armed: Option<u64> = ui.data(|d| d.get_temp(arm_id)).unwrap_or(None);
-        let mut add_kind: Option<NodeKind> = None;
-        let mut duplicate = false;
-        ui.horizontal(|ui| {
-            crate::studios::chrome::panel_head(ui, Some(crate::icons::LIST_TREE), "cena", p);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::kit::icon_button_sized(
-                    ui,
-                    crate::icons::COPY_PLUS,
-                    "duplicar nó",
-                    false,
-                    p,
-                    28.0,
-                    12.0,
-                )
-                .clicked()
-                {
-                    duplicate = true;
-                }
-                glyph_menu(ui, crate::icons::PLUS, "criar nó", p, |ui| {
-                    for k in NodeKind::ALL {
-                        if crate::kit::menu_item(ui, k.icon(), k.label(), p) {
-                            add_kind = Some(k);
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
-        ui.label(
-            egui::RichText::new(format!(
-                "{} nós · {} scripts",
-                self.scene.nodes.len(),
-                self.scene.script_nodes().len()
-            ))
-            .monospace()
-            .size(9.5)
-            .color(p.faint),
-        );
-        ui.add_space(3.0);
-        let rows: Vec<(u64, usize, String, NodeKind, bool, bool)> = self
-            .scene
-            .ordered()
-            .into_iter()
-            .filter_map(|(id, depth)| {
-                self.scene.node(id).map(|n| {
-                    (
-                        id,
-                        depth,
-                        n.name.clone(),
-                        n.kind,
-                        n.visible,
-                        n.script.is_some(),
-                    )
-                })
-            })
-            .collect();
-        let mut select = None;
-        let mut ctx_dup = None;
-        let mut ctx_del = None;
-        let mut ctx_script = None;
-        egui::ScrollArea::vertical()
-            .id_salt("dev-game-tree")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (id, depth, name, kind, visible, has_script) in rows {
-                    let selected = self.sel_node == Some(id);
-                    let mut row = crate::kit::Row::new(&name)
-                        .icon(kind.icon())
-                        .depth(depth)
-                        .selected(selected)
-                        .dim(!visible);
-                    if has_script {
-                        row = row.trailing("script");
-                    }
-                    let r = row.show(ui, p);
-                    if r.clicked() {
-                        select = Some(id);
-                    }
-                    r.context_menu(|ui| {
-                        if has_script
-                            && crate::kit::menu_item(ui, crate::icons::CODE, "abrir script", p)
-                        {
-                            ctx_script = Some(id);
-                            ui.close();
-                        }
-                        if crate::kit::menu_item(ui, crate::icons::COPY_PLUS, "duplicar", p) {
-                            ctx_dup = Some(id);
-                            ui.close();
-                        }
-                        crate::kit::menu_sep(ui, p);
-                        let label = if armed == Some(id) { "confirmar apagar" } else { "apagar" };
-                        if crate::kit::menu_danger(ui, crate::icons::TRASH_2, label, p) {
-                            if armed == Some(id) {
-                                ctx_del = Some(id);
-                                armed = None;
-                            } else {
-                                armed = Some(id);
-                            }
-                        }
-                    });
-                }
-                if self.scene.nodes.is_empty() {
-                    ui.add_space(12.0);
-                    ui.label(
-                        egui::RichText::new("crie o primeiro nó no +")
-                            .size(11.0)
-                            .color(p.faint),
-                    );
-                }
-            });
-        ui.data_mut(|d| d.insert_temp(arm_id, armed));
-        if let Some(id) = select {
-            self.sel_node = Some(id);
-        }
-        if let Some(kind) = add_kind {
-            let parent = self.sel_node.filter(|id| self.scene.node(*id).is_some());
-            let id = self.scene.add(kind, parent);
-            self.sel_node = Some(id);
-            self.save_scene(root);
-        }
-        if duplicate {
-            if let Some(id) = self.sel_node {
-                if let Some(new_id) = self.scene.duplicate(id) {
-                    self.sel_node = Some(new_id);
-                    self.save_scene(root);
-                }
-            }
-        }
-        if let Some(id) = ctx_del {
-            self.scene.remove(id);
-            self.sel_node = self.scene.nodes.first().map(|n| n.id);
-            self.save_scene(root);
-        }
-        if let Some(id) = ctx_script {
-            self.open_node_script(root, id);
-        }
-    }
-
-    fn game_view2d(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(rect, 0.0, p.code_bg);
-        let origin = egui::pos2(rect.center().x - 480.0, rect.center().y - 270.0);
-        let to_screen = |x: f32, y: f32| egui::pos2(origin.x + x, origin.y + y);
-        // grid and axes
-        let grid = egui::Color32::from_rgba_unmultiplied(
-            p.faint.r(),
-            p.faint.g(),
-            p.faint.b(),
-            if p.dark { 30 } else { 26 },
-        );
-        let mut gx = 0.0;
-        while gx <= 960.0 {
-            ui.painter().vline(
-                to_screen(gx, 0.0).x,
-                rect.y_range(),
-                egui::Stroke::new(0.6_f32, grid),
-            );
-            gx += 32.0;
-        }
-        let mut gy = 0.0;
-        while gy <= 540.0 {
-            ui.painter().hline(
-                rect.x_range(),
-                to_screen(0.0, gy).y,
-                egui::Stroke::new(0.6_f32, grid),
-            );
-            gy += 32.0;
-        }
-        ui.painter().line_segment(
-            [to_screen(0.0, 0.0), to_screen(960.0, 0.0)],
-            egui::Stroke::new(1.0_f32, p.border_strong),
-        );
-        ui.painter().line_segment(
-            [to_screen(0.0, 0.0), to_screen(0.0, 540.0)],
-            egui::Stroke::new(1.0_f32, p.border_strong),
-        );
-
-        let nodes: Vec<(u64, f32, f32, NodeKind, String, bool)> = self
-            .scene
-            .ordered()
-            .into_iter()
-            .filter_map(|(id, _)| {
-                self.scene.node(id).map(|n| {
-                    (
-                        id,
-                        self.scene.world_pos(id).0,
-                        self.scene.world_pos(id).1,
-                        n.kind,
-                        n.name.clone(),
-                        n.visible,
-                    )
-                })
-            })
-            .collect();
-        // The play owns a simulated position; the scene file keeps the start.
-        let mut nodes = nodes;
-        if self.play.active {
-            if let Some(pid) = game::player_id(&self.scene) {
-                for n in &mut nodes {
-                    if n.0 == pid {
-                        n.1 = self.play.pos.0;
-                        n.2 = self.play.pos.1;
-                    }
-                }
-            }
-            for s in game::solids_at(&self.scene, self.play.time) {
-                let r = egui::Rect::from_center_size(
-                    to_screen(s.x, s.y),
-                    egui::vec2(s.hw * 2.0, s.hh * 2.0),
-                );
-                let fill = Color32::from_rgba_unmultiplied(
-                    p.accent.r(),
-                    p.accent.g(),
-                    p.accent.b(),
-                    if p.dark { 26 } else { 20 },
-                );
-                ui.painter().rect_filled(r, 3.0, fill);
-                ui.painter().rect_stroke(
-                    r,
-                    3.0,
-                    egui::Stroke::new(
-                        1.0_f32,
-                        if s.one_way { p.accent_strong } else { p.accent },
-                    ),
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    r.left_top() + egui::vec2(4.0, 2.0),
-                    egui::Align2::LEFT_TOP,
-                    if s.one_way {
-                        format!("{} · atravessável", s.name)
-                    } else {
-                        s.name.clone()
-                    },
-                    egui::FontId::monospace(8.5),
-                    p.accent,
-                );
-            }
-            // trigger areas: dashed circle, lit while the player is inside
-            for t in game::triggers(&self.scene) {
-                let on = self.play.areas.contains(&t.name);
-                let color = if on { p.accent_strong } else { p.faint };
-                dashed_circle(
-                    ui.painter(),
-                    to_screen(t.x, t.y),
-                    t.radius,
-                    egui::Stroke::new(if on { 1.8_f32 } else { 1.0_f32 }, color),
-                );
-                ui.painter().text(
-                    to_screen(t.x, t.y) + egui::vec2(0.0, t.radius + 4.0),
-                    egui::Align2::CENTER_TOP,
-                    &t.name,
-                    egui::FontId::monospace(8.5),
-                    color,
-                );
-            }
-        }
-        // parent lines
-        for (id, x, y, _, _, _) in &nodes {
-            if let Some(parent) = self.scene.node(*id).and_then(|n| n.parent) {
-                let (px, py) = self.scene.world_pos(parent);
-                ui.painter().line_segment(
-                    [to_screen(*x, *y), to_screen(px, py)],
-                    egui::Stroke::new(0.7_f32, p.faint),
-                );
-            }
-        }
-        // camera frame
-        if let Some((_, cx, cy, _, _, _)) = nodes
-            .iter()
-            .find(|(_, _, _, k, _, _)| *k == NodeKind::Camera)
-        {
-            let frame = egui::Rect::from_center_size(to_screen(*cx, *cy), egui::vec2(960.0, 540.0));
-            ui.painter().rect_stroke(
-                frame,
-                0.0,
-                egui::Stroke::new(1.0_f32, p.faint),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().text(
-                frame.left_top() + egui::vec2(6.0, 4.0),
-                egui::Align2::LEFT_TOP,
-                "câmera",
-                egui::FontId::proportional(9.0),
-                p.faint,
-            );
-        }
-        for (id, x, y, kind, name, visible) in &nodes {
-            if !visible {
-                continue;
-            }
-            let pos = to_screen(*x, *y);
-            let selected = self.sel_node == Some(*id);
-            let color = node_color(*kind, p);
-            match kind {
-                NodeKind::Sprite => {
-                    let r = egui::Rect::from_center_size(pos, egui::vec2(58.0, 72.0));
-                    ui.painter().rect_filled(r, 5.0, p.bg_secondary);
-                    ui.painter().rect_stroke(
-                        r,
-                        5.0,
-                        egui::Stroke::new(1.2_f32, if selected { p.accent_strong } else { color }),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().text(
-                        r.center(),
-                        egui::Align2::CENTER_CENTER,
-                        crate::kit::icon(crate::icons::IMAGE, 18.0).text(),
-                        crate::kit::icon_font(18.0),
-                        color,
-                    );
-                }
-                NodeKind::Label => {
-                    ui.painter().text(
-                        pos,
-                        egui::Align2::LEFT_CENTER,
-                        name,
-                        egui::FontId::proportional(16.0),
-                        if selected { p.accent_strong } else { p.text },
-                    );
-                }
-                NodeKind::Camera => {
-                    ui.painter()
-                        .circle_stroke(pos, 12.0, egui::Stroke::new(1.2_f32, color));
-                    ui.painter().line_segment(
-                        [pos - egui::vec2(18.0, 0.0), pos + egui::vec2(18.0, 0.0)],
-                        egui::Stroke::new(1.0_f32, color),
-                    );
-                    ui.painter().line_segment(
-                        [pos - egui::vec2(0.0, 18.0), pos + egui::vec2(0.0, 18.0)],
-                        egui::Stroke::new(1.0_f32, color),
-                    );
-                }
-                NodeKind::Light => {
-                    ui.painter().circle_stroke(
-                        pos,
-                        30.0,
-                        egui::Stroke::new(1.0_f32, color.gamma_multiply(0.7)),
-                    );
-                    ui.painter().circle_filled(pos, 5.0, color);
-                    for i in 0..8 {
-                        let a = i as f32 * std::f32::consts::TAU / 8.0;
-                        let d = egui::vec2(a.cos(), a.sin());
-                        ui.painter().line_segment(
-                            [pos + d * 12.0, pos + d * 20.0],
-                            egui::Stroke::new(1.0_f32, color),
-                        );
-                    }
-                }
-                NodeKind::Collision => {
-                    let r = egui::Rect::from_center_size(pos, egui::vec2(44.0, 44.0));
-                    dashed_rect(ui.painter(), r, egui::Stroke::new(1.2_f32, color));
-                }
-                NodeKind::Area => {
-                    dashed_circle(ui.painter(), pos, 30.0, egui::Stroke::new(1.2_f32, color));
-                }
-                NodeKind::Audio => {
-                    ui.painter().text(
-                        pos,
-                        egui::Align2::CENTER_CENTER,
-                        crate::kit::icon(crate::icons::VOLUME_2, 18.0).text(),
-                        crate::kit::icon_font(18.0),
-                        color,
-                    );
-                }
-                NodeKind::Script => {
-                    ui.painter().text(
-                        pos,
-                        egui::Align2::CENTER_CENTER,
-                        crate::kit::icon(crate::icons::CODE, 16.0).text(),
-                        crate::kit::icon_font(16.0),
-                        color,
-                    );
-                }
-                NodeKind::Node2D => {
-                    let d = 8.0;
-                    ui.painter().add(egui::Shape::convex_polygon(
-                        vec![
-                            pos + egui::vec2(0.0, -d),
-                            pos + egui::vec2(d, 0.0),
-                            pos + egui::vec2(0.0, d),
-                            pos + egui::vec2(-d, 0.0),
-                        ],
-                        Color32::TRANSPARENT,
-                        egui::Stroke::new(1.2_f32, color),
-                    ));
-                }
-            }
-            let label_pos =
-                pos + egui::vec2(0.0, if *kind == NodeKind::Label { 14.0 } else { 36.0 });
-            ui.painter().text(
-                label_pos,
-                egui::Align2::CENTER_TOP,
-                name,
-                egui::FontId::proportional(10.0),
-                if selected { p.accent_strong } else { p.muted },
-            );
-            if selected {
-                ui.painter()
-                    .circle_stroke(pos, 3.0, egui::Stroke::new(1.0_f32, p.accent_strong));
-            }
-        }
-
-        if self.play.active {
-            let state = self.play.state();
-            let hint = if self.play.paused {
-                "pausado · f6 segue · f8 para"
-            } else {
-                "setas / A-D move · espaço ou W pula · f6 pausa · f8 para"
-            };
-            let boxr = egui::Rect::from_min_size(
-                rect.left_top() + egui::vec2(10.0, 10.0),
-                egui::vec2(rect.width().min(560.0), 40.0),
-            );
-            ui.painter().rect_filled(
-                boxr,
-                5.0,
-                Color32::from_rgba_unmultiplied(
-                    p.bg.r(),
-                    p.bg.g(),
-                    p.bg.b(),
-                    if p.dark { 220 } else { 210 },
-                ),
-            );
-            ui.painter().rect_stroke(
-                boxr,
-                5.0,
-                egui::Stroke::new(1.0_f32, p.accent),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().text(
-                boxr.left_top() + egui::vec2(7.0, 5.0),
-                egui::Align2::LEFT_TOP,
-                &state,
-                egui::FontId::monospace(9.5),
-                p.text,
-            );
-            ui.painter().text(
-                boxr.left_top() + egui::vec2(7.0, 22.0),
-                egui::Align2::LEFT_TOP,
-                hint,
-                egui::FontId::proportional(9.5),
-                p.faint,
-            );
-        }
-
-        let resp = ui.interact(
-            rect,
-            egui::Id::unique("dev-game-2d"),
-            egui::Sense::click_and_drag(),
-        );
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let mut hit = None;
-            for (id, x, y, kind, _, visible) in nodes.iter().rev() {
-                if !visible {
-                    continue;
-                }
-                let c = to_screen(*x, *y);
-                let size = match kind {
-                    NodeKind::Sprite => egui::vec2(58.0, 72.0),
-                    NodeKind::Label => egui::vec2(90.0, 22.0),
-                    NodeKind::Camera | NodeKind::Light | NodeKind::Area => egui::vec2(60.0, 60.0),
-                    _ => egui::vec2(44.0, 44.0),
-                };
-                if egui::Rect::from_center_size(c, size)
-                    .expand(4.0)
-                    .contains(pos)
-                {
-                    hit = Some(*id);
-                    break;
-                }
-            }
-            if resp.clicked() {
-                if let Some(id) = hit {
-                    self.sel_node = Some(id);
-                }
-            }
-            if resp.drag_started() {
-                if let Some(id) = hit {
-                    self.sel_node = Some(id);
-                    self.remember_scene();
-                    if let Some(n) = self.scene.node(id) {
-                        self.drag_node = Some((id, pos, n.x, n.y));
-                    }
-                }
-            }
-            if resp.dragged() {
-                if let Some((id, start, ox, oy)) = self.drag_node {
-                    let d = pos - start;
-                    if let Some(n) = self.scene.node_mut(id) {
-                        n.x = snap(ox + d.x, 4.0);
-                        n.y = snap(oy + d.y, 4.0);
-                    }
-                }
-            }
-            if resp.drag_stopped() {
-                if self.drag_node.take().is_some() {
-                    self.save_scene(root);
-                }
-            }
-        }
-        let hint = self
-            .sel_node
-            .and_then(|id| self.scene.node(id))
-            .map(|n| {
-                format!(
-                    "{} · {} · x {:.0}  y {:.0}",
-                    n.name,
-                    n.kind.label(),
-                    n.x,
-                    n.y
-                )
-            })
-            .unwrap_or_else(|| "cena vazia".into());
-        ui.painter().text(
-            rect.left_bottom() + egui::vec2(8.0, -24.0),
-            egui::Align2::LEFT_BOTTOM,
-            hint,
-            egui::FontId::monospace(9.5),
-            p.faint,
-        );
-    }
-
-    fn game_scripts(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            crate::studios::chrome::panel_head(ui, Some(crate::icons::CODE), "scripts do jogo", p);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new("salvar recarrega a cena")
-                        .size(9.5)
-                        .color(p.faint),
-                );
-            });
-        });
-        ui.add_space(4.0);
-        let scripts: Vec<(u64, String, String)> = self
-            .scene
-            .ordered()
-            .into_iter()
-            .filter_map(|(id, _)| {
-                self.scene
-                    .node(id)
-                    .and_then(|n| n.script.clone().map(|s| (id, n.name.clone(), s)))
-            })
-            .collect();
-        let mut open = None;
-        if scripts.is_empty() {
-            ui.label(
-                egui::RichText::new("nenhum nó tem script. no inspetor, use novo script.")
-                    .size(11.0)
-                    .color(p.faint),
-            );
-            return;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("dev-game-scripts")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (id, name, rel) in &scripts {
-                    let exists = self.base(root).join(rel).is_file();
-                    let r = crate::kit::Row::new(name)
-                        .icon(crate::icons::FILE_TEXT)
-                        .selected(self.sel_node == Some(*id))
-                        .trailing(if exists {
-                            rel.clone()
-                        } else {
-                            format!("{rel} · novo")
-                        })
-                        .show(ui, p);
-                    if r.clicked() {
-                        self.sel_node = Some(*id);
-                    }
-                    if r.double_clicked() {
-                        open = Some(*id);
-                    }
-                }
-            });
-        ui.add_space(6.0);
-        if crate::kit::primary(ui, "abrir script no editor", p).clicked() {
-            if let Some(id) = self.sel_node {
-                open = Some(id);
-            }
-        }
-        if let Some(id) = open {
-            self.open_node_script(root, id);
-        }
-    }
-
-    fn game_inspector(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        crate::studios::chrome::panel_head(ui, Some(crate::icons::TARGET), "inspetor", p);
-        let Some(id) = self.scene.selected_or_first(self.sel_node) else {
-            ui.label(
-                egui::RichText::new("selecione um nó na árvore")
-                    .size(11.0)
-                    .color(p.faint),
-            );
-            return;
-        };
-        self.sel_node = Some(id);
-        let parent_name = self
-            .scene
-            .node(id)
-            .and_then(|n| n.parent)
-            .and_then(|pid| self.scene.node(pid))
-            .map(|x| x.name.clone())
-            .unwrap_or_else(|| "raiz".into());
-        let mut open_script = false;
-        let mut new_script = false;
-        let mut pick_script = false;
-        let mut duplicate = false;
-        let mut delete = false;
-        if let Some(n) = self.scene.node_mut(id) {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(crate::kit::icon(n.kind.icon(), 13.0).color(p.muted));
-                ui.label(
-                    egui::RichText::new(n.kind.label())
-                        .size(11.0)
-                        .color(p.faint),
-                );
-            });
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("nome").size(10.0).color(p.faint));
-                ui.add(egui::TextEdit::singleline(&mut n.name).desired_width(150.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("pai").size(10.0).color(p.faint));
-                ui.label(egui::RichText::new(&parent_name).size(10.5).color(p.muted));
-            });
-            ui.add_space(4.0);
-            crate::kit::section(ui, "transform", p);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("x").size(10.0).color(p.faint));
-                ui.add(egui::DragValue::new(&mut n.x).speed(1.0));
-                ui.label(egui::RichText::new("y").size(10.0).color(p.faint));
-                ui.add(egui::DragValue::new(&mut n.y).speed(1.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("rot").size(10.0).color(p.faint));
-                ui.add(egui::DragValue::new(&mut n.rotation).speed(1.0).suffix("°"));
-                ui.label(egui::RichText::new("esc").size(10.0).color(p.faint));
-                ui.add(
-                    egui::DragValue::new(&mut n.scale)
-                        .speed(0.01)
-                        .range(0.05..=8.0),
-                );
-            });
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("visível").size(10.0).color(p.faint));
-                crate::kit::toggle(ui, &mut n.visible, p);
-            });
-            ui.add_space(4.0);
-            crate::kit::section(ui, "física", p);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("atravessável")
-                        .size(10.0)
-                        .color(p.faint),
-                );
-                crate::kit::toggle(ui, &mut n.one_way, p);
-                ui.label(
-                    egui::RichText::new("(plataforma de cima)")
-                        .size(9.0)
-                        .color(p.faint),
-                );
-            });
-            if let Some(m) = n.motion.as_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("dx").size(10.0).color(p.faint));
-                    ui.add(egui::DragValue::new(&mut m.dx).speed(1.0));
-                    ui.label(egui::RichText::new("dy").size(10.0).color(p.faint));
-                    ui.add(egui::DragValue::new(&mut m.dy).speed(1.0));
-                });
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("período")
-                            .size(10.0)
-                            .color(p.faint),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut m.period)
-                            .speed(0.1)
-                            .range(0.1..=60.0),
-                    );
-                    ui.label(egui::RichText::new("fase").size(10.0).color(p.faint));
-                    ui.add(
-                        egui::DragValue::new(&mut m.phase)
-                            .speed(0.01)
-                            .range(0.0..=1.0),
-                    );
-                });
-                if crate::kit::quiet(ui, Some(crate::icons::X), "remover movimento", p).clicked() {
-                    n.motion = None;
-                }
-            } else if crate::kit::quiet(
-                ui,
-                Some(crate::icons::MOVE),
-                "movimento (plataforma móvel)",
-                p,
-            )
-            .clicked()
-            {
-                n.motion = Some(NodeMotion {
-                    dx: 40.0,
-                    dy: 0.0,
-                    period: 2.5,
-                    phase: 0.0,
-                });
-            }
-            ui.add_space(4.0);
-            crate::kit::section(ui, "script", p);
-            let script = n.script.clone();
-            if let Some(rel) = script {
-                ui.label(
-                    egui::RichText::new(&rel)
-                        .monospace()
-                        .size(9.5)
-                        .color(p.muted),
-                );
-                ui.horizontal(|ui| {
-                    if crate::kit::quiet(ui, Some(crate::icons::CODE), "abrir script", p).clicked()
-                    {
-                        open_script = true;
-                    }
-                    if crate::kit::quiet(ui, Some(crate::icons::X), "remover", p).clicked() {
-                        n.script = None;
-                    }
-                });
-            } else {
-                ui.label(egui::RichText::new("sem script").size(10.5).color(p.faint));
-                if crate::kit::quiet(ui, Some(crate::icons::FILE_PLUS), "novo script", p).clicked()
-                {
-                    new_script = true;
-                }
-            }
-            if crate::kit::quiet(ui, Some(crate::icons::FOLDER_OPEN), "escolher arquivo…", p)
-                .clicked()
-            {
-                pick_script = true;
-            }
-        }
-        ui.add_space(8.0);
-        crate::kit::section(ui, "nó", p);
-        ui.horizontal(|ui| {
-            if crate::kit::quiet(ui, Some(crate::icons::COPY_PLUS), "duplicar", p).clicked() {
-                duplicate = true;
-            }
-            if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "apagar", p).clicked() {
-                delete = true;
-            }
-        });
-        if let Some(msg) = &self.status {
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new(msg).size(9.5).color(p.faint));
-        }
-        if open_script {
-            self.open_node_script(root, id);
-        }
-        if new_script {
-            self.new_node_script(root, id);
-        }
-        if pick_script {
-            self.pick_node_script(root, id);
-        }
-        if duplicate {
-            if let Some(new_id) = self.scene.duplicate(id) {
-                self.sel_node = Some(new_id);
-                self.save_scene(root);
-            }
-        }
-        if delete {
-            self.scene.remove(id);
-            self.sel_node = self.scene.nodes.first().map(|n| n.id);
-            self.save_scene(root);
-        }
-    }
-
-    fn game_bottom(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            if crate::kit::chip(ui, None, "saída", self.bottom == BottomTab::Saida, p).clicked() {
-                self.bottom = BottomTab::Saida;
-            }
-            if crate::kit::chip(
-                ui,
-                None,
-                "depuração",
-                self.bottom == BottomTab::Depuracao,
-                p,
-            )
-            .clicked()
-            {
-                self.bottom = BottomTab::Depuracao;
-            }
-            if crate::kit::chip(ui, None, "animação", self.bottom == BottomTab::Animacao, p)
-                .clicked()
-            {
-                self.bottom = BottomTab::Animacao;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let state = if self.play.active {
-                    if self.play.paused {
-                        "play · pausado"
-                    } else {
-                        "play · rodando"
-                    }
-                } else if self.running.is_some() {
-                    if self.paused {
-                        "processo · pausado"
-                    } else {
-                        "processo · rodando"
-                    }
-                } else {
-                    "parado"
-                };
-                let active = self.play.active || self.running.is_some();
-                ui.label(egui::RichText::new(state).monospace().size(9.5).color(
-                    if active { p.accent_strong } else { p.faint },
-                ));
-                if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "limpar", p).clicked() {
-                    self.output.clear();
-                }
-            });
-        });
-        crate::kit::hairline(ui, p);
-        match self.bottom {
-            BottomTab::Saida => {
-                if self.play.active {
-                    let state = self.play.state();
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new("física")
-                                .font(crate::kit::medium(10.5))
-                                .color(p.accent_strong),
-                        );
-                        ui.label(
-                            egui::RichText::new(state)
-                                .monospace()
-                                .size(9.5)
-                                .color(p.text),
-                        );
-                    });
-                    crate::kit::hairline(ui, p);
-                }
-                if self.output.is_empty() {
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "a saída do play aparece aqui. play simula a cena 2d; o comando do projeto roda no modo código.",
-                        )
-                        .size(10.5)
-                        .color(p.faint),
-                    );
-                } else {
-                    egui::ScrollArea::vertical()
-                        .id_salt("dev-game-out")
-                        .stick_to_bottom(true)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&self.output)
-                                        .monospace()
-                                        .size(10.0)
-                                        .color(p.text),
-                                )
-                                .wrap(),
-                            );
-                        });
-                }
-            }
-            BottomTab::Depuracao => {
-                let mut lines = self.scene.warnings();
-                for (id, rel) in self.scene.script_nodes() {
-                    if !self.base(root).join(&rel).is_file() {
-                        let name = self
-                            .scene
-                            .node(id)
-                            .map(|n| n.name.clone())
-                            .unwrap_or_else(|| id.to_string());
-                        lines.push(format!("{name}: script ainda não existe ({rel})"));
-                    }
-                }
-                // script alvo do depurador: o do nó selecionado, senão o primeiro
-                let debug_rel = self
-                    .scene
-                    .selected_or_first(self.sel_node)
-                    .and_then(|id| self.scene.node(id))
-                    .and_then(|n| n.script.clone())
-                    .or_else(|| self.scene.script_nodes().into_iter().next().map(|(_, r)| r))
-                    .unwrap_or_default();
-                let debug_src = if debug_rel.is_empty() {
-                    None
-                } else {
-                    self.buffers
-                        .iter()
-                        .find(|b| b.rel == debug_rel)
-                        .map(|b| b.text.clone())
-                        .or_else(|| std::fs::read_to_string(self.base(root).join(&debug_rel)).ok())
-                };
-                egui::ScrollArea::vertical()
-                    .id_salt("dev-game-debug")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if lines.is_empty() {
-                            ui.label(
-                                egui::RichText::new("nenhum aviso. a cena está consistente.")
-                                    .size(10.5)
-                                    .color(p.faint),
-                            );
-                        }
-                        for l in lines {
-                            ui.label(
-                                egui::RichText::new(format!("· {l}"))
-                                    .size(10.0)
-                                    .color(p.muted),
-                            );
-                        }
-                        ui.add_space(4.0);
-                        if let Some(id) = self.sel_node.and_then(|id| self.scene.node(id)) {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "seleção: {} ({}) · pai {}",
-                                    id.name,
-                                    id.kind.label(),
-                                    id.parent
-                                        .map(|p| p.to_string())
-                                        .unwrap_or_else(|| "—".into())
-                                ))
-                                .monospace()
-                                .size(9.5)
-                                .color(p.faint),
-                            );
-                        }
-                        crate::kit::hairline(ui, p);
-                        game::debug::debug_panel(
-                            ui,
-                            &mut self.game_debug,
-                            &debug_rel,
-                            debug_src.as_deref(),
-                            p,
-                        );
-                    });
-            }
-            BottomTab::Animacao => {
-                if self.anim_playing {
-                    self.anim_time = (self.anim_time + ui.ctx().input(|i| i.stable_dt)).min(8.0);
-                    if self.anim_time >= 8.0 {
-                        self.anim_time = 0.0;
-                    }
-                    ui.ctx().request_repaint();
-                }
-                ui.horizontal(|ui| {
-                    if crate::kit::icon_button(
-                        ui,
-                        if self.anim_playing {
-                            crate::icons::PAUSE
-                        } else {
-                            crate::icons::PLAY
-                        },
-                        "tocar animação",
-                        false,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        self.anim_playing = !self.anim_playing;
-                    }
-                    ui.add(
-                        egui::Slider::new(&mut self.anim_time, 0.0..=8.0)
-                            .text("s")
-                            .trailing_fill(true),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("{:.2} s", self.anim_time))
-                            .monospace()
-                            .size(9.5)
-                            .color(p.faint),
-                    );
-                });
-                let rect = egui::Rect::from_min_size(
-                    ui.cursor().min,
-                    egui::vec2(ui.available_width(), 34.0),
-                );
-                ui.allocate_rect(rect, egui::Sense::hover());
-                ui.painter().rect_filled(rect, 3.0, p.bg_secondary);
-                for i in 0..=8 {
-                    let x = rect.left() + rect.width() * i as f32 / 8.0;
-                    ui.painter()
-                        .vline(x, rect.y_range(), egui::Stroke::new(0.7_f32, p.border));
-                    ui.painter().text(
-                        egui::pos2(x + 3.0, rect.top() + 2.0),
-                        egui::Align2::LEFT_TOP,
-                        format!("{i}s"),
-                        egui::FontId::monospace(8.5),
-                        p.faint,
-                    );
-                }
-                let x = rect.left() + rect.width() * self.anim_time / 8.0;
-                ui.painter().vline(
-                    x,
-                    rect.y_range(),
-                    egui::Stroke::new(1.2_f32, p.accent_strong),
-                );
-                ui.painter().text(
-                    rect.left_center() + egui::vec2(6.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    "transform · sem chaves",
-                    egui::FontId::monospace(9.0),
-                    p.faint,
-                );
-            }
         }
     }
 
@@ -2832,7 +1907,9 @@ impl Dev {
         let mut redo = false;
         let mut open_search = false;
         let mut toggle_terminal = false;
-        let editor_focused = self.editor_id.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
+        let editor_focused = self
+            .editor_id
+            .is_some_and(|id| ui.memory(|m| m.has_focus(id)));
         let plain_p = editor_focused || !ui.ctx().egui_wants_keyboard_input();
         ui.input_mut(|i| {
             let shift_cmd = egui::Modifiers {
@@ -2852,18 +1929,18 @@ impl Dev {
             };
             open_palette = i.consume_key(shift_cmd, egui::Key::P)
                 || i.consume_key(shift_ctrl, egui::Key::P)
-                || (plain_p && (i.consume_key(cmd, egui::Key::P) || i.consume_key(ctrl, egui::Key::P)));
+                || (plain_p
+                    && (i.consume_key(cmd, egui::Key::P) || i.consume_key(ctrl, egui::Key::P)));
             open_search =
                 i.consume_key(shift_cmd, egui::Key::F) || i.consume_key(shift_ctrl, egui::Key::F);
             open_find = !open_search
                 && (i.consume_key(cmd, egui::Key::F) || i.consume_key(ctrl, egui::Key::F));
-            toggle_terminal = i.consume_key(cmd, egui::Key::Backtick)
-                || i.consume_key(ctrl, egui::Key::Backtick);
+            toggle_terminal =
+                i.consume_key(cmd, egui::Key::Backtick) || i.consume_key(ctrl, egui::Key::Backtick);
             save = i.consume_key(cmd, egui::Key::S) || i.consume_key(ctrl, egui::Key::S);
-            redo = i.consume_key(shift_cmd, egui::Key::Z)
-                || i.consume_key(shift_ctrl, egui::Key::Z);
-            undo = !redo
-                && (i.consume_key(cmd, egui::Key::Z) || i.consume_key(ctrl, egui::Key::Z));
+            redo =
+                i.consume_key(shift_cmd, egui::Key::Z) || i.consume_key(shift_ctrl, egui::Key::Z);
+            undo = !redo && (i.consume_key(cmd, egui::Key::Z) || i.consume_key(ctrl, egui::Key::Z));
         });
         if open_palette {
             self.palette_open = true;
@@ -3139,7 +2216,7 @@ impl Dev {
                     ui.add_space(10.0);
                     ui.label(egui::RichText::new("abra um arquivo à esquerda").font(crate::kit::medium(16.0)).color(p.text));
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new("o código do jogo abre aqui; o nó com script tem abrir script no inspetor.").size(11.0).color(p.muted));
+                    ui.label(egui::RichText::new("abra um arquivo na árvore, pela paleta (⌘P) ou pelo terminal; o editor guarda o desfazer por arquivo.").size(11.0).color(p.muted));
                 });
                 return;
             };
@@ -3291,7 +2368,7 @@ impl Dev {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            let max_chars = view_text.split('\n').map(|l| l.chars().count()).max().unwrap_or(0).min(400).max(40);
+            let max_chars = view_text.split('\n').map(|l| l.chars().count()).max().unwrap_or(0).clamp(40, 400);
             let char_w = ui.fonts_mut(|f| f.layout_no_wrap("m".repeat(max_chars), egui::FontId::monospace(12.0), egui::Color32::WHITE).size().x);
             let editor_w = (char_w + 30.0).max(ui.available_width());
             let mut jump = self.find_jump.take();
@@ -3419,28 +2496,31 @@ impl Dev {
             Open(String),
             OpenFolder,
             Mode(Mode),
+            Workspace(EngineWorkspace),
             Run,
             Stop,
             CloseTab,
-            SaveScene,
-            NewScript,
             Search,
             Terminal,
         }
         let mut entries: Vec<(String, Act)> = vec![
             ("salvar arquivo".into(), Act::Save),
             ("abrir pasta do projeto…".into(), Act::OpenFolder),
-            ("rodar o jogo".into(), Act::Run),
+            ("rodar comando do projeto".into(), Act::Run),
             ("parar a execução".into(), Act::Stop),
             ("fechar a aba".into(), Act::CloseTab),
-            ("salvar a cena do jogo".into(), Act::SaveScene),
-            ("novo script do nó selecionado".into(), Act::NewScript),
             ("busca global no projeto".into(), Act::Search),
             ("terminal integrado".into(), Act::Terminal),
-            ("ir para o modo jogo".into(), Act::Mode(Mode::Jogo)),
-            ("ir para o modo código".into(), Act::Mode(Mode::Codigo)),
-            ("ir para o modo placa".into(), Act::Mode(Mode::Placa)),
-            ("ir para o modo motor (cidade cinemática)".into(), Act::Mode(Mode::Motor)),
+            (
+                "ir para engine · jogo 3d".into(),
+                Act::Workspace(EngineWorkspace::Jogo3D),
+            ),
+            (
+                "ir para engine · cidade cinemática".into(),
+                Act::Workspace(EngineWorkspace::Cidade),
+            ),
+            ("ir para a ide".into(), Act::Mode(Mode::Ide)),
+            ("ir para o pcb".into(), Act::Mode(Mode::Pcb)),
         ];
         for f in self.files.iter().take(120) {
             entries.push((format!("abrir · {f}"), Act::Open(f.clone())));
@@ -3478,7 +2558,7 @@ impl Dev {
                 let (filtered, total): (Vec<(String, Act)>, usize) = if q.is_empty() {
                     let mut idle: Vec<(String, Act)> = vec![
                         ("salvar arquivo".into(), Act::Save),
-                        ("rodar o jogo".into(), Act::Run),
+                        ("rodar comando do projeto".into(), Act::Run),
                         ("busca global no projeto".into(), Act::Search),
                         ("terminal integrado".into(), Act::Terminal),
                         ("abrir pasta do projeto…".into(), Act::OpenFolder),
@@ -3615,15 +2695,14 @@ impl Dev {
                 self.mode = m;
                 self.save(root);
             }
+            Act::Workspace(ws) => {
+                self.mode = Mode::Engine;
+                self.engine_ws = ws;
+                self.save(root);
+            }
             Act::Run => self.run_game(root),
             Act::Stop => self.stop(),
             Act::CloseTab => self.close_active(),
-            Act::SaveScene => self.save_scene(root),
-            Act::NewScript => {
-                if let Some(id) = self.scene.selected_or_first(self.sel_node) {
-                    self.new_node_script(root, id);
-                }
-            }
             Act::Search => {
                 self.code_search.open = true;
             }
@@ -3635,2137 +2714,44 @@ impl Dev {
 
     // ── placa ───────────────────────────────────────────────────────────
 
-    fn placa(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let mut sim = false;
+    /// Área **Engine**: o seletor de workspace (Jogo 3D | Cidade cinemática)
+    /// e o despacho. A cidade pode devolver um `CineAct` que precisa do
+    /// `Studio` inteiro; o Jogo 3D é autossuficiente.
+    fn engine(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<cine::CineAct> {
+        let before = self.engine_ws;
         ui.horizontal(|ui| {
             ui.add_space(2.0);
-            let items = [("", "esquema"), ("", "placa"), ("", "biblioteca")];
-            if let Some(i) = crate::kit::tabs(ui, &items, self.placa_view.index(), p) {
-                self.placa_view = PlacaView::from_index(i);
+            if let Some(i) = crate::kit::tabs(
+                ui,
+                &[("", "jogo 3d"), ("", "cidade cinemática")],
+                self.engine_ws.index(),
+                p,
+            ) {
+                self.engine_ws = EngineWorkspace::from_index(i);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::kit::quiet(ui, Some(crate::icons::SIGMA), "simulação dc", p).clicked() {
-                    sim = true;
+                if let Some(notice) = &self.legacy_notice {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(notice).size(9.0).color(p.faint));
                 }
                 if let Some(s) = &self.status {
+                    ui.add_space(4.0);
                     ui.label(egui::RichText::new(s).size(9.5).color(p.faint));
                 }
             });
         });
+        if self.engine_ws != before {
+            self.save(root);
+        }
         crate::kit::hairline(ui, p);
-        if sim {
-            self.placa_view = PlacaView::Sim;
-        }
-        match self.placa_view {
-            PlacaView::Esquema => self.schematic(ui, root, p),
-            PlacaView::Placa => self.board(ui, root, p),
-            PlacaView::Biblioteca => self.library(ui, root, p),
-            PlacaView::Sim => {
-                ui.horizontal(|ui| {
-                    if crate::kit::quiet(ui, Some(crate::icons::CHEVRON_LEFT), "voltar à placa", p)
-                        .clicked()
-                    {
-                        self.placa_view = PlacaView::Placa;
-                    }
-                    crate::studios::chrome::panel_head(
-                        ui,
-                        Some(crate::icons::SIGMA),
-                        "simulação dc",
-                        p,
-                    );
-                });
-                crate::kit::hairline(ui, p);
-                self.sim(ui, root, p);
-            }
-        }
-    }
-
-    fn library(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let mut place: Option<(Symbol, String)> = None;
-        let mut foot: Option<String> = None;
-        let syms = board_lib::symbol_views(&self.user_library);
-        let lib_fps = board_lib::footprint_views(&self.user_library);
-        egui::ScrollArea::vertical()
-            .id_salt("dev-library")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    crate::studios::chrome::panel_head(
-                        ui,
-                        Some(crate::icons::LIBRARY),
-                        "biblioteca kicad",
-                        p,
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} símbolos · {} pegadas",
-                                syms.len(),
-                                lib_fps.len()
-                            ))
-                            .monospace()
-                            .size(9.5)
-                            .color(p.faint),
-                        );
-                    });
-                });
-                ui.add_space(3.0);
-                crate::kit::search_field(ui, &mut self.library_query, "buscar símbolo ou pegada", p);
-                ui.add_space(6.0);
-
-                crate::kit::section(ui, "símbolos", p);
-                ui.label(
-                    egui::RichText::new(
-                        "clique para inserir no esquema e salvar em Dev/esquema.json.",
-                    )
-                    .size(10.0)
-                    .color(p.faint),
-                );
-                ui.add_space(3.0);
-                let q = self.library_query.clone();
-                ui.horizontal_wrapped(|ui| {
-                    for entry in &syms {
-                        if !library_match(&q, &entry.name, &entry.tags) {
-                            continue;
-                        }
-                        let (rect, r) =
-                            ui.allocate_exact_size(egui::vec2(140.0, 100.0), egui::Sense::click());
-                        let fill = if r.hovered() { p.bg_hover } else { p.bg_secondary };
-                        ui.painter().rect(
-                            rect,
-                            7.0,
-                            fill,
-                            egui::Stroke::new(
-                                1.0_f32,
-                                if r.hovered() { p.border_strong } else { p.border },
-                            ),
-                            egui::StrokeKind::Inside,
-                        );
-                        let comp = Comp {
-                            reference: entry.symbol.label().into(),
-                            value: entry.value.clone(),
-                            symbol: entry.symbol,
-                            x: 60.0,
-                            y: 40.0,
-                            rotation: 0,
-                        };
-                        draw_symbol(ui.painter(), &comp, rect.shrink(12.0), 2.0, p.text);
-                        ui.painter().text(
-                            rect.center_bottom() - egui::vec2(0.0, 9.0),
-                            egui::Align2::CENTER_BOTTOM,
-                            format!("{} · {}", entry.name, entry.symbol.label()),
-                            egui::FontId::monospace(9.5),
-                            p.muted,
-                        );
-                        if r.clicked() {
-                            place = Some((entry.symbol, entry.value.clone()));
-                        }
-                        r.on_hover_text(format!("colocar {} no esquema", entry.name));
-                    }
-                    if !syms
-                        .iter()
-                        .any(|e| library_match(&q, &e.name, &e.tags))
-                    {
-                        ui.label(
-                            egui::RichText::new("nenhum símbolo com esse nome.")
-                                .size(10.5)
-                                .color(p.faint),
-                        );
-                    }
-                });
-
-                ui.add_space(8.0);
-                crate::kit::section(ui, "pegadas", p);
-                ui.label(
-                    egui::RichText::new(
-                        "clique para inserir na placa e salvar em Dev/placa.json.",
-                    )
-                    .size(10.0)
-                    .color(p.faint),
-                );
-                ui.add_space(3.0);
-                ui.horizontal_wrapped(|ui| {
-                    let q = self.library_query.clone();
-                    for entry in &lib_fps {
-                        if !library_match(&q, &entry.name, &entry.tags) {
-                            continue;
-                        }
-                        let (rect, r) =
-                            ui.allocate_exact_size(egui::vec2(156.0, 78.0), egui::Sense::click());
-                        let fill = if r.hovered() { p.bg_hover } else { p.bg_secondary };
-                        ui.painter().rect(
-                            rect,
-                            7.0,
-                            fill,
-                            egui::Stroke::new(
-                                1.0_f32,
-                                if r.hovered() { p.border_strong } else { p.border },
-                            ),
-                            egui::StrokeKind::Inside,
-                        );
-                        // a little top view of the pad layout
-                        let draw = rect.shrink2(egui::vec2(18.0, 20.0));
-                        let cx = draw.center().x;
-                        let cy = draw.center().y - 5.0;
-                        let scale = (draw.width() / 12.0).min(draw.height() / 10.0).max(1.0);
-                        for pad in &entry.pads {
-                            let c = egui::pos2(cx + pad.x * scale, cy + pad.y * scale);
-                            let sz = egui::vec2(pad.w.max(0.6) * scale, pad.h.max(0.6) * scale);
-                            let pr = egui::Rect::from_center_size(c, sz);
-                            if pad.round {
-                                ui.painter().circle_filled(pr.center(), sz.x.min(sz.y) / 2.0, p.accent);
-                            } else {
-                                ui.painter().rect_filled(pr, 1.0, p.accent);
-                            }
-                        }
-                        ui.painter().text(
-                            rect.center_bottom() - egui::vec2(0.0, 8.0),
-                            egui::Align2::CENTER_BOTTOM,
-                            format!("{} · {} pads", entry.name, entry.pads.len()),
-                            egui::FontId::monospace(9.5),
-                            p.muted,
-                        );
-                        if r.clicked() {
-                            foot = Some(entry.name.clone());
-                        }
-                        r.on_hover_text(format!("inserir {} na placa", entry.name));
-                    }
-                    if !lib_fps
-                        .iter()
-                        .any(|e| library_match(&q, &e.name, &e.tags))
-                    {
-                        ui.label(
-                            egui::RichText::new("nenhuma pegada com esse nome.")
-                                .size(10.5)
-                                .color(p.faint),
-                        );
-                    }
-                });
-
-                ui.add_space(8.0);
-                crate::kit::section(ui, "minha biblioteca", p);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} símbolos e {} pegadas próprios em {}",
-                        self.user_library.symbols.len(),
-                        self.user_library.footprints.len(),
-                        board_lib::UserLibrary::REL
-                    ))
-                    .size(10.0)
-                    .color(p.faint),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    let mut changed = false;
-                    if crate::kit::quiet(ui, Some(crate::icons::PLUS), "pegada 2p", p).clicked() {
-                        let fp = board_lib::CustomFootprint {
-                            name: "MINHA-2P".into(),
-                            prefix: "J".into(),
-                            tags: "minha custom conector 2 pinos".into(),
-                            pads: vec![
-                                board_lib::PadSpec { x: -1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
-                                board_lib::PadSpec { x: 1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
-                            ],
-                        };
-                        match self.user_library.add_footprint(fp) {
-                            Ok(()) => {
-                                changed = true;
-                                self.status = Some("pegada MINHA-2P salva em Dev/biblioteca.json.".into());
-                            }
-                            Err(e) => self.status = Some(e),
-                        }
-                    }
-                    if crate::kit::quiet(ui, Some(crate::icons::PLUS), "símbolo 10k", p).clicked() {
-                        let sym = board_lib::CustomSymbol {
-                            name: "resistor 10k".into(),
-                            symbol: Symbol::Resistor,
-                            tags: "meu resistor 10k".into(),
-                            value: "10k".into(),
-                        };
-                        match self.user_library.add_symbol(sym) {
-                            Ok(()) => {
-                                changed = true;
-                                self.status = Some("símbolo resistor 10k salvo em Dev/biblioteca.json.".into());
-                            }
-                            Err(e) => self.status = Some(e),
-                        }
-                    }
-                    if changed {
-                        match self.user_library.save(root) {
-                            Ok(()) => {}
-                            Err(e) => self.status = Some(e),
-                        }
-                    }
-                });
-
-                ui.add_space(8.0);
-                crate::kit::section(ui, "pegadas na placa", p);
-                let fps: Vec<(usize, String, String, usize)> = self
-                    .pcb
-                    .footprints
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| (i, f.reference.clone(), f.value.clone(), f.pads.len()))
-                    .collect();
-                if fps.is_empty() {
-                    ui.label(
-                        egui::RichText::new(
-                            "a placa ainda não tem pegadas; atualize a partir do esquema.",
-                        )
-                        .size(10.5)
-                        .color(p.faint),
-                    );
-                }
-                for (i, reference, value, pads) in fps {
-                    if crate::kit::Row::new(&format!("{reference} · {value}"))
-                        .icon(crate::icons::COMPONENT)
-                        .trailing(format!("{pads} pads"))
-                        .selected(self.sel_fp == Some(i))
-                        .show(ui, p)
-                        .clicked()
-                    {
-                        self.sel_fp = Some(i);
-                        self.placa_view = PlacaView::Placa;
-                    }
-                }
-                ui.add_space(8.0);
-                crate::kit::section(ui, "camadas", p);
-                for (name, color, on) in [
-                    (
-                        "F.Cu",
-                        egui::Color32::from_rgb(0xc9, 0xa2, 0x27),
-                        self.show_top,
-                    ),
-                    (
-                        "B.Cu",
-                        egui::Color32::from_rgb(0x60, 0x90, 0xd0),
-                        self.show_bottom,
-                    ),
-                    (
-                        "F.SilkS",
-                        egui::Color32::from_rgb(0xd9, 0xd4, 0xc5),
-                        self.show_refs,
-                    ),
-                    ("Edge.Cuts", p.faint, self.show_grid),
-                ] {
-                    ui.horizontal(|ui| {
-                        crate::studios::chrome::swatch(ui, color);
-                        ui.label(egui::RichText::new(name).size(10.5).color(p.text));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::studios::chrome::eye(ui, on, p).clicked() {
-                                match name {
-                                    "F.Cu" => self.show_top = !self.show_top,
-                                    "B.Cu" => self.show_bottom = !self.show_bottom,
-                                    "F.SilkS" => self.show_refs = !self.show_refs,
-                                    _ => self.show_grid = !self.show_grid,
-                                }
-                            }
-                        });
-                    });
-                }
-                ui.add_space(8.0);
-                crate::kit::section(ui, "netlist e drc", p);
-                let nets = self.schematic.netlist().nets.len();
-                let (errors, warnings) = drc_summary(&self.drc);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{nets} redes · DRC {errors} erros · {warnings} avisos"
-                    ))
-                    .monospace()
-                    .size(10.0)
-                    .color(p.muted),
-                );
-                if crate::kit::quiet(ui, Some(crate::icons::TRIANGLE_ALERT), "rodar DRC", p)
-                    .clicked()
-                {
-                    self.drc();
-                }
-            });
-        if let Some((sym, value)) = place {
-            self.insert_library_symbol_value(root, sym, Some(value));
-        }
-        if let Some(name) = foot {
-            self.insert_library_footprint(root, &name);
-        }
-    }
-
-    fn sim(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("simulador spice")
-                    .font(crate::kit::medium(13.0))
-                    .color(p.text),
-            );
-            ui.label(
-                egui::RichText::new(
-                    "nó 0 é o terra; R em ohm, V em volt, I em ampère, C em farad, L em henry",
-                )
-                .size(11.0)
-                .color(p.faint),
-            );
-        });
-        ui.add_space(4.0);
-        let mut export = false;
-        let mut import = false;
-        ui.horizontal_wrapped(|ui| {
-            for mode in board_spice::SimMode::all() {
-                if crate::kit::chip(ui, None, mode.label(), self.sim_setup.mode == mode, p)
-                    .clicked()
-                {
-                    self.sim_setup.mode = mode;
-                }
-            }
-            ui.separator();
-            if crate::kit::quiet(ui, Some(crate::icons::DOWNLOAD), "exportar .cir", p).clicked() {
-                export = true;
-            }
-            if crate::kit::quiet(ui, Some(crate::icons::UPLOAD), "abrir .cir", p).clicked() {
-                import = true;
-            }
-        });
-        ui.add_space(6.0);
-        let mut remove = None;
-        let max_node = self.circuit.nodes.saturating_sub(1);
-        egui::Grid::new("circuit-parts")
-            .num_columns(6)
-            .spacing([10.0, 6.0])
-            .striped(true)
-            .show(ui, |ui| {
-                ui.label(egui::RichText::new("componente").size(11.0).color(p.faint));
-                ui.label(egui::RichText::new("nó A").size(11.0).color(p.faint));
-                ui.label(egui::RichText::new("nó B").size(11.0).color(p.faint));
-                ui.label(egui::RichText::new("controle").size(11.0).color(p.faint));
-                ui.label(egui::RichText::new("valor").size(11.0).color(p.faint));
-                ui.label("");
-                ui.end_row();
-                for (i, part) in self.circuit.parts.iter_mut().enumerate() {
-                    let label = part.label();
-                    egui::ComboBox::from_id_salt(("tipo", i))
-                        .width(126.0)
-                        .selected_text(label)
-                        .show_ui(ui, |ui| {
-                            for kind in Part::kinds() {
-                                if ui.selectable_label(label == *kind, *kind).clicked() && label != *kind {
-                                    let (a, b) = part.nodes();
-                                    if let Some(np) = Part::from_kind(kind, a, b) {
-                                        *part = np;
-                                    }
-                                }
-                            }
-                        });
-                    let (mut a, mut b) = part.nodes();
-                    let mut nodes_changed = false;
-                    if ui
-                        .add(egui::DragValue::new(&mut a).range(0..=max_node))
-                        .changed()
-                    {
-                        nodes_changed = true;
-                    }
-                    if ui
-                        .add(egui::DragValue::new(&mut b).range(0..=max_node))
-                        .changed()
-                    {
-                        nodes_changed = true;
-                    }
-                    if nodes_changed {
-                        part.set_nodes(a, b);
-                    }
-                    if let Some((mut ca, mut cb)) = part.control() {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut ca).range(0..=max_node));
-                            ui.add(egui::DragValue::new(&mut cb).range(0..=max_node));
-                        });
-                        if part.control() != Some((ca, cb)) {
-                            part.set_control(ca, cb);
-                        }
-                    } else {
-                        ui.label(egui::RichText::new("—").size(10.0).color(p.faint));
-                    }
-                    let mut v = part.value();
-                    let unit = part.unit();
-                    let speed = match part {
-                        Part::Resistor { .. } => 10.0,
-                        Part::Corrente { .. } => 0.001,
-                        Part::Capacitor { .. } => 1e-7,
-                        Part::Indutor { .. } => 1e-4,
-                        _ => 0.1,
-                    };
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut v)
-                                .speed(speed)
-                                .suffix(format!(" {unit}")),
-                        )
-                        .changed()
-                    {
-                        let v = if matches!(
-                            part,
-                            Part::Resistor { .. } | Part::Capacitor { .. } | Part::Indutor { .. }
-                        ) {
-                            v.max(1e-9)
-                        } else {
-                            v
-                        };
-                        part.set_value(v);
-                    }
-                    if ui.button("×").clicked() {
-                        remove = Some(i);
-                    }
-                    ui.end_row();
-                }
-            });
-        if let Some(i) = remove {
-            self.circuit.parts.remove(i);
-            self.solution = None;
-            self.sim_lines.clear();
-        }
-        ui.horizontal_wrapped(|ui| {
-            let n = self.circuit.nodes.max(2);
-            for (label, part) in [
-                ("resistor", Part::Resistor { a: 1, b: n - 1, ohms: 1000.0 }),
-                ("fonte", Part::Fonte { a: 1, b: 0, volts: 5.0 }),
-                ("corrente", Part::Corrente { a: 0, b: 1, amps: 0.001 }),
-                ("capacitor", Part::Capacitor { a: 1, b: 0, farads: 1e-6 }),
-                ("indutor", Part::Indutor { a: 1, b: 2.min(n - 1), henrys: 1e-3 }),
-                (
-                    "fonte controlada",
-                    Part::FonteControlada { a: 2.min(n - 1), b: 0, volts_per_volt: 10.0, ca: 1, cb: 0 },
-                ),
-                (
-                    "corrente controlada",
-                    Part::FonteCorrenteControlada { a: 2.min(n - 1), b: 0, siemens: 0.01, ca: 1, cb: 0 },
-                ),
-            ] {
-                if crate::kit::button(ui, Some(crate::icons::PLUS), label, p).clicked() {
-                    self.circuit.parts.push(part);
-                }
-            }
-            let mut nodes = self.circuit.nodes;
-            if ui
-                .add(egui::DragValue::new(&mut nodes).range(2..=16).prefix("nós "))
-                .changed()
-            {
-                self.circuit.nodes = nodes;
-            }
-        });
-        ui.add_space(4.0);
-        match self.sim_setup.mode {
-            board_spice::SimMode::Dc => {}
-            board_spice::SimMode::Tran => {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("passo dt (s)").size(10.5).color(p.faint));
-                    ui.add(
-                        egui::DragValue::new(&mut self.sim_setup.dt)
-                            .speed(1e-5)
-                            .range(1e-9..=1.0),
-                    );
-                    ui.label(egui::RichText::new("passos").size(10.5).color(p.faint));
-                    ui.add(egui::DragValue::new(&mut self.sim_setup.steps).range(1..=200_000));
-                });
-            }
-            board_spice::SimMode::Sweep => {
-                let names: Vec<String> = self
-                    .circuit
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, part)| format!("#{} {}", i + 1, part.label()))
-                    .collect();
-                let sel = names
-                    .get(self.sim_setup.part)
-                    .cloned()
-                    .unwrap_or_else(|| "—".into());
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("sweep-part")
-                        .width(150.0)
-                        .selected_text(sel)
-                        .show_ui(ui, |ui| {
-                            for (i, name) in names.iter().enumerate() {
-                                if ui.selectable_label(self.sim_setup.part == i, name).clicked() {
-                                    self.sim_setup.part = i;
-                                }
-                            }
-                        });
-                    ui.label(egui::RichText::new("de").size(10.5).color(p.faint));
-                    ui.add(egui::DragValue::new(&mut self.sim_setup.from).speed(0.1));
-                    ui.label(egui::RichText::new("até").size(10.5).color(p.faint));
-                    ui.add(egui::DragValue::new(&mut self.sim_setup.to).speed(0.1));
-                    ui.label(egui::RichText::new("passo").size(10.5).color(p.faint));
-                    ui.add(
-                        egui::DragValue::new(&mut self.sim_setup.step)
-                            .speed(0.05)
-                            .range(1e-6..=1e6),
-                    );
-                });
-            }
-        }
-        ui.horizontal(|ui| {
-            if crate::kit::primary(ui, "calcular", p).clicked() {
-                match board_spice::run(&self.circuit, &self.sim_setup) {
-                    Ok(outcome) => {
-                        self.circuit_error = None;
-                        match outcome {
-                            AnalysisResult::Dc(s) => {
-                                self.solution = Some(s);
-                                self.sim_lines.clear();
-                            }
-                            other => {
-                                self.solution = None;
-                                self.sim_lines = board_spice::summary_lines(&other);
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        self.circuit_error = Some(e);
-                        self.solution = None;
-                        self.sim_lines.clear();
-                    }
-                }
-            }
-        });
-        if export {
-            match board_spice::export_file(root, &self.circuit, &self.sim_setup) {
-                Ok(rel) => self.status = Some(format!("netlist salva em {rel}")),
-                Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
-            }
-        }
-        if import {
-            if let Some(f) = rfd::FileDialog::new()
-                .add_filter("SPICE netlist", &["cir", "sp", "net"])
-                .pick_file()
-            {
-                match std::fs::read_to_string(&f)
-                    .map_err(|e| e.to_string())
-                    .and_then(|t| board_spice::import_text(&t))
-                {
-                    Ok(parsed) => {
-                        board_spice::apply_directive(&mut self.sim_setup, &parsed);
-                        self.circuit = parsed.circuit;
-                        self.solution = None;
-                        self.sim_lines.clear();
-                        self.circuit_error = None;
-                        self.status = Some(format!(
-                            "netlist importada: {} componentes",
-                            self.circuit.parts.len()
-                        ));
-                    }
-                    Err(e) => self.circuit_error = Some(e),
-                }
-            }
-        }
-        if let Some(e) = &self.circuit_error {
-            ui.label(egui::RichText::new(e).size(12.0).color(p.error));
-        }
-        if let Some(s) = &self.solution {
-            ui.add_space(8.0);
-            crate::kit::section(ui, "tensões nos nós", p);
-            ui.horizontal_wrapped(|ui| {
-                for (i, v) in s.volts.iter().enumerate() {
-                    ui.label(
-                        egui::RichText::new(format!("nó {i}: {v:.3} V"))
-                            .monospace()
-                            .size(12.0)
-                            .color(p.text),
-                    );
-                    ui.add_space(12.0);
-                }
-            });
-            ui.add_space(4.0);
-            crate::kit::section(ui, "corrente e potência", p);
-            for (i, part) in self.circuit.parts.iter().enumerate() {
-                if let (Some(a), Some(w)) = (s.amps.get(i), s.watts.get(i)) {
-                    let (na, nb) = part.nodes();
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "#{}  {}  {}→{}  {:.4} A  ·  {:.4} W",
-                            i + 1,
-                            part.label(),
-                            na,
-                            nb,
-                            a,
-                            w
-                        ))
-                        .monospace()
-                        .size(11.5)
-                        .color(p.muted),
-                    );
-                }
-            }
-        }
-        if !self.sim_lines.is_empty() {
-            ui.add_space(8.0);
-            crate::kit::section(ui, "resultado", p);
-            egui::ScrollArea::vertical()
-                .id_salt("dev-sim-lines")
-                .max_height(260.0)
-                .show(ui, |ui| {
-                    for line in &self.sim_lines {
-                        ui.label(
-                            egui::RichText::new(line)
-                                .monospace()
-                                .size(11.0)
-                                .color(p.muted),
-                        );
-                    }
-                });
-        }
-    }
-
-    fn motor_ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        if self.motor.tx.is_none() {
-            let found = self.motor.model.clone().or_else(|| find_model(root));
-            if let Some(m) = found {
-                start_motor(&mut self.motor, m);
-            }
-        }
-        let mut frame = None;
-        if let Some(rx) = &self.motor.rx {
-            while let Ok(msg) = rx.try_recv() {
-                match msg {
-                    MotorMsg::Frame(w, h, px) => frame = Some((w, h, px)),
-                    MotorMsg::Status(s) => self.motor.status = s,
-                }
-            }
-        }
-        if let Some((w, h, px)) = frame {
-            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &px);
-            self.motor.tex = Some(ui.ctx().load_texture(
-                "motor-preview",
-                img,
-                egui::TextureOptions::LINEAR,
-            ));
-        }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("motor 3d")
-                    .font(crate::kit::medium(12.0))
-                    .color(p.text),
-            );
-            ui.label(
-                egui::RichText::new("fluidos estáveis, volume e rasterizador em cpu")
-                    .size(10.0)
-                    .color(p.faint),
-            );
-        });
-        let mut cmd: Option<MotorCmd> = None;
-        let mut open_model = false;
-        let names: Vec<String> = self.motor_scene_names();
-        ui.horizontal(|ui| {
-            if crate::kit::button(ui, Some(crate::icons::FOLDER_OPEN), "abrir .glb", p).clicked() {
-                open_model = true;
-            }
-            egui::ComboBox::from_id_salt("motor-scene")
-                .width(150.0)
-                .selected_text(names.get(self.motor.scene).cloned().unwrap_or_default())
-                .show_ui(ui, |ui| {
-                    for (i, n) in names.iter().enumerate() {
-                        if ui.selectable_label(self.motor.scene == i, n).clicked() {
-                            self.motor.scene = i;
-                            cmd = Some(MotorCmd::Scene(i));
-                        }
-                    }
-                });
-            let label = if self.motor.playing {
-                "pausar"
-            } else {
-                "tocar"
-            };
-            if crate::kit::button(ui, Some(crate::icons::PLAY), label, p).clicked() {
-                self.motor.playing = !self.motor.playing;
-                cmd = Some(MotorCmd::Play(self.motor.playing));
-            }
-            if crate::kit::primary(ui, "exportar filme", p).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("andromeda-motor.mp4")
-                    .add_filter("mp4", &["mp4"])
-                    .save_file()
-                {
-                    cmd = Some(MotorCmd::Export(path));
-                }
-            }
-        });
-        if open_model {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("glTF", &["glb"])
-                .pick_file()
-            {
-                self.motor.model = Some(path.clone());
-                start_motor(&mut self.motor, path);
-            }
-        }
-        if let Some(c) = cmd {
-            if let Some(tx) = &self.motor.tx {
-                let _ = tx.send(c);
-            }
-        }
-        if !self.motor.status.is_empty() {
-            ui.label(
-                egui::RichText::new(&self.motor.status)
-                    .size(10.5)
-                    .color(p.faint),
-            );
-        }
         ui.add_space(2.0);
-        let avail = ui.available_size();
-        let (rect, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
-        ui.painter()
-            .rect_filled(rect, 0.0, egui::Color32::from_rgb(0x10, 0x11, 0x14));
-        if let Some(tex) = &self.motor.tex {
-            let s = tex.resolution_vec2();
-            let scale = (rect.width() / s.x).min(rect.height() / s.y);
-            let size = egui::vec2(s.x * scale, s.y * scale);
-            let dst = egui::Rect::from_center_size(rect.center(), size);
-            ui.painter().image(
-                tex.id(),
-                dst,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-            ui.painter().rect_stroke(
-                dst,
-                0.0,
-                egui::Stroke::new(1.0_f32, p.border),
-                egui::StrokeKind::Outside,
-            );
-        } else {
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "abra um .glb para a simulação",
-                egui::FontId::proportional(12.0),
-                p.faint,
-            );
+        match self.engine_ws {
+            EngineWorkspace::Jogo3D => {
+                self.jogo3d.ui(ui, root, p);
+                None
+            }
+            EngineWorkspace::Cidade => self.cine.ui(ui, root, p),
         }
-    }
-
-    fn assets(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(crate::kit::icon(crate::icons::SUN, 14.0).color(p.muted));
-            ui.label(
-                egui::RichText::new("luz de sprite")
-                    .font(crate::kit::medium(12.0))
-                    .color(p.text),
-            );
-            ui.label(
-                egui::RichText::new("rim light e normal map")
-                    .size(10.0)
-                    .color(p.faint),
-            );
-        });
-        let full = ui.available_rect_before_wrap();
-        let left_w = (full.width() * 0.44).clamp(320.0, 430.0);
-        let left = egui::Rect::from_min_max(full.min, egui::pos2(full.min.x + left_w, full.max.y));
-        let right = egui::Rect::from_min_max(egui::pos2(left.max.x + 8.0, full.min.y), full.max);
-        ui.painter().vline(
-            left.max.x + 3.0,
-            full.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("game-light")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    self.light
-                        .ui(ui, p, root, crate::studios::light::Purpose::Game);
-                });
-        });
-        ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(6.0, 0.0))), |ui| {
-            egui::ScrollArea::vertical().id_salt("game-shader").auto_shrink([false, false]).show(ui, |ui| {
-                egui::CollapsingHeader::new("detalhes técnicos (GLSL)")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if crate::kit::button(ui, Some(crate::icons::COPY), "copiar GLSL", p).clicked() {
-                                ui.ctx().copy_text(techne_core::sprite_light::shader_glsl());
-                                self.status = Some("shader copiado".into());
-                            }
-                            if crate::kit::button(ui, Some(crate::icons::SAVE), "salvar em modelos", p).clicked() {
-                                let dir = root.join("Modelos");
-                                let _ = std::fs::create_dir_all(&dir);
-                                match std::fs::write(dir.join("rim-light.glsl"), techne_core::sprite_light::shader_glsl()) {
-                                    Ok(()) => self.status = Some("Modelos/rim-light.glsl".into()),
-                                    Err(e) => self.status = Some(e.to_string()),
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        let mut view = techne_core::sprite_light::shader_glsl();
-                        ui.add(egui::TextEdit::multiline(&mut view).code_editor().interactive(false).desired_width(f32::INFINITY).desired_rows(16));
-                        crate::kit::section(ui, "como usar", p);
-                        ui.label(egui::RichText::new("1. o png do sprite sai com alfa; o normal map gerado usa opengl (verde para cima).\n2. no shader, u_light é a direção da luz em xy; u_behind é max(0, -light.z).\n3. um normal map directx precisa de u_flip_green = true.\n4. o mesmo efeito aparece no cinema, no inspetor da camada, como rim light.").size(10.0).color(p.muted));
-                    });
-            });
-        });
-    }
-
-    fn schematic(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        if !ui.ctx().egui_wants_keyboard_input()
-            && !ui.ctx().any_popup_open()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            if self.sch_tool != SchTool::Select {
-                self.sch_tool = SchTool::Select;
-                self.wire_start = None;
-            } else {
-                self.sel_comp = None;
-            }
-        }
-        let mut save_tsch = false;
-        let mut open_tsch = false;
-        let mut export: Option<&str> = None;
-        let mut update = false;
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            crate::studios::chrome::menu(ui, "arquivo", p, |ui| {
-                if crate::kit::menu_item(ui, crate::icons::SAVE, "salvar .tsch", p) {
-                    save_tsch = true;
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::FOLDER_OPEN, "abrir .tsch", p) {
-                    open_tsch = true;
-                    ui.close();
-                }
-                crate::kit::menu_sep(ui, p);
-                if crate::kit::menu_item(ui, crate::icons::TABLE, "netlist csv (altium/proteus)", p)
-                {
-                    export = Some("csv");
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::SIGMA, "netlist spice", p) {
-                    export = Some("spice");
-                    ui.close();
-                }
-            });
-            crate::studios::chrome::menu(ui, "esquema", p, |ui| {
-                if crate::kit::menu_item(
-                    ui,
-                    crate::icons::REFRESH_CW,
-                    "atualizar placa a partir do esquema",
-                    p,
-                ) {
-                    update = true;
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::TRASH_2, "limpar fios", p) {
-                    self.schematic.wires.clear();
-                    ui.close();
-                }
-            });
-            crate::studios::chrome::menu(ui, "ver", p, |ui| {
-                if crate::kit::menu_item(ui, crate::icons::MAXIMIZE, "zoom 100%", p) {
-                    self.sch_zoom = 1.0;
-                    ui.close();
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                let counts = format!(
-                    "{} comp · {} redes · {} fios",
-                    self.schematic.comps.len(),
-                    self.schematic.netlist().nets.len(),
-                    self.schematic.wires.len()
-                );
-                if crate::kit::primary(ui, "atualizar placa", p)
-                    .on_hover_text(counts)
-                    .clicked()
-                {
-                    update = true;
-                }
-            });
-        });
-        crate::kit::hairline(ui, p);
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(2.0);
-            for &(sym, label) in SCH_QUICK_SYMBOLS {
-                let on = self.sch_tool == SchTool::Place(sym);
-                if crate::kit::chip(ui, Some(crate::icons::COMPONENT), label, on, p).clicked() {
-                    self.sch_tool = if on {
-                        SchTool::Select
-                    } else {
-                        SchTool::Place(sym)
-                    };
-                }
-            }
-            glyph_menu(ui, crate::icons::ELLIPSIS, "mais símbolos…", p, |ui| {
-                for &(sym, label) in SCH_QUICK_SYMBOLS.iter().chain(SCH_MORE_SYMBOLS.iter()) {
-                    if crate::kit::menu_item(ui, crate::icons::COMPONENT, label, p) {
-                        self.sch_tool = SchTool::Place(sym);
-                    }
-                }
-            });
-            ui.separator();
-            ui.label(egui::RichText::new("rótulo").size(10.0).color(p.faint));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.label_text)
-                    .hint_text("GND")
-                    .desired_width(64.0),
-            );
-            if crate::kit::quiet(ui, Some(crate::icons::PLUS), "colocar", p).clicked() {
-                let text = self.label_text.trim().to_string();
-                if !text.is_empty() {
-                    self.schematic.labels.push(Label {
-                        text: text.clone(),
-                        x: 50.0,
-                        y: 50.0,
-                    });
-                    self.label_text.clear();
-                    self.status = Some(format!(
-                        "rótulo {text} posto no centro; arraste-o se quiser."
-                    ));
-                }
-            }
-        });
-        crate::kit::hairline(ui, p);
-        if save_tsch {
-            let content = serde_json::to_value(&self.schematic).unwrap_or_default();
-            let mut pkg = Package::new(NativeKind::Schematic, "esquema", content);
-            pkg = pkg.with_source("Dev/esquema.tsch");
-            match write_atomic_bytes(&root.join("Dev/esquema.tsch"), &pkg.to_bytes()) {
-                Ok(()) => self.status = Some("salvo em Dev/esquema.tsch".into()),
-                Err(e) => self.status = Some(e.to_string()),
-            }
-        }
-        if open_tsch {
-            if let Some(f) = rfd::FileDialog::new()
-                .add_filter("Techne esquema", &["tsch"])
-                .pick_file()
-            {
-                match Package::load(&f).and_then(|p| {
-                    serde_json::from_value::<Schematic>(p.content).map_err(|e| e.to_string())
-                }) {
-                    Ok(s) => {
-                        self.schematic = s;
-                        self.sel_comp = None;
-                        self.status = Some(format!("aberto: {}", f.display()));
-                    }
-                    Err(e) => self.status = Some(e),
-                }
-            }
-        }
-        if let Some(k) = export {
-            let (rel, text) = if k == "csv" {
-                ("Dev/netlist.csv", self.schematic.to_csv())
-            } else {
-                ("Dev/esquema.cir", self.schematic.to_spice())
-            };
-            match write_atomic(&root.join(rel), &text) {
-                Ok(()) => self.status = Some(format!("salvo em {rel}")),
-                Err(e) => self.status = Some(e.to_string()),
-            }
-        }
-        if update {
-            self.update_pcb();
-            self.save(root);
-            self.status = Some("placa atualizada a partir do esquema.".into());
-        }
-
-        let full = fill_rect(ui);
-        let status_h = 20.0;
-        let body = egui::Rect::from_min_max(
-            full.min,
-            egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
-        );
-        let rail_w = 34.0;
-        let side_w = 236.0;
-        let rail = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
-        let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
-        let canvas = egui::Rect::from_min_max(
-            egui::pos2(rail.max.x + 4.0, body.min.y),
-            egui::pos2(side.min.x - 6.0, body.max.y),
-        );
-        ui.painter().vline(
-            rail.max.x + 2.0,
-            body.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.painter().vline(
-            side.min.x - 3.0,
-            body.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        let active = match self.sch_tool {
-            SchTool::Select => 0,
-            SchTool::Wire => 1,
-            SchTool::Rotate => 2,
-            SchTool::Delete => 3,
-            SchTool::Place(_) => 0,
-        };
-        let mut rail_click = None;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-            rail_click = crate::studios::chrome::tool_rail(
-                ui,
-                &[
-                    (crate::icons::MOUSE_POINTER_2, "selecionar"),
-                    (crate::icons::SPLINE, "fio"),
-                    (crate::icons::ROTATE_CW, "girar"),
-                    (crate::icons::TRASH_2, "apagar"),
-                ],
-                Some(active),
-                p,
-            );
-        });
-        if let Some(i) = rail_click {
-            self.sch_tool = match i {
-                1 => SchTool::Wire,
-                2 => SchTool::Rotate,
-                3 => SchTool::Delete,
-                _ => SchTool::Select,
-            };
-        }
-
-        ui.painter().rect_filled(canvas, 4.0, p.code_bg);
-        if self.show_grid {
-            let s = sch_scale(canvas, self.sch_zoom);
-            let grid =
-                egui::Color32::from_rgba_unmultiplied(p.faint.r(), p.faint.g(), p.faint.b(), 46);
-            let o = sch_origin(canvas, s);
-            let mut x = 0.0;
-            while x <= 120.0 {
-                let gx = o.x + x * s;
-                ui.painter()
-                    .vline(gx, canvas.y_range(), egui::Stroke::new(0.6_f32, grid));
-                x += 2.5;
-            }
-            let mut y = 0.0;
-            while y <= 80.0 {
-                let gy = o.y + y * s;
-                ui.painter()
-                    .hline(canvas.x_range(), gy, egui::Stroke::new(0.6_f32, grid));
-                y += 2.5;
-            }
-        }
-        for w in &self.schematic.wires {
-            let a = sch_to_screen(w.a.0, w.a.1, canvas, self.sch_zoom);
-            let b = sch_to_screen(w.b.0, w.b.1, canvas, self.sch_zoom);
-            ui.painter().line_segment(
-                [a, b],
-                egui::Stroke::new(1.4_f32, egui::Color32::from_rgb(0x7f, 0xa8, 0x92)),
-            );
-        }
-        for (i, c) in self.schematic.comps.iter().enumerate() {
-            let sel = self.sel_comp == Some(i);
-            draw_symbol(
-                ui.painter(),
-                c,
-                canvas,
-                self.sch_zoom,
-                if sel { p.accent_strong } else { p.text },
-            );
-            let center = sch_to_screen(c.x, c.y, canvas, self.sch_zoom);
-            let off = 5.0 * sch_scale(canvas, self.sch_zoom) + 4.0;
-            let color = if sel { p.accent_strong } else { p.muted };
-            match c.symbol {
-                Symbol::Ground => {
-                    ui.painter().text(
-                        center + egui::vec2(0.0, off),
-                        egui::Align2::CENTER_TOP,
-                        &c.reference,
-                        egui::FontId::proportional(9.0),
-                        color,
-                    );
-                }
-                _ => {
-                    ui.painter().text(
-                        center - egui::vec2(0.0, off),
-                        egui::Align2::CENTER_BOTTOM,
-                        &c.reference,
-                        egui::FontId::proportional(9.0),
-                        color,
-                    );
-                    if !c.value.is_empty() {
-                        ui.painter().text(
-                            center + egui::vec2(0.0, off),
-                            egui::Align2::CENTER_TOP,
-                            &c.value,
-                            egui::FontId::proportional(9.0),
-                            color,
-                        );
-                    }
-                }
-            }
-        }
-        for l in &self.schematic.labels {
-            let pos = sch_to_screen(l.x, l.y, canvas, self.sch_zoom);
-            ui.painter().text(
-                pos + egui::vec2(7.0, -7.0),
-                egui::Align2::LEFT_BOTTOM,
-                &l.text,
-                egui::FontId::monospace(9.0),
-                p.accent,
-            );
-        }
-        if let Some(a) = self.wire_start {
-            let pa = sch_to_screen(a.0, a.1, canvas, self.sch_zoom);
-            if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
-                ui.painter()
-                    .line_segment([pa, pos], egui::Stroke::new(1.0_f32, p.accent_strong));
-            }
-        }
-
-        let resp = ui.interact(
-            canvas,
-            egui::Id::unique("dev-schematic"),
-            egui::Sense::click_and_drag(),
-        );
-        let mut cursor_mm = None;
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let (mx, my) = sch_to_mm(pos, canvas, self.sch_zoom);
-            let (sx, sy) = (snap(mx, 2.5), snap(my, 2.5));
-            cursor_mm = Some((sx, sy));
-            match self.sch_tool {
-                SchTool::Select => {
-                    if resp.clicked() {
-                        let mut best = None;
-                        for (i, c) in self.schematic.comps.iter().enumerate() {
-                            let d = ((c.x - mx).powi(2) + (c.y - my).powi(2)).sqrt();
-                            if d < 9.0 && best.is_none_or(|(bd, _): (f32, usize)| d < bd) {
-                                best = Some((d, i));
-                            }
-                        }
-                        self.sel_comp = best.map(|(_, i)| i);
-                    }
-                    if resp.drag_started() {
-                        let mut best: Option<(f32, usize)> = None;
-                        for (i, c) in self.schematic.comps.iter().enumerate() {
-                            let d = ((c.x - mx).powi(2) + (c.y - my).powi(2)).sqrt();
-                            if d < 9.0 && best.is_none_or(|(bd, _)| d < bd) {
-                                best = Some((d, i));
-                            }
-                        }
-                        if let Some((_, i)) = best {
-                            self.sel_comp = Some(i);
-                        }
-                        if let Some(i) = self.sel_comp {
-                            let (ox, oy) = (self.schematic.comps[i].x, self.schematic.comps[i].y);
-                            self.drag_comp = Some((i, pos, ox, oy));
-                        }
-                    }
-                    if resp.dragged() {
-                        if let Some((i, start, ox, oy)) = &self.drag_comp {
-                            let d = pos - *start;
-                            let s = sch_scale(canvas, self.sch_zoom);
-                            if let Some(c) = self.schematic.comps.get_mut(*i) {
-                                c.x = snap(*ox + d.x / s, 1.25);
-                                c.y = snap(*oy + d.y / s, 1.25);
-                            }
-                        }
-                    }
-                    if resp.drag_stopped() {
-                        self.drag_comp = None;
-                    }
-                }
-                SchTool::Place(symbol) => {
-                    if resp.clicked() {
-                        let i = self.schematic.add(symbol, sx, sy);
-                        self.sel_comp = Some(i);
-                    }
-                }
-                SchTool::Wire => {
-                    if resp.clicked() {
-                        match self.wire_start {
-                            None => self.wire_start = Some((sx, sy)),
-                            Some(a) => {
-                                self.schematic.wires.push(Wire { a, b: (sx, sy) });
-                                self.wire_start = Some((sx, sy));
-                            }
-                        }
-                    }
-                    if resp.secondary_clicked() {
-                        self.wire_start = None;
-                    }
-                }
-                SchTool::Rotate => {
-                    if resp.clicked() {
-                        let mut best: Option<(f32, usize)> = None;
-                        for (i, c) in self.schematic.comps.iter().enumerate() {
-                            let d = ((c.x - mx).powi(2) + (c.y - my).powi(2)).sqrt();
-                            if d < 9.0 && best.is_none_or(|(bd, _)| d < bd) {
-                                best = Some((d, i));
-                            }
-                        }
-                        let target = best.map(|(_, i)| i).or(self.sel_comp);
-                        if let Some(i) = target {
-                            self.sel_comp = Some(i);
-                            if let Some(c) = self.schematic.comps.get_mut(i) {
-                                c.rotation = (c.rotation + 90) % 360;
-                            }
-                        }
-                    }
-                }
-                SchTool::Delete => {
-                    if resp.clicked() {
-                        let mut best: Option<(f32, usize)> = None;
-                        for (i, c) in self.schematic.comps.iter().enumerate() {
-                            let d = ((c.x - mx).powi(2) + (c.y - my).powi(2)).sqrt();
-                            if d < 9.0 && best.is_none_or(|(bd, _)| d < bd) {
-                                best = Some((d, i));
-                            }
-                        }
-                        if let Some((_, i)) = best {
-                            self.schematic.comps.remove(i);
-                            self.sel_comp = None;
-                        } else {
-                            let mut wi = None;
-                            for (i, w) in self.schematic.wires.iter().enumerate() {
-                                if dist_seg((mx, my), w.a, w.b) < 1.5 {
-                                    wi = Some(i);
-                                    break;
-                                }
-                            }
-                            if let Some(i) = wi {
-                                self.schematic.wires.remove(i);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let hint = match self.sch_tool {
-            SchTool::Select => "selecionar · arraste para mover",
-            SchTool::Place(_) => "clique para colocar o componente",
-            SchTool::Wire => "clique nos pontos do fio · direito termina",
-            SchTool::Rotate => "clique num componente para girar 90°",
-            SchTool::Delete => "clique num componente ou fio para apagar",
-        };
-        let srect =
-            egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - status_h), full.max);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(srect), |ui| {
-            let left = cursor_mm
-                .map(|(x, y)| format!("x {x:7.2}  y {y:7.2} mm · grade 2,5 mm"))
-                .unwrap_or_else(|| "x —  y — mm · grade 2,5 mm".into());
-            crate::studios::chrome::status_bar(ui, &left, &format!("esquema · {hint}"), p);
-        });
-
-        ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(2.0, 6.0))), |ui| {
-            crate::studios::chrome::panel_head(ui, Some(crate::icons::TARGET), "propriedades", p);
-            if let Some(i) = self.sel_comp {
-                if let Some(c) = self.schematic.comps.get_mut(i) {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("ref").size(10.0).color(p.faint));
-                        ui.add(egui::TextEdit::singleline(&mut c.reference).desired_width(56.0));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("valor").size(10.0).color(p.faint));
-                        ui.add(egui::TextEdit::singleline(&mut c.value).desired_width(84.0));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("x").size(10.0).color(p.faint));
-                        ui.add(egui::DragValue::new(&mut c.x).speed(0.5));
-                        ui.label(egui::RichText::new("y").size(10.0).color(p.faint));
-                        ui.add(egui::DragValue::new(&mut c.y).speed(0.5));
-                        if crate::kit::quiet(ui, Some(crate::icons::ROTATE_CW), "90°", p).clicked() {
-                            c.rotation = (c.rotation + 90) % 360;
-                        }
-                    });
-                }
-            } else {
-                ui.label(egui::RichText::new("escolha um componente no esquema").size(10.5).color(p.faint));
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                crate::studios::chrome::panel_head(ui, Some(crate::icons::NETWORK), "netlist", p);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("{}", self.schematic.netlist().nets.len())).monospace().size(9.5).color(p.faint));
-                });
-            });
-            egui::ScrollArea::vertical().id_salt("dev-nets").max_height((ui.available_height() - 70.0).max(80.0)).show(ui, |ui| {
-                for n in self.schematic.netlist().nets {
-                    let pins = n.pins.iter().map(|(r, p)| format!("{r}.{p}")).collect::<Vec<_>>().join(", ");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(&n.name).size(10.5).color(if n.name == "GND" { p.muted } else { p.text }));
-                        ui.label(egui::RichText::new(pins).monospace().size(9.0).color(p.faint));
-                    });
-                }
-                if self.schematic.labels.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new("um rótulo (GND, VCC) liga fios e pinos pelo nome, como no KiCad.").size(9.5).color(p.faint));
-                }
-            });
-            ui.add(egui::Slider::new(&mut self.sch_zoom, 0.5..=2.5).text("zoom"));
-            if let Some(s) = &self.status {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(s).size(9.5).color(p.faint));
-            }
-        });
-    }
-
-    fn board(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        if !ui.ctx().egui_wants_keyboard_input()
-            && !ui.ctx().any_popup_open()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            if self.pcb_tool != PcbTool::Select {
-                self.pcb_tool = PcbTool::Select;
-                self.route_start = None;
-            } else {
-                self.sel_fp = None;
-                self.sel_track = None;
-                self.sel_pad = None;
-            }
-        }
-        if !ui.ctx().egui_wants_keyboard_input() {
-            let mut undo = false;
-            let mut redo = false;
-            ui.input_mut(|i| {
-                let shift_cmd = egui::Modifiers { command: true, shift: true, ..Default::default() };
-                let shift_ctrl = egui::Modifiers { ctrl: true, shift: true, ..Default::default() };
-                let cmd = egui::Modifiers::COMMAND;
-                let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
-                redo = i.consume_key(shift_cmd, egui::Key::Z)
-                    || i.consume_key(shift_ctrl, egui::Key::Z);
-                undo = !redo
-                    && (i.consume_key(cmd, egui::Key::Z) || i.consume_key(ctrl, egui::Key::Z));
-            });
-            if redo {
-                self.redo_pcb(root);
-            } else if undo {
-                self.undo_pcb(root);
-            }
-        }
-        let mut update = false;
-        let mut drc = false;
-        let mut clear_routes = false;
-        let mut export: Option<&str> = None;
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            crate::studios::chrome::menu(ui, "arquivo", p, |ui| {
-                if crate::kit::menu_item(ui, crate::icons::SAVE, "salvar .tpcb", p) {
-                    let mut pkg = Package::new(
-                        NativeKind::Pcb,
-                        &self.pcb.name,
-                        serde_json::to_value(&self.pcb).unwrap_or_default(),
-                    );
-                    if let Some(rel) = &self.pcb_rel {
-                        pkg = pkg.with_source(rel);
-                    }
-                    match write_atomic_bytes(&root.join("Dev/placa.tpcb"), &pkg.to_bytes()) {
-                        Ok(()) => self.status = Some("salvo em Dev/placa.tpcb".into()),
-                        Err(e) => self.status = Some(e.to_string()),
-                    }
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::FOLDER_OPEN, "abrir .tpcb", p) {
-                    if let Some(f) = rfd::FileDialog::new()
-                        .add_filter("Techne PCB", &["tpcb"])
-                        .pick_file()
-                    {
-                        match Package::load(&f).and_then(|p| {
-                            serde_json::from_value::<Pcb>(p.content).map_err(|e| e.to_string())
-                        }) {
-                            Ok(p) => {
-                                self.pcb = p;
-                                self.drc.clear();
-                                self.status = Some(format!("aberto: {}", f.display()));
-                            }
-                            Err(e) => self.status = Some(e),
-                        }
-                    }
-                    ui.close();
-                }
-                crate::kit::menu_sep(ui, p);
-                if crate::kit::menu_item(ui, crate::icons::UPLOAD, "abrir .kicad_pcb", p) {
-                    if let Some(f) = rfd::FileDialog::new()
-                        .add_filter("KiCad PCB", &["kicad_pcb"])
-                        .pick_file()
-                    {
-                        match std::fs::read_to_string(&f).and_then(|t| {
-                            from_kicad_pcb(
-                                &t,
-                                f.file_stem()
-                                    .map(|s| s.to_string_lossy())
-                                    .unwrap_or_default()
-                                    .as_ref(),
-                            )
-                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-                        }) {
-                            Ok(p) => {
-                                self.pcb = p;
-                                self.drc.clear();
-                                self.status = Some(format!("kicad importado: {}", f.display()));
-                            }
-                            Err(e) => self.status = Some(format!("{e}")),
-                        }
-                    }
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::DOWNLOAD, "exportar .kicad_pcb", p) {
-                    export = Some("kicad");
-                    ui.close();
-                }
-                crate::kit::menu_sep(ui, p);
-                if crate::kit::menu_item(ui, crate::icons::DOWNLOAD, "gerber F.Cu", p) {
-                    export = Some("gbr-top");
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::DOWNLOAD, "gerber B.Cu", p) {
-                    export = Some("gbr-bot");
-                    ui.close();
-                }
-                if crate::kit::menu_item(ui, crate::icons::DOWNLOAD, "svg da placa", p) {
-                    export = Some("svg");
-                    ui.close();
-                }
-            });
-            crate::studios::chrome::menu(ui, "placa", p, |ui| {
-                if crate::kit::menu_item(ui, crate::icons::REFRESH_CW, "atualizar do esquema", p) {
-                    update = true;
-                    ui.close();
-                }
-                if crate::kit::menu_item(
-                    ui,
-                    crate::icons::TRIANGLE_ALERT,
-                    "DRC (clearance e conexões)",
-                    p,
-                ) {
-                    drc = true;
-                    ui.close();
-                }
-                if crate::kit::menu_check(ui, self.show_ratsnest, "ratsnest", p) {
-                    self.show_ratsnest = !self.show_ratsnest;
-                    ui.close();
-                }
-                crate::kit::menu_sep(ui, p);
-                if crate::kit::menu_item(ui, crate::icons::TRASH_2, "limpar trilhas e vias", p) {
-                    clear_routes = true;
-                    ui.close();
-                }
-            });
-            crate::studios::chrome::menu(ui, "ver", p, |ui| {
-                if crate::kit::menu_check(ui, self.show_grid, "grade", p) {
-                    self.show_grid = !self.show_grid;
-                    ui.close();
-                }
-                if crate::kit::menu_check(ui, self.show_refs, "referências", p) {
-                    self.show_refs = !self.show_refs;
-                    ui.close();
-                }
-                if crate::kit::menu_check(ui, self.show_top, "camada F.Cu", p) {
-                    self.show_top = !self.show_top;
-                    ui.close();
-                }
-                if crate::kit::menu_check(ui, self.show_bottom, "camada B.Cu", p) {
-                    self.show_bottom = !self.show_bottom;
-                    ui.close();
-                }
-                crate::kit::menu_sep(ui, p);
-                if crate::kit::menu_item(ui, crate::icons::MAXIMIZE, "zoom 100%", p) {
-                    self.pcb_zoom = 1.0;
-                    ui.close();
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                if crate::kit::primary(ui, "atualizar do esquema", p).clicked() {
-                    update = true;
-                }
-                if crate::kit::button(ui, Some(crate::icons::TRIANGLE_ALERT), "DRC", p).clicked() {
-                    drc = true;
-                }
-            });
-        });
-        crate::kit::hairline(ui, p);
-        if clear_routes {
-            self.remember_pcb();
-            self.pcb.tracks.clear();
-            self.pcb.vias.clear();
-            self.save_pcb(root);
-        }
-        if update {
-            self.remember_pcb();
-            self.update_pcb();
-            self.save(root);
-        }
-        if drc {
-            self.drc();
-        }
-        if let Some(k) = export {
-            self.export_board(root, k);
-        }
-
-        let full = fill_rect(ui);
-        let status_h = 20.0;
-        let body = egui::Rect::from_min_max(
-            full.min,
-            egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
-        );
-        let rail_w = 34.0;
-        let side_w = 244.0;
-        let rail = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
-        let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
-        let col = egui::Rect::from_min_max(
-            egui::pos2(rail.max.x + 4.0, body.min.y),
-            egui::pos2(side.min.x - 6.0, body.max.y),
-        );
-        let tabs = egui::Rect::from_min_max(col.min, egui::pos2(col.max.x, col.min.y + 24.0));
-        let canvas = egui::Rect::from_min_max(egui::pos2(col.min.x, tabs.max.y + 2.0), col.max);
-        ui.painter().vline(
-            rail.max.x + 2.0,
-            body.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.painter().vline(
-            side.min.x - 3.0,
-            body.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        let mut rail_click = None;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
-            rail_click = crate::studios::chrome::tool_rail(
-                ui,
-                &[
-                    (crate::icons::MOUSE_POINTER_2, "selecionar"),
-                    (crate::icons::SPLINE, "trilha"),
-                    (crate::icons::CIRCLE_DOT, "via"),
-                    (crate::icons::TRASH_2, "apagar"),
-                ],
-                Some(match self.pcb_tool {
-                    PcbTool::Select => 0,
-                    PcbTool::Route => 1,
-                    PcbTool::Via => 2,
-                    PcbTool::Delete => 3,
-                }),
-                p,
-            );
-        });
-        if let Some(i) = rail_click {
-            self.pcb_tool = match i {
-                1 => PcbTool::Route,
-                2 => PcbTool::Via,
-                3 => PcbTool::Delete,
-                _ => PcbTool::Select,
-            };
-        }
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(tabs.shrink2(egui::vec2(1.0, 2.0))),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(2.0);
-                    if crate::kit::chip(
-                        ui,
-                        Some(crate::icons::LAYERS),
-                        "F.Cu",
-                        self.pcb_layer == Layer::Top,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        self.pcb_layer = Layer::Top;
-                    }
-                    if crate::kit::chip(
-                        ui,
-                        Some(crate::icons::LAYERS),
-                        "B.Cu",
-                        self.pcb_layer == Layer::Bottom,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        self.pcb_layer = Layer::Bottom;
-                    }
-                    if crate::kit::chip(ui, Some(crate::icons::TYPE), "F.SilkS", self.show_refs, p)
-                        .clicked()
-                    {
-                        self.show_refs = !self.show_refs;
-                    }
-                    if crate::kit::chip(
-                        ui,
-                        Some(crate::icons::SQUARE_DASHED),
-                        "Edge.Cuts",
-                        self.show_grid,
-                        p,
-                    )
-                    .clicked()
-                    {
-                        self.show_grid = !self.show_grid;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{:.0} × {:.0} mm",
-                                self.pcb.width, self.pcb.height
-                            ))
-                            .monospace()
-                            .size(9.5)
-                            .color(p.faint),
-                        );
-                    });
-                });
-            },
-        );
-        ui.painter().hline(
-            tabs.x_range(),
-            tabs.bottom(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.painter().rect_filled(canvas, 4.0, p.code_bg);
-        let s = pcb_scale(canvas, &self.pcb, self.pcb_zoom);
-        let o = pcb_origin(canvas, &self.pcb, s);
-        let board =
-            egui::Rect::from_min_size(o, egui::vec2(self.pcb.width * s, self.pcb.height * s));
-        ui.painter()
-            .rect_filled(board, 2.0, egui::Color32::from_rgb(0x0f, 0x3d, 0x2e));
-        ui.painter().rect_stroke(
-            board,
-            2.0,
-            egui::Stroke::new(1.2_f32, p.accent_strong),
-            egui::StrokeKind::Inside,
-        );
-        if self.show_grid {
-            let grid = egui::Color32::from_rgba_unmultiplied(0xd9, 0xd4, 0xc5, 26);
-            let mut gx = 0.0;
-            while gx <= self.pcb.width + 0.01 {
-                let x = pcb_to_screen(gx, 0.0, canvas, &self.pcb, self.pcb_zoom).x;
-                ui.painter()
-                    .vline(x, board.y_range(), egui::Stroke::new(0.5_f32, grid));
-                gx += 2.5;
-            }
-            let mut gy = 0.0;
-            while gy <= self.pcb.height + 0.01 {
-                let y = pcb_to_screen(0.0, gy, canvas, &self.pcb, self.pcb_zoom).y;
-                ui.painter()
-                    .hline(board.x_range(), y, egui::Stroke::new(0.5_f32, grid));
-                gy += 2.5;
-            }
-        }
-        if self.show_top || self.show_bottom {
-            for (x, y, pad, f) in self.pcb.pad_worlds() {
-                let c = pcb_to_screen(x, y, canvas, &self.pcb, self.pcb_zoom);
-                let r = egui::Rect::from_center_size(c, egui::vec2(pad.w * s, pad.h * s));
-                let selected = self.sel_pad
-                    == Some((
-                        self.pcb
-                            .footprints
-                            .iter()
-                            .position(|fp| fp.reference == f.reference)
-                            .unwrap_or(usize::MAX),
-                        f.pads
-                            .iter()
-                            .position(|q| q.number == pad.number)
-                            .unwrap_or(usize::MAX),
-                    ));
-                ui.painter()
-                    .rect_filled(r, 1.0, egui::Color32::from_rgb(0xd9, 0xd4, 0xc5));
-                ui.painter().rect_stroke(
-                    r,
-                    1.0,
-                    egui::Stroke::new(
-                        if selected { 1.6_f32 } else { 0.6_f32 },
-                        if selected { p.accent_strong } else { p.text },
-                    ),
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        for (i, t) in self.pcb.tracks.iter().enumerate() {
-            if (t.layer == Layer::Top && !self.show_top)
-                || (t.layer == Layer::Bottom && !self.show_bottom)
-            {
-                continue;
-            }
-            let a = pcb_to_screen(t.a.0, t.a.1, canvas, &self.pcb, self.pcb_zoom);
-            let b = pcb_to_screen(t.b.0, t.b.1, canvas, &self.pcb, self.pcb_zoom);
-            let col = if t.layer == Layer::Top {
-                egui::Color32::from_rgb(0xc9, 0xa2, 0x27)
-            } else {
-                egui::Color32::from_rgb(0x60, 0x90, 0xd0)
-            };
-            let width = (t.width * s).max(1.0);
-            if self.sel_track == Some(i) {
-                ui.painter()
-                    .line_segment([a, b], egui::Stroke::new(width + 3.0, p.accent_strong));
-            }
-            ui.painter()
-                .line_segment([a, b], egui::Stroke::new(width, col));
-        }
-        for v in &self.pcb.vias {
-            let c = pcb_to_screen(v.x, v.y, canvas, &self.pcb, self.pcb_zoom);
-            ui.painter()
-                .circle_filled(c, (v.size * s / 2.0).max(2.0), p.text);
-            ui.painter()
-                .circle_filled(c, (v.drill * s / 2.0).max(1.0), p.code_bg);
-        }
-        if self.show_ratsnest {
-            for (a, b, _) in self.pcb.ratsnest() {
-                let a = pcb_to_screen(a.0, a.1, canvas, &self.pcb, self.pcb_zoom);
-                let b = pcb_to_screen(b.0, b.1, canvas, &self.pcb, self.pcb_zoom);
-                ui.painter()
-                    .line_segment([a, b], egui::Stroke::new(0.7_f32, p.faint));
-            }
-        }
-        if self.show_refs {
-            for f in &self.pcb.footprints {
-                let c = pcb_to_screen(f.x, f.y, canvas, &self.pcb, self.pcb_zoom);
-                ui.painter().text(
-                    c + egui::vec2(0.0, -3.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    &f.reference,
-                    egui::FontId::proportional(8.5),
-                    p.text,
-                );
-            }
-        }
-        let resp = ui.interact(
-            canvas,
-            egui::Id::unique("dev-board"),
-            egui::Sense::click_and_drag(),
-        );
-        let mut cursor_mm = None;
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let (mx, my) = pcb_to_mm(pos, canvas, &self.pcb, self.pcb_zoom);
-            cursor_mm = Some((snap(mx, 1.25), snap(my, 1.25)));
-            match self.pcb_tool {
-                PcbTool::Select => {
-                    if resp.clicked() {
-                        if let Some((fi, pi)) = hit_pad(&self.pcb, (mx, my)) {
-                            self.sel_pad = Some((fi, pi));
-                            self.sel_fp = Some(fi);
-                            self.sel_track = None;
-                        } else if let Some(t) = hit_track(&self.pcb, (mx, my)) {
-                            self.sel_track = Some(t);
-                            self.sel_pad = None;
-                        } else {
-                            let mut best = None;
-                            for (i, f) in self.pcb.footprints.iter().enumerate() {
-                                let d = ((f.x - mx).powi(2) + (f.y - my).powi(2)).sqrt();
-                                if d < 10.0 && best.is_none_or(|(bd, _)| d < bd) {
-                                    best = Some((d, i));
-                                }
-                            }
-                            self.sel_fp = best.map(|(_, i)| i);
-                            self.sel_pad = None;
-                            self.sel_track = None;
-                        }
-                    }
-                    if resp.drag_started() {
-                        if let Some((fi, pi)) = hit_pad(&self.pcb, (mx, my)) {
-                            self.remember_pcb();
-                            self.sel_pad = Some((fi, pi));
-                            self.sel_fp = Some(fi);
-                            self.sel_track = None;
-                            let pad = &self.pcb.footprints[fi].pads[pi];
-                            self.drag_pad = Some((fi, pi, pos, pad.x, pad.y));
-                        } else if let Some(t) = hit_track(&self.pcb, (mx, my)) {
-                            self.remember_pcb();
-                            self.sel_track = Some(t);
-                            self.sel_pad = None;
-                            let tr = &self.pcb.tracks[t];
-                            self.drag_track = Some((t, pos, tr.a, tr.b));
-                        } else if let Some(i) = self.sel_fp {
-                            self.remember_pcb();
-                            let f = &self.pcb.footprints[i];
-                            self.drag_fp = Some((i, pos, f.x, f.y));
-                        }
-                    }
-                    if resp.dragged() {
-                        if let Some((fi, pi, start, ox, oy)) = &self.drag_pad {
-                            let d = pos - *start;
-                            let rot = self.pcb.footprints[*fi].rotation;
-                            let (dx, dy) = rot_pt(d.x / s, d.y / s, -rot);
-                            if let Some(f) = self.pcb.footprints.get_mut(*fi) {
-                                if let Some(p) = f.pads.get_mut(*pi) {
-                                    p.x = snap(*ox + dx, 0.1);
-                                    p.y = snap(*oy + dy, 0.1);
-                                }
-                            }
-                        } else if let Some((t, start, a, b)) = &self.drag_track {
-                            let d = pos - *start;
-                            let (dx, dy) = (d.x / s, d.y / s);
-                            if let Some(tr) = self.pcb.tracks.get_mut(*t) {
-                                tr.a = (a.0 + dx, a.1 + dy);
-                                tr.b = (b.0 + dx, b.1 + dy);
-                            }
-                        } else if let Some((i, start, ox, oy)) = &self.drag_fp {
-                            let d = pos - *start;
-                            if let Some(f) = self.pcb.footprints.get_mut(*i) {
-                                f.x = snap(*ox + d.x / s, 1.25);
-                                f.y = snap(*oy + d.y / s, 1.25);
-                            }
-                        }
-                    }
-                    if resp.drag_stopped() {
-                        if self.drag_pad.take().is_some()
-                            || self.drag_track.take().is_some()
-                            || self.drag_fp.take().is_some()
-                        {
-                            self.recompute_drc();
-                            self.save_pcb(root);
-                            self.status = Some("placa salva.".into());
-                        }
-                    }
-                }
-                PcbTool::Route => {
-                    if resp.clicked() {
-                        let (sx, sy) = (snap(mx, 1.25), snap(my, 1.25));
-                        let pad = self.pcb.pad_worlds().into_iter().find(|(x, y, _, _)| {
-                            ((x - mx).powi(2) + (y - my).powi(2)).sqrt() < 3.0
-                        });
-                        if let Some((_, _, pad, _)) = pad {
-                            if !pad.net.is_empty() {
-                                self.route_net = pad.net.clone();
-                            }
-                        }
-                        match self.route_start {
-                            None => self.route_start = Some((sx, sy)),
-                            Some(a) => {
-                                self.remember_pcb();
-                                self.pcb.tracks.push(Track {
-                                    a,
-                                    b: (sx, sy),
-                                    width: 0.25,
-                                    layer: self.pcb_layer,
-                                    net: self.route_net.clone(),
-                                });
-                                self.route_start = Some((sx, sy));
-                            }
-                        }
-                    }
-                    if resp.secondary_clicked() {
-                        self.route_start = None;
-                        self.route_net.clear();
-                    }
-                }
-                PcbTool::Via => {
-                    if resp.clicked() {
-                        let (x, y) = (snap(mx, 1.25), snap(my, 1.25));
-                        self.remember_pcb();
-                        self.pcb.vias.push(Via {
-                            x,
-                            y,
-                            size: 0.8,
-                            drill: 0.4,
-                            net: self.route_net.clone(),
-                        });
-                    }
-                }
-                PcbTool::Delete => {
-                    if resp.clicked() {
-                        if let Some(t) = hit_track(&self.pcb, (mx, my)) {
-                            self.remember_pcb();
-                            self.pcb.tracks.remove(t);
-                            self.sel_track = None;
-                            self.save_pcb(root);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(a) = self.route_start {
-            let pa = pcb_to_screen(a.0, a.1, canvas, &self.pcb, self.pcb_zoom);
-            if let Some(pos) = resp.hover_pos() {
-                ui.painter()
-                    .line_segment([pa, pos], egui::Stroke::new(1.0_f32, p.accent_strong));
-            }
-        }
-        let srect =
-            egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - status_h), full.max);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(srect), |ui| {
-            let left = cursor_mm
-                .map(|(x, y)| format!("x {x:7.2}  y {y:7.2} mm · snap 1,25 mm"))
-                .unwrap_or_else(|| "x —  y — mm · snap 1,25 mm".into());
-            let layer = if self.pcb_layer == Layer::Top {
-                "F.Cu"
-            } else {
-                "B.Cu"
-            };
-            let (errors, warnings) = drc_summary(&self.drc);
-            crate::studios::chrome::status_bar(
-                ui,
-                &left,
-                &format!(
-                    "{layer} · {}×{} mm · {}% · {} trilhas · drc {errors}e/{warnings}a",
-                    self.pcb.width,
-                    self.pcb.height,
-                    (self.pcb_zoom * 100.0).round(),
-                    self.pcb.tracks.len()
-                ),
-                p,
-            );
-        });
-        ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(2.0, 6.0))), |ui| {
-            crate::studios::chrome::panel_head(ui, Some(crate::icons::COMPONENT), "aparência", p);
-            crate::kit::section(ui, "camadas", p);
-            for (name, color, on) in [
-                ("F.Cu", egui::Color32::from_rgb(0xc9, 0xa2, 0x27), self.show_top),
-                ("B.Cu", egui::Color32::from_rgb(0x60, 0x90, 0xd0), self.show_bottom),
-                ("F.SilkS", egui::Color32::from_rgb(0xd9, 0xd4, 0xc5), self.show_refs),
-                ("Edge.Cuts", p.faint, self.show_grid),
-            ] {
-                ui.horizontal(|ui| {
-                    crate::studios::chrome::swatch(ui, color);
-                    ui.label(egui::RichText::new(name).size(11.0).color(p.text));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::studios::chrome::eye(ui, on, p).clicked() {
-                            match name {
-                                "F.Cu" => self.show_top = !self.show_top,
-                                "B.Cu" => self.show_bottom = !self.show_bottom,
-                                "F.SilkS" => self.show_refs = !self.show_refs,
-                                _ => self.show_grid = !self.show_grid,
-                            }
-                        }
-                    });
-                });
-            }
-            crate::kit::section(ui, "sobreposições", p);
-            for (label, on) in [("ratsnest", &mut self.show_ratsnest), ("referências", &mut self.show_refs), ("grade", &mut self.show_grid)] {
-                ui.horizontal(|ui| {
-                    crate::kit::toggle(ui, on, p);
-                    ui.label(egui::RichText::new(label).size(10.5).color(p.muted));
-                });
-            }
-            ui.add(egui::Slider::new(&mut self.pcb_zoom, 0.5..=3.0).text("zoom"));
-            ui.separator();
-            crate::studios::chrome::panel_head(ui, Some(crate::icons::TARGET), "seleção", p);
-            if let Some(t) = self.sel_track {
-                let mut delete_track = false;
-                if let Some(track) = self.pcb.tracks.get_mut(t) {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("trilha").size(10.0).color(p.faint));
-                        ui.label(egui::RichText::new(format!("{} → {}", fmt_pt(track.a), fmt_pt(track.b))).monospace().size(9.0).color(p.muted));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("largura").size(10.0).color(p.faint));
-                        ui.add(egui::DragValue::new(&mut track.width).speed(0.01).range(0.1..=4.0).suffix(" mm"));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("net").size(10.0).color(p.faint));
-                        ui.add(egui::TextEdit::singleline(&mut track.net).desired_width(90.0));
-                    });
-                    ui.horizontal(|ui| {
-                        if crate::kit::chip(ui, None, "F.Cu", track.layer == Layer::Top, p).clicked() {
-                            track.layer = Layer::Top;
-                        }
-                        if crate::kit::chip(ui, None, "B.Cu", track.layer == Layer::Bottom, p).clicked() {
-                            track.layer = Layer::Bottom;
-                        }
-                        if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "apagar", p).clicked() {
-                            delete_track = true;
-                        }
-                    });
-                }
-                if delete_track {
-                    self.pcb.tracks.remove(t);
-                    self.sel_track = None;
-                }
-            } else if let Some((fi, pi)) = self.sel_pad {
-                if let Some(f) = self.pcb.footprints.get(fi) {
-                    let reference = f.reference.clone();
-                    let number = f.pads.get(pi).map(|p| p.number.clone()).unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("pad").size(10.0).color(p.faint));
-                        ui.label(egui::RichText::new(format!("{reference}.{number}")).monospace().size(10.0).color(p.text));
-                    });
-                }
-                if let Some(f) = self.pcb.footprints.get_mut(fi) {
-                    if let Some(pad) = f.pads.get_mut(pi) {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("net").size(10.0).color(p.faint));
-                            ui.add(egui::TextEdit::singleline(&mut pad.net).desired_width(90.0));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("tamanho").size(10.0).color(p.faint));
-                            ui.add(egui::DragValue::new(&mut pad.w).speed(0.05).range(0.4..=5.0));
-                            ui.add(egui::DragValue::new(&mut pad.h).speed(0.05).range(0.4..=5.0));
-                        });
-                    }
-                }
-            } else if let Some(i) = self.sel_fp {
-                if let Some(f) = self.pcb.footprints.get_mut(i) {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("ref").size(10.0).color(p.faint));
-                        ui.add(egui::TextEdit::singleline(&mut f.reference).desired_width(55.0));
-                        ui.label(egui::RichText::new("x").size(10.0).color(p.faint));
-                        ui.add(egui::DragValue::new(&mut f.x).speed(0.5));
-                        ui.label(egui::RichText::new("y").size(10.0).color(p.faint));
-                        ui.add(egui::DragValue::new(&mut f.y).speed(0.5));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("rot").size(10.0).color(p.faint));
-                        ui.add(egui::DragValue::new(&mut f.rotation).speed(1.0).suffix("°"));
-                        ui.label(egui::RichText::new(format!("{} pads", f.pads.len())).size(9.5).color(p.faint));
-                    });
-                }
-            } else {
-                ui.label(egui::RichText::new("clique num pad, trilha ou pegada").size(10.0).color(p.faint));
-            }
-            ui.label(egui::RichText::new(format!("{} pegadas · {} pads · {} trilhas · {} vias", self.pcb.footprints.len(), self.pcb.pad_worlds().len(), self.pcb.tracks.len(), self.pcb.vias.len())).size(10.0).color(p.faint));
-            ui.separator();
-            let (errors, warnings) = drc_summary(&self.drc);
-            ui.horizontal(|ui| {
-                crate::studios::chrome::panel_head(ui, Some(crate::icons::TRIANGLE_ALERT), "drc", p);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("{errors} erros · {warnings} avisos")).monospace().size(9.0).color(if errors > 0 { p.error } else { p.faint }));
-                });
-            });
-            if self.drc.is_empty() {
-                ui.label(egui::RichText::new("rode o DRC para conferir clearances e conexões.").size(10.0).color(p.faint));
-            }
-            egui::ScrollArea::vertical().id_salt("dev-drc").max_height(140.0).show(ui, |ui| {
-                for (i, e) in self.drc.iter().enumerate() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(format!("{}", i + 1)).monospace().size(8.5).color(p.faint));
-                        ui.label(egui::RichText::new(&e.text).size(9.5).color(if e.error { p.error } else { p.muted }));
-                    });
-                }
-            });
-            ui.separator();
-            crate::kit::section(ui, "regras drc", p);
-            let mut rules_changed = false;
-            {
-                let r = &mut self.drc_rules;
-                for (label, value, speed, max) in [
-                    ("clearance", &mut r.clearance, 0.01, 5.0),
-                    ("trilha mín.", &mut r.min_track_width, 0.01, 5.0),
-                    ("via mín.", &mut r.min_via_size, 0.02, 5.0),
-                    ("furo mín.", &mut r.min_via_drill, 0.01, 5.0),
-                    ("anel mín.", &mut r.min_annular_ring, 0.01, 2.0),
-                    ("pad mín.", &mut r.min_pad_size, 0.01, 5.0),
-                    ("borda", &mut r.edge_clearance, 0.01, 5.0),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(label).size(9.5).color(p.faint));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            rules_changed |= ui
-                                .add(
-                                    egui::DragValue::new(value)
-                                        .speed(speed)
-                                        .range(0.0..=max)
-                                        .suffix(" mm"),
-                                )
-                                .changed();
-                        });
-                    });
-                }
-            }
-            if rules_changed {
-                self.recompute_drc();
-            }
-            ui.horizontal(|ui| {
-                if crate::kit::quiet(ui, Some(crate::icons::SAVE), "salvar regras", p).clicked() {
-                    match board_drc::save(root, &self.drc_rules) {
-                        Ok(()) => {
-                            self.status = Some("regras de DRC salvas em Dev/drc-regras.json".into())
-                        }
-                        Err(e) => self.status = Some(e),
-                    }
-                }
-                if crate::kit::quiet(ui, Some(crate::icons::REFRESH_CW), "padrão", p).clicked() {
-                    self.drc_rules = DrcRules::default();
-                    self.recompute_drc();
-                }
-            });
-            let rule_lines = board_drc::report_lines(&self.drc_report);
-            if rule_lines.is_empty() {
-                ui.label(egui::RichText::new("nenhuma violação nas regras atuais.").size(9.5).color(p.faint));
-            } else {
-                for line in rule_lines {
-                    ui.label(egui::RichText::new(line).monospace().size(9.5).color(p.muted));
-                }
-            }
-            ui.label(egui::RichText::new("rota: clique no pad de origem, nos pontos e no pad de destino. botão direito termina. via fura a placa. kicad/gerber/svg saem em Dev/placas.").size(9.5).color(p.faint));
-        });
     }
 }
 
@@ -5775,20 +2761,21 @@ impl App {
         // Closing the window with unsaved buffers asks first. The OS close is
         // cancelled while the dialog is up; answering "salvar" or "descartar"
         // sends Close again with nothing dirty, so it goes through.
-        if ui.ctx().input(|i| i.viewport().close_requested()) {
-            if st.dev.exit_ask.is_some() || st.dev.unsaved_buffers() > 0 {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                if st.dev.exit_ask.is_none() {
-                    st.dev.exit_ask = Some(ExitAsk::Close);
-                }
+        if ui.ctx().input(|i| i.viewport().close_requested())
+            && (st.dev.exit_ask.is_some() || st.dev.has_unsaved_work())
+        {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if st.dev.exit_ask.is_none() {
+                st.dev.exit_ask = Some(ExitAsk::Close);
             }
         }
-        let act = header(self, st, ui, "dev studio", "jogo, código, placa e motor");
+        let act = header(self, st, ui, "dev studio", "engine, ide e pcb");
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return true;
         };
         if act.back {
-            if st.dev.unsaved_buffers() > 0 {
+            if st.dev.has_unsaved_work() {
                 st.dev.exit_ask = Some(ExitAsk::Home);
             } else {
                 st.dev.save(&root);
@@ -5797,7 +2784,7 @@ impl App {
             }
         }
         if act.notes {
-            if st.dev.unsaved_buffers() > 0 {
+            if st.dev.has_unsaved_work() {
                 st.dev.exit_ask = Some(ExitAsk::Notes);
             } else {
                 st.dev.save(&root);
@@ -5805,15 +2792,15 @@ impl App {
             }
         }
         st.dev.poll_run(ui.ctx());
+        st.dev.pcb_poll(ui.ctx(), &root);
         ui.add_space(6.0);
         let before = st.dev.mode;
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             let items = [
-                (crate::icons::PUZZLE, "jogo"),
-                (crate::icons::CODE, "código"),
-                (crate::icons::COMPONENT, "placa"),
-                (crate::icons::LANDMARK, "motor"),
+                (crate::icons::PUZZLE, "engine"),
+                (crate::icons::CODE, "ide"),
+                (crate::icons::COMPONENT, "pcb"),
             ];
             if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
                 st.dev.mode = Mode::from_index(i);
@@ -5830,29 +2817,34 @@ impl App {
         crate::kit::hairline(ui, p);
         ui.add_space(2.0);
         match st.dev.mode {
-            Mode::Jogo => st.dev.jogo(ui, &root, p),
-            Mode::Codigo => st.dev.codigo(ui, &root, p),
-            Mode::Placa => st.dev.placa(ui, &root, p),
-            Mode::Motor => match st.dev.cine.ui(ui, &root, p) {
+            Mode::Engine => match st.dev.engine(ui, &root, p) {
                 Some(cine::CineAct::OpenInModel(path)) => {
                     if st.model.dirty {
                         st.dev.cine.status = "o modelagem tem mudanças não salvas no modelo atual — salve-o antes de abrir outro.".into();
                     } else {
                         match st.model.open(&path) {
                             Ok(()) => {
-                                st.model.rel = path.strip_prefix(&root).ok().map(|r| r.to_string_lossy().replace('\\', "/"));
+                                st.model.rel = path
+                                    .strip_prefix(&root)
+                                    .ok()
+                                    .map(|r| r.to_string_lossy().replace('\\', "/"));
                                 st.visual.tab = crate::studios::visual::Tab::Model;
                                 st.visual.tool = None;
                                 st.kind = crate::studios::Kind::Visual;
-                                st.toast = Some(format!("modelo aberto no modelagem: {}", path.display()));
+                                st.toast =
+                                    Some(format!("modelo aberto no modelagem: {}", path.display()));
                             }
-                            Err(e) => st.dev.cine.status = format!("não consegui abrir o .tmodel no modelagem: {e}"),
+                            Err(e) => {
+                                st.dev.cine.status =
+                                    format!("não consegui abrir o .tmodel no modelagem: {e}")
+                            }
                         }
                     }
                 }
                 Some(cine::CineAct::SendToWork(asset)) => {
                     if st.works.items.is_empty() {
-                        st.dev.cine.status = "Crie uma obra no techne (hub) para juntar os estúdios.".into();
+                        st.dev.cine.status =
+                            "Crie uma obra no techne (hub) para juntar os estúdios.".into();
                     } else {
                         st.pending_asset = Some(asset);
                         st.kind = crate::studios::Kind::Home;
@@ -5860,6 +2852,8 @@ impl App {
                 }
                 None => {}
             },
+            Mode::Ide => st.dev.codigo(ui, &root, p),
+            Mode::Pcb => st.dev.placa(ui, &root, p),
         }
         if st.dev.exit_ask.is_some() {
             if let Some(answer) = st.dev.exit_dialog(ui.ctx(), p) {
@@ -5869,7 +2863,10 @@ impl App {
                         st.dev.save_buffers(&root);
                         st.dev.save(&root);
                     }
-                    AskChoice::Discard => st.dev.discard_buffers(),
+                    AskChoice::Discard => {
+                        st.dev.discard_buffers();
+                        st.dev.discard_jogo3d();
+                    }
                     AskChoice::Cancel => return true,
                 }
                 match ask {
@@ -5891,78 +2888,11 @@ impl App {
     }
 }
 
-fn script_stub(name: &str, kind: NodeKind) -> String {
-    let base = match kind {
-        NodeKind::Sprite => "Sprite2D",
-        NodeKind::Label => "Label",
-        NodeKind::Camera => "Camera2D",
-        NodeKind::Light => "PointLight2D",
-        NodeKind::Collision => "StaticBody2D",
-        NodeKind::Area => "Area2D",
-        NodeKind::Audio => "AudioStreamPlayer",
-        _ => "Node2D",
-    };
-    format!("extends {base}\n\n# {name} — gerado pelo techne dev\n\nfunc _ready() -> void:\n\tpass\n\nfunc _process(delta: float) -> void:\n\tpass\n")
-}
-
-fn slug(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if c == ' ' || c == '-' || c == '_' {
-            if !out.ends_with('_') {
-                out.push('_');
-            }
-        }
-    }
-    let out = out.trim_matches('_').to_string();
-    if out.is_empty() {
-        "script".into()
-    } else {
-        out
-    }
-}
-
 fn file_icon(path: &str) -> &'static str {
     match text::Lang::from_path(path) {
         Lang::Plain => crate::icons::FILE,
         _ => crate::icons::FILE_TEXT,
     }
-}
-
-fn node_color(kind: NodeKind, p: Palette) -> egui::Color32 {
-    match kind {
-        NodeKind::Sprite => p.accent_strong,
-        NodeKind::Label => p.text,
-        NodeKind::Camera => p.muted,
-        NodeKind::Light => egui::Color32::from_rgb(0xc9, 0xa2, 0x27),
-        NodeKind::Collision => p.error,
-        NodeKind::Area => p.accent,
-        NodeKind::Audio => egui::Color32::from_rgb(0x7f, 0xa8, 0x92),
-        NodeKind::Script => p.accent_strong,
-        NodeKind::Node2D => p.muted,
-    }
-}
-
-fn dashed_rect(painter: &egui::Painter, r: egui::Rect, stroke: egui::Stroke) {
-    let pts = [
-        r.left_top(),
-        r.right_top(),
-        r.right_bottom(),
-        r.left_bottom(),
-        r.left_top(),
-    ];
-    painter.extend(egui::Shape::dashed_line(&pts, stroke, 5.0, 4.0));
-}
-
-fn dashed_circle(painter: &egui::Painter, center: egui::Pos2, radius: f32, stroke: egui::Stroke) {
-    let mut pts = Vec::new();
-    for i in 0..=28 {
-        let a = i as f32 * std::f32::consts::TAU / 28.0;
-        pts.push(center + egui::vec2(a.cos() * radius, a.sin() * radius));
-    }
-    painter.extend(egui::Shape::dashed_line(&pts, stroke, 5.0, 4.0));
 }
 
 /// A glyph menu: frameless like the rest of the house chrome.
@@ -5995,6 +2925,7 @@ fn drc_summary(errors: &[DrcError]) -> (usize, usize) {
     (e, errors.len() - e)
 }
 
+#[allow(dead_code)]
 fn hit_track(pcb: &Pcb, p: (f32, f32)) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for (i, t) in pcb.tracks.iter().enumerate() {
@@ -6006,6 +2937,7 @@ fn hit_track(pcb: &Pcb, p: (f32, f32)) -> Option<usize> {
     best.map(|(_, i)| i)
 }
 
+#[allow(dead_code)]
 fn hit_pad(pcb: &Pcb, p: (f32, f32)) -> Option<(usize, usize)> {
     for (fi, f) in pcb.footprints.iter().enumerate() {
         for (pi, pad) in f.pads.iter().enumerate() {
@@ -6076,6 +3008,7 @@ fn sch_to_screen(x: f32, y: f32, rect: egui::Rect, zoom: f32) -> egui::Pos2 {
     sch_origin(rect, s) + egui::vec2(x * s, y * s)
 }
 
+#[allow(dead_code)]
 fn sch_to_mm(p: egui::Pos2, rect: egui::Rect, zoom: f32) -> (f32, f32) {
     let s = sch_scale(rect, zoom);
     let o = sch_origin(rect, s);
@@ -6083,7 +3016,7 @@ fn sch_to_mm(p: egui::Pos2, rect: egui::Rect, zoom: f32) -> (f32, f32) {
 }
 
 fn rot_pt(x: f32, y: f32, deg: i32) -> (f32, f32) {
-    match ((deg % 360) + 360) % 360 {
+    match deg.rem_euclid(360) {
         90 => (-y, x),
         180 => (-x, -y),
         270 => (y, -x),
@@ -6216,7 +3149,13 @@ fn draw_symbol(
             line(&[(2.4, 0.0), (5.0, 0.0)]);
             line(&[(-1.6, -2.6), (-1.6, 2.6)]);
             line(&[(1.6, -2.6), (1.6, 2.6)]);
-            line(&[(-1.0, -3.0), (1.0, -3.0), (1.0, 3.0), (-1.0, 3.0), (-1.0, -3.0)]);
+            line(&[
+                (-1.0, -3.0),
+                (1.0, -3.0),
+                (1.0, 3.0),
+                (-1.0, 3.0),
+                (-1.0, -3.0),
+            ]);
         }
         Symbol::Connector => {
             line(&[(-5.0, 0.0), (-2.6, 0.0)]);
@@ -6253,25 +3192,30 @@ fn default_value(sym: Symbol) -> String {
     }
 }
 
+#[allow(dead_code)]
 fn pcb_scale(rect: egui::Rect, pcb: &Pcb, zoom: f32) -> f32 {
     (rect.width() / pcb.width.max(1.0)).min(rect.height() / pcb.height.max(1.0)) * 0.9 * zoom
 }
 
+#[allow(dead_code)]
 fn pcb_origin(rect: egui::Rect, pcb: &Pcb, scale: f32) -> egui::Pos2 {
     rect.center() - egui::vec2(pcb.width * scale / 2.0, pcb.height * scale / 2.0)
 }
 
+#[allow(dead_code)]
 fn pcb_to_screen(x: f32, y: f32, rect: egui::Rect, pcb: &Pcb, zoom: f32) -> egui::Pos2 {
     let s = pcb_scale(rect, pcb, zoom);
     pcb_origin(rect, pcb, s) + egui::vec2(x * s, y * s)
 }
 
+#[allow(dead_code)]
 fn pcb_to_mm(p: egui::Pos2, rect: egui::Rect, pcb: &Pcb, zoom: f32) -> (f32, f32) {
     let s = pcb_scale(rect, pcb, zoom);
     let o = pcb_origin(rect, pcb, s);
     ((p.x - o.x) / s, (p.y - o.y) / s)
 }
 
+#[allow(dead_code)]
 fn dist_seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
     let ab = (b.0 - a.0, b.1 - a.1);
     let ap = (p.0 - a.0, p.1 - a.1);
@@ -6283,176 +3227,142 @@ fn dist_seg(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
     ((p.0 - (a.0 + ab.0 * t)).powi(2) + (p.1 - (a.1 + ab.1 * t)).powi(2)).sqrt()
 }
 
-fn find_model(root: &Path) -> Option<PathBuf> {
-    let candidates = [
-        root.join("Modelos/Andromeda_Kid.glb"),
-        root.join("../arte/andromeda/modelos/Andromeda_Kid.glb"),
-    ];
-    candidates.into_iter().find(|p| p.exists())
-}
-
-/// The worker owns the engine: the UI never blocks on a frame.
-fn start_motor(motor: &mut Motor, model: PathBuf) {
-    let (cmd_tx, cmd_rx) = mpsc::channel::<MotorCmd>();
-    let (msg_tx, msg_rx) = mpsc::channel::<MotorMsg>();
-    motor.tx = Some(cmd_tx);
-    motor.rx = Some(msg_rx);
-    motor.model = Some(model.clone());
-    motor.status = "carregando…".into();
-    let (w, h) = motor.size;
-    std::thread::spawn(move || {
-        let mut engine = techne_core::engine::Engine::new(techne_core::engine::load_glb(&model));
-        let mut playing = true;
-        let mut last = std::time::Instant::now();
-        loop {
-            while let Ok(c) = cmd_rx.try_recv() {
-                match c {
-                    MotorCmd::Scene(i) => engine.set_scene(i),
-                    MotorCmd::Play(b) => playing = b,
-                    MotorCmd::Shot => {}
-                    MotorCmd::Export(path) => {
-                        let _ = msg_tx.send(MotorMsg::Status("exportando o filme…".into()));
-                        let dir = std::env::temp_dir().join("techne-motor-film");
-                        let _ = std::fs::remove_dir_all(&dir);
-                        let mut fresh =
-                            techne_core::engine::Engine::new(techne_core::engine::load_glb(&model));
-                        let done = techne_core::engine::film::render_film(
-                            &mut fresh,
-                            &dir,
-                            1280,
-                            720,
-                            0,
-                            usize::MAX,
-                            |_, _| {},
-                        );
-                        let status = match done {
-                            Ok(_) => {
-                                let out = path.to_string_lossy().to_string();
-                                let st = std::process::Command::new("ffmpeg")
-                                    .args(["-y", "-v", "error", "-framerate", "30", "-i"])
-                                    .arg(dir.join("%05d.ppm"))
-                                    .args([
-                                        "-c:v",
-                                        "libx264",
-                                        "-pix_fmt",
-                                        "yuv420p",
-                                        "-crf",
-                                        "19",
-                                        "-movflags",
-                                        "+faststart",
-                                        &out,
-                                    ])
-                                    .status();
-                                match st {
-                                    Ok(s) if s.success() => format!("filme em {out}"),
-                                    _ => "o ffmpeg falhou (instale com brew install ffmpeg)"
-                                        .to_string(),
-                                }
-                            }
-                            Err(e) => format!("erro ao renderizar: {e}"),
-                        };
-                        let _ = msg_tx.send(MotorMsg::Status(status));
-                    }
-                }
-            }
-            let now = std::time::Instant::now();
-            let dt = now.duration_since(last).as_secs_f32().min(0.2);
-            last = now;
-            if playing {
-                engine.update(dt);
-            }
-            let f = engine.frame(
-                w,
-                h,
-                &techne_core::engine::Compose {
-                    split: true,
-                    labels: true,
-                    exposure: 1.0,
-                },
-            );
-            if msg_tx.send(MotorMsg::Frame(w, h, f.rgba)).is_err() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-    });
-}
-
-impl Dev {
-    pub fn motor_scene_names(&self) -> Vec<String> {
-        techne_core::engine::default_scenes()
-            .iter()
-            .map(|s| s.look.label.clone())
-            .collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use techne_core::native::Kind as NativeKind;
 
-    #[test]
-    fn a_troca_de_modo_fica_na_sessao_do_estudio() {
-        let d = tempfile::tempdir().unwrap();
-        let mut dev = Dev::default();
-        assert_eq!(dev.mode, Mode::Jogo);
-        dev.mode = Mode::Codigo;
-        dev.save(d.path());
-        let mut back = Dev::default();
-        back.refresh(d.path());
-        assert_eq!(back.mode, Mode::Codigo);
-        assert_eq!(Mode::from_key("código"), Some(Mode::Codigo));
-        assert_eq!(Mode::from_key("placa"), Some(Mode::Placa));
-        assert_eq!(Mode::from_key("jogo"), Some(Mode::Jogo));
-        assert_eq!(Mode::from_index(2), Mode::Placa);
+    fn grava_cfg(root: &Path, value: serde_json::Value) {
+        let path = cfg_path(root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_string(&value).unwrap()).unwrap();
     }
 
     #[test]
-    fn o_modo_motor_tem_chave_indice_e_persiste() {
-        assert_eq!(Mode::Motor.key(), "motor");
-        assert_eq!(Mode::Motor.label(), "motor");
-        assert_eq!(Mode::Motor.index(), 3);
-        assert_eq!(Mode::from_index(3), Mode::Motor);
-        assert_eq!(Mode::from_key("motor"), Some(Mode::Motor));
-        assert_eq!(Mode::from_key("cinematica"), Some(Mode::Motor));
-        let d = tempfile::tempdir().unwrap();
-        let mut dev = Dev::default();
-        dev.mode = Mode::Motor;
-        dev.save(d.path());
-        let mut back = Dev::default();
-        back.refresh(d.path());
-        assert_eq!(back.mode, Mode::Motor);
+    fn os_tres_modos_e_a_engine_tem_dois_workspaces() {
+        let dev = Dev::default();
+        assert_eq!(dev.mode, Mode::Engine);
+        assert_eq!(dev.engine_ws, EngineWorkspace::Jogo3D);
+        assert_eq!(Mode::from_index(0), Mode::Engine);
+        assert_eq!(Mode::from_index(1), Mode::Ide);
+        assert_eq!(Mode::from_index(2), Mode::Pcb);
+        assert_eq!(Mode::Engine.key(), "engine");
+        assert_eq!(Mode::Ide.key(), "ide");
+        assert_eq!(Mode::Pcb.key(), "pcb");
+        assert_eq!(Mode::from_key("engine"), Some(Mode::Engine));
+        assert_eq!(Mode::from_key("código"), Some(Mode::Ide));
+        assert_eq!(Mode::from_key("code"), Some(Mode::Ide));
+        assert_eq!(Mode::from_key("placa"), Some(Mode::Pcb));
+        assert_eq!(Mode::from_key("pcb"), Some(Mode::Pcb));
+        // chaves antigas de jogo/motor caem na Engine e dizem o workspace
+        assert_eq!(Mode::from_key("jogo"), Some(Mode::Engine));
+        assert_eq!(Mode::from_key("motor"), Some(Mode::Engine));
+        assert_eq!(
+            Mode::decode_key("jogo"),
+            Some((Mode::Engine, Some(EngineWorkspace::Jogo3D)))
+        );
+        assert_eq!(
+            Mode::decode_key("motor"),
+            Some((Mode::Engine, Some(EngineWorkspace::Cidade)))
+        );
+        assert_eq!(
+            Mode::decode_key("cinematica"),
+            Some((Mode::Engine, Some(EngineWorkspace::Cidade)))
+        );
+        assert_eq!(EngineWorkspace::Jogo3D.key(), "jogo3d");
+        assert_eq!(EngineWorkspace::Cidade.key(), "cidade");
+        assert_eq!(EngineWorkspace::Jogo3D.index(), 0);
+        assert_eq!(EngineWorkspace::Cidade.index(), 1);
+        assert_eq!(EngineWorkspace::from_index(1), EngineWorkspace::Cidade);
+        assert_eq!(
+            EngineWorkspace::from_key("cinematica"),
+            Some(EngineWorkspace::Cidade)
+        );
+        assert_eq!(
+            EngineWorkspace::from_key("jogo 3d"),
+            Some(EngineWorkspace::Jogo3D)
+        );
     }
 
     #[test]
-    fn a_arvore_de_cena_adiciona_e_remove() {
+    fn a_config_do_dev_grava_os_tres_modos_e_os_workspaces() {
         let d = tempfile::tempdir().unwrap();
-        let mut dev = Dev::default();
-        let root = dev
-            .scene
-            .nodes
-            .iter()
-            .find(|n| n.name == "mundo")
-            .unwrap()
-            .id;
-        let before = dev.scene.nodes.len();
-        let id = dev.scene.add(NodeKind::Sprite, Some(root));
-        assert_eq!(dev.scene.nodes.len(), before + 1);
-        assert_eq!(dev.scene.depth(id), 1);
-        dev.save_scene(d.path());
-        let text = std::fs::read_to_string(d.path().join("Dev/jogo.json")).unwrap();
-        let saved: GameScene = serde_json::from_str(&text).unwrap();
-        assert!(saved.nodes.iter().any(|n| n.id == id));
-        assert_eq!(dev.scene.remove(root), before + 1);
-        assert!(dev.scene.nodes.is_empty());
+        let mut dev = Dev {
+            mode: Mode::Engine,
+            engine_ws: EngineWorkspace::Cidade,
+            ..Dev::default()
+        };
+        dev.save(d.path());
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(cfg_path(d.path())).unwrap()).unwrap();
+        assert_eq!(raw["mode"], "engine");
+        assert_eq!(raw["engine_workspace"], "cidade");
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Engine);
+        assert_eq!(back.engine_ws, EngineWorkspace::Cidade);
+
+        dev.mode = Mode::Ide;
+        dev.save(d.path());
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Ide);
+
+        dev.mode = Mode::Pcb;
+        dev.save(d.path());
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Pcb);
+
+        // config antiga: "jogo" -> Engine/Jogo 3D; "motor"/"cinematica" ->
+        // Engine/Cidade; "codigo" -> IDE; "placa" -> PCB.
+        for (old, mode, ws) in [
+            ("jogo", Mode::Engine, EngineWorkspace::Jogo3D),
+            ("motor", Mode::Engine, EngineWorkspace::Cidade),
+            ("cinematica", Mode::Engine, EngineWorkspace::Cidade),
+            ("codigo", Mode::Ide, EngineWorkspace::Jogo3D),
+            ("placa", Mode::Pcb, EngineWorkspace::Jogo3D),
+        ] {
+            grava_cfg(d.path(), serde_json::json!({ "mode": old }));
+            let mut back = Dev::default();
+            back.refresh(d.path());
+            assert_eq!(back.mode, mode, "chave antiga {old}");
+            if mode == Mode::Engine {
+                assert_eq!(back.engine_ws, ws, "workspace antigo {old}");
+            }
+        }
+        grava_cfg(
+            d.path(),
+            serde_json::json!({ "mode": "engine", "engine_workspace": "cidade" }),
+        );
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Engine);
+        assert_eq!(back.engine_ws, EngineWorkspace::Cidade);
+        grava_cfg(
+            d.path(),
+            serde_json::json!({ "mode": "engine", "engine_workspace": "jogo3d" }),
+        );
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Engine);
+        assert_eq!(back.engine_ws, EngineWorkspace::Jogo3D);
+        // um "engine" antigo sem engine_workspace era a cidade cinemática
+        grava_cfg(d.path(), serde_json::json!({ "mode": "engine" }));
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(back.mode, Mode::Engine);
+        assert_eq!(back.engine_ws, EngineWorkspace::Cidade);
     }
 
     #[test]
     fn o_buffer_do_editor_abre_edita_e_salva() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("main.rs"), "fn main() {}\n").unwrap();
-        let mut dev = Dev::default();
-        dev.folder = Some(d.path().to_path_buf());
+        let mut dev = Dev {
+            folder: Some(d.path().to_path_buf()),
+            ..Dev::default()
+        };
         dev.list_files();
         assert!(dev.files.contains(&"main.rs".to_string()));
         dev.open_file(d.path(), "main.rs");
@@ -6499,9 +3409,11 @@ mod tests {
     #[test]
     fn o_projeto_roda_um_comando_e_mostra_a_saida() {
         let d = tempfile::tempdir().unwrap();
-        let mut dev = Dev::default();
-        dev.folder = Some(d.path().to_path_buf());
-        dev.command = "printf techne".into();
+        let mut dev = Dev {
+            folder: Some(d.path().to_path_buf()),
+            command: "printf techne".into(),
+            ..Dev::default()
+        };
         dev.run();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while dev.running.is_some() && std::time::Instant::now() < deadline {
@@ -6534,37 +3446,74 @@ mod tests {
             .any(|(_, _, p, _)| p.net == "GND"));
     }
 
-    /// Os documentos vivos do dev são os JSON em `Dev/`; fechar e reabrir tem
-    /// que encontrar a mesma cena, o mesmo esquema, a mesma placa e o modo em
-    /// que a pessoa estava.
+    /// O dev guarda `.anima/techne/dev.json` (modo, workspace e projeto 3D),
+    /// o projeto `.tanima`/`.tcena`, o esquema e a placa; fechar e reabrir
+    /// encontra tudo igual.
     #[test]
-    fn o_dev_guarda_e_relê_o_jogo_o_esquema_e_a_placa() {
+    fn o_dev_guarda_e_relê_o_projeto_3d_o_esquema_e_a_placa() {
         let d = tempfile::tempdir().unwrap();
-        let mut dev = Dev::default();
-        let world = dev
-            .scene
-            .nodes
-            .iter()
-            .find(|n| n.name == "mundo")
-            .unwrap()
-            .id;
-        let sprite = dev.scene.add(NodeKind::Sprite, Some(world));
+        let mut j = jogo3d::Jogo3D::new_starter("Guardado");
+        let id = j.add_node(motor::cena::NodeKind::Marker, None);
+        let project_path = d.path().join("Dev/jogo3d/projeto.tanima");
+        j.save_as(&project_path).unwrap();
+        let mut dev = Dev {
+            jogo3d: j,
+            mode: Mode::Engine,
+            engine_ws: EngineWorkspace::Jogo3D,
+            ..Dev::default()
+        };
         let comps = dev.schematic.comps.len();
-        dev.mode = Mode::Placa;
         dev.save(d.path());
 
-        for rel in ["Dev/jogo.json", "Dev/esquema.json", "Dev/placa.json"] {
-            assert!(d.path().join(rel).is_file(), "falta {rel}");
-        }
-        assert!(d.path().join(".obsidian/techne/dev.json").is_file());
+        assert!(project_path.is_file());
+        assert!(d.path().join("Dev/jogo3d/cenas/main.tcena").is_file());
+        assert!(d.path().join("Dev/esquema.json").is_file());
+        assert!(d.path().join("Dev/placa.json").is_file());
+        assert!(!d.path().join("Dev/jogo.json").exists());
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(cfg_path(d.path())).unwrap()).unwrap();
+        assert_eq!(raw["mode"], "engine");
+        assert_eq!(raw["engine_workspace"], "jogo3d");
+        assert_eq!(raw["jogo3d_project"], "Dev/jogo3d/projeto.tanima");
 
         let mut back = Dev::default();
         back.refresh(d.path());
-        assert_eq!(back.mode, Mode::Placa);
-        assert_eq!(back.scene.nodes.len(), dev.scene.nodes.len());
-        assert!(back.scene.nodes.iter().any(|n| n.id == sprite));
+        assert_eq!(back.mode, Mode::Engine);
+        assert_eq!(back.engine_ws, EngineWorkspace::Jogo3D);
+        assert_eq!(back.jogo3d.project.name, "Guardado");
+        assert!(back.jogo3d.cena.node(&id).is_some());
         assert_eq!(back.schematic.comps.len(), comps);
         assert_eq!(back.pcb.footprints.len(), dev.pcb.footprints.len());
+    }
+
+    #[test]
+    fn o_jogo_json_antigo_fica_preservado_e_avisado() {
+        let d = tempfile::tempdir().unwrap();
+        let legacy = d.path().join("Dev/jogo.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let old = "{\"name\":\"antigo 2d\",\"nodes\":[{\"id\":1,\"name\":\"player\",\"kind\":\"sprite\"}]}";
+        std::fs::write(&legacy, old).unwrap();
+        let mut dev = Dev {
+            mode: Mode::Engine,
+            engine_ws: EngineWorkspace::Jogo3D,
+            ..Dev::default()
+        };
+        dev.save(d.path());
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), old);
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), old);
+        assert!(
+            back.legacy_notice
+                .as_deref()
+                .is_some_and(|s| s.contains("Dev/jogo.json") && s.contains("preservado")),
+            "{:?}",
+            back.legacy_notice
+        );
+        // o projeto aberto é o starter 3D, não o JSON 2D aposentado
+        assert_eq!(back.jogo3d.project.format, "anima.projeto");
+        assert_eq!(back.jogo3d.project.name, "projeto");
+        assert!(back.jogo3d.cena.node("camera").is_some());
     }
 
     /// O histórico é do arquivo, não da aba: editar dois buffers, trocar de
@@ -6574,8 +3523,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.rs"), "um\n").unwrap();
         std::fs::write(d.path().join("b.rs"), "dois\n").unwrap();
-        let mut dev = Dev::default();
-        dev.folder = Some(d.path().to_path_buf());
+        let mut dev = Dev {
+            folder: Some(d.path().to_path_buf()),
+            ..Dev::default()
+        };
         dev.open_file(d.path(), "a.rs");
         dev.buffers[0].text = "um\na\n".into();
         dev.buffers[0].observe();
@@ -6587,54 +3538,28 @@ mod tests {
         dev.active = 0;
         assert!(dev.buffers[0].undo());
         assert_eq!(dev.buffers[0].text, "um\n");
-        assert_eq!(dev.buffers[1].text, "dois\nb\n", "o outro arquivo não mudou");
+        assert_eq!(
+            dev.buffers[1].text, "dois\nb\n",
+            "o outro arquivo não mudou"
+        );
         assert!(dev.active_buffer().unwrap().text == "um\n");
     }
 
     #[test]
-    fn a_cena_desfaz_e_refaz_criar_apagar_mover_e_renomear() {
+    fn a_cena_3d_desfaz_e_refaz_pelo_dev() {
         let d = tempfile::tempdir().unwrap();
         let mut dev = Dev::default();
-        let world = dev.scene.nodes.iter().find(|n| n.name == "mundo").unwrap().id;
-
-        let before = dev.scene.clone();
-        let id = dev.scene.add(NodeKind::Sprite, Some(world));
-        dev.scene_changed(&before);
+        let project_path = d.path().join("Dev/jogo3d/p.tanima");
+        dev.jogo3d.save_as(&project_path).unwrap();
+        let before = dev.jogo3d.cena.clone();
+        let id = dev.jogo3d.add_node(motor::cena::NodeKind::Marker, None);
+        dev.jogo3d.scene_changed(&before);
         assert!(dev.undo_scene(d.path()));
-        assert!(dev.scene.node(id).is_none(), "criar foi desfeito");
+        assert!(dev.jogo3d.cena.node(&id).is_none(), "criar foi desfeito");
         assert!(dev.redo_scene(d.path()));
-        assert!(dev.scene.node(id).is_some(), "refazer trouxe o nó");
-
-        // mover
-        let before = dev.scene.clone();
-        dev.scene.node_mut(id).unwrap().x = 111.0;
-        dev.scene_changed(&before);
-        assert!(dev.undo_scene(d.path()));
-        assert_eq!(dev.scene.node(id).unwrap().x, 0.0);
-        assert!(dev.redo_scene(d.path()));
-        assert_eq!(dev.scene.node(id).unwrap().x, 111.0);
-
-        // renomear
-        let before = dev.scene.clone();
-        dev.scene.rename(id, "peca");
-        dev.scene_changed(&before);
-        let old = dev.scene.node(id).unwrap().name.clone();
-        assert_eq!(old, "peca");
-        assert!(dev.undo_scene(d.path()));
-        assert_ne!(dev.scene.node(id).unwrap().name, "peca");
-
-        // apagar
-        let before = dev.scene.clone();
-        dev.scene.remove(id);
-        dev.scene_changed(&before);
-        assert!(dev.scene.node(id).is_none());
-        assert!(dev.undo_scene(d.path()));
-        assert!(dev.scene.node(id).is_some(), "apagar foi desfeito");
-
-        // the restore was written, not only kept in memory
-        let text = std::fs::read_to_string(d.path().join("Dev/jogo.json")).unwrap();
-        let saved: GameScene = serde_json::from_str(&text).unwrap();
-        assert!(saved.node(id).is_some());
+        assert!(dev.jogo3d.cena.node(&id).is_some(), "refazer trouxe o nó");
+        let saved = motor::Cena::load(&d.path().join("Dev/jogo3d/cenas/main.tcena")).unwrap();
+        assert!(saved.node(&id).is_some());
     }
 
     #[test]
@@ -6657,7 +3582,7 @@ mod tests {
     #[test]
     fn os_saves_do_dev_são_atômicos_e_limpam_o_temporário() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("Dev/jogo.json");
+        let path = d.path().join("Dev/teste.json");
         write_atomic(&path, "antigo").unwrap();
         write_atomic(&path, "novo").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "novo");
@@ -6674,8 +3599,10 @@ mod tests {
     fn o_save_do_dev_grava_os_buffers_sujos() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("nota.txt"), "salvo").unwrap();
-        let mut dev = Dev::default();
-        dev.folder = Some(d.path().to_path_buf());
+        let mut dev = Dev {
+            folder: Some(d.path().to_path_buf()),
+            ..Dev::default()
+        };
         dev.open_file(d.path(), "nota.txt");
         dev.buffers[0].text = "editado".into();
         dev.buffers[0].observe();
@@ -6701,8 +3628,18 @@ mod tests {
         assert_eq!(LIB_FOOTPRINTS.len(), 10);
         let nomes: Vec<&str> = LIB_SYMBOLS.iter().map(|s| s.name).collect();
         for n in [
-            "resistor", "capacitor", "indutor", "diodo", "led", "transistor", "transistor pnp",
-            "CI", "cristal", "conector", "fonte", "terra",
+            "resistor",
+            "capacitor",
+            "indutor",
+            "diodo",
+            "led",
+            "transistor",
+            "transistor pnp",
+            "CI",
+            "cristal",
+            "conector",
+            "fonte",
+            "terra",
         ] {
             assert!(nomes.contains(&n), "falta {n}");
         }
@@ -6799,8 +3736,20 @@ mod tests {
                 prefix: "J".into(),
                 tags: "custom conector".into(),
                 pads: vec![
-                    board_lib::PadSpec { x: -1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
-                    board_lib::PadSpec { x: 1.27, y: 0.0, w: 1.6, h: 1.6, round: true },
+                    board_lib::PadSpec {
+                        x: -1.27,
+                        y: 0.0,
+                        w: 1.6,
+                        h: 1.6,
+                        round: true,
+                    },
+                    board_lib::PadSpec {
+                        x: 1.27,
+                        y: 0.0,
+                        w: 1.6,
+                        h: 1.6,
+                        round: true,
+                    },
                 ],
             })
             .unwrap();
@@ -6825,7 +3774,9 @@ mod tests {
         let pad = dev.insert_library_footprint(d.path(), "PAD-1x1").unwrap();
         assert_eq!(dev.pcb.footprints[pad].pads.len(), 1);
         assert!(dev.pcb.footprints[pad].pads[0].round);
-        assert!(dev.insert_library_footprint(d.path(), "NAO-EXISTE").is_none());
+        assert!(dev
+            .insert_library_footprint(d.path(), "NAO-EXISTE")
+            .is_none());
 
         let view = board_lib::find_symbol(&dev.user_library, "resistor 10k").unwrap();
         let i = dev.insert_library_symbol_value(d.path(), view.symbol, Some(view.value.clone()));
@@ -6837,16 +3788,31 @@ mod tests {
         let q1 = dev.insert_library_symbol(d.path(), Symbol::Transistor);
         let q2 = dev.insert_library_symbol(d.path(), Symbol::Pnp);
         assert_eq!(dev.schematic.comps[q1].reference, "Q1");
-        assert_eq!(dev.schematic.comps[q2].reference, "Q2", "NPN e PNP compartilham a numeração Q");
+        assert_eq!(
+            dev.schematic.comps[q2].reference, "Q2",
+            "NPN e PNP compartilham a numeração Q"
+        );
         assert!(dev.schematic.to_spice().contains("QNPN"));
         assert!(dev.schematic.to_spice().contains("QPNP"));
 
         let mut back = Dev::default();
         back.refresh(d.path());
         assert_eq!(back.user_library, dev.user_library);
-        assert!(back.pcb.footprints.iter().any(|f| f.value == "MINHA-2P" && f.pads.len() == 2));
-        assert!(back.pcb.footprints.iter().any(|f| f.value == "QFP-32" && f.pads.len() == 32));
-        assert!(back.schematic.comps.iter().any(|c| c.symbol == Symbol::Crystal));
+        assert!(back
+            .pcb
+            .footprints
+            .iter()
+            .any(|f| f.value == "MINHA-2P" && f.pads.len() == 2));
+        assert!(back
+            .pcb
+            .footprints
+            .iter()
+            .any(|f| f.value == "QFP-32" && f.pads.len() == 32));
+        assert!(back
+            .schematic
+            .comps
+            .iter()
+            .any(|c| c.symbol == Symbol::Crystal));
         assert!(back.schematic.comps.iter().any(|c| c.value == "10k"));
     }
 
@@ -6872,14 +3838,20 @@ mod tests {
 
         dev.drc_rules.edge_clearance = 6.0;
         dev.recompute_drc();
-        assert!(dev.drc_report.count("borda") >= 1, "{:?}", dev.drc_report.by_rule);
+        assert!(
+            dev.drc_report.count("borda") >= 1,
+            "{:?}",
+            dev.drc_report.by_rule
+        );
         dev.save(d.path());
         assert!(d.path().join("Dev/drc-regras.json").is_file());
         let mut back = Dev::default();
         back.refresh(d.path());
         assert_eq!(back.drc_rules.edge_clearance, 6.0);
         assert!(back.drc_report.count("borda") >= 1);
-        assert!(board_drc::report_lines(&back.drc_report).iter().any(|l| l.contains("borda")));
+        assert!(board_drc::report_lines(&back.drc_report)
+            .iter()
+            .any(|l| l.contains("borda")));
     }
 
     #[test]
@@ -6887,15 +3859,29 @@ mod tests {
         let c = Circuit {
             nodes: 3,
             parts: vec![
-                Part::Fonte { a: 1, b: 0, volts: 10.0 },
-                Part::Resistor { a: 1, b: 2, ohms: 1000.0 },
-                Part::Capacitor { a: 2, b: 0, farads: 1e-6 },
+                Part::Fonte {
+                    a: 1,
+                    b: 0,
+                    volts: 10.0,
+                },
+                Part::Resistor {
+                    a: 1,
+                    b: 2,
+                    ohms: 1000.0,
+                },
+                Part::Capacitor {
+                    a: 2,
+                    b: 0,
+                    farads: 1e-6,
+                },
             ],
         };
-        let mut setup = board_spice::SimSetup::default();
-        setup.mode = board_spice::SimMode::Tran;
-        setup.dt = 1e-5;
-        setup.steps = 50;
+        let mut setup = board_spice::SimSetup {
+            mode: board_spice::SimMode::Tran,
+            dt: 1e-5,
+            steps: 50,
+            ..Default::default()
+        };
         let out = board_spice::run(&c, &setup).unwrap();
         let lines = board_spice::summary_lines(&out);
         assert!(lines.iter().any(|l| l.contains("nó 2")), "{lines:?}");
@@ -6907,6 +3893,62 @@ mod tests {
         let out = board_spice::run(&c, &setup).unwrap();
         let lines = board_spice::summary_lines(&out);
         assert!(lines[0].contains("5 pontos"), "{lines:?}");
+    }
+
+    #[test]
+    fn o_save_do_dev_protege_projeto_3d_novo_sem_caminho() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev {
+            jogo3d: jogo3d::Jogo3D::new_starter("Novo 3D"),
+            ..Dev::default()
+        };
+        assert!(dev.has_unsaved_work());
+        assert_eq!(dev.unsaved_buffers(), 0);
+        dev.save(d.path());
+        let path = d.path().join("Dev/jogo3d/projeto.tanima");
+        assert!(path.is_file());
+        assert!(d.path().join("Dev/jogo3d/cenas/main.tcena").is_file());
+        assert!(!dev.has_unsaved_work());
+        assert_eq!(dev.jogo3d.project_path.as_deref(), Some(path.as_path()));
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(cfg_path(d.path())).unwrap()).unwrap();
+        assert_eq!(raw["jogo3d_project"], "Dev/jogo3d/projeto.tanima");
+
+        // o starter implícito do Dev::default() não cria arquivo nem suja
+        let d2 = tempfile::tempdir().unwrap();
+        let mut def = Dev::default();
+        assert!(!def.has_unsaved_work());
+        def.save(d2.path());
+        assert!(!d2.path().join("Dev/jogo3d/projeto.tanima").exists());
+    }
+
+    #[test]
+    fn descartar_jogo3d_recarrega_o_salvo_ou_volta_ao_starter() {
+        let d = tempfile::tempdir().unwrap();
+        let mut j = jogo3d::Jogo3D::new_starter("Salvo");
+        let path = d.path().join("Dev/jogo3d/projeto.tanima");
+        j.save_as(&path).unwrap();
+        let id = j.add_node(motor::cena::NodeKind::Marker, None);
+        let mut dev = Dev {
+            jogo3d: j,
+            ..Dev::default()
+        };
+        assert!(dev.has_unsaved_work());
+        dev.discard_jogo3d();
+        assert!(!dev.has_unsaved_work());
+        assert!(
+            dev.jogo3d.cena.node(&id).is_none(),
+            "descartar recarrega o arquivo salvo"
+        );
+
+        let mut dev2 = Dev {
+            jogo3d: jogo3d::Jogo3D::new_starter("Sujo"),
+            ..Dev::default()
+        };
+        assert!(dev2.has_unsaved_work());
+        dev2.discard_jogo3d();
+        assert!(!dev2.has_unsaved_work());
+        assert!(dev2.jogo3d.project_path.is_none());
     }
 
     #[test]
@@ -6924,7 +3966,10 @@ mod tests {
             }
         }
         assert_eq!(
-            SCH_QUICK_SYMBOLS.iter().map(|(sym, _)| *sym).collect::<Vec<_>>(),
+            SCH_QUICK_SYMBOLS
+                .iter()
+                .map(|(sym, _)| *sym)
+                .collect::<Vec<_>>(),
             vec![
                 Symbol::Resistor,
                 Symbol::Capacitor,
