@@ -1,0 +1,701 @@
+project.create	make project settings files for an orphan schematic|opened a lone sheet that has no .kicad_pro
+item.add	insert raw s-expression objects into a document|write new objects from file syntax
+item.delete	erase objects from the sheet or layout|get rid of whatever I picked by id
+item.move	shift things by an x y offset|slide a part over a few mm
+item.replace	overwrite one object with new file text|hand edit the source of a single object
+item.set	change one value in the properties panel|alter a single attribute like colour width or angle
+variant.add	define another assembly option|start a second build configuration
+variant.delete	drop an assembly option we no longer build|discard a build configuration
+variant.rename	give an assembly option another name
+variant.copy	clone a build configuration as a starting point
+variant.set_description	describe what an assembly option is for
+variant.set_current	switch which build configuration is active|view the lite or full version
+variant.set_attribute	do not fit a component in one build|leave a part out of the BOM for one assembly option
+variant.set_field	different resistance value only in one build|per assembly option override of a part number
+zone.fill	repour all copper|recalculate every ground plane after edits
+zone.merge_filled	commit fills computed in the background
+symbol.place	drop a component from the library onto the sheet|insert a ground or supply symbol
+schematic.tidy	draw the schematic so people can read it|wire the symbols instead of rows of labels
+symbol.add_power_flag	fix input power pin not driven error|tell ERC this rail has a source
+wire.add	draw electrical connection through corner points|run a line between schematic points
+bus.add	draw a thick multi signal bundle
+line.add	sketch decorative strokes that are not connections|divider lines on the drawing
+wire.connect	hook one pin to another pin|join U1 pin to R1 pin
+label.add	name a net at a pin|put a global or hierarchical tag on a signal
+junction.add	connect crossing wires with a dot
+no_connect.add	mark an unused pin with an X|silence unconnected pin warning
+sheet.add	create a child page in the hierarchy|break the schematic into sub circuits
+sheet.add_from_file	copy an existing schematic file in as a child page
+sheet.import	merge another schematic file's contents onto this page
+sheet_pin.add	expose a signal on the border of a child page block
+sheet_pin.set	rename or restyle a port on a child page block
+bus_entry.add	angled stub tapping a signal off a bundle
+text.add	write an annotation note on the schematic|free comment explaining the circuit
+text_box.add	framed paragraph of documentation on the schematic
+shape.add	draw a circle arc or rectangle on the schematic
+graphics.import	bring SVG or DXF artwork onto a schematic page|vector logo drawing
+table.add	make a grid of cells on the schematic for revision history
+table.add_row_above	one more schematic table line over the selected one
+table.add_row_below	append a schematic table line underneath
+table.add_column_before	new schematic table column on the left
+table.add_column_after	new schematic table column on the right
+table.delete_rows	remove lines from a schematic table
+table.delete_columns	remove vertical columns from a schematic table
+table.merge_cells	combine several schematic table boxes into one spanning cell
+table.unmerge_cells	split a spanning schematic table cell apart
+table.export_csv	save a schematic table as a spreadsheet file
+table.edit	type contents into schematic table cells|style table borders
+rule_area.add	outline a region of the schematic that gets special rules
+image.add	put a PNG or JPEG picture on the schematic|show a photo or logo on the page
+image.edit	rescale a picture or turn it greyscale
+schematic.annotate	number the components R1 R2 C1|assign reference designators
+annotation.clear	reset references back to question marks|wipe part numbering
+item.rotate	turn a schematic symbol ninety degrees|spin a part on the sheet
+item.mirror	flip a symbol horizontally or vertically|swap which side the pins face
+item.autoplace_fields	tidy messy reference and value text around symbols
+item.set_attribute	mark parts DNP do not populate|exclude from BOM board or simulation
+field.set	change a resistor value or footprint property on a symbol|hide or move a symbol's text
+sheet.set_page_number	change which page number a child sheet shows
+board.footprint_pins	list footprints with the pads, pin functions and nets of each|read what a schematic for the board needs
+board.link_symbols	connect each footprint to the symbol with the same reference|write symbol links only, keep the copper
+schematic.create	start an empty root sheet for a board that has none|lost schematic, add one beside the pcb
+schematic.set_page_settings	paper size A4 and title block revision date company on the schematic
+sheet.cleanup_pins	remove stale ports that have no matching hierarchical label
+sheet.autoplace_pins	generate all missing ports on a child page block from its labels
+sheet.sync_pin	make a port match its label inside the child page
+sheet.add_labels	create the matching labels inside the child page for its ports
+sheet.save_copy	write one schematic page out to a separate file
+label.convert	turn a local label into a global one|change text into a net label
+net.rename	call a signal something else on every page
+reference.rename	rename a part designator on the schematic and board together|renumber parts to a given list|swap two reference designators
+board.rename_nets	give nets of a board without a schematic new names|rename a net on the pcb only
+text.justify	left centre or right align schematic text
+schematic.edit_text_and_graphics	bulk restyle font size and colour across all schematic pages
+text.increment	bump the number at the end of labels D0 D1
+bus_migration.apply	accept new names for legacy buses
+clipboard.paste	insert copied schematic content from the clipboard
+circuit.paste	bring a copied sub circuit with its routing into this project
+item.duplicate	clone schematic parts next to the originals
+item.align	line up symbols by their left or top edge
+item.move_to_sheet	push selected parts down into a child page
+item.swap	exchange the places of two schematic objects
+pin.connect	put a schematic pin on a named net or free it|rewire a part by pin name and net name
+pin.swap_labels	exchange which signals two pins connect to
+symbol.swap_unit_labels	exchange signals between opamp channels or gate units
+pin.helper	add short stubs or labels to many pins at once
+pin.swap_pins	reorder where the pins sit on a placed symbol
+project.rescue_symbols	recover symbols that changed or vanished from their library into a rescue library
+project.remap_symbols	upgrade an old KiCad 5 schematic with symbols lacking library names
+item.repeat	stamp another copy of the last drawn thing with incremented label
+item.save_repeat	remember these objects for the next repeat
+symbol.set_unit	switch a part between gate A and gate B
+symbol.set_body_style	show the De Morgan alternate shape of a gate
+symbol.set_fields	bulk set part numbers or manufacturer for many references|write MPN values from a list
+schematic.replace_all	substitute a string everywhere in the schematic
+schematic.replace	substitute one found occurrence
+drc_rules.set	write the .kicad_dru custom constraint script
+drc.exclude	waive a specific layout check error with a comment|accept this board violation as intentional
+drc.include	un-waive a previously ignored layout violation
+drc.set_severity	downgrade one board check from error to warning or ignore
+erc.exclude	waive a specific schematic electrical error with a comment
+erc.include	un-waive a previously ignored schematic violation
+erc.set_severity	downgrade one schematic check to warning or ignore
+symbol.assign_footprints	choose the physical package for each part|link R1 to an 0603 land pattern
+symbol.auto_assign_footprints	fill empty packages from value equivalence files
+symbol.import_footprint_assignments	read a .cmp link file from the board
+symbol.convert_legacy_footprints	add library nicknames to old package assignments
+footprint.set_equivalence_files	configure which .equ files map values to packages
+ds_item.add	add a line or text to the page frame template|edit the drawing sheet border
+ds_item.delete	remove elements from the page frame template
+ds_item.move	shift elements of the drawing sheet border
+ds_item.set	restyle text on the title block template
+ds_item.set_point	drag the end of a frame template line
+ds_settings.set	page margins of the frame template
+ds_settings.reset	restore the standard text and line sizes of the frame template
+ds_preview.set	sample title block data for previewing the page frame
+ds_sheet.append	merge another .kicad_wks page layout file
+board.route	lay a copper trace from one pad to another|wire two points on the PCB
+board.route_diff_pair	lay a matched USB LVDS or ethernet pair together
+board.route_pairs	draw every differential pair of the board side by side|all USB LVDS PCIe HDMI pairs at once
+board.match_lengths	equalise DDR byte lanes|even out delay of a bus|lengthen short traces with meanders
+board.route_ribbon	run a whole bus of traces side by side along one path
+item.drag	move a schematic part keeping its wires attached|rubber band the connections
+wire.break	add a bend point in a wire and pull it
+wire.slice	cut a wire into two disconnected pieces
+item.align_to_grid	snap off-grid parts back so wires connect
+symbol.place_unit	add the next gate of a multi part chip|place the second opamp
+annotation.increment	bump all reference numbers above one to make room
+shape.add_corner	insert a vertex into a schematic polyline
+shape.remove_corner	delete a vertex from a schematic polyline
+sch_item.move_point	drag a handle of a drawn schematic shape
+sim.set_model	attach a spice model to a component|make a part simulatable
+sim.set_library_model	store a spice model inside the library part
+sim.update_tuner_value	keep the value found by the tuning slider
+bus.unfold	break one signal out of a bus
+symbol.add_field	new column like MPN across all parts
+symbol.rename_field	rename a part data column everywhere
+symbol.remove_field	drop a part data column from every component
+symbol.field_add	extra custom property on just one component
+symbol.field_delete	remove one custom property from one component
+symbol.field_move	reorder properties of a sheet or label
+symbol.pin_alt	pick the alternate function of a microcontroller pin|use this GPIO as SPI or UART
+symbol.pin_display	hide pin numbers or pin names on a symbol
+symbol.update	pull the latest library version into placed parts|swap every symbol for a different one
+symbol.update_from_editor	push symbol editor changes back into the schematic
+board_item.rotate	turn a footprint to another angle on the PCB|spin a component on the board
+board_item.flip	move a component to the back side|put it on the bottom layer side
+board_item.mirror	reflect board graphics left to right
+board_item.duplicate	clone traces or parts on the layout
+board_item.move_exact	nudge board objects by a precise distance and angle
+board_item.lock	pin down placement so it cannot be changed|freeze routed tracks
+board_item.group	bundle board objects so they move together
+board_item.ungroup	break apart a bundle of board objects
+board_item.add_to_group	put more objects into an existing bundle
+board_item.remove_from_group	pull one object out of its bundle
+board_group.set	rename a layout group or change its members
+board_item.align	line up footprints by a common edge on the PCB
+board_item.distribute	equal spacing between components|even out gaps in a row
+board_item.swap	exchange positions of two footprints
+board_item.justify_text	left or right align silkscreen text
+board_item.change_track_width	resize selected traces and vias to the current default
+board_item.toggle_footprint_attribute	exclude a layout part from the assembly position file or BOM
+board_text.increment	step numbers in silkscreen text
+board_item.heal_shapes	close tiny gaps in the board edge outline|join loose line ends
+board_item.simplify_polygons	reduce vertex count of a complicated outline
+board_item.add_corner	insert a vertex in a zone or polygon on the PCB
+board_item.remove_corner	delete a vertex from a zone outline
+board_item.chamfer_corner	bevel a single pour corner
+board_item.move_point	drag one vertex or edge of a board shape
+board_item.set_vertices	type exact coordinates for a polygon or zone outline
+board_item.fillet_lines	rounded board corners|put a radius on the outline
+board_item.chamfer_lines	cut the board corners at 45 degrees
+board_item.dogbone_corners	relief for milled slots so a square part fits the cutter radius
+board_item.extend_lines	make two lines meet at their intersection
+board_item.merge_polygons	union of overlapping copper shapes
+board_item.subtract_polygons	cut one shape out of another
+board_item.intersect_polygons	keep only the overlapping area of shapes
+board_item.delete	remove selected layout objects
+board_item.fillet_tracks	curve the bends of routed traces|smooth arcs instead of sharp angles
+board_item.outset	offset courtyard or silk outline around pads
+board.arrange	place parts well: connectors at the edge, short wires, few crossings, room to route
+board.autoplace_selected	automatically arrange chosen components
+board.autoplace_offboard	auto position parts left beside the board after import
+board.place_footprints	apply computed positions to many components at once
+board.place_group	put several components in a row along an edge or beside another part
+board.decouple	bring bypass capacitors next to the power pins of a chip
+board.open_channel	nudge parts out of the way of a straight corridor so a trace can pass
+board_item.convert_to_arc	turn a straight segment into a curve
+board_item.convert_to_lines	explode a polygon or zone into individual segments
+board_item.convert_to_tracks	turn drawn graphics into real copper traces|antenna drawing as conductor
+board_item.convert_to_polygon	closed outline of lines into a solid shape
+board_item.convert_to_zone	make a copper pour in the shape I drew
+board_item.convert_to_rule_area	make a keepout in the shape I drew
+board_item.create_array	grid or circular pattern of copies|LED ring matrix
+board_item.pack_footprints	bunch footprints together tightly
+board.place_footprint	add a component or mounting hole directly on the PCB|add a fiducial, logo or test point without a symbol
+board.add_via	drill a plated hole connecting layers at a point
+board.stitch_vias	ground via fence around the perimeter|many vias to tie pours together
+board.escape	bring BGA balls out to free space|break out dense chips before routing
+board.fanout	escape power and ground pads down to their plane|BGA breakout vias
+board_stackup.apply_preset	use a manufacturer's standard 4 layer build
+fab.apply_house	adopt the board house capability limits|JLCPCB design rules
+project.copy_setup	reuse classes rules and settings from my previous board
+symbol.set_footprint_defaults	always give new resistors the same package
+board_stackup.impedance_targets	controlled 50 ohm traces|compute widths for differential impedance
+board.add_line	draw a silkscreen or edge cut segment
+board.add_rectangle	draw a box such as the board edge
+board.add_circle	round outline or circular marking
+board.add_arc	curved edge segment
+board.add_bezier	smooth freeform spline
+board.inject_marker	flag a spot on the layout with a custom warning
+board.set_title_block	revision date and company printed on the PCB drawing
+board.set_origin	move the drill and place zero reference point|set coordinate origin for assembly
+board.set_properties	store board level name value pairs
+board.set_variants	replace the list of assembly options on the layout
+board.add_footprint_field	create a missing standard property on a placed component
+board.set_page_settings	drawing paper size and title information for the layout
+board.set_embedded_files	replace the attachments stored in the board
+board.add_embedded_file	attach a datasheet STEP or font inside the .kicad_pcb
+board.remove_embedded_file	detach a stored attachment from the board
+board.set_embedded_fonts	make silkscreen fonts travel with the board file
+sch.add_embedded_file	attach a datasheet inside the schematic file
+sch.remove_embedded_file	detach a stored attachment from the schematic
+sch.set_embedded_fonts	make fonts travel with the schematic file
+board.add_text	write lettering on silkscreen or copper|label a connector pinout on the PCB
+board.add_text_box	framed wrapped paragraph on the layout
+board.edit_text_and_graphics	bulk resize silkscreen lettering and line widths on the PCB
+board.delete_items	wipe all tracks zones or drawings|strip the routing
+board.swap_layers	move everything from one copper layer to another
+board.edit_tracks_and_vias	bulk change widths and drills filtered by net or class
+board_item.set_track_via_properties	set exact width drill or net on chosen traces and vias
+board.step_sizes	bump to the next wider preset trace
+board.remove_unused_pad_layers	strip inner layer annular rings that connect nothing
+board.edit_zone	change pour clearance thermal relief or priority net|adjust keepout restrictions
+board.edit_teardrops	strengthen pad and via junctions with teardrop fillets
+board.set_paste	reduce the paste on a thermal pad|window pane stencil opening|remove paste from test points
+board.set_pad_properties	change hole size or shape of a pad on one placed part
+board.edit_footprint_fields	rename a reference or value on the layout|restyle one component's silkscreen text
+board.patch_fields	hide the designator printed next to a part|turn value text visible
+board.set_footprint_properties	set rotation position or DNP of a placed component
+board.collect_3d_models	bundle STEP files into the board so it is portable
+board.migrate_3d_models	replace broken wrl shapes with chosen step ones
+board.auto_migrate_3d_models	silently fix missing vrml references by file name
+schematic.update_from_board	back annotate layout renames into the schematic
+board.set_footprint_models	attach a STEP body to a component for 3D view|offset or rotate the 3D shape
+board.add_footprint_embedded_file	attach a file to one placed component
+board.remove_footprint_embedded_file	detach a file from one placed component
+board.set_footprint_embedded_fonts	carry fonts inside one placed component
+board.add_barcode	print a QR or data matrix code on the board|serial number marking
+board.edit_barcode	change what a printed code encodes
+board.add_reference_image	underlay a photo to copy a layout|tracing picture behind the PCB
+board.import_graphics	load a DXF mechanical outline or SVG logo onto a board layer
+board.add_track	place a raw straight copper segment without routing checks
+board.add_track_arc	place a curved copper segment
+board.add_polygon	solid filled freeform shape on a layer
+board.add_zone	create a ground plane or power pour|copper fill region
+board.add_rule_area	restricted region where nothing may be placed|no copper under antenna|keepout area on the board
+board.add_zone_cutout	punch a void in an existing pour
+board.add_point	mark a coordinate on a layer
+board.add_table	grid of cells on the fabrication drawing
+board.edit_table	fill in cells of a layout table
+project.set_ipc2581_bom	choose which fields carry MPN and distributor into IPC-2581
+board.table_add_row_above	one more layout table line over the selected one
+board.table_add_row_below	append a layout table line underneath
+board.table_add_column_before	new layout table column on the left
+board.table_add_column_after	new layout table column on the right
+board.table_delete_rows	remove lines from a layout table
+board.table_delete_columns	remove vertical columns from a layout table
+board.table_merge_cells	combine layout table boxes into one spanning cell
+board.table_unmerge_cells	split a spanning layout table cell apart
+board.export_table_csv	save a layout table as a spreadsheet file
+board.append_board	combine another PCB file into this one|merge two layouts
+board.repair_board	fix duplicate uuids in a corrupted board file
+footprint.repair_footprint	fix duplicate uuids in a corrupted library package
+board.add_microwave_gap	RF capacitive gap structure
+board.add_microwave_stub	RF matching stub
+board.add_microwave_stub_arc	radial fan stub for RF filtering
+board.add_microwave_polygon	custom RF shape from a coordinate description file
+board.add_microwave_inductor	printed coil inductor meander in copper
+board.unroute_selected	rip up the traces between these pads
+board.unroute_segment	remove just this one piece of trace
+board.add_zone_similar	another pour with the same settings as an existing one
+board.add_dimension_aligned	show the length between two points on the drawing
+board.add_dimension_orthogonal	horizontal or vertical measurement annotation
+board.add_dimension_center	crosshair marking the middle of a hole
+board.add_dimension_radial	annotate the radius of a curve
+board.add_dimension_leader	arrow with a callout note
+board.add_board_characteristics	print the manufacturing summary of thickness and finish on the drawing
+board.add_stackup_table	document layer materials and thicknesses on the drawing
+text_variables.set	define substitution placeholders like REVISION
+net_classes.set	replace the whole list of net categories and their widths
+net_classes.merge	define a power category with wider traces and bigger clearance|update one netclass
+board.set_enabled_layers	turn technical or copper layers on or off
+netclass.assign	put signals matching a pattern into a category
+drc_severities.set	choose which layout checks are errors warnings or ignored
+erc_severities.set	choose which schematic checks are errors warnings or ignored
+constraints.set	smallest spacing width and hole the fab can manufacture|minimum trace gap
+predefined_sizes.set	the dropdown list of preset widths and via dimensions
+teardrops.set	default teardrop shape
+tuning_patterns.set	default meander amplitude and spacing
+mask_paste.set	solder mask expansion and stencil paste shrink|via tenting|solder paste margin
+board_formatting.set	dash pattern ratios on the PCB
+plot_settings.set	gerber output options and plot directory
+component_classes.set	group components into classes by condition
+custom_rules.set	advanced conditional constraints text from board setup
+board_layers.set	rename inner layers as signal or power plane
+board_defaults.set	default silkscreen text size and line thickness for new items
+board_stackup.set	copper weight dielectric thickness and layer count|FR4 build up
+board_finish.set	ENIG or HASL surface plating and edge bevel
+zone_hatch_offsets.set	stagger cross hatched pours between layers
+tuning_profiles.set	per layer impedance and delay tables
+schematic_formatting.set	schematic default text size and junction dot size
+schematic_annotation.set	numbering scheme preference for references per sheet
+field_name_templates.set	default custom property names offered on every new symbol
+pin_map.set	which pin type combinations raise electrical errors
+bus_aliases.set	name a set of signals as one group
+bom_presets.set	saved column layouts for the bill of materials
+net_color.set	highlight a signal in a chosen colour
+viewports_3d.set	save camera angles of the 3D viewer
+layer_presets.set	save which layers are visible as a named view
+viewports_2d.set	bookmark zoom locations on the board
+zone.auto_assign_priorities	sort out which overlapping pour wins
+board.autoroute_selected	finish the open connections of chosen pads or parts
+board.autoroute	automatically route every unconnected net|let the router do the wiring
+board.merge_autorouted	commit tracks computed by a background run
+board.autoroute_accept	keep or discard a held routing result
+zone.merge	join touching pours of the same net
+zone.duplicate	copy a pour onto another copper layer
+zone.move_priority	raise or lower one pour above overlapping ones
+zone.unfill	remove poured copper to see underneath
+zone.fill_selected	repour only particular zones
+zone.fill_dirty	repour only the stale zones after an edit
+zone.set_priorities	assign explicit fill order numbers to pours
+board.cleanup_graphics	remove duplicate and zero length drawing lines|repair the edge outline
+board.repeat_layout	replicate channel placement and routing to identical channels
+board.repeat_sheet	arrange one hierarchical block's components like another's
+board.generate_rule_areas	create placement regions per sheet for multichannel
+board.cleanup_tracks_and_vias	purge dead end copper redundant vias and overlapping segments
+board.xray_widen	thicken the supply traces that waste volts on the way to a chip|reduce IR drop on a power rail|fix a brownout caused by thin copper
+board.optimize_tracks	shorten and straighten zigzag traces with fewer corners
+board.footprint_associations	which library and symbol does this part come from
+board.reannotate	renumber reference designators by physical position on the PCB
+board_item.position_relative	place parts at an offset from a reference object or grid origin
+board_item.offset	push items by a relative delta
+board.tidy_silkscreen	fix overlapping reference labels|clean up legend text on pads
+board.import_specctra_session	bring back a .ses file from freerouting
+board.swap_pad_nets	exchange signals on two pads to ease routing
+board.swap_gate_nets	exchange logic gate connections in one chip on the layout
+board.regenerate_generators	recompute length matching serpentines
+board.move_tuning_pattern	slide a serpentine along its trace
+board.place_tuning_pattern	length match by adding meanders|delay or skew tuning wiggles|length matching of a pair
+board.update_from_schematic	sync the PCB with netlist changes|forward annotate new components onto the board
+board.import_netlist	apply a netlist file from another schematic tool
+board.exchange_footprints	replace a package with a different one|refresh parts from the library on the PCB
+footprint.checker	validate a library package and list markers in the report window
+footprint.load_from_board	open the placed part in the package editor to tweak it
+board.find	locate text or a part somewhere on the PCB
+board.find_footprint	where is component U5 on the layout|jump to a part by its designator
+board.export_footprints	harvest the packages used on this PCB into a library
+footprint.new	create an empty or padded land pattern|design a custom package
+footprint.wizard	generate a QFN SOIC BGA or connector pattern from dimensions
+footprint_library.add	register an existing .pretty folder
+footprint_library.create	start my own package library
+footprint.edit	open a library package for modification
+footprint.close	leave the package editor without saving
+footprint.save_as	store the package under another name or library
+footprint.rename	change the name of a library package
+footprint.duplicate	clone a package to make a variation
+footprint.delete	remove a package from my library
+footprint.paste	create a package from .kicad_mod text on the clipboard
+footprint.import	bring a downloaded .kicad_mod into my library
+footprint.revert	undo all edits to the package since last save
+footprint.set_properties	package description keywords courtyard exemptions and net ties
+footprint_item.add	draw new pads or silk inside a library package
+footprint_item.replace	rewrite one pad or drawing inside a package
+footprint_item.delete	remove pads or lines from a library package
+footprint_item.move	reposition pads within a package
+footprint_item.rotate	angle pads inside a package
+footprint_item.flip	change the side of pads in a package
+footprint_item.mirror	reflect pads and drawings inside a package
+footprint_item.duplicate	repeat a pad with the next number
+footprint_item.group	bundle drawings inside a package
+footprint_item.ungroup	split bundles inside a package
+footprint.place_pad	add one more pad to a library package
+footprint.explode_pad	edit a custom pad's outline as drawings
+footprint.set_anchor	change the package origin used for placement and pick and place
+footprint.recombine_pad	merge edited drawings back into a custom pad
+footprint.cleanup_graphics	remove junk lines in a library package
+footprint.renumber_pads	fix the pin numbering order of pads
+footprint.copy_pad_settings	remember this pad as the template
+footprint.apply_pad_settings	stamp the template pad style onto chosen pads
+footprint.push_pad_settings	make all pads in the package match this one
+footprint.set_pad_properties	enlarge or reshape library pads and holes|fix land dimensions from datasheet
+footprint.edit_pads	table of pad coordinates and sizes for a package
+footprint.edit_fields	reference and value text inside a library package
+footprint.add_embedded_file	attach a STEP or datasheet inside a library package
+footprint.remove_embedded_file	detach a stored file from a library package
+footprint.set_embedded_fonts	carry fonts inside a library package
+footprint.save_to_board	put the edited package back onto the PCB
+symbol_library.create	start my own part symbol library
+symbol_library.add	register an existing .kicad_sym file
+library.set_pinned	keep favourite libraries at the top
+lib_symbol.create	draw a brand new component symbol|derive a variant part from a parent
+lib_symbol.from_pins	generate a symbol matching a package's pad numbers
+lib_symbol.delete	remove a part from my symbol library
+lib_symbol.rename	change a library part's name
+lib_symbol.duplicate	clone a library part to modify it
+lib_symbol.add	paste symbol source text into a library
+schematic.export_symbols	gather the parts used in this design into a library
+symbol.set_library_links	repoint schematic parts to a different library|fix broken library references
+symbol_library.apply_fields_table	bulk edit part data across a whole library
+lib_symbol.flatten	detach a derived part from its parent
+lib_symbol.set_properties	unit count keywords and package filters of a library part
+lib_symbol.add_embedded_file	attach a datasheet inside a library part
+lib_symbol.remove_embedded_file	detach a stored file from a library part
+lib_field.set	default value datasheet or MPN on a library part
+lib_field.move	reorder properties of a library part
+lib_field.remove	delete a custom property from a library part
+lib_symbol.update_fields	refresh a derived part's properties from its parent
+symbol_library.save_as	export a whole symbol library to another file
+lib_symbol.save_as	copy a part into another library
+lib_symbol.export	share one part as a standalone .kicad_sym file
+lib_symbol.export_svg	picture of a part for documentation
+lib_symbol.import	pull parts out of a downloaded library file
+lib_symbol.move_anchor	recentre the origin of a part drawing
+lib_pin.add	give a component symbol another terminal|define pinout of a new chip
+lib_pin.set	change pin name number or electrical type
+lib_pin.repeat	make a run of sequential pins D0 to D7
+lib_pin.push	make all pins the same length
+lib_pin.convert_stacked	collapse several ground pins into one stacked pin
+lib_pin.explode_stacked	split a stacked pin back into individual ones
+lib_pin.import_table	load terminals from a CSV pin list
+lib_shape.add	draw the body outline of a component symbol
+lib_shape.set	restyle the fill or line of a symbol body
+lib_shape.move_point	resize the symbol body by dragging a handle
+lib_shape.add_corner	insert a vertex in a symbol polyline
+lib_shape.remove_corner	delete a vertex in a symbol polyline
+lib_graphics.import	use SVG art as a symbol drawing
+lib_text.add	put lettering inside a component symbol
+lib_text_box.add	framed note inside a component symbol
+lib_item.move	rearrange pins and drawings within a symbol
+lib_item.rotate	turn pins inside a symbol
+lib_item.mirror	reflect pins inside a symbol
+lib_item.swap	exchange positions of two pins in a symbol
+lib_item.delete	remove pins or lines from a symbol
+lib_item.paste	insert copied pins into a symbol
+lib_item.duplicate	clone pins inside a symbol
+design_block.create_library	new collection for reusable circuit snippets
+design_block.delete	throw away a saved reusable circuit
+design_block.set_properties	rename or describe a reusable circuit snippet
+design_block.save_sheet	turn a schematic page into a reusable module
+design_block.update_from_sheet	refresh a reusable module from the improved page
+design_block.save_board	store the whole layout as a reusable module
+design_block.update_from_board	overwrite a module's layout with the current PCB
+design_block.save_selection	keep these parts and traces as a reusable snippet
+design_block.update_from_selection	refresh a reusable snippet from what is selected
+design_block.save_to_linked	push group edits back into its source module
+design_block.place	insert a previously saved circuit snippet|reuse a proven power supply block
+design_block.place_linked	another instance of the same module as this group
+design_block.apply_layout	make a group's routing match the module's saved layout
+design_block.place_as_sheet	instantiate a saved module as a child page
+part.import	download symbol footprint and 3D model for an LCSC C number|add this JLCPCB part to my libraries
+summary	overview of what is in the project|which documents have unsaved changes
+items	enumerate every object in a document with positions
+item	dump the source text of one object by id
+library.list	which libraries are configured and where on disk
+library.items	browse everything inside one library
+library.item	pinout and pads of a specific library part before placing it
+library.search	find a component by keyword across libraries
+item.properties	which attributes of this object can I read or change
+sim.run	spice simulate the circuit transient AC or DC
+sim.probe	which voltage or current signal is at this spot
+sim.tuner	slider range for sweeping a resistor value
+sim.model_editor	inspect spice parameters and pin mapping of a component
+sim.library_model_editor	spice settings of a library part
+sim.ngspice	is the simulator installed
+sim.signals	what waveforms can I plot
+sim.trace	get waveform samples of one node voltage|bode frequency response data
+sim.workbook	rerun saved analysis tabs and measurements
+sim.command_form	parse a .tran or .ac directive into dialog fields
+sim.command_build	compose a sweep or noise analysis directive
+sim.workbook_text	serialize analysis tabs to a .wbk file
+nets	table of signals with their class and pad count
+components	every part across schematic and layout with references
+layers	what layers exist and which are visible
+history	what edits can be undone and who made them
+calc.regulator	feedback divider resistors for an LDO or buck output voltage
+calc.resistor_combination	series parallel values to hit a target resistance
+calc.spacing_ipc2221	safe conductor gap for high voltage
+calc.spacing_iec60664	mains insulation clearance and creepage
+calc.via_size	current capacity and inductance of a via
+calc.track_width	copper width needed for amps and temperature rise
+calc.fusing_current	current that would melt a trace
+calc.cable_size	wire gauge voltage drop
+calc.wavelength	antenna quarter wave length from frequency
+calc.attenuator	pi or tee pad resistor values in dB
+calc.transline	microstrip or stripline characteristic impedance
+calc.eseries	standard E24 or E96 resistor values
+calc.color_code	what resistance do these colored bands mean
+calc.board_class	manufacturing class width and space table
+calc.galvanic_corrosion	are these two metals compatible|metal pairs in contact galvanic potential corrosion
+variants	list the assembly options of the design
+variant.item	is this part fitted in a given build
+annotation.check	are there duplicate or missing reference designators
+board.model3d	triangle mesh of the assembled PCB for rendering
+grid.snap	nearest schematic grid coordinate
+terminal.point	wire endpoint can terminate here|would a wire end at this location
+bus.members	which signals does this bus carry
+symbol.fields	spreadsheet of every part's values and footprints
+symbol.fields_table	grouped bill of materials grid with quantities
+schematic.find	search the sheets for a word or reference|locate a signal name in the schematic
+schematic.search	list hits by category of symbols power labels in the schematic
+drc_rules	read the current custom .kicad_dru text
+drc_rules.matches	which objects does this custom rule apply to
+drc.markers	run layout checks and get each violation with its key|is the PCB clean
+board.route_selected_anchors	start and end points still open for selected pads
+board.autoroute_intent	what order and constraints would the router use per signal
+board.autoroute_failed	why some connections could not be routed|router failure cause for a blocked net
+board.paste	how much of each pad gets solder paste|stencil aperture area ratio|will the paste release from the stencil
+pcb.courtyard_conflicts	would components collide if moved there|overlap check during placement
+board.multichannel_areas	do the channel placement regions match
+board.rule_area_sources	what sheets or classes can make placement regions
+drc.report	full design rule check output as text or json|verify the board before ordering|list design violations by severity
+erc.markers	run schematic checks and get each violation with its key
+erc.report	electrical rules check output|validate the schematic wiring
+board.inspect_clearance	explain the required spacing between two objects
+board.inspect_constraints	what width and hole limits apply to this object
+board.inspect_violation	explain which rule produced an error
+board.diff_footprint	has this placed package drifted from the library
+sch.diff_symbol	has this placed symbol drifted from the library
+sch.bom_generator	command line a BOM script would run
+sch.bom_netlist	XML parts netlist for external BOM tooling
+footprint.assignments	which parts still lack a package
+footprint.candidates	suggest compatible packages by pin count and filters
+footprint.auto_associate	preview automatic package matching without applying
+footprint.legacy	assignments missing a library nickname
+ds_items	what elements make up the page frame
+ds_item	details of one frame element
+ds_settings	read frame template margins
+ds_preview	read the preview title information
+schematic.expand_connection	select everything wired to this pin|expand wire selection through junctions
+schematic.netclass_assignment	which categories can these schematic signals join
+board.netclass_assignment	which categories can these layout signals join
+schematic.net_navigator	trace a signal across all sheets|everywhere a net is used
+schematic.bus_migrations	old style buses needing rename
+schematic.update_symbol_fields	which properties would a library update touch
+project.rescue_candidates	which symbols differ from the cache
+schematic.connection_at	name of the net under this point on a sheet
+sheet.pin_sync	mismatches between child page ports and labels
+sheet.drop_target	which child page is under the cursor when dropping
+schematic.drag_net_collision	would dragging short or disconnect anything
+clipboard.copy	get selected objects as pasteable text
+circuit.copy	lift a sub circuit plus its routing for another project
+clipboard.copy_as_text	extract the visible words of objects
+schematic.wire_label_name	what label drives this wire
+schematic.kicad_netlist	export the connectivity netlist of the schematic
+design.audit	cross check schematic against PCB for mismatched rails or missing 3D
+schematic.item_name	friendly name for an id
+board.select_box	which objects lie inside a rectangle region
+board.filter_selection	keep only certain kinds from a selection
+board.select_lasso	which objects lie inside a freeform region
+board.select_point	what is under this coordinate on the PCB
+board_item.edit_points	handles available for reshaping a board shape
+sch_item.edit_points	handles available for reshaping a schematic shape
+board_item.vertices	read the corner coordinates of a zone outline
+board.select_net	all copper belonging to one signal|connected tracks and pads by net
+board.generators	list tuned serpentines and their lengths
+board.select_sheet	components and copper belonging to one schematic block
+board.snap	nearest pad centre or anchor to a location
+board.statistics	board dimensions hole count and component totals
+board.export_hyperlynx	signal integrity .hyp file
+board.export_idf	mechanical CAD exchange of outline and component outlines
+board.export_vrml	3D scene file for mechanical or rendering tools
+board.export_specctra_dsn	.dsn file for an external autorouter
+board.measure	distance and angle between two locations
+board.expand_connection	select the whole copper path from a pad|extend selection along connected tracks
+board.sync_selection	cross probe parts chosen in the schematic onto the layout
+board.search	table of parts zones nets or drill sizes matching a query
+board.nets	signals with number of unconnected pads each
+board.net_items	every pad track and via on one signal
+board.ratsnest	airwires still to be routed|missing connections
+board.crosstalk	noise a clock trace puts on an analog input|parasitic extraction of two parallel traces|mutual capacitance and inductance between tracks as a SPICE model
+board.select_unconnected	parts at the other end of airwires
+board.migrate_3d_models_missing	which package shapes cannot be found
+board.unresolved_wrl_references	how many vrml files are missing
+board.grab_unconnected	pull in the closest parts this one connects to
+board.unroute_segment_remainder	what stays after removing this trace piece
+board.net_inspector	routed length per net and layer|compare trace lengths and delay
+board.net_colors	read which signals are coloured|palette assigned to individual connections
+setup	read current project settings page
+board_stackup.report	printable description of the layer build
+custom_rules.check	syntax errors in my rule script
+tuning_profile.calculate	solve trace width for target ohms on a layer
+footprint.check	lint a package for courtyard and pad mistakes
+zone.auto_assigned_priorities	preview suggested pour ordering
+footprint.wizards	what package generators exist and their parameters
+footprint.copy	get a package as .kicad_mod source
+footprint.pad_table	pad positions numbers and drill sizes of a package
+footprint.field_table	read a library package's text properties
+board.footprint_field_table	read a placed component's properties and visibility
+board.import_layers	layer mapping needed for a foreign board file
+footprint.export_file	save the open package as a standalone file text
+lib_symbol.text	get a part's library source text
+lib_symbol.file_symbols	what parts are inside this library file
+lib_item.copy	copy chosen pins as text
+lib_symbol.items	ids of pins and drawings in a part
+lib_shape.edit_points	handles of a symbol body shape
+lib_symbol.check	lint a part for duplicate pin numbers and off grid pins
+symbol.library_links	which libraries do the placed parts come from and which are missing
+symbol_library.fields_table	spreadsheet of all parts in a library
+lib_symbol.pin_table	pinout as CSV
+lib_symbol.pin_table_text	format edited pin rows as CSV
+lib_pin.parse_table	preview a pin list file before importing
+design_block.libraries	where reusable modules are stored
+design_block.list	what reusable circuits do I have
+design_block.info	details of a saved module
+design_block.layout	size footprint of a module before placing
+part.search	look up LCSC stock price and manufacturer number|source a component to buy
+vcs.repository	is this project under git and what is HEAD
+vcs.status	which files are modified or untracked
+vcs.log	past commits and authors
+vcs.diff	line changes between revisions as a patch
+vcs.branches	what lines of development exist
+vcs.changes	which files would go into the next commit
+vcs.history	automatic snapshots timeline
+vcs.pcb_merge	resolve a conflicted board file
+vcs.compare	visual semantic difference of PCB between two versions|what parts moved since last release
+vcs.review	open reviewer comments on the design
+vcs.init	put the project under version control|create a git repo
+vcs.remove	delete all git history
+vcs.add	stage files
+vcs.remove_from_index	unstage or stop tracking a file
+vcs.commit	record a checkpoint with a note
+vcs.amend	fix the previous commit message
+vcs.branch	start a parallel line of development
+vcs.switch	check out another branch or tag
+vcs.revert	discard uncommitted modifications and restore from HEAD
+vcs.remote	connect to GitHub or a server address
+vcs.fetch	download remote updates without merging
+vcs.pull	get and merge colleagues' latest work
+vcs.push	publish commits to GitHub
+vcs.reset_to_upstream	throw away local commits and match the server exactly
+vcs.rebase	replay my commits on top of the remote
+vcs.clone	download a repository to start working
+vcs.history_snapshot	take a local backup checkpoint now
+vcs.history_restore	go back to an earlier snapshot of the files
+vcs.history_tag_save	label the latest snapshot as a save point
+vcs.pin_add	annotate a location for design review without editing
+vcs.pin_resolve	mark review feedback as addressed
+vcs.pin_remove	delete a review comment
+project.templates	starter designs such as Arduino shield or Raspberry Pi hat
+project.new	start a fresh empty design
+project.from_template	begin from an Arduino or other starter board
+project.import	migrate from Altium Eagle EasyEDA PADS or CADSTAR
+project.import_schematic	replace this project's schematic with a foreign or LTspice one
+project.import_board	bring in an Altium Allegro or Eagle layout file
+project.import_board_layers	preview layers of a foreign board before importing
+project.tree	what files are in the project folder
+project.recent	which designs did I open lately
+project.remember	add a design to the recently opened list
+project.forget	drop a design from the recently opened list
+project.archive	package the design into a zip
+project.unarchive	extract a zipped design
+project.backup	make a timestamped safety copy of the project
+project.lock	is someone else editing this file
+pcm.repositories	where add-ons can be downloaded from
+pcm.packages	browse available add-ons and libraries online
+pcm.installed	which add-ons do I have
+pcm.install	download and add an extension
+pcm.install_file	sideload an add-on from a zip
+pcm.uninstall	remove an extension
+pcm.pin	stop an add-on from auto updating
+route.start	begin an interactive trace at a pad like clicking the router
+route.start_ribbon	begin drawing a whole bus of traces together by hand
+route.set_mode	shove neighbours or walk around obstacles while routing
+route.drag	push an existing trace segment with the router
+route.break_track	split a trace in two
+route.drag_fix	drop the dragged trace here
+route.move	steer the trace being drawn toward a point
+route.settle	wait until the traces of a dragged part are fully tidied
+route.fix	click to anchor a corner of the trace in progress
+route.finish	end the current trace where it is
+route.cancel	escape out of the unfinished trace
+route.attempt_finish	auto complete the current trace to its target
+route.ghost	preview the best completion for the trace in progress
+route.take_ghost	accept the previewed completion and lay it
+route.continue_from_end	switch to routing from the opposite pad
+route.undo_segment	step back the last corner while drawing a trace
+route.flip_posture	swap whether the diagonal comes first
+route.corner_mode	choose 45 90 or rounded corners while drawing
+route.switch_layer	jump the trace in progress to another copper layer
+route.place_via	drop a via during interactive routing
+route.set_settings	interactive router options like removing loops
+route.set_magnetic	snapping of the trace end to pads
+route.set_sizes	choose width and via size for the next trace
+route.set_layer_pair	which two layers the via key toggles between
+route.cycle_layer_pair	next favourite layer pair
+route.set_layer_pairs	define favourite layer pair list
+board.origin	where is the grid zero point now|read the drill and place file reference location
+item.bounding_box	how big is this footprint|width and height of the rectangle around selected parts
+pad.polygon	corner points of a copper pad|exact shape of a soldering land
+text.extents	how wide will this label be before I place it|room a string needs on the silkscreen

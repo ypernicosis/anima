@@ -1,0 +1,197 @@
+Nm board.add_arc center end start width
+Nm board.add_barcode at height margin_x margin_y text_size width
+Nm board.add_bezier c1 c2 end start width
+Nm board.add_board_characteristics at
+Nm board.add_circle center point width
+Nm board.add_dimension_aligned end height start
+Nm board.add_dimension_center center end
+Nm board.add_dimension_leader end start
+Nm board.add_dimension_orthogonal end height start
+Nm board.add_dimension_radial center end
+Nm board.add_line end start width
+Nm board.add_microwave_gap at size track_width
+Nm board.add_microwave_inductor end length start track_width
+Nm board.add_microwave_polygon at track_width
+Nm board.add_microwave_stub at size track_width
+Nm board.add_microwave_stub_arc at radius track_width
+Nm board.add_point at
+Nm board.add_polygon points width
+Nm board.add_rectangle end start width
+Nm board.add_reference_image at
+Nm board.add_rule_area points
+Nm board.add_stackup_table at
+Nm board.add_table end grid start
+Nm board.add_text at size thickness
+Nm board.add_text_box end size start thickness
+Nm board.add_track end start width
+Nm board.add_track_arc end mid start width
+Nm board.add_via at diameter drill
+Nm board.add_zone points
+Nm board.add_zone_cutout points
+Nm board.add_zone_similar points
+Nm board.arrange gap
+Nm board.autoroute skew via_cost
+Nm board.autoroute_selected at
+Nm board.cleanup_graphics tolerance
+Nm board.edit_barcode at height margin_x margin_y text_size width
+Nm board.edit_table border_width separators_width
+Nm board.edit_teardrops max_length max_width
+Nm board.edit_text_and_graphics line_width text_height text_width thickness
+Nm board.edit_tracks_and_vias filter_track_width filter_via_diameter track_width via_diameter via_drill
+Nm board.edit_zone clearance corner_radius hatch_gap hatch_width min_width outline_hatch_pitch spoke_width thermal_gap
+Nm board.export_idf reference_point
+Nm board.export_vrml origin
+Mm board.import_graphics line_width
+Nm board.import_graphics at origin tolerance
+Nm board.inject_marker point
+Nm board.match_lengths target within
+Nm board.measure from to
+Nm board.move_tuning_pattern dx dy
+Nm board.multichannel_areas after
+Nm board.place_footprint at
+Nm board.place_tuning_pattern at max_amplitude min_amplitude spacing target_length target_skew to
+Nm board.reannotate grid_x grid_y
+Nm board.repeat_sheet offset
+Nm board.route from to width
+Nm board.route_diff_pair from gap to vias waypoints width
+Nm board.route_ribbon pads path vias
+Nm board.search origin
+Nm board.select_box box
+Nm board.select_lasso points
+Nm board.select_point point viewport
+Nm board.set_footprint_properties x y
+Nm board.set_origin point
+Nm text.extents position size thickness
+Nm board.set_pad_properties bottom_backdrill_size bottom_post_machining_depth bottom_post_machining_size hole_x hole_y offset_x offset_y pad_to_die_length size_x size_y teardrop_max_length teardrop_max_width top_backdrill_size top_post_machining_depth top_post_machining_size trapezoid_delta x y
+Mm board.set_page_settings height width
+Nm board.snap aux_axis grid grid_origin held point
+Nm board.stitch_vias diameter drill offset spacing
+Nm board_defaults.set board_outline_line_width copper_line_width copper_text_size_h copper_text_size_v copper_text_thickness courtyard_line_width dimension_arrow_length dimension_extension_offset fab_line_width fab_text_size_h fab_text_size_v fab_text_thickness other_line_width other_text_size_h other_text_size_v other_text_thickness silk_line_width silk_text_size_h silk_text_size_v silk_text_thickness zone_border_hatch_pitch zone_corner_radius zone_hatch_gap zone_hatch_thickness zone_min_clearance zone_min_thickness zone_thermal_relief_gap zone_thermal_relief_spoke_width
+Nm board_item.add_corner at
+Nm board_item.align cursor
+Nm board_item.chamfer_corner at
+Nm board_item.chamfer_lines setback
+Nm board_item.convert_to_polygon gap line_width
+Nm board_item.convert_to_rule_area gap
+Nm board_item.convert_to_zone gap
+Nm board_item.create_array centre dx dy offset_x offset_y
+Nm board_item.delete cursor
+Nm board_item.dogbone_corners radius
+Nm board_item.duplicate dx dy
+Nm board_item.fillet_lines radius
+Nm board_item.fillet_tracks radius
+Nm board_item.flip center
+Nm board_item.heal_shapes tolerance
+Nm board_item.mirror center
+Nm board_item.move_exact anchor_x anchor_y dx dy
+Nm board_item.move_point to
+Nm board_item.offset dx dy
+Nm board_item.outset grid_rounding outset width
+Nm board_item.pack_footprints dx dy
+Nm board_item.position_relative dx dy reference_x reference_y
+Nm board_item.remove_corner corner
+Nm board_item.rotate center
+Nm board_item.set_track_via_properties bottom_backdrill_size bottom_post_machining_depth bottom_post_machining_size diameter drill end_x end_y start_x start_y teardrop_max_length teardrop_max_width top_backdrill_size top_post_machining_depth top_post_machining_size width x y
+Nm board_item.set_vertices vertices
+Nm board_item.simplify_polygons tolerance
+Nm bus.add points
+Nm bus.unfold at points
+Nm bus_entry.add at
+Nm circuit.paste at board_at
+Nm clipboard.copy reference
+Nm clipboard.paste at
+Nm constraints.set max_error min_clearance min_connection min_copper_edge_clearance min_groove_width min_hole_clearance min_hole_to_hole min_microvia_diameter min_microvia_drill min_silk_clearance min_text_height min_text_thickness min_through_hole_diameter min_track_width min_via_annular_width min_via_diameter
+Nm design_block.place at
+Nm design_block.place_as_sheet at size
+Nm design_block.place_linked at
+Mm ds_item.add end_x end_y x y
+Mm ds_item.move dx dy
+Mm ds_item.set_point x y
+Mm ds_settings.set value
+Nm field.set at size
+Nm footprint.place_pad at drill size
+Nm footprint.set_anchor at
+Nm footprint.set_pad_properties bottom_backdrill_size bottom_post_machining_depth bottom_post_machining_size hole_x hole_y offset_x offset_y pad_to_die_length size_x size_y teardrop_max_length teardrop_max_width top_backdrill_size top_post_machining_depth top_post_machining_size trapezoid_delta x y
+Nm footprint_item.duplicate dx dy
+Nm footprint_item.flip center
+Nm footprint_item.mirror center
+Nm footprint_item.move dx dy
+Nm footprint_item.rotate center
+Mm graphics.import line_width
+Nm graphics.import at origin
+Nm grid.snap at grid_connectable grid_current grid_graphics grid_text grid_wires
+Nm image.add at
+Nm item.align grid_connectable grid_current grid_graphics grid_text grid_wires
+Nm item.align_to_grid grid_connectable grid_current grid_graphics grid_text grid_wires
+Nm item.drag dx dy
+Nm item.duplicate at
+Nm item.move dx dy
+Nm item.move_to_sheet dx dy
+Nm item.repeat dx dy
+Nm item.rotate center
+Nm items box
+Nm junction.add at
+Nm label.add at
+Nm label.convert grid_connectable grid_current grid_graphics grid_text grid_wires
+Nm lib_field.set at size
+Mm lib_graphics.import line_width
+Nm lib_graphics.import at origin
+Nm lib_item.move dx dy
+Nm lib_pin.add at length name_size number_size
+Nm lib_pin.repeat step
+Nm lib_pin.set at length name_size number_size
+Nm lib_shape.add points stroke_width
+Nm lib_shape.add_corner at
+Nm lib_shape.move_point to
+Nm lib_shape.remove_corner at
+Nm lib_shape.set stroke_width
+Nm lib_symbol.check grid
+Nm lib_symbol.create pin_text_position
+Nm lib_symbol.move_anchor at
+Nm lib_symbol.set_properties pin_name_offset
+Nm lib_text.add at size
+Nm lib_text_box.add end size start stroke_width
+Nm line.add points
+Nm mask_paste.set solder_mask_expansion solder_mask_min_width solder_mask_to_copper_clearance solder_paste_margin
+Nm no_connect.add at
+Nm pcb.courtyard_conflicts offset
+Nm pin.helper dx dy grid
+Nm route.break_track at
+Nm route.drag at
+Nm route.drag_fix at
+Nm route.fix at
+Nm route.move at
+Nm route.set_sizes diff_pair_gap diff_pair_via_gap diff_pair_width via_diameter via_drill width
+Nm route.start at via_diameter via_drill width
+Nm route.start_ribbon at
+Nm rule_area.add points
+Nm sch_item.move_point to
+Sch schematic.connection_at at slop
+Nm schematic.drag_net_collision dx dy
+Nm schematic.edit_text_and_graphics junction_size line_width text_size
+Mm schematic.set_page_settings height width
+Nm schematic.wire_label_name at
+Sch schematic_formatting.set connection_grid_size default_line_thickness default_text_size pin_symbol_size
+Nm shape.add points stroke_width
+Nm shape.add_corner at
+Nm shape.remove_corner at
+Nm sheet.add at size
+Nm sheet.add_from_file at size
+Nm sheet.drop_target dx dy x y
+Nm sheet.import at
+Nm sheet_pin.add offset
+Nm sheet_pin.set size
+Nm sim.probe x y
+Nm symbol.add_power_flag at
+Nm symbol.place at
+Nm symbol.place_unit at
+Nm table.add end start
+Sch table.edit border_width separators_width
+Nm terminal.point at
+Nm text.add at size
+Nm text_box.add border_width end size start
+Nm tuning_profile.calculate diff_pair_gap width
+Nm wire.add points
+Nm wire.break at dx dy
+Nm wire.connect from to
+Nm wire.slice at dx dy

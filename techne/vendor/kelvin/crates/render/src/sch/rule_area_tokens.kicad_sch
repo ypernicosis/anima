@@ -1,0 +1,64 @@
+(kicad_sch
+	(version 20260101)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "11111111-2222-4333-8444-555555555555")
+	(paper "A4")
+	(lib_symbols)
+	(rule_area
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(polyline
+			(pts
+				(xy 50.8 50.8) (xy 101.6 50.8) (xy 101.6 88.9) (xy 50.8 88.9)
+			)
+			(stroke
+				(width 0)
+				(type dash)
+			)
+			(fill
+				(type none)
+			)
+			(uuid "aaaaaaaa-0000-4000-8000-000000000001")
+		)
+	)
+	(netclass_flag ""
+		(length 2.54)
+		(shape round)
+		(at 55.88 50.8 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "aaaaaaaa-0000-4000-8000-000000000002")
+		(property "Netclass" "${DNP}"
+			(at 55.88 48.26 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Component Class" "${EXCLUDE_FROM_BOM}|${EXCLUDE_FROM_BOARD}"
+			(at 55.88 45.72 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)

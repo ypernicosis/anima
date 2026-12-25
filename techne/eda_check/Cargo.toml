@@ -1,0 +1,17 @@
+[package]
+name = "techne_eda_check"
+version = "0.1.0"
+description = "DRC/ERC estruturado do Techne EDA sobre o engine Kelvin"
+edition = "2021"
+
+[dependencies]
+kelvin-engine = { workspace = true }
+techne_teda = { path = "../teda" }
+techne_eda_edit = { path = "../eda_edit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]

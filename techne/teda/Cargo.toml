@@ -1,0 +1,17 @@
+[package]
+name = "techne_teda"
+version = "0.1.0"
+description = "Formato nativo Techne EDA (.teda): container canônico, unidades nm, versões e histórico"
+edition = "2021"
+
+[dependencies]
+techne_core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+semver = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]

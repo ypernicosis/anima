@@ -1,0 +1,4 @@
+(version 1)
+(rule r
+  (condition "A.Type == 'Graphic' && A.intersectsCourtyard('J2')")
+  (constraint edge_clearance (min -1mm)))

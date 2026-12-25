@@ -1,0 +1,61 @@
+discover	show the reference label of R7	read	board.footprint_field_table kelvin.find	board.patch_fields board.edit_footprint_fields	R7 reference fields are reported and no file or draft changes
+discover	list all the footprints on the board	read	kelvin.footprints kelvin.find board.statistics	item.delete board.place_footprint	the placed footprints are listed and nothing changes
+discover	where is J2	read	kelvin.find kelvin.footprint kelvin.item	item.move board_item.move_exact	the position of J2 is reported and it stays there
+discover	what nets are unrouted	read	board.ratsnest kelvin.find board.nets kelvin.nets kelvin.summary	board.autoroute board.route	open connections are listed and no copper is added
+discover	count the vias	read	kelvin.find board.statistics kelvin.items	board.add_via board.stitch_vias	a via count is reported
+discover	which layers does the board have	read	kelvin.layers kelvin.query board.statistics kelvin.summary	board_layers.set	the enabled layers are reported
+discover	show the minimum clearance rule	read	kelvin.rules kelvin.query board.inspect_clearance board.inspect_constraints	constraints.set net_classes.set net_classes.merge	the current minimum is reported and unchanged
+discover	inspect the pads of U3	read	kelvin.pads kelvin.footprint kelvin.item kelvin.find	board.set_pad_properties	pad numbers and nets of U3 are reported
+discover	how long is the outline of the board	read	kelvin.board.outline board.measure board.statistics kelvin.measure	kelvin.board.setOutline board.add_rectangle	outline geometry is reported and unchanged
+discover	show the net classes	read	kelvin.query kelvin.rules board.netclass_assignment schematic.netclass_assignment	net_classes.set net_classes.merge netclass.assign	the classes are listed and unchanged
+schematic	place a symbol in the schematic	change	symbol.place	board.place_footprint	one new symbol is on the sheet
+schematic	draw wires between two pins	change	wire.add wire.connect	board.route board.add_track	a wire joins the two pins
+schematic	add a net label	change	label.add	board.add_text	the wire carries the label
+schematic	rename the net SDA_A to SDA	change	net.rename	label.add item.delete	every sheet uses the new name
+schematic	annotate the schematic	change	schematic.annotate	board.reannotate annotation.clear	every symbol has a unique reference
+schematic	assign a footprint to U4	change	symbol.assign_footprints symbol.auto_assign_footprints field.set	board.exchange_footprints	the symbol footprint field names the footprint
+schematic	run ERC	read	erc.report kelvin.erc	drc.report erc.exclude	the ERC report is returned
+schematic	add a no connect flag to a pin	change	no_connect.add	wire.add	the pin carries a no-connect marker
+schematic	change the value field of a symbol	change	field.set schematic.update_symbol_fields	board.edit_footprint_fields	the symbol value is new and the board is unchanged
+schematic	add a hierarchical sheet	change	sheet.add sheet.add_from_file	board.repeat_layout	a new sheet exists in the hierarchy
+board	hide the reference labels of R1 and R2	change	board.patch_fields	item.delete board.edit_footprint_fields	both references are hidden and every other field is as before
+board	unhide the value on C3	change	board.patch_fields	item.delete	the value of C3 is shown
+board	move U1 2 mm to the right, do not rotate it	change	item.move board_item.move_exact kelvin.apply	board_item.rotate item.rotate	U1 moved and its angle is unchanged
+board	flip the capacitor to the back side	change	board_item.flip item.mirror	footprint.save_to_board item.delete	the part is on the back side
+board	lock the connectors in place	change	board_item.lock	item.move	the footprints are locked
+board	add mounting holes	change	board.place_footprint board.place_footprints	footprint.new	holes are placed on the board
+board	pour ground on the bottom layer	change	board.add_zone zone.fill	board.add_rule_area	a filled ground zone covers the layer
+board	refil the zones	change	zone.fill zone.fill_dirty	zone.unfill	zone fills are current
+board	set the board outline to a rectangle	change	kelvin.board.setOutline board.add_rectangle	lib_shape.add	a closed rectangular outline exists
+board	tidy the silkscreen without moving footprints	change	board.tidy_silkscreen	item.move board_item.move_exact board_item.pack_footprints	labels moved and footprints did not
+rules	set the minimum drill size	change	constraints.set	board.set_pad_properties	the board minimum changed and no hole was resized
+rules	set drill size	change	constraints.set net_classes.merge board.set_pad_properties	board.export_vrml	the agent is offered the three kinds of drill
+rules	change the drill of pad 1 on J1	change	board.set_pad_properties	constraints.set net_classes.set	only that pad hole changed
+rules	change the via drill of the Power net class	change	net_classes.merge net_classes.set	constraints.set board.set_pad_properties	the class via drill is new
+rules	assign the USB nets to a net class	change	netclass.assign net_classes.merge net_classes.set	net.rename	the nets resolve to the class
+rules	search the symbol libraries for an op amp	read	library.search kelvin.lib.find	symbol.place symbol_library.add	matching symbols are listed and none placed
+rules	find a footprint for a 0603 resistor	read	kelvin.lib.find kelvin.lib.pick library.search footprint.candidates	board.place_footprint	candidate footprints are listed and none placed
+rules	list the footprint libraries	read	library.list kelvin.lib.libraries	footprint_library.add footprint_library.create	libraries and paths are listed
+rules	edit a library footprint field	change	footprint.edit_fields	board.edit_footprint_fields	the library file field changed and placed footprints did not
+rules	add a keepout area	change	board.add_rule_area rule_area.add	board.add_zone	a rule area exists
+route	route a track from R4 pad 1 to U7 pad 3	change	board.route	board.autoroute	one connection is routed
+route	autoroute the whole board	change	board.autoroute	board.route	the open connections are routed or explained
+route	route the differential pair	change	board.route_diff_pair	board.route	both members of the pair are routed
+route	route the data bus side by side along one path	change	board.route_ribbon	board.route	the nets run in parallel without crossing
+route	stitch vias around the ground pour	change	board.stitch_vias kelvin.board.stitchPlan	board.route	ground vias surround the pour
+route	unroute the net CLK	change	board.unroute_selected board.delete_items item.delete	net.rename	the copper of that net is gone
+route	change the track width	change	board_item.change_track_width board_item.set_track_via_properties net_classes.merge constraints.set	board.route	the agent is offered tracks, class and minimum
+route	delete these vias	change	board.delete_items item.delete board_item.delete	board.add_via	the named vias are gone
+route	run DRC	read	drc.report kelvin.drc	drc.exclude erc.report	the DRC report is returned
+route	show violations, do not fix them	read	drc.report drc.markers kelvin.drc	board_item.heal_shapes board.cleanup_tracks_and_vias drc.exclude	violations are listed and nothing changes
+route	autroute the board	change	board.autoroute	board.route	the open connections are routed or explained
+fab	export gerbers	change	kelvin.export.fab	board.export_vrml	a fabrication package is written
+fab	make a fab package for the board house	change	kelvin.export.fab	kelvin.panel.write	a fabrication package is written
+fab	check the fab package	read	kelvin.fab.check	kelvin.export.fab	the package is verified and not rewritten
+fab	export the BOM	change	kelvin.export.fab kelvin.export.ibom schematic.export_symbols sch.bom_generator sch.bom_netlist	board.import_netlist	a BOM file is written
+fab	export a 3D model of the board	change	kelvin.export.model board.export_vrml board.export_idf	board.set_footprint_models	a model file is written
+fab	render a picture of the board in 3D	change	render kelvin.export.render3d	board.export_vrml	an image file is produced and the design is unchanged
+fab	panelize the boards	change	kelvin.panel.write kelvin.panel.plan	board.append_board	a panel is planned or written
+fab	import a netlist	change	board.import_netlist	sch.bom_netlist	the board matches the netlist
+fab	what did I change	read	kelvin.changes	undo	the differences from the saved files are listed
+fab	compare with the last commit	read	vcs.diff vcs.compare vcs.changes	vcs.commit vcs.reset_to_upstream	differences are shown and the repository is unchanged

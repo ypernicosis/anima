@@ -1,0 +1,121 @@
+// Port of Backplane_KiCad pcbnew/api/api_pcb_optimize_tracks.cpp (handleOptimizeTracks, PR 50) as a kelvin command.
+
+use std::path::PathBuf;
+
+use serde_json::{json, Map, Value};
+
+use crate::board_command::{self, BoardEdit, Report};
+use crate::cli::Outcome;
+
+pub(crate) const USAGE: &str = "usage: kelvin pcb optimize-tracks BOARD [--net NAME]... [--track UUID]... [--effort low|medium|full] [--remove-loops]\n\
+                                                              [-o FILE.kicad_pcb] [--dry-run] [--force]\n\
+\n\
+Shortens and straightens routed copper with the router's optimizer: segments are merged, obtuse and colinear\n\
+corners joined, and pad entries and fanouts cleaned up, where the result is shorter or has fewer corners and\n\
+collides with nothing. With neither --net nor --track every track of the board is a target; give one of them,\n\
+not both. Lines of differential pairs and with arcs stay as they are, and so does a locked track (a line is cut\n\
+at each one). --remove-loops also removes other lines between the same two joints. The board is saved in place unless -o names another file;\n\
+--dry-run only reports. Nothing is written when the checks that do {save: true} runs hold the change (new DRC\n\
+or ERC errors, changed rules, pads off their nets; exit code 1); --force writes anyway.";
+
+fn options(args: &[String]) -> Result<BoardEdit, String> {
+    let (mut board, mut output, mut dry_run, mut force) = (None, None, false, false);
+    let (mut nets, mut tracks) = (Vec::new(), Vec::new());
+    let mut call = Map::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--net" => nets.push(value()?),
+            "--track" => tracks.push(value()?),
+            "--effort" => drop(call.insert("effort".to_owned(), json!(value()?))),
+            "--remove-loops" => drop(call.insert("remove_loops".to_owned(), json!(true))),
+            "-o" | "--output" => output = Some(PathBuf::from(value()?)),
+            "--dry-run" => dry_run = true,
+            "--force" => force = true,
+            other if other.starts_with('-') || board.is_some() => return Err(format!("unknown argument {other}")),
+            other => board = Some(PathBuf::from(other)),
+        }
+    }
+    if !nets.is_empty() {
+        call.insert("nets".to_owned(), json!(nets));
+    }
+    if !tracks.is_empty() {
+        call.insert("items".to_owned(), json!(tracks));
+    }
+    Ok(BoardEdit { board: board.ok_or("no board given")?, output, args: call, dry_run, force })
+}
+
+fn describe(report: &Value) -> Report {
+    let mut text = format!(
+        "{} of {} lines optimized: {} tracks became {}, {} mm shorter\n\
+         left as they are: {} on differential pairs, {} with arcs, {} locked\n",
+        report["optimized"],
+        report["considered"],
+        report["tracks_before"],
+        report["tracks_after"],
+        report["length_saved"].as_f64().unwrap_or_default() / 1e6,
+        report["skipped"]["diff_pair"],
+        report["skipped"]["arcs"],
+        report["skipped"]["locked"],
+    );
+    let changed = report["optimized"] != 0 || report["loops_removed"] != 0;
+    if !changed {
+        text.push_str("Nothing optimized: the board is unchanged\n");
+    }
+    Report { code: 0, text, changed }
+}
+
+pub fn run(args: &[String]) -> Outcome {
+    board_command::with_options(args, USAGE, options, |options| board_command::edit(options, "board.optimize_tracks", describe))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn staircase_board() -> String {
+        let steps: Vec<String> = (0..4)
+            .flat_map(|step| {
+                let (x, y) = (10.0 + 2.0 * step as f64, 10.0 + 2.0 * step as f64);
+                [(x, y, x + 2.0, y), (x + 2.0, y, x + 2.0, y + 2.0)]
+            })
+            .enumerate()
+            .map(|(index, (x1, y1, x2, y2))| {
+                format!("(segment (start {x1} {y1}) (end {x2} {y2}) (width 0.25) (layer \"F.Cu\") (net \"N1\") (uuid \"dddddddd-0000-4000-8000-{:012}\"))", index + 1)
+            })
+            .collect();
+        format!(
+            "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\") (general (thickness 1.6)) (paper \"A4\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)) {})",
+            steps.join(" ")
+        )
+    }
+
+    fn segments(file: &std::path::Path) -> usize {
+        std::fs::read_to_string(file).unwrap().matches("(segment").count()
+    }
+
+    #[test]
+    fn a_zigzag_board_is_saved_with_fewer_segments_and_a_dry_run_leaves_the_file_as_it_was() {
+        let directory = crate::ax::tests::scratch("optimize-save");
+        let (project, board) = (directory.join("b.kicad_pro"), directory.join("b.kicad_pcb"));
+        std::fs::write(&project, "{}").unwrap();
+        std::fs::write(&board, staircase_board()).unwrap();
+        let before = std::fs::read_to_string(&board).unwrap();
+        let path = board.to_str().unwrap();
+
+        let dry = run(&words(&[path, "--dry-run"]));
+        assert_eq!(dry.code, 0, "{}{}", dry.stdout, dry.stderr);
+        assert!(dry.stdout.contains("1 of 1 lines optimized"), "{}", dry.stdout);
+        assert_eq!(std::fs::read_to_string(&board).unwrap(), before, "a dry run writes nothing");
+
+        let saved = run(&words(&[path]));
+        assert_eq!(saved.code, 0, "{}{}", saved.stdout, saved.stderr);
+        assert!(segments(&board) < 8, "{} segments are left", segments(&board));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}

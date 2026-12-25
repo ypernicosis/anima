@@ -1,0 +1,41 @@
+id = "align-to-grid"
+name = "Align to Grid"
+version = "0.1.0"
+description = "Moves the chosen footprints onto a grid, and leaves a part where it is when the move would break a connection or a design rule."
+runtime = "js"
+entry = "index.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "board.write"]
+
+[[params]]
+name = "refs"
+kind = "ref"
+label = "Parts"
+default = "@selection"
+description = "References such as R1,C* or @selection"
+
+[[params]]
+name = "grid_mm"
+kind = "length_mm"
+default = 1.27
+min = 0.01
+max = 25.4
+
+[[params]]
+name = "move_routed"
+kind = "bool"
+label = "Move routed parts too"
+description = "Tracks do not follow a moved part"
+default = false
+
+[[params]]
+name = "keep_rules"
+kind = "bool"
+label = "Never add DRC errors"
+default = true
+
+[[params]]
+name = "refill"
+kind = "bool"
+label = "Refill zones"
+default = true

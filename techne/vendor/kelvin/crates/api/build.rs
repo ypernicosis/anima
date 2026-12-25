@@ -1,0 +1,34 @@
+// Port of KiCad 10.0.8 api/CMakeLists.txt: the message code from the schema in proto/.
+
+const PROTOS: &[&str] = &[
+    "common/envelope.proto",
+    "common/types/base_types.proto",
+    "common/types/embedded_files.proto",
+    "common/types/enums.proto",
+    "common/types/project_settings.proto",
+    "common/types/variants.proto",
+    "common/commands/base_commands.proto",
+    "common/commands/editor_commands.proto",
+    "common/commands/project_commands.proto",
+    "common/commands/variant_commands.proto",
+    "board/board.proto",
+    "board/board_commands.proto",
+    "board/board_types.proto",
+    "schematic/schematic_types.proto",
+    "schematic/schematic_commands.proto",
+];
+
+fn main() {
+    drop_the_pdb_of_debug_builds();
+    println!("cargo:rerun-if-changed=../../build/drop_pdb.rs");
+    println!("cargo:rerun-if-changed=proto");
+    let files = protox::compile(PROTOS, ["proto"]).expect("the API schema compiles");
+    prost_build::Config::new()
+        .enable_type_names()
+        .type_name_domain(["."], "type.googleapis.com")
+        .btree_map(["."])
+        .compile_fds(files)
+        .expect("the message code generates");
+}
+
+include!("../../build/drop_pdb.rs");

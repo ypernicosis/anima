@@ -25,6 +25,7 @@ mod code_parse;
 mod code_search;
 mod code_terminal;
 mod jogo3d;
+mod pcb_preview;
 mod pcb_ui;
 mod text;
 
@@ -35,6 +36,7 @@ use board_lib::library_match;
 #[allow(unused_imports)]
 use board_lib::{LIB_FOOTPRINTS, LIB_SYMBOLS};
 use eframe::egui;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -74,7 +76,7 @@ impl Mode {
         match self {
             Mode::Engine => "engine",
             Mode::Ide => "ide",
-            Mode::Pcb => "pcb",
+            Mode::Pcb => "techne eda",
         }
     }
 
@@ -261,6 +263,49 @@ pub(crate) struct PcbSnap {
     pub schematic: Schematic,
     pub pcb: Pcb,
     pub rules: DrcRules,
+    pub montagem: BTreeMap<String, bool>,
+}
+
+/// External on-disk change to the PCB documents waiting for the user's
+/// choice ([recarregar] or [manter o meu]).
+#[derive(Clone, Debug, Default)]
+pub struct ExternalChange {
+    /// Changed relative paths (e.g. `Dev/placa.json`).
+    pub files: Vec<String>,
+    /// New disk state captured for the "manter o meu" acknowledgement.
+    pub state: BTreeMap<String, u64>,
+    pub pcb: Option<Pcb>,
+    pub schematic: Option<Schematic>,
+    pub rules: Option<DrcRules>,
+    pub errors: Vec<String>,
+}
+
+/// One stored PCB revision (`Dev/historico/*.json`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryDoc {
+    pub time: String,
+    #[serde(default)]
+    pub label: String,
+    pub schematic: Schematic,
+    pub pcb: Pcb,
+    #[serde(default)]
+    pub rules: DrcRules,
+    #[serde(default)]
+    pub montagem: BTreeMap<String, bool>,
+}
+
+/// Editor state for a new footprint or symbol in the project library.
+#[derive(Clone, Debug)]
+pub struct PartEditor {
+    /// true = symbol, false = footprint.
+    pub symbol: bool,
+    pub name: String,
+    pub prefix: String,
+    pub tags: String,
+    pub value: String,
+    pub glyph: Symbol,
+    pub pads: Vec<board_lib::PadSpec>,
+    pub msg: Option<String>,
 }
 
 /// Data kept for the small line chart of transient/sweep results.
@@ -363,6 +408,8 @@ struct Cfg {
 pub struct Dev {
     pub mode: Mode,
     pub engine_ws: EngineWorkspace,
+    /// Dock inferior visível na área Engine (oculto por padrão: o editor 3D usa a tela inteira).
+    pub engine_dock_open: bool,
     pub placa_view: PlacaView,
     /// Workspace Jogo 3D da Engine (projeto `.tanima`, cena `.tcena`, preview e play).
     pub jogo3d: jogo3d::Jogo3D,
@@ -473,6 +520,53 @@ pub struct Dev {
     pub montagem: BTreeMap<String, bool>,
     pub montagem_sel: Option<String>,
     pub montagem_query: String,
+    /// Two-click confirmation for resetting the assembly progress.
+    pub montagem_reset_armed: bool,
+    /// Isometric preview in the assembly stage and its orbit angles.
+    pub montage_3d: bool,
+    pub montage_yaw: f32,
+    pub montage_pitch: f32,
+    /// Gerber viewer: layers/drills read from the fabrication package, which
+    /// of them are visible, and the independent verification report.
+    pub gerber_open: bool,
+    /// Real board preview: 2D by `techne_render` (GPU/CPU), 3D raytracing by
+    /// `techne_eda_3d`, plus `techne_eda_fab` ZIP export from the modal.
+    pub(crate) pcb_preview: pcb_preview::PcbPreviewState,
+    pub gerber_layers: Vec<techne_core::eda::gerber::GerberLayer>,
+    pub gerber_drills: Vec<techne_core::eda::gerber::Drill>,
+    pub gerber_visible: Vec<bool>,
+    pub gerber_show_drills: bool,
+    pub gerber_verify: Option<techne_core::eda::gerber::VerifyReport>,
+    pub gerber_msg: Option<String>,
+    pub gerber_zoom: f32,
+    pub gerber_pan: egui::Vec2,
+    /// One-shot focus for the library search field when the drawer opens.
+    pub library_focus: bool,
+    /// Finding waiting for an exclusion comment (inspector › verificação).
+    pub excl_edit: Option<(DrcError, String)>,
+    /// New footprint/symbol editor sheet (`nova peça`).
+    pub part_editor: Option<PartEditor>,
+    /// Version history sheet (`Dev/historico/`).
+    pub history_open: bool,
+    pub history_sel: Option<String>,
+    last_history: Option<String>,
+    /// External-change watcher for `Dev/esquema.json`, the board file and
+    /// `Dev/drc-regras.json` (`pcb_disk_state` = per-file hashes last
+    /// read/written by this app).
+    pcb_disk_state: Option<BTreeMap<String, u64>>,
+    pcb_disk_poll: Option<std::time::Instant>,
+    pub external_change: Option<ExternalChange>,
+    /// Multi-pane workbench ("bancada"): 3D + board + schematic at once,
+    /// each with its own camera (read-only, linked selection).
+    pub split_open: bool,
+    pub split_board_zoom: f32,
+    pub split_board_pan: egui::Vec2,
+    pub split_sch_zoom: f32,
+    pub split_sch_pan: egui::Vec2,
+    pub split_3d_zoom: f32,
+    pub split_3d_pan: egui::Vec2,
+    pub split_3d_yaw: f32,
+    pub split_3d_pitch: f32,
     /// Review-before-apply sheets.
     pub sync_preview: Option<(Pcb, techne_core::eda::SyncReport)>,
     pub import_preview: Option<(Pcb, techne_core::eda::kicad::ImportReport, String)>,
@@ -480,6 +574,8 @@ pub struct Dev {
     pub new_name: String,
     pub new_w: String,
     pub new_h: String,
+    /// New-project template: 0 empty, 1 divider, 2 supply, 3 RC filter.
+    pub new_template: u8,
     /// Unified search palette for the PCB area.
     pub pcb_palette_open: bool,
     pub pcb_palette_query: String,
@@ -506,6 +602,8 @@ pub struct Dev {
     drag_label: Option<(usize, egui::Pos2, f32, f32)>,
     pub sch_dirty: bool,
     pub net_query: String,
+    /// Text filter for the verification findings list.
+    pub check_query: String,
     /// Verification tab: 0 ERC, 1 DRC, 2 parity.
     pub check_tab: u8,
     pub rules_reset_armed: bool,
@@ -554,6 +652,7 @@ impl Default for Dev {
         Dev {
             mode: Mode::Engine,
             engine_ws: EngineWorkspace::Jogo3D,
+            engine_dock_open: false,
             placa_view: PlacaView::Placa,
             jogo3d: jogo3d::Jogo3D::default(),
             cine: cine::CineState::default(),
@@ -642,12 +741,45 @@ impl Default for Dev {
             montagem: BTreeMap::new(),
             montagem_sel: None,
             montagem_query: String::new(),
+            montagem_reset_armed: false,
+            montage_3d: false,
+            montage_yaw: -35.0,
+            montage_pitch: 38.0,
+            gerber_open: false,
+            pcb_preview: pcb_preview::PcbPreviewState::default(),
+            gerber_layers: Vec::new(),
+            gerber_drills: Vec::new(),
+            gerber_visible: Vec::new(),
+            gerber_show_drills: true,
+            gerber_verify: None,
+            gerber_msg: None,
+            gerber_zoom: 1.0,
+            gerber_pan: egui::Vec2::ZERO,
+            library_focus: false,
+            excl_edit: None,
+            part_editor: None,
+            history_open: false,
+            history_sel: None,
+            last_history: None,
+            pcb_disk_state: None,
+            pcb_disk_poll: None,
+            external_change: None,
+            split_open: false,
+            split_board_zoom: 1.0,
+            split_board_pan: egui::Vec2::ZERO,
+            split_sch_zoom: 1.0,
+            split_sch_pan: egui::Vec2::ZERO,
+            split_3d_zoom: 1.0,
+            split_3d_pan: egui::Vec2::ZERO,
+            split_3d_yaw: -35.0,
+            split_3d_pitch: 38.0,
             sync_preview: None,
             import_preview: None,
             new_project_open: false,
             new_name: String::new(),
             new_w: "100".into(),
             new_h: "80".into(),
+            new_template: 0,
             pcb_palette_open: false,
             pcb_palette_query: String::new(),
             pcb_palette_sel: 0,
@@ -668,6 +800,7 @@ impl Default for Dev {
             drag_label: None,
             sch_dirty: false,
             net_query: String::new(),
+            check_query: String::new(),
             check_tab: 1,
             rules_reset_armed: false,
             library_recent: Vec::new(),
@@ -708,6 +841,12 @@ const SCH_MORE_SYMBOLS: &[(Symbol, &str)] = &[
 ];
 
 impl Dev {
+    /// A área Engine ocupa a tela inteira; o dock inferior fica oculto até o usuário pedir
+    /// «painéis» (o dock continua disponível nas outras áreas e por toggle explícito).
+    pub(crate) fn engine_uses_full_screen(&self) -> bool {
+        self.mode == Mode::Engine && !self.engine_dock_open
+    }
+
     pub fn refresh(&mut self, root: &Path) {
         let cfg: Cfg = std::fs::read_to_string(cfg_path(root))
             .ok()
@@ -773,6 +912,9 @@ impl Dev {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| serde_json::from_value(v["soldados"].clone()).ok())
             .unwrap_or_default();
+        if std::env::var("TECHNE_PCB_3D").is_ok() {
+            self.montage_3d = true;
+        }
         if let Some(v) = std::fs::read_to_string(root.join("Dev/preferencias-pcb.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -795,6 +937,15 @@ impl Dev {
             }
             if let Some(t) = v["inspector_tab"].as_u64() {
                 self.inspector_tab = (t as u8).min(3);
+            }
+            if let Some(b) = v["montage_3d"].as_bool() {
+                self.montage_3d = b;
+            }
+            if let Some(f) = v["montage_yaw"].as_f64() {
+                self.montage_yaw = f as f32;
+            }
+            if let Some(f) = v["montage_pitch"].as_f64() {
+                self.montage_pitch = (f as f32).clamp(5.0, 85.0);
             }
         }
         self.recompute_checks();
@@ -856,6 +1007,23 @@ impl Dev {
             if let Err(e) = self.jogo3d.play_start(root) {
                 self.jogo3d.status = format!("play automático não iniciou: {e}");
             }
+        }
+        self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
+        self.pcb_disk_poll = None;
+        self.external_change = None;
+        // Screenshot/capture helper: open the Gerber viewer on start (export
+        // the package first when it does not exist yet).
+        if std::env::var("TECHNE_PCB_GERBER").is_ok() {
+            let slug = techne_core::techne::slug(&self.pcb.name);
+            let dir = root.join("Dev/fabricacao").join(&slug);
+            if !dir.join("F_Cu.gbr").is_file() {
+                let _ =
+                    techne_core::eda::fab::write_fab_package(root, &self.pcb, &self.pcb.name, 0, 0);
+            }
+            self.open_gerber(root);
+        }
+        if std::env::var("TECHNE_PCB_SPLIT").is_ok() {
+            self.split_open = true;
         }
     }
 
@@ -1019,6 +1187,7 @@ impl Dev {
             schematic: self.schematic.clone(),
             pcb: self.pcb.clone(),
             rules: self.drc_rules.clone(),
+            montagem: self.montagem.clone(),
         }
     }
 
@@ -1031,7 +1200,11 @@ impl Dev {
     pub(crate) fn remember_pcb_label(&mut self, label: &str) {
         let snap = self.snap();
         if let Some(last) = self.pcb_undo.last() {
-            if last.schematic == snap.schematic && last.pcb == snap.pcb {
+            if last.schematic == snap.schematic
+                && last.pcb == snap.pcb
+                && last.rules == snap.rules
+                && last.montagem == snap.montagem
+            {
                 return;
             }
         }
@@ -1121,6 +1294,9 @@ impl Dev {
             "via_drill": self.via_drill,
             "library_recent": self.library_recent,
             "inspector_tab": self.inspector_tab,
+            "montage_3d": self.montage_3d,
+            "montage_yaw": self.montage_yaw,
+            "montage_pitch": self.montage_pitch,
         });
         let _ = write_atomic(
             &root.join("Dev/preferencias-pcb.json"),
@@ -1176,6 +1352,9 @@ impl Dev {
                 "via_drill": self.via_drill,
                 "library_recent": self.library_recent,
                 "inspector_tab": self.inspector_tab,
+                "montage_3d": self.montage_3d,
+                "montage_yaw": self.montage_yaw,
+                "montage_pitch": self.montage_pitch,
             }))
             .unwrap_or_default(),
         );
@@ -1199,11 +1378,271 @@ impl Dev {
             self.pcb_dirty = false;
             self.pcb_save_error = None;
             self.pcb_saved_at = Some(chrono::Local::now().format("%H:%M").to_string());
+            self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
+            self.record_history(root);
             true
         }
     }
 
+    /// Saves a revision snapshot in `Dev/historico/` when the document
+    /// changed; keeps the newest 40 files.
+    pub(crate) fn record_history(&mut self, root: &Path) {
+        let doc = HistoryDoc {
+            time: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            label: self.edit_label.clone(),
+            schematic: self.schematic.clone(),
+            pcb: self.pcb.clone(),
+            rules: self.drc_rules.clone(),
+            montagem: self.montagem.clone(),
+        };
+        let Ok(text) = serde_json::to_string(&doc) else {
+            return;
+        };
+        if self.last_history.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        let dir = root.join("Dev/historico");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let mut file = dir.join(format!(
+            "{}.json",
+            chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
+        ));
+        let mut n = 1;
+        while file.exists() {
+            file = dir.join(format!(
+                "{}-{n}.json",
+                chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
+            ));
+            n += 1;
+        }
+        if write_atomic(&file, &text).is_ok() {
+            self.last_history = Some(text);
+            let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+                .collect();
+            files.sort();
+            while files.len() > 40 {
+                let old = files.remove(0);
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+
+    /// Revision files, newest first.
+    pub(crate) fn history_files(root: &Path) -> Vec<String> {
+        let dir = root.join("Dev/historico");
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        files.sort();
+        files.reverse();
+        files
+    }
+
+    fn load_history(root: &Path, file: &str) -> Result<HistoryDoc, String> {
+        let path = root.join("Dev/historico").join(file);
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))
+    }
+
+    /// Restores a stored revision as one undoable step.
+    pub(crate) fn restore_history(&mut self, root: &Path, file: &str) -> Result<(), String> {
+        let doc = Self::load_history(root, file)?;
+        self.remember_pcb_label("restaurar histórico");
+        self.schematic = doc.schematic;
+        self.pcb = doc.pcb;
+        self.drc_rules = doc.rules;
+        self.montagem = doc.montagem;
+        self.sel_comp = None;
+        self.sel_label = None;
+        self.sel_fp = None;
+        self.sel_pad = None;
+        self.sel_track = None;
+        self.sel_via = None;
+        self.montagem_sel = None;
+        self.sanitize_selection();
+        self.sim_derived = None;
+        self.solution = None;
+        self.circuit_error = None;
+        self.sim_lines.clear();
+        self.sim_plot = None;
+        self.sch_dirty = false;
+        self.pcb_touch();
+        self.recompute_checks();
+        self.record_history(root);
+        self.pcb_save_now(root);
+        self.status = Some(format!(
+            "histórico restaurado: {file} (undo volta ao estado anterior)."
+        ));
+        Ok(())
+    }
+
     /// Autosave debounce and idle verification, called once per frame.
+    /// Files watched for external changes.
+    pub(crate) fn watched_disk_files(&self) -> Vec<String> {
+        let mut files = vec![
+            "Dev/esquema.json".to_string(),
+            self.pcb_rel
+                .clone()
+                .unwrap_or_else(|| "Dev/placa.json".into()),
+            "Dev/drc-regras.json".to_string(),
+        ];
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    fn hash_bytes(bytes: &[u8]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut h);
+        h.finish()
+    }
+
+    /// Per-file content hash (0 when missing/unreadable).
+    pub(crate) fn pcb_disk_state_of(&self, root: &Path) -> BTreeMap<String, u64> {
+        self.watched_disk_files()
+            .into_iter()
+            .map(|f| {
+                let h = std::fs::read(root.join(&f))
+                    .map(|b| Self::hash_bytes(&b))
+                    .unwrap_or(0);
+                (f, h)
+            })
+            .collect()
+    }
+
+    /// Compares the watched files with the last known state; when something
+    /// changed externally, parses the documents into `external_change` and
+    /// returns true. Does not overwrite the user's work.
+    pub(crate) fn check_external_change(&mut self, root: &Path) -> bool {
+        let Some(old) = self.pcb_disk_state.clone() else {
+            self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
+            return false;
+        };
+        if self.external_change.is_some() {
+            return false;
+        }
+        let new = self.pcb_disk_state_of(root);
+        let mut files: Vec<String> = old
+            .keys()
+            .chain(new.keys())
+            .filter(|k| old.get(*k) != new.get(*k))
+            .cloned()
+            .collect();
+        files.sort();
+        files.dedup();
+        if files.is_empty() {
+            return false;
+        }
+        let pcb_file = self
+            .pcb_rel
+            .clone()
+            .unwrap_or_else(|| "Dev/placa.json".into());
+        let mut change = ExternalChange {
+            files,
+            state: new,
+            ..ExternalChange::default()
+        };
+        for f in &change.files {
+            let path = root.join(f);
+            let text = match std::fs::read_to_string(&path) {
+                Ok(t) => t,
+                Err(e) => {
+                    change.errors.push(format!("{f}: {e}"));
+                    continue;
+                }
+            };
+            if f == "Dev/esquema.json" {
+                match serde_json::from_str::<Schematic>(&text) {
+                    Ok(s) => change.schematic = Some(s),
+                    Err(e) => change.errors.push(format!("{f}: {e}")),
+                }
+            } else if f == &pcb_file {
+                match serde_json::from_str::<Pcb>(&text) {
+                    Ok(p) => change.pcb = Some(p),
+                    Err(e) => change.errors.push(format!("{f}: {e}")),
+                }
+            } else if f == "Dev/drc-regras.json" {
+                match serde_json::from_str::<DrcRules>(&text) {
+                    Ok(r) => change.rules = Some(r),
+                    Err(e) => change.errors.push(format!("{f}: {e}")),
+                }
+            }
+        }
+        self.external_change = Some(change);
+        true
+    }
+
+    /// Applies the parsed external change as one undoable step.
+    pub(crate) fn reload_external_change(&mut self, root: &Path) {
+        let Some(ch) = self.external_change.take() else {
+            return;
+        };
+        if !ch.errors.is_empty() {
+            self.external_change = Some(ch);
+            return;
+        }
+        self.remember_pcb_label("recarregar do disco");
+        if let Some(s) = ch.schematic {
+            self.schematic = s;
+            self.sch_dirty = false;
+        }
+        if let Some(p) = ch.pcb {
+            self.pcb = p;
+        }
+        if let Some(r) = ch.rules {
+            self.drc_rules = r;
+        }
+        self.sel_comp = None;
+        self.sel_label = None;
+        self.sel_fp = None;
+        self.sel_pad = None;
+        self.sel_track = None;
+        self.sel_via = None;
+        self.montagem_sel = None;
+        self.sanitize_selection();
+        self.sim_derived = None;
+        self.solution = None;
+        self.circuit_error = None;
+        self.sim_lines.clear();
+        self.sim_plot = None;
+        self.pcb_dirty = false;
+        self.pcb_last_edit = None;
+        self.pcb_check_due = None;
+        self.pcb_save_error = None;
+        self.pcb_saved_at = Some("recarregado".into());
+        self.pcb_disk_state = Some(ch.state);
+        self.pcb_disk_poll = Some(std::time::Instant::now());
+        self.recompute_checks();
+        let _ = root;
+        self.status = Some(format!(
+            "recarregado do disco: {} (undo restaura o estado anterior).",
+            ch.files.join(", ")
+        ));
+    }
+
+    /// Keeps the current buffer and acknowledges the disk state as seen.
+    pub(crate) fn keep_external_change(&mut self) {
+        if let Some(ch) = self.external_change.take() {
+            self.pcb_disk_state = Some(ch.state);
+            self.pcb_disk_poll = Some(std::time::Instant::now());
+            self.status =
+                Some("manteve o documento atual; a próxima mudança no disco avisa de novo.".into());
+        }
+    }
+
     pub(crate) fn pcb_poll(&mut self, ctx: &egui::Context, root: &Path) {
         let now = std::time::Instant::now();
         if self.pcb_dirty
@@ -1220,6 +1659,21 @@ impl Dev {
         }
         if self.pcb_dirty || self.pcb_check_due.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+        if self.external_change.is_none() && !self.pcb_dirty {
+            let due = self
+                .pcb_disk_poll
+                .map(|t| now.duration_since(t) >= std::time::Duration::from_millis(800))
+                .unwrap_or(true);
+            if due {
+                self.pcb_disk_poll = Some(now);
+                if self.pcb_disk_state.is_none() {
+                    self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
+                } else {
+                    self.check_external_change(root);
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(900));
+            }
         }
     }
 
@@ -1265,6 +1719,7 @@ impl Dev {
         self.schematic = prev.schematic;
         self.pcb = prev.pcb;
         self.drc_rules = prev.rules;
+        self.montagem = prev.montagem;
         self.sanitize_selection();
         self.recompute_checks();
         self.pcb_save_now(root);
@@ -1282,6 +1737,7 @@ impl Dev {
         self.schematic = next.schematic;
         self.pcb = next.pcb;
         self.drc_rules = next.rules;
+        self.montagem = next.montagem;
         self.sanitize_selection();
         self.recompute_checks();
         self.pcb_save_now(root);
@@ -1869,6 +2325,13 @@ impl Dev {
     }
 
     fn export_board(&mut self, root: &Path, kind: &str) {
+        if kind == "ibom" {
+            match techne_core::eda::fab::write_ibom(root, &self.pcb, &self.montagem) {
+                Ok(rel) => self.status = Some(format!("iBOM salvo em {rel}")),
+                Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
+            }
+            return;
+        }
         let slug = techne_core::techne::slug(&self.pcb.name);
         let dir = format!("Dev/fabricacao/{slug}");
         let files = techne_core::eda::fab::fab_files(&self.pcb, &slug);
@@ -2714,37 +3177,9 @@ impl Dev {
 
     // ── placa ───────────────────────────────────────────────────────────
 
-    /// Área **Engine**: o seletor de workspace (Jogo 3D | Cidade cinemática)
-    /// e o despacho. A cidade pode devolver um `CineAct` que precisa do
-    /// `Studio` inteiro; o Jogo 3D é autossuficiente.
+    /// Área **Engine**: despacha para o Jogo 3D ou a Cidade cinemática. O seletor de workspace
+    /// fica na mesma linha do seletor de área (`dev_ui`) para poupar altura de tela.
     fn engine(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<cine::CineAct> {
-        let before = self.engine_ws;
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            if let Some(i) = crate::kit::tabs(
-                ui,
-                &[("", "jogo 3d"), ("", "cidade cinemática")],
-                self.engine_ws.index(),
-                p,
-            ) {
-                self.engine_ws = EngineWorkspace::from_index(i);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(notice) = &self.legacy_notice {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(notice).size(9.0).color(p.faint));
-                }
-                if let Some(s) = &self.status {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(s).size(9.5).color(p.faint));
-                }
-            });
-        });
-        if self.engine_ws != before {
-            self.save(root);
-        }
-        crate::kit::hairline(ui, p);
-        ui.add_space(2.0);
         match self.engine_ws {
             EngineWorkspace::Jogo3D => {
                 self.jogo3d.ui(ui, root, p);
@@ -2770,7 +3205,12 @@ impl App {
                 st.dev.exit_ask = Some(ExitAsk::Close);
             }
         }
-        let act = header(self, st, ui, "dev studio", "engine, ide e pcb");
+        let (hdr_title, hdr_sub) = if st.dev.mode == Mode::Pcb {
+            ("techne eda", "esquema, placa, montagem e fabricação")
+        } else {
+            ("dev studio", "engine, ide e techne eda")
+        };
+        let act = header(self, st, ui, hdr_title, hdr_sub);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return true;
         };
@@ -2795,27 +3235,71 @@ impl App {
         st.dev.pcb_poll(ui.ctx(), &root);
         ui.add_space(6.0);
         let before = st.dev.mode;
+        let before_ws = st.dev.engine_ws;
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             let items = [
                 (crate::icons::PUZZLE, "engine"),
                 (crate::icons::CODE, "ide"),
-                (crate::icons::COMPONENT, "pcb"),
+                (crate::icons::COMPONENT, "techne eda"),
             ];
             if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
                 st.dev.mode = Mode::from_index(i);
             }
+            if st.dev.mode == Mode::Engine {
+                ui.add_space(8.0);
+                let (sep, _) =
+                    ui.allocate_exact_size(egui::vec2(1.0, 20.0), egui::Sense::hover());
+                ui.painter()
+                    .vline(sep.center().x, sep.y_range(), egui::Stroke::new(1.0_f32, p.border));
+                ui.add_space(4.0);
+                let ws_items = [("", "jogo 3d"), ("", "cidade cinemática")];
+                if let Some(i) = crate::kit::segmented(
+                    ui,
+                    &ws_items,
+                    st.dev.engine_ws.index(),
+                    p,
+                ) {
+                    st.dev.engine_ws = EngineWorkspace::from_index(i);
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(2.0);
+                if st.dev.mode == Mode::Engine {
+                    let label = if st.dev.engine_dock_open {
+                        "ocultar painéis"
+                    } else {
+                        "painéis"
+                    };
+                    if crate::kit::quiet(ui, Some(crate::icons::LAYOUT_GRID), label, p)
+                        .on_hover_text(
+                            "mostrar/ocultar o dock de obras, cofre, notas e atalhos (a tela inteira fica para a Engine)",
+                        )
+                        .clicked()
+                    {
+                        st.dev.engine_dock_open = !st.dev.engine_dock_open;
+                    }
+                    ui.add_space(6.0);
+                }
                 if let Some(s) = &st.dev.status {
-                    ui.label(egui::RichText::new(s).size(9.5).color(p.faint));
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(s).size(10.5).color(p.faint))
+                            .truncate(),
+                    );
+                }
+                if let Some(notice) = &st.dev.legacy_notice {
+                    if st.dev.mode != Mode::Engine {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(notice).size(9.5).color(p.faint));
+                    }
                 }
             });
         });
-        if st.dev.mode != before {
+        if st.dev.mode != before || st.dev.engine_ws != before_ws {
             st.dev.save(&root);
         }
         crate::kit::hairline(ui, p);
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         match st.dev.mode {
             Mode::Engine => match st.dev.engine(ui, &root, p) {
                 Some(cine::CineAct::OpenInModel(path)) => {
@@ -3281,6 +3765,23 @@ mod tests {
         assert_eq!(
             EngineWorkspace::from_key("jogo 3d"),
             Some(EngineWorkspace::Jogo3D)
+        );
+    }
+
+    #[test]
+    fn engine_ocupa_a_tela_inteira_e_o_dock_so_abre_quando_pedido() {
+        let mut dev = Dev::default();
+        assert!(
+            dev.engine_uses_full_screen(),
+            "Engine começa sem o dock inferior para dar espaço ao editor 3D"
+        );
+        dev.engine_dock_open = true;
+        assert!(!dev.engine_uses_full_screen());
+        dev.engine_dock_open = false;
+        dev.mode = Mode::Ide;
+        assert!(
+            !dev.engine_uses_full_screen(),
+            "IDE/PCB continuam com o dock compartilhado"
         );
     }
 

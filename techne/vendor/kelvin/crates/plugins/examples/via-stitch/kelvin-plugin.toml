@@ -1,0 +1,67 @@
+id = "via-stitch"
+name = "Via Stitching"
+version = "0.1.0"
+description = "Stitches vias of one net along the inside of the board edge, where that net's filled zone lies."
+runtime = "js"
+entry = "index.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "board.write"]
+
+[[params]]
+name = "net"
+kind = "net"
+default = "GND"
+
+[[params]]
+name = "spacing_mm"
+kind = "length_mm"
+default = 2.5
+min = 0.4
+max = 25.0
+
+[[params]]
+name = "inset_mm"
+kind = "length_mm"
+label = "Distance from edge"
+default = 1.5
+min = 0.2
+max = 25.0
+
+[[params]]
+name = "diameter_mm"
+kind = "length_mm"
+label = "Via diameter"
+description = "0 takes the via size of the default net class"
+default = 0.0
+min = 0.0
+max = 6.0
+
+[[params]]
+name = "drill_mm"
+kind = "length_mm"
+label = "Via drill"
+description = "0 takes the via drill of the default net class"
+default = 0.0
+min = 0.0
+max = 5.0
+
+[[params]]
+name = "min_layers"
+kind = "int"
+label = "Zone layers needed"
+description = "Copper layers with a filled zone of the net at a via; 1 also stitches single-sided pours"
+default = 2
+min = 1
+max = 32
+
+[[params]]
+name = "cutouts"
+kind = "bool"
+label = "Also around cutouts"
+default = false
+
+[[params]]
+name = "refill"
+kind = "bool"
+label = "Refill zones after"
+default = true

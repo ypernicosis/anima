@@ -1,6 +1,7 @@
-//! A área de PCB do dev studio: três palcos (esquema, placa, montagem),
-//! inspetor com abas, biblioteca e simulação em drawers, folha de fabricação,
-//! busca unificada (⌘K) e verificação que leva ao problema.
+//! **Techne EDA** — a área de design de PCB do dev studio: três palcos
+//! (esquema, placa, montagem), inspetor com abas, biblioteca e simulação em
+//! drawers, folha de fabricação, bancada multipainel, busca unificada (⌘K) e
+//! verificação que leva ao problema.
 
 use super::*;
 use crate::icons;
@@ -9,10 +10,39 @@ use crate::studios::chrome;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use techne_core::eda::checks::CheckSummary;
 use techne_core::eda::{
-    connect, fab, kicad, sim, Footprint, Pad, PadKind, RuleSeverity, SyncReport,
+    connect, fab, kicad, sim, DrcExclusion, Footprint, Pad, PadKind, RuleSeverity, SyncReport,
 };
 
 // ── cores do canvas (conteúdo; o cromo usa só a paleta) ────────────────────
+// Cores de canvas são independentes do tema: contraste sobre o verde escuro
+// da placa vale tanto no tema claro quanto no escuro.
+fn canvas_ref() -> Color32 {
+    Color32::from_rgb(0xea, 0xe4, 0xd5)
+}
+fn canvas_selected() -> Color32 {
+    Color32::from_rgb(0xff, 0xd1, 0x66)
+}
+fn canvas_airwire() -> Color32 {
+    Color32::from_rgb(0xa8, 0xcf, 0xd9)
+}
+fn canvas_outline() -> Color32 {
+    Color32::from_rgb(0xb8, 0xc2, 0xb4)
+}
+fn canvas_dark() -> Color32 {
+    Color32::from_rgb(0x0c, 0x15, 0x17)
+}
+fn canvas_sch_wire() -> Color32 {
+    Color32::from_rgb(0x8f, 0xb8, 0xa8)
+}
+fn canvas_label() -> Color32 {
+    Color32::from_rgb(0x9b, 0xd3, 0xea)
+}
+fn canvas_error() -> Color32 {
+    Color32::from_rgb(0xff, 0x7b, 0x72)
+}
+fn canvas_ok() -> Color32 {
+    Color32::from_rgb(0x6f, 0xd0, 0x9b)
+}
 fn board_bg() -> Color32 {
     Color32::from_rgb(0x0f, 0x3d, 0x2e)
 }
@@ -28,14 +58,34 @@ fn pad_color() -> Color32 {
 fn pad_bottom_color() -> Color32 {
     Color32::from_rgb(0xa9, 0xbe, 0xd2)
 }
-fn warn_color() -> Color32 {
-    Color32::from_rgb(0xb0, 0x7a, 0x1e)
+/// Text-safe warning tone for UI chrome (≥ 4.5:1 on both themes).
+fn ui_warn(p: Palette) -> Color32 {
+    if p.dark {
+        Color32::from_rgb(0xe6, 0xb0, 0x52)
+    } else {
+        Color32::from_rgb(0x86, 0x55, 0x0f)
+    }
 }
-fn wire_color() -> Color32 {
-    Color32::from_rgb(0x7f, 0xa8, 0x92)
+/// Text-safe success tone for UI chrome (≥ 4.5:1 on both themes).
+fn ui_ok(p: Palette) -> Color32 {
+    if p.dark {
+        Color32::from_rgb(0x74, 0xd3, 0xa1)
+    } else {
+        Color32::from_rgb(0x23, 0x66, 0x49)
+    }
 }
-fn ok_color() -> Color32 {
-    Color32::from_rgb(0x3c, 0x7f, 0x5e)
+/// Color used by the Gerber viewer for one layer kind.
+fn gerber_color(kind: &str) -> Color32 {
+    match kind {
+        "copper_top" => copper_top(),
+        "copper_bottom" => copper_bottom(),
+        "mask_top" => Color32::from_rgb(0x6f, 0x8f, 0x5a),
+        "mask_bottom" => Color32::from_rgb(0x4f, 0x6f, 0x8a),
+        "edge" => Color32::from_rgb(0xd9, 0xd4, 0xc5),
+        "silk_top" => Color32::from_rgb(0xe8, 0xe2, 0xd0),
+        "silk_bottom" => Color32::from_rgb(0xb9, 0xb4, 0xa6),
+        _ => Color32::from_rgb(0x90, 0x90, 0x90),
+    }
 }
 
 // ── câmera dos canvases ─────────────────────────────────────────────────────
@@ -168,6 +218,27 @@ fn route45(a: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
     }
 }
 
+/// World-space bounding box of a footprint (all pad corners).
+fn footprint_bounds(f: &Footprint) -> Option<(f32, f32, f32, f32)> {
+    let mut x0 = f32::MAX;
+    let mut y0 = f32::MAX;
+    let mut x1 = f32::MIN;
+    let mut y1 = f32::MIN;
+    for pad in &f.pads {
+        for (x, y) in pad_corners(f, pad) {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if f.pads.is_empty() {
+        None
+    } else {
+        Some((x0, y0, x1, y1))
+    }
+}
+
 fn open_folder(path: &Path) {
     #[cfg(target_os = "macos")]
     {
@@ -225,16 +296,117 @@ fn sheet_frame(p: Palette) -> egui::Frame {
         .inner_margin(14.0)
 }
 
-/// Shortcut chips shown in the status bar.
+/// Keyboard hint: a small bordered keycap followed by a readable label.
+/// Used in status bars, sheets and empty states so shortcuts look actionable.
 fn hint(ui: &mut egui::Ui, key: &str, label: &str, p: Palette) {
-    ui.label(
-        egui::RichText::new(key)
-            .monospace()
-            .size(8.5)
-            .color(p.muted)
-            .background_color(p.bg_secondary),
+    let text = if key.is_empty() { label } else { key };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), FontId::monospace(8.5), p.muted);
+    let w = (galley.size().x + 8.0).max(16.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 15.0), Sense::hover());
+    ui.painter().rect(
+        rect,
+        3.0,
+        p.bg_secondary,
+        Stroke::new(1.0_f32, p.border),
+        egui::StrokeKind::Inside,
     );
-    ui.label(egui::RichText::new(label).size(9.0).color(p.faint));
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, p.muted);
+    if !key.is_empty() {
+        ui.label(egui::RichText::new(label).size(9.0).color(p.muted));
+    }
+}
+
+/// Small metric cell used in inspector summaries (label above, value below).
+fn stat_tile(ui: &mut egui::Ui, value: &str, label: &str, p: Palette) {
+    egui::Frame::new()
+        .fill(p.bg_secondary)
+        .stroke(Stroke::new(1.0_f32, p.border))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(value)
+                        .font(kit::medium(15.0))
+                        .color(p.text),
+                );
+                ui.label(egui::RichText::new(label).size(8.5).color(p.muted));
+            });
+        });
+}
+
+/// Built-in schematic starters for a new project (0 = empty).
+fn template_schematic(kind: u8) -> Schematic {
+    match kind {
+        1 => Schematic::add_demo(),
+        2 => {
+            let mut s = Schematic::default();
+            let v = s.add(Symbol::Source, 30.0, 30.0);
+            s.comps[v].value = "12V".into();
+            s.comps[v].rotation = 90;
+            let r = s.add(Symbol::Resistor, 60.0, 30.0);
+            s.comps[r].value = "1k".into();
+            let g = s.add(Symbol::Ground, 80.0, 50.0);
+            let vp = s.comps[v].pins();
+            let rp = s.comps[r].pins();
+            let gp = s.comps[g].pins();
+            s.wires.push(Wire {
+                a: (vp[0].1, vp[0].2),
+                b: (rp[0].1, rp[0].2),
+            });
+            s.wires.push(Wire {
+                a: (rp[1].1, rp[1].2),
+                b: (gp[0].1, gp[0].2),
+            });
+            s.labels.push(Label {
+                text: "GND".into(),
+                x: gp[0].1,
+                y: gp[0].2,
+            });
+            s
+        }
+        3 => {
+            let mut s = Schematic::default();
+            let v = s.add(Symbol::Source, 25.0, 30.0);
+            s.comps[v].value = "5V".into();
+            s.comps[v].rotation = 90;
+            let r = s.add(Symbol::Resistor, 50.0, 30.0);
+            s.comps[r].value = "1k".into();
+            let c = s.add(Symbol::Capacitor, 75.0, 30.0);
+            s.comps[c].value = "100n".into();
+            s.comps[c].rotation = 90;
+            let g = s.add(Symbol::Ground, 90.0, 50.0);
+            let vp = s.comps[v].pins();
+            let rp = s.comps[r].pins();
+            let cp = s.comps[c].pins();
+            let gp = s.comps[g].pins();
+            s.wires.push(Wire {
+                a: (vp[0].1, vp[0].2),
+                b: (rp[0].1, rp[0].2),
+            });
+            let r_right = rp.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            let c_top = cp.iter().min_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+            let c_bot = cp.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+            s.wires.push(Wire {
+                a: (r_right.1, r_right.2),
+                b: (c_top.1, c_top.2),
+            });
+            s.wires.push(Wire {
+                a: (c_bot.1, c_bot.2),
+                b: (gp[0].1, gp[0].2),
+            });
+            s.labels.push(Label {
+                text: "GND".into(),
+                x: gp[0].1,
+                y: gp[0].2,
+            });
+            s
+        }
+        _ => Schematic::default(),
+    }
 }
 
 impl Dev {
@@ -252,29 +424,55 @@ impl Dev {
             }
             _ => {}
         }
-        self.handle_pcb_keys(ui, root, p);
-        self.top_bar(ui, root, p);
-        kit::hairline(ui, p);
-
         let modal = self.pcb_palette_open
             || self.sync_preview.is_some()
             || self.import_preview.is_some()
             || self.new_project_open
-            || self.fab_open;
-        match self.placa_view.stage() {
-            PlacaView::Esquema => self.schematic_stage(ui, root, p, modal),
-            PlacaView::Montagem => self.montage_stage(ui, root, p, modal),
-            _ => self.board_stage(ui, root, p, modal),
+            || self.fab_open
+            || self.gerber_open
+            || self.external_change.is_some()
+            || self.part_editor.is_some()
+            || self.history_open
+            || self.pcb_preview.is_open();
+        if !self.library_open {
+            self.library_focus = false;
         }
-        if self.sim_open && self.placa_view.stage() == PlacaView::Esquema && !modal {
+        if !modal {
+            self.handle_pcb_keys(ui, root, p);
+        }
+        // The project bar stays visible behind a sheet, but disabled so no
+        // action can fire under the modal.
+        ui.add_enabled_ui(!modal, |ui| self.top_bar(ui, root, p));
+        kit::hairline(ui, p);
+        if self.split_open {
+            self.split_stage(ui, root, p, modal);
+        } else {
+            match self.placa_view.stage() {
+                PlacaView::Esquema => self.schematic_stage(ui, root, p, modal),
+                PlacaView::Montagem => self.montage_stage(ui, root, p, modal),
+                _ => self.board_stage(ui, root, p, modal),
+            }
+        }
+        if self.sim_open
+            && !self.split_open
+            && self.placa_view.stage() == PlacaView::Esquema
+            && !modal
+        {
             self.sim_drawer(ui.ctx(), root, p);
         }
         if self.library_open && !modal {
             self.library_drawer(ui.ctx(), root, p);
         }
+        if modal {
+            kit::scrim(ui.ctx(), p);
+        }
         self.draw_sheets(ui.ctx(), root, p);
         if self.pcb_palette_open {
             self.palette_window(ui.ctx(), root, p);
+        }
+        if self.pcb_preview.is_open() {
+            let board_text = techne_core::eda::kicad::export_pcb(&self.pcb);
+            self.pcb_preview.ui(ui.ctx(), p, &board_text);
         }
     }
 
@@ -293,12 +491,14 @@ impl Dev {
             }
         }
         let mut open_palette = false;
+        let mut open_preview = false;
         let mut undo = false;
         let mut redo = false;
         let mut save = false;
         let mut sync = false;
         let mut library = false;
         let mut sim_toggle = false;
+        let mut checks_toggle = false;
         ui.ctx().input_mut(|i| {
             let cmd = egui::Modifiers::COMMAND;
             let ctrl = egui::Modifiers {
@@ -315,10 +515,13 @@ impl Dev {
                 shift: true,
                 ..Default::default()
             };
-            let palette = i.consume_key(cmd, egui::Key::K)
-                || i.consume_key(ctrl, egui::Key::K)
-                || i.consume_key(cmd, egui::Key::P)
-                || i.consume_key(ctrl, egui::Key::P);
+            open_preview =
+                i.consume_key(shift_cmd, egui::Key::P) || i.consume_key(shift_ctrl, egui::Key::P);
+            let palette = !open_preview
+                && (i.consume_key(cmd, egui::Key::K)
+                    || i.consume_key(ctrl, egui::Key::K)
+                    || i.consume_key(cmd, egui::Key::P)
+                    || i.consume_key(ctrl, egui::Key::P));
             if palette {
                 open_palette = true;
             }
@@ -333,6 +536,7 @@ impl Dev {
             sync = i.consume_key(egui::Modifiers::NONE, egui::Key::F8);
             library = i.consume_key(egui::Modifiers::NONE, egui::Key::B);
             sim_toggle = i.consume_key(egui::Modifiers::NONE, egui::Key::F6);
+            checks_toggle = i.consume_key(egui::Modifiers::ALT, egui::Key::C);
             if i.key_pressed(egui::Key::Escape) {
                 open_palette = false;
             }
@@ -340,7 +544,10 @@ impl Dev {
         if self.pcb_palette_open {
             return;
         }
-        if open_palette {
+        if open_preview {
+            self.open_pcb_preview();
+            ui.ctx().request_repaint();
+        } else if open_palette {
             self.open_pcb_palette();
         } else if redo {
             self.redo_pcb(root);
@@ -348,7 +555,7 @@ impl Dev {
             self.undo_pcb(root);
         } else if save {
             if self.pcb_save_now(root) {
-                self.status = Some("PCB salvo.".into());
+                self.status = Some("Techne EDA salvo.".into());
             }
         } else if sync {
             self.open_sync();
@@ -357,6 +564,9 @@ impl Dev {
         } else if sim_toggle && self.placa_view.stage() == PlacaView::Esquema {
             self.sim_open = !self.sim_open;
             self.sim_derived = None;
+        } else if checks_toggle {
+            self.inspector_tab = 3;
+            self.recompute_checks();
         }
         let _ = p;
     }
@@ -364,6 +574,7 @@ impl Dev {
     fn top_bar(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         let mut open_new = false;
         let mut open_kicad = false;
+        let mut open_kicad_lib = false;
         let mut open_tpcb = false;
         let mut open_tsch = false;
         let mut save_tpcb = false;
@@ -373,6 +584,9 @@ impl Dev {
         let mut clear_routes = false;
         let mut clear_wires = false;
         let mut open_fab = false;
+        let mut open_gerber = false;
+        let mut open_preview = false;
+        let mut open_history = false;
         let mut save_now = false;
         let mut export_kind: Option<&str> = None;
         let mut set_stage: Option<PlacaView> = None;
@@ -380,6 +594,7 @@ impl Dev {
         let mut click_checks = false;
         let mut click_sync = false;
         let mut toggle_sim = false;
+        let mut toggle_split = false;
 
         let (errs, warns) = {
             let erc = CheckSummary::from_errors(&self.erc_report.violations);
@@ -391,7 +606,9 @@ impl Dev {
             )
         };
         let open_connections = self.drc_report.count("conexoes_abertas");
-        let clean = errs == 0 && open_connections == 0;
+        let checks_stale = self.checks_stale || self.pcb_check_due.is_some();
+        let has_parts = !self.pcb.footprints.is_empty();
+        let clean = errs == 0 && open_connections == 0 && !checks_stale && has_parts;
         let dirty = self.pcb_dirty;
         let saved = self.pcb_saved_at.clone();
         let save_error = self.pcb_save_error.clone();
@@ -402,6 +619,7 @@ impl Dev {
         let library_open = self.library_open;
         let inspector_tab = self.inspector_tab;
         let sim_open = self.sim_open;
+        let split_open = self.split_open;
 
         ui.horizontal(|ui| {
             ui.add_space(2.0);
@@ -416,6 +634,10 @@ impl Dev {
                 }
                 if kit::menu_item(ui, icons::UPLOAD, "importar .kicad_pcb…", p) {
                     open_kicad = true;
+                    ui.close();
+                }
+                if kit::menu_item(ui, icons::UPLOAD, "importar biblioteca KiCad…", p) {
+                    open_kicad_lib = true;
                     ui.close();
                 }
                 if stage == PlacaView::Esquema {
@@ -458,9 +680,21 @@ impl Dev {
                     save_now = true;
                     ui.close();
                 }
+                if kit::menu_item(ui, icons::CLOCK, "histórico…", p) {
+                    open_history = true;
+                    ui.close();
+                }
                 kit::menu_sep(ui, p);
                 if kit::menu_item(ui, icons::DOWNLOAD, "fabricação…", p) {
                     open_fab = true;
+                    ui.close();
+                }
+                if kit::menu_item(ui, icons::IMAGE, "visualizador Gerber…", p) {
+                    open_gerber = true;
+                    ui.close();
+                }
+                if kit::menu_item(ui, icons::IMAGE, "pré-visualização da placa…", p) {
+                    open_preview = true;
                     ui.close();
                 }
                 if kit::menu_item(ui, icons::DOWNLOAD, "exportar .kicad_pcb", p) {
@@ -483,6 +717,10 @@ impl Dev {
                     export_kind = Some("bom");
                     ui.close();
                 }
+                if kit::menu_item(ui, icons::TABLE, "iBOM HTML offline", p) {
+                    export_kind = Some("ibom");
+                    ui.close();
+                }
             });
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(
@@ -498,16 +736,35 @@ impl Dev {
             } else if dirty {
                 ui.label(egui::RichText::new("salvando…").size(9.5).color(p.faint));
             } else {
-                ui.label(
-                    egui::RichText::new(format!("salvo · {}", saved.as_deref().unwrap_or("—")))
-                        .size(9.5)
-                        .color(p.faint),
-                );
+                let saved_txt = match saved.as_deref() {
+                    Some("salvo") | None => "salvo".to_string(),
+                    Some(s) => format!("salvo · {s}"),
+                };
+                ui.label(egui::RichText::new(saved_txt).size(9.5).color(p.faint));
             }
             ui.add_space(6.0);
             let items = [("", "esquema"), ("", "placa"), ("", "montagem")];
-            if let Some(i) = kit::tabs(ui, &items, stage.index(), p) {
-                set_stage = Some(PlacaView::from_index(i));
+            if !split_open {
+                if let Some(i) = kit::tabs(ui, &items, stage.index(), p) {
+                    set_stage = Some(PlacaView::from_index(i));
+                }
+            } else {
+                ui.label(
+                    egui::RichText::new("bancada")
+                        .font(kit::medium(11.5))
+                        .color(p.accent_strong),
+                );
+                if kit::chip(ui, Some(icons::GRID_2X2), "3d · placa · esquema", true, p).clicked()
+                {
+                    toggle_split = true;
+                }
+            }
+            if !split_open
+                && kit::chip(ui, Some(icons::GRID_2X2), "bancada", false, p)
+                    .on_hover_text("visualização multipainel: 3D + placa + esquema")
+                    .clicked()
+            {
+                toggle_split = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if clean && !sch_dirty {
@@ -517,29 +774,55 @@ impl Dev {
                 } else if kit::button(ui, Some(icons::DOWNLOAD), "fabricar…", p).clicked() {
                     open_fab = true;
                 }
-                let find_label = if errs > 0 {
-                    format!("{errs} e · {warns} a")
+                let (find_label, glyph) = if self.pcb_check_due.is_some() {
+                    ("verificando…".to_string(), icons::REFRESH_CW)
+                } else if checks_stale {
+                    ("verificação desatualizada".to_string(), icons::REFRESH_CW)
+                } else if errs > 0 {
+                    (
+                        format!(
+                            "{errs} erro{} · {warns} aviso{}",
+                            if errs == 1 { "" } else { "s" },
+                            if warns == 1 { "" } else { "s" }
+                        ),
+                        icons::TRIANGLE_ALERT,
+                    )
+                } else if warns > 0 {
+                    (
+                        format!(
+                            "0 erros · {warns} aviso{}",
+                            if warns == 1 { "" } else { "s" }
+                        ),
+                        icons::TRIANGLE_ALERT,
+                    )
                 } else {
-                    format!("✓ {errs} e · {warns} a")
+                    ("sem problemas".to_string(), icons::CHECK)
                 };
-                let glyph = if errs > 0 {
-                    icons::TRIANGLE_ALERT
-                } else {
-                    icons::CHECK
-                };
-                if kit::chip(ui, Some(glyph), &find_label, inspector_tab == 3, p).clicked() {
+                if kit::chip(ui, Some(glyph), &find_label, inspector_tab == 3, p)
+                    .on_hover_text("abre a aba verificação: erros, avisos e exclusões")
+                    .clicked()
+                {
                     click_checks = true;
                 }
-                if kit::chip(ui, Some(icons::LIBRARY), "biblioteca", library_open, p).clicked() {
+                if kit::chip(ui, Some(icons::LIBRARY), "biblioteca", library_open, p)
+                    .on_hover_text("biblioteca de símbolos e pegadas (B)")
+                    .clicked()
+                {
                     open_library = true;
                 }
                 if stage == PlacaView::Esquema {
-                    if kit::chip(ui, Some(icons::SIGMA), "simular", sim_open, p).clicked() {
+                    if kit::chip(ui, Some(icons::SIGMA), "simular", sim_open, p)
+                        .on_hover_text("simulação derivada do esquema (F6)")
+                        .clicked()
+                    {
                         toggle_sim = true;
                     }
                 }
                 if sch_dirty {
-                    if kit::primary(ui, "atualizar placa", p).clicked() {
+                    if kit::primary(ui, "atualizar placa", p)
+                        .on_hover_text("revisa o que muda antes de aplicar (F8)")
+                        .clicked()
+                    {
                         click_sync = true;
                     }
                 }
@@ -557,6 +840,9 @@ impl Dev {
         }
         if open_kicad {
             self.pick_import_kicad(root);
+        }
+        if open_kicad_lib {
+            self.pick_import_kicad_lib(root);
         }
         if open_tsch {
             self.pick_open_tsch(root);
@@ -628,9 +914,20 @@ impl Dev {
             self.fab_open = true;
             self.fab_report = None;
         }
+        if open_gerber {
+            self.open_gerber(root);
+        }
+        if open_preview {
+            self.open_pcb_preview();
+            ui.ctx().request_repaint();
+        }
+        if open_history {
+            self.history_open = true;
+            self.history_sel = None;
+        }
         if save_now {
             if self.pcb_save_now(root) {
-                self.status = Some("PCB salvo.".into());
+                self.status = Some("Techne EDA salvo.".into());
             }
         }
         if let Some(kind) = export_kind {
@@ -638,7 +935,14 @@ impl Dev {
         }
         if let Some(st) = set_stage {
             self.placa_view = st;
+            self.split_open = false;
             self.finding_marker = None;
+        }
+        if toggle_split {
+            self.split_open = !self.split_open;
+            if self.split_open {
+                self.finding_marker = None;
+            }
         }
         if open_library {
             self.library_open = !self.library_open;
@@ -660,6 +964,13 @@ impl Dev {
         self.pcb_palette_open = true;
         self.pcb_palette_query.clear();
         self.pcb_palette_sel = 0;
+    }
+
+    /// Abre a pré-visualização real da placa com o estado atual do PCB.
+    pub(crate) fn open_pcb_preview(&mut self) {
+        let text = techne_core::eda::kicad::export_pcb(&self.pcb);
+        self.pcb_preview
+            .open_with_named(&text, 1200, 900, &self.pcb.name);
     }
 
     pub(crate) fn open_sync(&mut self) {
@@ -744,9 +1055,147 @@ impl Dev {
         }
     }
 
+    fn pick_import_kicad_lib(&mut self, root: &Path) {
+        let Some(f) = rfd::FileDialog::new()
+            .add_filter(
+                "KiCad (.kicad_mod, .kicad_sym)",
+                &["kicad_mod", "kicad_sym"],
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        let ext = f
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let stem = f
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("importada")
+            .to_string();
+        let text = match std::fs::read_to_string(&f) {
+            Ok(t) => t,
+            Err(e) => {
+                self.status = Some(format!("não consegui ler o arquivo: {e}"));
+                return;
+            }
+        };
+        match ext.as_str() {
+            "kicad_mod" => match kicad::import_mod(&text, &stem) {
+                Ok(m) => {
+                    let name = if m.name.trim().is_empty() {
+                        stem.clone()
+                    } else {
+                        m.name.clone()
+                    };
+                    let fp = board_lib::CustomFootprint {
+                        name: name.clone(),
+                        prefix: m.prefix.clone(),
+                        tags: format!("kicad importada {stem} {} pads", m.pads.len()),
+                        pads: m
+                            .pads
+                            .iter()
+                            .map(|p| board_lib::PadSpec {
+                                x: p.x,
+                                y: p.y,
+                                w: p.w,
+                                h: p.h,
+                                round: p.round,
+                            })
+                            .collect(),
+                    };
+                    match self.user_library.add_footprint(fp) {
+                        Ok(()) => match self.user_library.save(root) {
+                            Ok(()) => {
+                                self.remember_library(&name);
+                                self.save_pcb_prefs(root);
+                                self.pcb_save_now(root);
+                                let warn = if m.warnings.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" · {}", m.warnings.join("; "))
+                                };
+                                self.status = Some(format!(
+                                    "pegada importada: {name} ({} pads){warn}",
+                                    m.pads.len()
+                                ));
+                            }
+                            Err(e) => self.status = Some(e),
+                        },
+                        Err(e) => self.status = Some(e),
+                    }
+                }
+                Err(e) => self.status = Some(e),
+            },
+            "kicad_sym" => match kicad::import_sym(&text, &stem) {
+                Ok(list) => {
+                    let mut added: Vec<String> = Vec::new();
+                    let mut skipped: Vec<String> = Vec::new();
+                    let mut warnings: Vec<String> = Vec::new();
+                    for sym in list {
+                        let tags =
+                            format!("kicad importada {} {} pinos", sym.reference, sym.pins.len());
+                        let cs = board_lib::CustomSymbol {
+                            name: sym.name.clone(),
+                            symbol: sym.glyph,
+                            tags,
+                            value: sym.value.clone(),
+                        };
+                        match self.user_library.add_symbol(cs) {
+                            Ok(()) => {
+                                added.push(sym.name.clone());
+                                warnings.extend(
+                                    sym.warnings.iter().map(|w| format!("{}: {w}", sym.name)),
+                                );
+                            }
+                            Err(e) => skipped.push(e),
+                        }
+                    }
+                    if added.is_empty() {
+                        self.status = Some(
+                            skipped
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "nenhum símbolo importado".into()),
+                        );
+                        return;
+                    }
+                    match self.user_library.save(root) {
+                        Ok(()) => {
+                            self.pcb_touch();
+                            self.pcb_save_now(root);
+                            let skip = if skipped.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {} ignorado(s): {}", skipped.len(), skipped[0])
+                            };
+                            let warn = if warnings.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {}", warnings.join("; "))
+                            };
+                            self.status = Some(format!(
+                                "{} símbolo(s) importado(s): {}{skip}{warn}",
+                                added.len(),
+                                added.join(", ")
+                            ));
+                        }
+                        Err(e) => self.status = Some(e),
+                    }
+                }
+                Err(e) => self.status = Some(e),
+            },
+            _ => {
+                self.status = Some("arquivo não é .kicad_mod nem .kicad_sym".into());
+            }
+        }
+    }
+
     fn pick_open_tpcb(&mut self, root: &Path) {
         if let Some(f) = rfd::FileDialog::new()
-            .add_filter("Techne PCB", &["tpcb"])
+            .add_filter("Techne EDA", &["tpcb"])
             .pick_file()
         {
             match Package::load(&f).and_then(|pkg| {
@@ -812,6 +1261,568 @@ impl Dev {
         if self.fab_open {
             self.sheet_fab(ctx, root, p);
         }
+        if self.gerber_open {
+            self.gerber_sheet(ctx, root, p);
+        }
+        if self.external_change.is_some() {
+            self.sheet_external_change(ctx, root, p);
+        }
+        if self.part_editor.is_some() {
+            self.sheet_part_editor(ctx, root, p);
+        }
+        if self.history_open {
+            self.sheet_history(ctx, root, p);
+        }
+    }
+
+    fn sheet_history(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
+        let files = Dev::history_files(root);
+        if self.history_sel.is_none() {
+            self.history_sel = files.first().cloned();
+        }
+        let sel = self.history_sel.clone();
+        let preview = sel.as_ref().and_then(|f| Dev::load_history(root, f).ok());
+        let mut pick: Option<String> = None;
+        let mut restore = false;
+        let mut close = false;
+        egui::Window::new("histórico")
+            .id(egui::Id::unique("pcb-history-sheet"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .fixed_size([560.0, 440.0])
+            .frame(sheet_frame(p))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("histórico de versões")
+                        .font(kit::medium(14.0))
+                        .color(p.text),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "revisões salvas automaticamente em Dev/historico/ (últimas 40)",
+                    )
+                    .size(9.5)
+                    .color(p.muted),
+                );
+                ui.add_space(6.0);
+                if files.is_empty() {
+                    ui.label(
+                        egui::RichText::new(
+                            "nenhuma revisão ainda · edite ou salve o PCB para começar o histórico.",
+                        )
+                        .size(10.5)
+                        .color(p.faint),
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("pcb-history-list")
+                        .max_height(230.0)
+                        .show(ui, |ui| {
+                            for f in &files {
+                                let on = sel.as_deref() == Some(f.as_str());
+                                let label = f.trim_end_matches(".json");
+                                if kit::chip(ui, None, label, on, p).clicked() {
+                                    pick = Some(f.clone());
+                                }
+                            }
+                        });
+                    ui.add_space(6.0);
+                    kit::section(ui, "revisão selecionada", p);
+                    if let Some(doc) = &preview {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {} pegadas · {} trilhas · {} vias · {} componentes",
+                                doc.time,
+                                doc.pcb.footprints.len(),
+                                doc.pcb.tracks.len(),
+                                doc.pcb.vias.len(),
+                                doc.schematic.comps.len()
+                            ))
+                            .size(10.0)
+                            .color(p.text),
+                        );
+                        if !doc.label.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!("rótulo: {}", doc.label))
+                                    .size(9.5)
+                                    .color(p.faint),
+                            );
+                        }
+                    } else if let Some(f) = &sel {
+                        ui.label(
+                            egui::RichText::new(format!("não consegui ler {f}"))
+                                .size(9.5)
+                                .color(p.error),
+                        );
+                    }
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let can = preview.is_some() && sel.is_some();
+                    let clicked = ui
+                        .add_enabled_ui(can, |ui| kit::primary(ui, "restaurar esta", p).clicked())
+                        .inner;
+                    if clicked {
+                        restore = true;
+                    }
+                    if kit::quiet(ui, None, "fechar", p).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hint(ui, "esc", "fechar", p);
+                    });
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        if let Some(f) = pick {
+            self.history_sel = Some(f);
+        }
+        if restore {
+            if let Some(f) = sel {
+                if let Err(e) = self.restore_history(root, &f) {
+                    self.status = Some(format!("não consegui restaurar: {e}"));
+                } else {
+                    self.history_open = false;
+                }
+            }
+        }
+        if close {
+            self.history_open = false;
+        }
+    }
+
+    fn open_part_editor(&mut self, symbol: bool) {
+        let pads = if symbol {
+            Vec::new()
+        } else {
+            vec![
+                board_lib::PadSpec {
+                    x: -1.27,
+                    y: 0.0,
+                    w: 1.6,
+                    h: 1.6,
+                    round: true,
+                },
+                board_lib::PadSpec {
+                    x: 1.27,
+                    y: 0.0,
+                    w: 1.6,
+                    h: 1.6,
+                    round: true,
+                },
+            ]
+        };
+        self.part_editor = Some(PartEditor {
+            symbol,
+            name: if symbol {
+                "meu símbolo"
+            } else {
+                "MINHA-PEGADA"
+            }
+            .into(),
+            prefix: if symbol { "U" } else { "J" }.into(),
+            tags: if symbol {
+                "meu símbolo custom"
+            } else {
+                "minha pegada custom"
+            }
+            .into(),
+            value: if symbol { "1" } else { "" }.into(),
+            glyph: Symbol::Ic,
+            pads,
+            msg: None,
+        });
+    }
+
+    /// Validates and stores the editor's part in `Dev/biblioteca.json`.
+    fn save_part_editor(&mut self, root: &Path, ed: &PartEditor) -> Result<String, String> {
+        let name = ed.name.trim().to_string();
+        if ed.symbol {
+            self.user_library.add_symbol(board_lib::CustomSymbol {
+                name: name.clone(),
+                symbol: ed.glyph,
+                tags: ed.tags.trim().to_string(),
+                value: ed.value.trim().to_string(),
+            })?;
+        } else {
+            self.user_library
+                .add_footprint(board_lib::CustomFootprint {
+                    name: name.clone(),
+                    prefix: ed.prefix.trim().to_string(),
+                    tags: ed.tags.trim().to_string(),
+                    pads: ed.pads.clone(),
+                })?;
+        }
+        self.user_library.save(root)?;
+        self.pcb_touch();
+        self.pcb_save_now(root);
+        Ok(if ed.symbol {
+            format!("símbolo {name} salvo em Dev/biblioteca.json.")
+        } else {
+            format!(
+                "pegada {name} ({} pads) salva em Dev/biblioteca.json.",
+                ed.pads.len()
+            )
+        })
+    }
+
+    fn sheet_part_editor(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
+        let Some(mut ed) = self.part_editor.take() else {
+            return;
+        };
+        let mut save = false;
+        let mut close = false;
+        let mut add_pad = false;
+        let mut remove_pad: Option<usize> = None;
+        let title = if ed.symbol {
+            "novo símbolo"
+        } else {
+            "nova pegada"
+        };
+        egui::Window::new(title)
+            .id(egui::Id::unique("pcb-part-editor"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .fixed_size([560.0, 440.0])
+            .frame(sheet_frame(p))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(title)
+                        .font(kit::medium(14.0))
+                        .color(p.text),
+                );
+                ui.label(
+                    egui::RichText::new(if ed.symbol {
+                        "entra em Dev/biblioteca.json com um glifo embutido e valor padrão"
+                    } else {
+                        "pads em mm, relativos à âncora; guarda posição, tamanho e redondez"
+                    })
+                    .size(9.5)
+                    .color(p.muted),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("nome").size(10.0).color(p.faint));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.name)
+                            .desired_width(160.0)
+                            .hint_text("nome único na biblioteca"),
+                    );
+                    if ed.symbol {
+                        ui.label(egui::RichText::new("valor").size(10.0).color(p.faint));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ed.value)
+                                .desired_width(70.0)
+                                .hint_text("1k"),
+                        );
+                    } else {
+                        ui.label(egui::RichText::new("prefixo").size(10.0).color(p.faint));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ed.prefix)
+                                .desired_width(54.0)
+                                .hint_text("J"),
+                        );
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("tags").size(10.0).color(p.faint));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ed.tags)
+                            .desired_width(360.0)
+                            .hint_text("busca: conector, 2 pinos…"),
+                    );
+                });
+                ui.add_space(6.0);
+                if ed.symbol {
+                    kit::section(ui, "glifo embutido", p);
+                    ui.horizontal_wrapped(|ui| {
+                        for (sym, label) in [
+                            (Symbol::Resistor, "resistor"),
+                            (Symbol::Capacitor, "capacitor"),
+                            (Symbol::Inductor, "indutor"),
+                            (Symbol::Diode, "diodo"),
+                            (Symbol::Led, "led"),
+                            (Symbol::Source, "fonte"),
+                            (Symbol::Ground, "terra"),
+                            (Symbol::Ic, "ci"),
+                            (Symbol::Transistor, "npn"),
+                            (Symbol::Pnp, "pnp"),
+                            (Symbol::Crystal, "cristal"),
+                            (Symbol::Connector, "conector"),
+                        ] {
+                            if kit::chip(ui, None, label, ed.glyph == sym, p).clicked() {
+                                ed.glyph = sym;
+                            }
+                        }
+                    });
+                    let comp = Comp {
+                        reference: if ed.prefix.trim().is_empty() {
+                            ed.glyph.label().into()
+                        } else {
+                            ed.prefix.clone()
+                        },
+                        value: ed.value.clone(),
+                        symbol: ed.glyph,
+                        x: 60.0,
+                        y: 40.0,
+                        rotation: 0,
+                        footprint: String::new(),
+                    };
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 110.0),
+                        Sense::hover(),
+                    );
+                    ui.painter().rect_filled(rect, 4.0, canvas_dark());
+                    draw_symbol(ui.painter(), &comp, rect, 3.0, p.text);
+                } else {
+                    kit::section(ui, "pads", p);
+                    egui::ScrollArea::vertical()
+                        .id_salt("pcb-part-pads")
+                        .max_height(190.0)
+                        .show(ui, |ui| {
+                            for (i, pad) in ed.pads.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!("#{}", i + 1))
+                                            .monospace()
+                                            .size(9.5)
+                                            .color(p.faint),
+                                    );
+                                    for (label, val) in [
+                                        ("x", &mut pad.x),
+                                        ("y", &mut pad.y),
+                                        ("w", &mut pad.w),
+                                        ("h", &mut pad.h),
+                                    ] {
+                                        ui.label(
+                                            egui::RichText::new(label).size(9.0).color(p.faint),
+                                        );
+                                        ui.add(
+                                            egui::DragValue::new(val)
+                                                .speed(0.1)
+                                                .range(-100.0..=100.0)
+                                                .fixed_decimals(2),
+                                        );
+                                    }
+                                    ui.checkbox(&mut pad.round, "redondo");
+                                    if kit::quiet(ui, Some(icons::TRASH_2), "remover", p).clicked()
+                                    {
+                                        remove_pad = Some(i);
+                                    }
+                                });
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        if kit::quiet(ui, Some(icons::PLUS), "adicionar pad", p).clicked() {
+                            add_pad = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{} pad(s)", ed.pads.len()))
+                                .size(9.5)
+                                .color(p.faint),
+                        );
+                    });
+                    // mini preview
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 86.0),
+                        Sense::hover(),
+                    );
+                    ui.painter().rect_filled(rect, 4.0, canvas_dark());
+                    if !ed.pads.is_empty() {
+                        let (mut x0, mut y0, mut x1, mut y1) =
+                            (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                        for pad in &ed.pads {
+                            x0 = x0.min(pad.x - pad.w / 2.0);
+                            y0 = y0.min(pad.y - pad.h / 2.0);
+                            x1 = x1.max(pad.x + pad.w / 2.0);
+                            y1 = y1.max(pad.y + pad.h / 2.0);
+                        }
+                        let span_x = (x1 - x0).max(1.0);
+                        let span_y = (y1 - y0).max(1.0);
+                        let s = ((rect.width() - 24.0) / span_x)
+                            .min((rect.height() - 16.0) / span_y)
+                            .min(16.0);
+                        let cx = (x0 + x1) / 2.0;
+                        let cy = (y0 + y1) / 2.0;
+                        for pad in &ed.pads {
+                            let c = rect.center() + Vec2::new((pad.x - cx) * s, (pad.y - cy) * s);
+                            let sz = egui::vec2((pad.w * s).max(2.0), (pad.h * s).max(2.0));
+                            if pad.round {
+                                ui.painter()
+                                    .circle_filled(c, sz.x.min(sz.y) / 2.0, p.accent);
+                            } else {
+                                ui.painter().rect_filled(
+                                    Rect::from_center_size(c, sz),
+                                    1.0,
+                                    p.accent,
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some(msg) = &ed.msg {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(msg).size(9.5).color(p.error));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if kit::primary(ui, "salvar na biblioteca", p).clicked() {
+                        save = true;
+                    }
+                    if kit::quiet(ui, None, "cancelar", p).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hint(ui, "esc", "fechar", p);
+                    });
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        if let Some(i) = remove_pad {
+            if i < ed.pads.len() {
+                ed.pads.remove(i);
+            }
+        }
+        if add_pad {
+            ed.pads.push(board_lib::PadSpec {
+                x: 0.0,
+                y: 0.0,
+                w: 1.6,
+                h: 1.6,
+                round: true,
+            });
+        }
+        if save {
+            match self.save_part_editor(root, &ed) {
+                Ok(msg) => {
+                    self.remember_library(&ed.name);
+                    self.save_pcb_prefs(root);
+                    self.status = Some(msg);
+                    close = true;
+                }
+                Err(e) => {
+                    ed.msg = Some(e);
+                }
+            }
+        }
+        if !close {
+            self.part_editor = Some(ed);
+        }
+    }
+
+    fn sheet_external_change(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
+        let Some(ch) = self.external_change.clone() else {
+            return;
+        };
+        let mut reload = false;
+        let mut keep = false;
+        egui::Window::new("arquivo mudou no disco")
+            .id(egui::Id::unique("pcb-external-change"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .fixed_size([540.0, 310.0])
+            .frame(sheet_frame(p))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("arquivo mudou no disco")
+                        .font(kit::medium(14.0))
+                        .color(p.text),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!("mudou fora do app: {}", ch.files.join(", ")))
+                        .size(10.5)
+                        .color(ui_warn(p)),
+                );
+                ui.add_space(6.0);
+                if let Some(pcb) = &ch.pcb {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "placa: {} · {} pegadas · {} trilhas · {} vias",
+                            pcb.name,
+                            pcb.footprints.len(),
+                            pcb.tracks.len(),
+                            pcb.vias.len()
+                        ))
+                        .size(10.0)
+                        .color(p.text),
+                    );
+                }
+                if let Some(sch) = &ch.schematic {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "esquema: {} componentes · {} fios · {} rótulos",
+                            sch.comps.len(),
+                            sch.wires.len(),
+                            sch.labels.len()
+                        ))
+                        .size(10.0)
+                        .color(p.text),
+                    );
+                }
+                if let Some(rules) = &ch.rules {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "regras: clearance {:.2} mm · {} exclusões",
+                            rules.clearance,
+                            rules.exclusions.len()
+                        ))
+                        .size(10.0)
+                        .color(p.text),
+                    );
+                }
+                for e in &ch.errors {
+                    ui.label(
+                        egui::RichText::new(format!("! {e}"))
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "recarregar substitui o que está no app pelo que está no disco (entra no undo). manter o meu ignora esta mudança até a próxima alteração no disco.",
+                    )
+                    .size(9.5)
+                    .color(p.faint),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let clicked = ui
+                        .add_enabled_ui(ch.errors.is_empty(), |ui| {
+                            kit::primary(ui, "recarregar do disco", p).clicked()
+                        })
+                        .inner;
+                    if clicked {
+                        reload = true;
+                    }
+                    if kit::button(ui, Some(icons::X), "manter o meu", p).clicked() {
+                        keep = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hint(ui, "esc", "manter o meu", p);
+                    });
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    keep = true;
+                }
+            });
+        if reload {
+            self.reload_external_change(root);
+        }
+        if keep {
+            self.keep_external_change();
+        }
     }
 
     fn sheet_new_project(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
@@ -823,7 +1834,7 @@ impl Dev {
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([420.0, 210.0])
+            .fixed_size([440.0, 270.0])
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -842,6 +1853,20 @@ impl Dev {
                     .color(p.faint),
                 );
                 ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("modelo").size(10.5).color(p.faint));
+                    for (i, label) in [
+                        (0u8, "vazio"),
+                        (1, "divisor"),
+                        (2, "fonte"),
+                        (3, "filtro RC"),
+                    ] {
+                        if kit::chip(ui, None, label, self.new_template == i, p).clicked() {
+                            self.new_template = i;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("nome").size(10.5).color(p.faint));
                     ui.add(
@@ -860,9 +1885,29 @@ impl Dev {
                     ui.add(egui::TextEdit::singleline(&mut self.new_h).desired_width(60.0));
                     ui.label(egui::RichText::new("mm").size(10.0).color(p.faint));
                 });
+                let w_ok: Option<f32> = self.new_w.trim().parse().ok();
+                let h_ok: Option<f32> = self.new_h.trim().parse().ok();
+                let dims_ok = w_ok.is_some_and(|w| (20.0..=1000.0).contains(&w))
+                    && h_ok.is_some_and(|h| (20.0..=1000.0).contains(&h));
+                if w_ok.is_none() || h_ok.is_none() {
+                    ui.label(
+                        egui::RichText::new("largura e altura precisam ser números em mm.")
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                } else if !dims_ok {
+                    ui.label(
+                        egui::RichText::new("use medidas entre 20 e 1000 mm.")
+                            .size(9.5)
+                            .color(p.error),
+                    );
+                }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    if kit::primary(ui, "criar", p).clicked() {
+                    let clicked = ui
+                        .add_enabled_ui(dims_ok, |ui| kit::primary(ui, "criar", p).clicked())
+                        .inner;
+                    if clicked {
                         create = true;
                     }
                     if kit::quiet(ui, None, "cancelar", p).clicked() {
@@ -876,7 +1921,7 @@ impl Dev {
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if dims_ok && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     create = true;
                 }
             });
@@ -902,6 +1947,12 @@ impl Dev {
                     self.clear_undo();
                     self.schematic = Schematic::default();
                     self.pcb = Pcb::new(&name, w, h);
+                    if self.new_template != 0 {
+                        self.schematic = template_schematic(self.new_template);
+                        let templates = board_lib::template_map(&self.user_library);
+                        let _ = self.pcb.sync_from_schematic(&self.schematic, &templates);
+                        self.sch_dirty = false;
+                    }
                     self.pcb_rel = Some("Dev/placa.json".into());
                     self.solution = None;
                     self.circuit_error = None;
@@ -972,7 +2023,7 @@ impl Dev {
                     .show(ui, |ui| {
                         for c in &report.changes {
                             let (mark, col) = match c.kind {
-                                techne_core::eda::SyncKind::Added => ("+", ok_color()),
+                                techne_core::eda::SyncKind::Added => ("+", ui_ok(p)),
                                 techne_core::eda::SyncKind::Updated => ("~", p.accent_strong),
                                 techne_core::eda::SyncKind::Removed => ("−", p.error),
                                 techne_core::eda::SyncKind::Kept => ("·", p.faint),
@@ -994,7 +2045,7 @@ impl Dev {
                             ui.label(
                                 egui::RichText::new(format!("! {w}"))
                                     .size(9.5)
-                                    .color(warn_color()),
+                                    .color(ui_warn(p)),
                             );
                         }
                         if report
@@ -1082,7 +2133,7 @@ impl Dev {
                             ui.label(
                                 egui::RichText::new(format!("! {w}"))
                                     .size(9.5)
-                                    .color(warn_color()),
+                                    .color(ui_warn(p)),
                             );
                         }
                         for u in &report.unsupported {
@@ -1134,6 +2185,9 @@ impl Dev {
         let mut export = false;
         let mut close = false;
         let mut open = false;
+        let mut view = false;
+        let mut ibom = false;
+        let mut problems = false;
         let errors = self.drc_report.errors();
         let items = fab::preflight(&self.pcb, errors);
         let all_ok = items.iter().all(|i| i.ok);
@@ -1177,7 +2231,7 @@ impl Dev {
                             egui::RichText::new(if it.ok { "✓" } else { "!" })
                                 .monospace()
                                 .size(10.5)
-                                .color(if it.ok { ok_color() } else { p.error }),
+                                .color(if it.ok { ui_ok(p) } else { p.error }),
                         );
                         ui.label(
                             egui::RichText::new(&it.label).size(10.5).color(p.text),
@@ -1208,7 +2262,7 @@ impl Dev {
                         p,
                     );
                     for w in &rep.warnings {
-                        ui.label(egui::RichText::new(format!("! {w}")).size(9.5).color(warn_color()));
+                        ui.label(egui::RichText::new(format!("! {w}")).size(9.5).color(ui_warn(p)));
                     }
                 }
                 if !all_ok {
@@ -1217,16 +2271,38 @@ impl Dev {
                             "há pendências no pré-voo; exportar mesmo assim grava o aviso no manifest.json.",
                         )
                         .size(9.5)
-                        .color(warn_color()),
+                        .color(ui_warn(p)),
                     );
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let label = if all_ok { "exportar tudo" } else { "exportar mesmo assim" };
-                    if kit::primary(ui, label, p).clicked() {
-                        export = true;
+                    if all_ok {
+                        if kit::primary(ui, "exportar tudo", p).clicked() {
+                            export = true;
+                        }
+                    } else {
+                        if kit::primary(ui, "ver problemas", p).clicked() {
+                            problems = true;
+                        }
+                        if kit::button(ui, Some(icons::DOWNLOAD), "exportar mesmo assim", p)
+                            .on_hover_text(
+                                "grava também com pendências; o aviso fica no manifest.json",
+                            )
+                            .clicked()
+                        {
+                            export = true;
+                        }
+                    }
+                    if kit::button(ui, Some(icons::TABLE), "iBOM HTML", p)
+                        .on_hover_text("BOM interativa offline em Dev/fabricacao/<slug>/ibom.html")
+                        .clicked()
+                    {
+                        ibom = true;
                     }
                     if report.is_some() {
+                        if kit::button(ui, Some(icons::IMAGE), "ver Gerbers", p).clicked() {
+                            view = true;
+                        }
                         if kit::button(ui, Some(icons::FOLDER_OPEN), "abrir pasta", p).clicked() {
                             open = true;
                         }
@@ -1258,8 +2334,342 @@ impl Dev {
         if open {
             open_folder(&root.join(&dir_rel));
         }
+        if ibom {
+            match fab::write_ibom(root, &self.pcb, &self.montagem) {
+                Ok(rel) => self.status = Some(format!("iBOM salvo em {rel}")),
+                Err(e) => self.status = Some(format!("não consegui exportar o iBOM: {e}")),
+            }
+        }
+        if problems {
+            self.fab_open = false;
+            self.inspector_tab = 3;
+            self.recompute_checks();
+        }
+        if view {
+            self.fab_open = false;
+            self.open_gerber(root);
+        }
         if close {
             self.fab_open = false;
+        }
+    }
+
+    // ── visualizador Gerber + conferência independente ─────────────────────
+    pub(super) fn open_gerber(&mut self, root: &Path) {
+        let slug = techne_core::techne::slug(&self.pcb.name);
+        let dir = root.join("Dev/fabricacao").join(&slug);
+        self.gerber_open = true;
+        self.gerber_msg = None;
+        self.gerber_verify = None;
+        match techne_core::eda::gerber::load_fab_dir(&dir) {
+            Ok((layers, drills)) => {
+                self.gerber_visible = vec![true; layers.len()];
+                self.gerber_layers = layers;
+                self.gerber_drills = drills;
+                self.gerber_zoom = 1.0;
+                self.gerber_pan = Vec2::ZERO;
+                match techne_core::eda::gerber::verify_dir(&dir, &self.pcb) {
+                    Ok(rep) => self.gerber_verify = Some(rep),
+                    Err(e) => self.gerber_msg = Some(format!("conferência indisponível: {e}")),
+                }
+            }
+            Err(e) => {
+                self.gerber_layers.clear();
+                self.gerber_drills.clear();
+                self.gerber_visible.clear();
+                self.gerber_msg = Some(e);
+            }
+        }
+    }
+
+    fn gerber_sheet(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
+        let mut close = false;
+        let mut reload = false;
+        let mut toggle: Option<usize> = None;
+        let slug = techne_core::techne::slug(&self.pcb.name);
+        let dir_rel = format!("Dev/fabricacao/{slug}");
+        let (ox, oy) = self.pcb.origin;
+        let (bw, bh) = (self.pcb.width, self.pcb.height);
+        let mut zoom = self.gerber_zoom;
+        let mut pan = self.gerber_pan;
+        let layers = &self.gerber_layers;
+        let drills = &self.gerber_drills;
+        let visible = &self.gerber_visible;
+        let show_drills = self.gerber_show_drills;
+        let verify = self.gerber_verify.as_ref();
+        let msg = self.gerber_msg.as_ref();
+        egui::Window::new("visualizador Gerber")
+            .id(egui::Id::unique("pcb-gerber-viewer"))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .fixed_size([820.0, 650.0])
+            .frame(sheet_frame(p))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("visualizador Gerber")
+                        .font(kit::medium(14.0))
+                        .color(p.text),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{dir_rel}/ · F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts e furos.drl"
+                    ))
+                    .size(9.5)
+                    .color(p.muted),
+                );
+                if let Some(e) = msg {
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new(e).size(10.5).color(ui_warn(p)));
+                }
+                if layers.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "exporte o pacote de fabricação antes de abrir o visualizador.",
+                        )
+                        .size(10.5)
+                        .color(p.muted),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if kit::quiet(ui, None, "fechar", p).clicked() {
+                            close = true;
+                        }
+                    });
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        close = true;
+                    }
+                    return;
+                }
+                ui.add_space(4.0);
+                // layer toggles
+                ui.horizontal_wrapped(|ui| {
+                    for (i, l) in layers.iter().enumerate() {
+                        let on = visible.get(i).copied().unwrap_or(false);
+                        let name = l.name.as_str();
+                        let col = gerber_color(l.kind());
+                        let label = format!("{name} · {} flashes · {} traços", l.flashes.len(), l.strokes.len());
+                        let resp = kit::chip(ui, None, &label, on, p);
+                        // color swatch over the chip
+                        ui.painter().circle_filled(
+                            resp.rect.left_top() + Vec2::new(8.0, 8.0),
+                            3.0,
+                            col,
+                        );
+                        if resp.clicked() {
+                            toggle = Some(i);
+                        }
+                    }
+                    if kit::chip(
+                        ui,
+                        None,
+                        &format!("furos · {}", drills.len()),
+                        show_drills,
+                        p,
+                    )
+                    .clicked()
+                    {
+                        self.gerber_show_drills = !show_drills;
+                    }
+                });
+                ui.add_space(4.0);
+                // board canvas
+                let size = egui::vec2(ui.available_width(), 340.0);
+                let (resp, painter) = ui.allocate_painter(size, Sense::drag());
+                let rect = resp.rect;
+                painter.rect_filled(rect, 4.0, canvas_dark());
+                let clip = painter.with_clip_rect(rect.intersect(ui.clip_rect()));
+                let s = fit_scale(rect, bw, bh, zoom);
+                let center = rect.center() + pan;
+                let to_screen = |gx: f32, gy: f32| -> Pos2 {
+                    Pos2::new(
+                        center.x + (gx - (ox + bw / 2.0)) * s,
+                        center.y - (gy - (oy + bh / 2.0)) * s,
+                    )
+                };
+                // board background / outline
+                clip.rect_filled(
+                    Rect::from_center_size(center, egui::vec2(bw * s, bh * s)),
+                    0.0,
+                    board_bg(),
+                );
+                for (i, l) in layers.iter().enumerate() {
+                    if !visible.get(i).copied().unwrap_or(false) {
+                        continue;
+                    }
+                    let col = gerber_color(l.kind());
+                    let stroke_col = match l.kind() {
+                        "mask_top" | "mask_bottom" => col.gamma_multiply(0.55),
+                        _ => col,
+                    };
+                    for stroke in &l.strokes {
+                        let a = to_screen(stroke.a.0, stroke.a.1);
+                        let b = to_screen(stroke.b.0, stroke.b.1);
+                        clip.line_segment(
+                            [a, b],
+                            Stroke::new((stroke.diameter * s).max(1.0), stroke_col),
+                        );
+                    }
+                    for region in &l.regions {
+                        if region.points.len() < 3 {
+                            continue;
+                        }
+                        let pts: Vec<Pos2> = region
+                            .points
+                            .iter()
+                            .map(|q| to_screen(q.0, q.1))
+                            .collect();
+                        let fill = col.gamma_multiply(0.45);
+                        clip.add(egui::Shape::convex_polygon(
+                            pts.clone(),
+                            fill,
+                            Stroke::new(0.6_f32, col),
+                        ));
+                        clip.add(egui::Shape::closed_line(pts, Stroke::new(0.5_f32, col)));
+                    }
+                    for f in &l.flashes {
+                        let c = to_screen(f.x, f.y);
+                        match f.aperture {
+                            techne_core::eda::gerber::Aperture::Circle(d) => {
+                                clip.circle_filled(c, (d / 2.0 * s).max(0.8), col);
+                            }
+                            techne_core::eda::gerber::Aperture::Rect { w, h } => {
+                                let r = Rect::from_center_size(
+                                    c,
+                                    egui::vec2((w * s).max(1.0), (h * s).max(1.0)),
+                                );
+                                clip.rect_filled(r, 0.0, col);
+                            }
+                        }
+                    }
+                }
+                if show_drills {
+                    for d in drills {
+                        let c = to_screen(d.x, d.y);
+                        let r = (d.diameter / 2.0 * s).max(0.8);
+                        clip.circle_filled(c, r, canvas_dark());
+                        clip.circle_stroke(c, r, Stroke::new(0.6_f32, pad_color()));
+                    }
+                }
+                // canvas interactions: drag pan, wheel zoom at centre
+                if resp.dragged_by(egui::PointerButton::Primary) {
+                    pan += resp.drag_delta();
+                }
+                if resp.hovered() {
+                    let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                    if dy.abs() > 0.0 {
+                        zoom = (zoom * (dy * 0.0025).exp()).clamp(0.3, 30.0);
+                    }
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "arraste: pan · roda: zoom · clique no nome da camada para mostrar/ocultar · esc: fechar",
+                    )
+                    .size(9.0)
+                    .color(p.faint),
+                );
+                ui.add_space(4.0);
+                // verification report
+                kit::section(ui, "conferência Gerber + furos × netlist", p);
+                if let Some(rep) = verify {
+                    let col = match rep.verdict.as_str() {
+                        "ok" => ui_ok(p),
+                        "inconclusivo" => ui_warn(p),
+                        _ => p.error,
+                    };
+                    ui.label(
+                        egui::RichText::new(rep.summary())
+                            .monospace()
+                            .size(10.0)
+                            .color(col),
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(130.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for f in &rep.pads_missing {
+                                ui.label(
+                                    egui::RichText::new(format!("! pad sem flash: {f}"))
+                                        .size(9.5)
+                                        .color(p.error),
+                                );
+                            }
+                            for o in &rep.opens {
+                                ui.label(
+                                    egui::RichText::new(format!("! aberta: {o}"))
+                                        .size(9.5)
+                                        .color(p.error),
+                                );
+                            }
+                            for s in &rep.shorts {
+                                ui.label(
+                                    egui::RichText::new(format!("! curto: {s}"))
+                                        .size(9.5)
+                                        .color(p.error),
+                                );
+                            }
+                            for w in &rep.warnings {
+                                ui.label(
+                                    egui::RichText::new(format!("? {w}"))
+                                        .size(9.5)
+                                        .color(ui_warn(p)),
+                                );
+                            }
+                            for n in &rep.notes {
+                                ui.label(
+                                    egui::RichText::new(n).size(9.0).color(p.faint),
+                                );
+                            }
+                        });
+                    if !rep.pads_missing.is_empty()
+                        || !rep.opens.is_empty()
+                        || !rep.shorts.is_empty()
+                    {
+                        ui.label(
+                            egui::RichText::new(
+                                "a conferência lê os Gerbers e refaz o cobre (flashes, traços, furos) contra os pads/redes da placa; não é prova formal e regiões/arcos são aproximados.",
+                            )
+                            .size(9.0)
+                            .color(p.faint),
+                        );
+                    }
+                } else if msg.is_none() {
+                    ui.label(
+                        egui::RichText::new("sem relatório de conferência").size(9.5).color(p.faint),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if kit::button(ui, Some(icons::UNDO_2), "recarregar do disco", p).clicked() {
+                        reload = true;
+                    }
+                    if kit::quiet(ui, None, "fechar", p).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hint(ui, "esc", "fechar", p);
+                    });
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        if let Some(i) = toggle {
+            if let Some(v) = self.gerber_visible.get_mut(i) {
+                *v = !*v;
+            }
+        }
+        if !layers.is_empty() {
+            self.gerber_zoom = zoom;
+            self.gerber_pan = pan;
+        }
+        if reload {
+            self.open_gerber(root);
+        }
+        if close {
+            self.gerber_open = false;
         }
     }
 
@@ -1324,6 +2734,7 @@ impl Dev {
         self.schematic = snap.schematic;
         self.pcb = snap.pcb;
         self.drc_rules = snap.rules;
+        self.montagem = snap.montagem;
         self.sanitize_selection();
         self.pcb_touch();
     }
@@ -1523,8 +2934,8 @@ impl Dev {
             full.min,
             egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
         );
-        let rail_w = 34.0;
-        let side_w = 304.0;
+        let rail_w = 40.0;
+        let side_w = 328.0;
         let rail = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
         let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
         let canvas = egui::Rect::from_min_max(
@@ -1575,7 +2986,7 @@ impl Dev {
             self.wire_base = None;
         }
 
-        painter.rect_filled(canvas, 4.0, p.code_bg);
+        painter.rect_filled(canvas, 4.0, canvas_dark());
         // focus request from palette/finding
         if let Some((fx, fy)) = self.focus_sch.take() {
             center_on(
@@ -1631,7 +3042,7 @@ impl Dev {
 
         // grid
         if self.show_grid {
-            let grid = Color32::from_rgba_unmultiplied(p.faint.r(), p.faint.g(), p.faint.b(), 42);
+            let grid = Color32::from_rgba_unmultiplied(0xb8, 0xc2, 0xb4, 26);
             let (x0, y0) = to_world(
                 canvas,
                 120.0,
@@ -1669,7 +3080,7 @@ impl Dev {
         for w in &self.schematic.wires {
             let a = to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, w.a);
             let b = to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, w.b);
-            clip.line_segment([a, b], Stroke::new(1.4_f32, wire_color()));
+            clip.line_segment([a, b], Stroke::new(1.4_f32, canvas_sch_wire()));
         }
         // labels
         for (i, l) in self.schematic.labels.iter().enumerate() {
@@ -1680,16 +3091,24 @@ impl Dev {
                 Align2::LEFT_BOTTOM,
                 &l.text,
                 FontId::monospace(9.5),
-                if selected { p.accent_strong } else { p.accent },
+                if selected {
+                    canvas_selected()
+                } else {
+                    canvas_label()
+                },
             );
             if selected {
-                clip.circle_stroke(pos, 4.0, Stroke::new(1.2_f32, p.accent_strong));
+                clip.circle_stroke(pos, 4.0, Stroke::new(1.2_f32, canvas_selected()));
             }
         }
         // components
         for (i, c) in self.schematic.comps.iter().enumerate() {
             let selected = self.sel_comp == Some(i);
-            let color = if selected { p.accent_strong } else { p.text };
+            let color = if selected {
+                canvas_selected()
+            } else {
+                canvas_ref()
+            };
             draw_symbol(&clip, c, shifted, self.sch_zoom, color);
             let center = to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, (c.x, c.y));
             let off = 5.0 * s + 4.0;
@@ -1734,11 +3153,28 @@ impl Dev {
                     {
                         let pos =
                             to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, (x, y));
-                        clip.circle_stroke(pos, 4.0, Stroke::new(1.4_f32, p.accent_strong));
+                        clip.circle_stroke(pos, 4.0, Stroke::new(1.4_f32, canvas_selected()));
                     }
                 }
             }
         }
+        if self.schematic.comps.is_empty() {
+            clip.text(
+                canvas.center() - Vec2::new(0.0, 10.0),
+                Align2::CENTER_CENTER,
+                "esquema vazio",
+                FontId::proportional(16.0),
+                canvas_ref(),
+            );
+            clip.text(
+                canvas.center() + Vec2::new(0.0, 14.0),
+                Align2::CENTER_CENTER,
+                "A abre a biblioteca · ⌘K busca comandos",
+                FontId::proportional(10.5),
+                canvas_airwire(),
+            );
+        }
+
         // pointer world
         let cursor_pos = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
         let mut cursor_mm = None;
@@ -1761,15 +3197,10 @@ impl Dev {
                         rotation: 0,
                         footprint: String::new(),
                     };
-                    let ghost = Color32::from_rgba_unmultiplied(
-                        p.accent.r(),
-                        p.accent.g(),
-                        p.accent.b(),
-                        170,
-                    );
+                    let ghost = Color32::from_rgba_unmultiplied(0xff, 0xd1, 0x66, 170);
                     draw_symbol(&clip, &tmp, shifted, self.sch_zoom, ghost);
                     let pos = to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, m);
-                    clip.circle_stroke(pos, 2.5, Stroke::new(1.2_f32, p.accent_strong));
+                    clip.circle_stroke(pos, 2.5, Stroke::new(1.2_f32, canvas_selected()));
                 }
                 SchTool::Label => {
                     let text = self.label_text.trim();
@@ -1780,7 +3211,7 @@ impl Dev {
                             Align2::LEFT_BOTTOM,
                             text,
                             FontId::monospace(9.5),
-                            p.accent,
+                            canvas_label(),
                         );
                     }
                 }
@@ -1792,9 +3223,9 @@ impl Dev {
                                 to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, w[0]);
                             let b =
                                 to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, w[1]);
-                            clip.line_segment([a, b], Stroke::new(1.2_f32, p.accent_strong));
+                            clip.line_segment([a, b], Stroke::new(1.2_f32, canvas_selected()));
                         }
-                        clip.circle_stroke(pos, 3.0, Stroke::new(1.0_f32, p.accent_strong));
+                        clip.circle_stroke(pos, 3.0, Stroke::new(1.0_f32, canvas_selected()));
                     }
                 }
                 _ => {}
@@ -1803,17 +3234,17 @@ impl Dev {
         // finding marker
         if let Some((fx, fy, label)) = &self.finding_marker {
             let pos = to_screen(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, (*fx, *fy));
-            clip.circle_stroke(pos, 10.0, Stroke::new(1.6_f32, p.error));
+            clip.circle_stroke(pos, 10.0, Stroke::new(1.6_f32, canvas_error()));
             clip.line_segment(
                 [pos + Vec2::new(-14.0, 0.0), pos + Vec2::new(14.0, 0.0)],
-                Stroke::new(0.8_f32, p.error),
+                Stroke::new(0.8_f32, canvas_error()),
             );
             clip.text(
                 pos + Vec2::new(14.0, -12.0),
                 Align2::LEFT_BOTTOM,
                 label,
                 FontId::proportional(9.0),
-                p.error,
+                canvas_error(),
             );
         }
 
@@ -2159,6 +3590,7 @@ impl Dev {
         // toolbar
         let mut set_layer: Option<Layer> = None;
         let mut open_lib = false;
+        let mut open_preview = false;
         let mut prefs_changed = false;
         let mut new_tool: Option<PcbTool> = None;
         ui.horizontal_wrapped(|ui| {
@@ -2200,11 +3632,18 @@ impl Dev {
             if kit::chip(ui, Some(icons::LIBRARY), "adicionar pegada", false, p).clicked() {
                 open_lib = true;
             }
+            ui.separator();
+            if kit::chip(ui, Some(icons::IMAGE), "prévia real", false, p)
+                .on_hover_text("pré-visualização 2D/3D da placa e exportação de fabricação (⌘⇧P)")
+                .clicked()
+            {
+                open_preview = true;
+            }
             if let Some((name, _)) = &self.arm_fp {
                 ui.label(
                     egui::RichText::new(format!("colocando {name} · esc cancela"))
                         .size(9.5)
-                        .color(p.accent_strong),
+                        .color(canvas_selected()),
                 );
             }
             let _ = &mut new_tool;
@@ -2216,6 +3655,10 @@ impl Dev {
         }
         if open_lib {
             self.library_open = true;
+        }
+        if open_preview && !modal {
+            self.open_pcb_preview();
+            ui.ctx().request_repaint();
         }
         if prefs_changed {
             self.save_pcb_prefs(root);
@@ -2230,8 +3673,8 @@ impl Dev {
             full.min,
             egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
         );
-        let rail_w = 34.0;
-        let side_w = 304.0;
+        let rail_w = 40.0;
+        let side_w = 328.0;
         let rail = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
         let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
         let canvas = egui::Rect::from_min_max(
@@ -2283,7 +3726,7 @@ impl Dev {
             }
         }
 
-        painter.rect_filled(canvas, 4.0, p.code_bg);
+        painter.rect_filled(canvas, 4.0, canvas_dark());
         if let Some((fx, fy)) = self.focus_pcb.take() {
             center_on(
                 canvas,
@@ -2352,7 +3795,7 @@ impl Dev {
                 Stroke::new(
                     1.4_f32,
                     if self.show_edge {
-                        p.accent_strong
+                        canvas_selected()
                     } else {
                         board_bg()
                     },
@@ -2367,7 +3810,7 @@ impl Dev {
                 clip.rect_stroke(
                     rect,
                     2.0,
-                    Stroke::new(1.3_f32, p.accent_strong),
+                    Stroke::new(1.3_f32, canvas_selected()),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -2401,10 +3844,56 @@ impl Dev {
             clip.line_segment(
                 [pa, pb],
                 Stroke::new(
-                    if hot { 1.1 } else { 0.6 },
-                    if hot { p.accent_strong } else { p.faint },
+                    if hot { 1.2 } else { 0.7 },
+                    if hot {
+                        canvas_selected()
+                    } else {
+                        canvas_airwire()
+                    },
                 ),
             );
+        }
+
+        // footprint body outlines (silk hint) so pads read as one part
+        if self.show_refs {
+            for f in &self.pcb.footprints {
+                if let Some((x0, y0, x1, y1)) = footprint_bounds(f) {
+                    let m = 0.7;
+                    let a = to_screen(
+                        canvas,
+                        bw,
+                        bh,
+                        self.pcb_zoom,
+                        self.pcb_pan,
+                        (x0 - m, y0 - m),
+                    );
+                    let b = to_screen(
+                        canvas,
+                        bw,
+                        bh,
+                        self.pcb_zoom,
+                        self.pcb_pan,
+                        (x1 + m, y1 + m),
+                    );
+                    let selected = self
+                        .sel_fp
+                        .and_then(|i| self.pcb.footprints.get(i))
+                        .is_some_and(|sf| sf.reference == f.reference);
+                    clip.rect_stroke(
+                        Rect::from_two_pos(a, b),
+                        2.0,
+                        Stroke::new(
+                            if selected { 1.2 } else { 0.7 },
+                            if selected {
+                                canvas_selected()
+                            } else {
+                                Color32::from_rgba_unmultiplied(0xb8, 0xc2, 0xb4, 110)
+                            },
+                        ),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+            }
         }
 
         // pads
@@ -2432,7 +3921,7 @@ impl Dev {
                         let r = (pad.w.min(pad.h) / 2.0 * s).max(1.2);
                         clip.circle_filled(c, r, base_col);
                         if selected || net_hot {
-                            clip.circle_stroke(c, r + 1.0, Stroke::new(1.6_f32, p.accent_strong));
+                            clip.circle_stroke(c, r + 1.0, Stroke::new(1.6_f32, canvas_selected()));
                         }
                     } else {
                         clip.add(egui::Shape::convex_polygon(
@@ -2447,15 +3936,15 @@ impl Dev {
                                     0.6
                                 },
                                 if selected || net_hot {
-                                    p.accent_strong
+                                    canvas_selected()
                                 } else {
-                                    p.text
+                                    canvas_ref()
                                 },
                             ),
                         ));
                     }
                     if pad.kind != PadKind::Smd && pad.drill > 0.0 {
-                        clip.circle_filled(c, (pad.drill / 2.0 * s).max(1.0), p.code_bg);
+                        clip.circle_filled(c, (pad.drill / 2.0 * s).max(1.0), canvas_dark());
                     }
                 }
             }
@@ -2481,7 +3970,7 @@ impl Dev {
                 .as_deref()
                 .is_some_and(|n| n == t.net && !n.is_empty());
             if selected || net_hot {
-                clip.line_segment([a, b], Stroke::new(width + 3.0, p.accent_strong));
+                clip.line_segment([a, b], Stroke::new(width + 3.0, canvas_selected()));
             }
             clip.line_segment([a, b], Stroke::new(width, col));
         }
@@ -2496,9 +3985,9 @@ impl Dev {
             let r = (v.size / 2.0 * s).max(2.2);
             clip.circle_filled(c, r, pad_color());
             if selected || net_hot {
-                clip.circle_stroke(c, r + 1.2, Stroke::new(1.6_f32, p.accent_strong));
+                clip.circle_stroke(c, r + 1.2, Stroke::new(1.6_f32, canvas_selected()));
             }
-            clip.circle_filled(c, (v.drill / 2.0 * s).max(1.0), p.code_bg);
+            clip.circle_filled(c, (v.drill / 2.0 * s).max(1.0), canvas_dark());
         }
         // refs + footprint side fill hint
         if self.show_refs {
@@ -2512,10 +4001,31 @@ impl Dev {
                     c + Vec2::new(0.0, -3.0),
                     Align2::CENTER_BOTTOM,
                     &f.reference,
-                    FontId::proportional(9.0),
-                    if selected { p.accent_strong } else { p.text },
+                    FontId::proportional(9.5),
+                    if selected {
+                        canvas_selected()
+                    } else {
+                        canvas_ref()
+                    },
                 );
             }
+        }
+
+        if self.pcb.footprints.is_empty() {
+            clip.text(
+                canvas.center() - Vec2::new(0.0, 10.0),
+                Align2::CENTER_CENTER,
+                "placa vazia",
+                FontId::proportional(16.0),
+                canvas_ref(),
+            );
+            clip.text(
+                canvas.center() + Vec2::new(0.0, 14.0),
+                Align2::CENTER_CENTER,
+                "F8 traz as pegadas do esquema · B abre a biblioteca",
+                FontId::proportional(10.5),
+                canvas_airwire(),
+            );
         }
 
         // pointer / snapped world
@@ -2533,8 +4043,7 @@ impl Dev {
                 let (wx, wy) = to_world(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, pos);
                 let gx = snap(wx, 1.25);
                 let gy = snap(wy, 1.25);
-                let ghost =
-                    Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 150);
+                let ghost = Color32::from_rgba_unmultiplied(0xff, 0xd1, 0x66, 150);
                 for pad in &fp.pads {
                     let (dx, dy) = rot_xy(pad.x, pad.y, fp.rotation as f32);
                     let c = to_screen(
@@ -2554,7 +4063,7 @@ impl Dev {
                     Align2::CENTER_TOP,
                     format!("{name} (clique coloca)"),
                     FontId::proportional(9.5),
-                    p.accent_strong,
+                    canvas_selected(),
                 );
                 let _ = pos;
             }
@@ -2589,16 +4098,20 @@ impl Dev {
                         let pa = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, w[0]);
                         let pb = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, w[1]);
                         let col = if conflict.is_some() {
-                            p.error
+                            canvas_error()
                         } else {
-                            p.accent_strong
+                            canvas_selected()
                         };
                         clip.line_segment(
                             [pa, pb],
                             Stroke::new((self.track_width * s).max(1.5), col),
                         );
                     }
-                    let col = if conflict.is_some() { p.error } else { p.text };
+                    let col = if conflict.is_some() {
+                        canvas_error()
+                    } else {
+                        canvas_ref()
+                    };
                     let layer_txt = if self.pcb_layer == Layer::Top {
                         "F.Cu"
                     } else {
@@ -3153,6 +4666,524 @@ fn fp_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<usize> {
     best.map(|(_, i)| i)
 }
 
+// ── bancada multipainel (3D + placa + esquema) ──────────────────────────────
+fn split_panes(body: Rect) -> (Rect, Rect, Rect) {
+    let gap = 6.0;
+    let top_h = ((body.height() - gap) * 0.46).max(140.0);
+    let top = Rect::from_min_max(body.min, egui::pos2(body.max.x, body.min.y + top_h));
+    let bottom = Rect::from_min_max(egui::pos2(body.min.x, top.max.y + gap), body.max);
+    let half_w = (top.width() - gap) / 2.0;
+    let left = Rect::from_min_max(top.min, egui::pos2(top.min.x + half_w, top.max.y));
+    let right = Rect::from_min_max(egui::pos2(left.max.x + gap, top.min.y), top.max);
+    (left, right, bottom)
+}
+
+fn split_pane_frame(
+    painter: &egui::Painter,
+    rect: Rect,
+    title: &str,
+    hint: &str,
+    p: Palette,
+) -> Rect {
+    let head_h = 22.0;
+    painter.rect_filled(rect, 4.0, p.bg_secondary);
+    let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), head_h));
+    painter.rect_filled(head, 4.0, p.bg_active);
+    painter.text(
+        head.left_center() + Vec2::new(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(11.0),
+        p.text,
+    );
+    painter.text(
+        head.right_center() - Vec2::new(8.0, 0.0),
+        Align2::RIGHT_CENTER,
+        hint,
+        FontId::proportional(9.0),
+        p.faint,
+    );
+    Rect::from_min_max(
+        egui::pos2(rect.min.x + 2.0, head.max.y + 2.0),
+        egui::pos2(rect.max.x - 2.0, rect.max.y - 2.0),
+    )
+}
+
+impl Dev {
+    fn split_stage(&mut self, ui: &mut egui::Ui, _root: &Path, p: Palette, modal: bool) {
+        let blocked = modal || ui.ctx().any_popup_open();
+        let full = fill_rect(ui);
+        ui.painter().rect_filled(full, 0.0, p.bg);
+        let status_h = 22.0;
+        let body = Rect::from_min_max(
+            full.min,
+            egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 220.0)),
+        );
+        let (left, right, bottom) = split_panes(body);
+        let painter = ui.painter().clone();
+        let left_c = split_pane_frame(
+            &painter,
+            left,
+            "3d",
+            "arraste orbita · meio pan · roda zoom",
+            p,
+        );
+        let right_c = split_pane_frame(
+            &painter,
+            right,
+            "placa",
+            "clique seleciona · arraste pan · roda zoom",
+            p,
+        );
+        let bottom_c = split_pane_frame(
+            &painter,
+            bottom,
+            "esquema",
+            "clique seleciona · arraste pan · roda zoom",
+            p,
+        );
+
+        // selected reference shared by the three panes
+        let selected_ref: Option<String> = self
+            .sel_fp
+            .and_then(|i| self.pcb.footprints.get(i))
+            .map(|f| f.reference.clone())
+            .or_else(|| {
+                self.sel_comp
+                    .and_then(|i| self.schematic.comps.get(i))
+                    .map(|c| c.reference.clone())
+            })
+            .or_else(|| self.montagem_sel.clone());
+
+        // ── 3D pane ─────────────────────────────────────────────────────
+        {
+            let resp = ui.interact(left_c, egui::Id::unique("pcb-split-3d"), Sense::drag());
+            if !blocked && resp.hovered() {
+                let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                if dy.abs() > 0.0 {
+                    self.split_3d_zoom =
+                        (self.split_3d_zoom * (dy * 0.0025).exp()).clamp(0.3, 12.0);
+                }
+            }
+            if !blocked && resp.dragged_by(egui::PointerButton::Primary) {
+                let d = resp.drag_delta();
+                self.split_3d_yaw += d.x * 0.5;
+                self.split_3d_pitch = (self.split_3d_pitch + d.y * 0.3).clamp(8.0, 82.0);
+            }
+            if !blocked && resp.dragged_by(egui::PointerButton::Middle) {
+                self.split_3d_pan += resp.drag_delta();
+            }
+            let clip = ui
+                .painter()
+                .with_clip_rect(left_c.intersect(ui.clip_rect()));
+            clip.rect_filled(left_c, 2.0, canvas_dark());
+            draw_assembly_3d(
+                &clip,
+                left_c,
+                &self.pcb,
+                &self.montagem,
+                selected_ref.as_deref(),
+                true,
+                self.split_3d_zoom,
+                self.split_3d_pan,
+                self.split_3d_yaw,
+                self.split_3d_pitch,
+                p,
+            );
+        }
+
+        // ── Board pane ─────────────────────────────────────────────────
+        {
+            let (bw, bh) = (self.pcb.width, self.pcb.height);
+            let resp = ui.interact(
+                right_c,
+                egui::Id::unique("pcb-split-board"),
+                Sense::click_and_drag(),
+            );
+            if !blocked && resp.hovered() {
+                let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                if dy.abs() > 0.0 {
+                    if let Some(pos) = resp.hover_pos() {
+                        zoom_at(
+                            right_c,
+                            bw,
+                            bh,
+                            &mut self.split_board_zoom,
+                            &mut self.split_board_pan,
+                            pos,
+                            dy,
+                        );
+                    }
+                }
+            }
+            if !blocked && resp.dragged_by(egui::PointerButton::Primary) {
+                self.split_board_pan += resp.drag_delta();
+            }
+            if !blocked && resp.dragged_by(egui::PointerButton::Middle) {
+                self.split_board_pan += resp.drag_delta();
+            }
+            if !blocked && resp.clicked() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let (wx, wy) = to_world(
+                        right_c,
+                        bw,
+                        bh,
+                        self.split_board_zoom,
+                        self.split_board_pan,
+                        pos,
+                    );
+                    let s = fit_scale(right_c, bw, bh, self.split_board_zoom);
+                    let tol = (1.1 / s.max(0.2)).clamp(0.35, 3.0);
+                    if let Some((fi, pi, _)) = pad_at(&self.pcb, (wx, wy), tol) {
+                        self.cross_select_fp(fi);
+                        self.sel_pad = Some((fi, pi));
+                    } else if let Some(fi) = fp_at(&self.pcb, (wx, wy), tol) {
+                        self.cross_select_fp(fi);
+                    } else {
+                        self.sel_fp = None;
+                        self.sel_comp = None;
+                        self.sel_pad = None;
+                        self.montagem_sel = None;
+                    }
+                }
+            }
+            let clip = ui
+                .painter()
+                .with_clip_rect(right_c.intersect(ui.clip_rect()));
+            clip.rect_filled(right_c, 2.0, canvas_dark());
+            let s = fit_scale(right_c, bw, bh, self.split_board_zoom);
+            let to_s = |x: f32, y: f32| {
+                to_screen(
+                    right_c,
+                    bw,
+                    bh,
+                    self.split_board_zoom,
+                    self.split_board_pan,
+                    (x, y),
+                )
+            };
+            // board copper/mask area
+            let outline = self.pcb.outline_points();
+            if outline.len() >= 3 {
+                let pts: Vec<Pos2> = outline.iter().map(|q| to_s(q.0, q.1)).collect();
+                clip.add(egui::Shape::convex_polygon(
+                    pts,
+                    board_bg(),
+                    Stroke::new(1.2_f32, canvas_outline()),
+                ));
+            } else {
+                let r = Rect::from_two_pos(to_s(0.0, 0.0), to_s(bw, bh));
+                clip.rect_filled(r, 2.0, board_bg());
+                clip.rect_stroke(
+                    r,
+                    2.0,
+                    Stroke::new(1.2_f32, canvas_outline()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            for f in &self.pcb.footprints {
+                if let Some((x0, y0, x1, y1)) = footprint_bounds(f) {
+                    let m = 0.7;
+                    let selected = selected_ref.as_deref() == Some(f.reference.as_str());
+                    clip.rect_stroke(
+                        Rect::from_two_pos(to_s(x0 - m, y0 - m), to_s(x1 + m, y1 + m)),
+                        2.0,
+                        Stroke::new(
+                            if selected { 1.2 } else { 0.7 },
+                            if selected {
+                                canvas_selected()
+                            } else {
+                                Color32::from_rgba_unmultiplied(0xb8, 0xc2, 0xb4, 110)
+                            },
+                        ),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+            }
+            // tracks
+            for t in &self.pcb.tracks {
+                let a = to_s(t.a.0, t.a.1);
+                let b = to_s(t.b.0, t.b.1);
+                let col = if t.layer == Layer::Top {
+                    copper_top()
+                } else {
+                    copper_bottom()
+                };
+                clip.line_segment([a, b], Stroke::new((t.width * s).max(1.2), col));
+                if self.sel_net.as_deref() == Some(t.net.as_str()) {
+                    clip.line_segment(
+                        [a, b],
+                        Stroke::new((t.width * s).max(1.2) + 2.0, canvas_selected()),
+                    );
+                }
+            }
+            // pads
+            for (fi, f) in self.pcb.footprints.iter().enumerate() {
+                let bottom_side = self.pcb.footprint_side(&f.reference) == Layer::Bottom;
+                let col = if bottom_side {
+                    pad_bottom_color()
+                } else {
+                    pad_color()
+                };
+                let hot = selected_ref.as_deref() == Some(f.reference.as_str())
+                    || self.sel_fp == Some(fi);
+                for pad in &f.pads {
+                    let (wx, wy) = f.pad_world(pad);
+                    let c = to_s(wx, wy);
+                    let net_hot = self.sel_net.as_deref() == Some(pad.net.as_str());
+                    let fill_col = if net_hot { canvas_selected() } else { col };
+                    if pad.round {
+                        let r = ((pad.w.min(pad.h) / 2.0) * s).max(1.2);
+                        clip.circle_filled(c, r, fill_col);
+                        if hot {
+                            clip.circle_stroke(c, r + 2.2, Stroke::new(1.4_f32, canvas_selected()));
+                        }
+                    } else {
+                        let pts: Vec<Pos2> = pad_corners(f, pad)
+                            .into_iter()
+                            .map(|q| to_s(q.0, q.1))
+                            .collect();
+                        clip.add(egui::Shape::convex_polygon(
+                            pts.clone(),
+                            fill_col,
+                            if hot {
+                                Stroke::new(1.4_f32, canvas_selected())
+                            } else {
+                                Stroke::NONE
+                            },
+                        ));
+                    }
+                }
+            }
+            // vias
+            for v in &self.pcb.vias {
+                let c = to_s(v.x, v.y);
+                let outer = ((v.size / 2.0) * s).max(2.0);
+                clip.circle_filled(c, outer, pad_color());
+                clip.circle_filled(c, ((v.drill / 2.0) * s).max(1.0), canvas_dark());
+                if self.sel_net.as_deref() == Some(v.net.as_str()) {
+                    clip.circle_stroke(c, outer + 2.0, Stroke::new(1.4_f32, canvas_selected()));
+                }
+            }
+            // references
+            for f in &self.pcb.footprints {
+                let c = to_s(f.x, f.y);
+                let hot = selected_ref.as_deref() == Some(f.reference.as_str());
+                clip.text(
+                    c + Vec2::new(0.0, -2.0),
+                    Align2::CENTER_BOTTOM,
+                    &f.reference,
+                    FontId::monospace(9.0),
+                    if hot { canvas_selected() } else { canvas_ref() },
+                );
+            }
+        }
+
+        // ── Schematic pane ─────────────────────────────────────────────
+        {
+            let sw = 120.0_f32;
+            let sh = 80.0_f32;
+            let resp = ui.interact(
+                bottom_c,
+                egui::Id::unique("pcb-split-sch"),
+                Sense::click_and_drag(),
+            );
+            if !blocked && resp.hovered() {
+                let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                if dy.abs() > 0.0 {
+                    if let Some(pos) = resp.hover_pos() {
+                        zoom_at(
+                            bottom_c,
+                            sw,
+                            sh,
+                            &mut self.split_sch_zoom,
+                            &mut self.split_sch_pan,
+                            pos,
+                            dy,
+                        );
+                    }
+                }
+            }
+            if !blocked && resp.dragged_by(egui::PointerButton::Primary) {
+                self.split_sch_pan += resp.drag_delta();
+            }
+            if !blocked && resp.dragged_by(egui::PointerButton::Middle) {
+                self.split_sch_pan += resp.drag_delta();
+            }
+            if !blocked && resp.clicked() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let (wx, wy) = to_world(
+                        bottom_c,
+                        sw,
+                        sh,
+                        self.split_sch_zoom,
+                        self.split_sch_pan,
+                        pos,
+                    );
+                    if let Some(ci) = sch_hit_comp(&self.schematic, wx, wy) {
+                        self.cross_select_comp(ci);
+                    } else if let Some(li) = sch_hit_label(&self.schematic, wx, wy) {
+                        self.sel_label = Some(li);
+                        self.sel_comp = None;
+                    } else {
+                        self.sel_comp = None;
+                        self.sel_fp = None;
+                        self.sel_label = None;
+                        self.montagem_sel = None;
+                    }
+                }
+            }
+            let clip = ui
+                .painter()
+                .with_clip_rect(bottom_c.intersect(ui.clip_rect()));
+            clip.rect_filled(bottom_c, 2.0, canvas_dark());
+            let s = fit_scale(bottom_c, sw, sh, self.split_sch_zoom);
+            let shifted =
+                Rect::from_center_size(bottom_c.center() + self.split_sch_pan, bottom_c.size());
+            for w in &self.schematic.wires {
+                let a = to_screen(
+                    bottom_c,
+                    sw,
+                    sh,
+                    self.split_sch_zoom,
+                    self.split_sch_pan,
+                    w.a,
+                );
+                let b = to_screen(
+                    bottom_c,
+                    sw,
+                    sh,
+                    self.split_sch_zoom,
+                    self.split_sch_pan,
+                    w.b,
+                );
+                clip.line_segment([a, b], Stroke::new(1.4_f32, canvas_sch_wire()));
+            }
+            for (i, l) in self.schematic.labels.iter().enumerate() {
+                let pos = to_screen(
+                    bottom_c,
+                    sw,
+                    sh,
+                    self.split_sch_zoom,
+                    self.split_sch_pan,
+                    (l.x, l.y),
+                );
+                let selected = self.sel_label == Some(i);
+                clip.text(
+                    pos + Vec2::new(6.0, -6.0),
+                    Align2::LEFT_BOTTOM,
+                    &l.text,
+                    FontId::monospace(9.5),
+                    if selected {
+                        canvas_selected()
+                    } else {
+                        canvas_label()
+                    },
+                );
+                if selected {
+                    clip.circle_stroke(pos, 4.0, Stroke::new(1.2_f32, canvas_selected()));
+                }
+            }
+            for (i, c) in self.schematic.comps.iter().enumerate() {
+                let selected = self.sel_comp == Some(i)
+                    || selected_ref.as_deref() == Some(c.reference.as_str());
+                let color = if selected {
+                    canvas_selected()
+                } else {
+                    canvas_ref()
+                };
+                draw_symbol(&clip, c, shifted, self.split_sch_zoom, color);
+                let center = to_screen(
+                    bottom_c,
+                    sw,
+                    sh,
+                    self.split_sch_zoom,
+                    self.split_sch_pan,
+                    (c.x, c.y),
+                );
+                let off = 5.0 * s + 4.0;
+                match c.symbol {
+                    Symbol::Ground => {
+                        clip.text(
+                            center + Vec2::new(0.0, off),
+                            Align2::CENTER_TOP,
+                            &c.reference,
+                            FontId::proportional(9.5),
+                            color,
+                        );
+                    }
+                    _ => {
+                        clip.text(
+                            center - Vec2::new(0.0, off),
+                            Align2::CENTER_BOTTOM,
+                            &c.reference,
+                            FontId::proportional(9.5),
+                            color,
+                        );
+                        if !c.value.is_empty() {
+                            clip.text(
+                                center + Vec2::new(0.0, off),
+                                Align2::CENTER_TOP,
+                                &c.value,
+                                FontId::proportional(9.5),
+                                color,
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(net) = &self.sel_net {
+                let pins = self.schematic.pin_nets();
+                for c in &self.schematic.comps {
+                    for (pin, x, y) in c.pins() {
+                        if pins
+                            .get(&(c.reference.clone(), pin))
+                            .is_some_and(|n| n == net)
+                        {
+                            let pos = to_screen(
+                                bottom_c,
+                                sw,
+                                sh,
+                                self.split_sch_zoom,
+                                self.split_sch_pan,
+                                (x, y),
+                            );
+                            clip.circle_stroke(pos, 4.0, Stroke::new(1.4_f32, canvas_selected()));
+                        }
+                    }
+                }
+            }
+        }
+
+        // bottom status strip
+        let sel_txt = match &selected_ref {
+            Some(r) => format!("selecionado: {r} (destaque nos três painéis)"),
+            None => "clique numa peça em qualquer painel para destacar nos outros".into(),
+        };
+        painter.text(
+            egui::pos2(full.left() + 10.0, full.bottom() - 5.0),
+            Align2::LEFT_BOTTOM,
+            sel_txt,
+            FontId::proportional(9.5),
+            p.muted,
+        );
+        let right_txt = format!(
+            "{} pegadas · {} trilhas · {} vias · {} componentes",
+            self.pcb.footprints.len(),
+            self.pcb.tracks.len(),
+            self.pcb.vias.len(),
+            self.schematic.comps.len()
+        );
+        painter.text(
+            egui::pos2(full.right() - 10.0, full.bottom() - 5.0),
+            Align2::RIGHT_BOTTOM,
+            right_txt,
+            FontId::proportional(9.5),
+            p.faint,
+        );
+    }
+}
+
 // ── palco montagem ──────────────────────────────────────────────────────────
 impl Dev {
     fn montage_toggle(&mut self, root: &Path, reference: &str) {
@@ -3168,6 +5199,18 @@ impl Dev {
         } else {
             format!("{reference} desmarcado.")
         });
+    }
+
+    fn montage_reset(&mut self, root: &Path) {
+        self.montagem.clear();
+        self.montagem_sel = None;
+        self.montagem_reset_armed = false;
+        let doc = serde_json::json!({ "soldados": self.montagem });
+        let _ = write_atomic(
+            &root.join("Dev/montagem.json"),
+            &serde_json::to_string_pretty(&doc).unwrap_or_default(),
+        );
+        self.status = Some("montagem reiniciada (0 soldados).".into());
     }
 
     fn montage_stage(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette, modal: bool) {
@@ -3234,7 +5277,45 @@ impl Dev {
                     toggle = Some(r);
                 }
             }
+            let mut fit = false;
+            ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
+                    fit = true;
+                }
+            });
+            if fit {
+                self.pcb_zoom = 1.0;
+                self.pcb_pan = Vec2::ZERO;
+                self.montage_yaw = -35.0;
+                self.montage_pitch = 38.0;
+            }
         }
+
+        // 2D / 3D toolbar
+        let mut set_3d: Option<bool> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(2.0);
+            if kit::chip(ui, Some(icons::GRID_2X2), "2d", !self.montage_3d, p).clicked() {
+                set_3d = Some(false);
+            }
+            if kit::chip(ui, Some(icons::DIAMOND), "3d", self.montage_3d, p).clicked() {
+                set_3d = Some(true);
+            }
+            if self.montage_3d {
+                ui.label(
+                    egui::RichText::new(
+                        "arraste para orbitar · roda: zoom · botão do meio: pan · F: enquadrar",
+                    )
+                    .size(9.5)
+                    .color(p.faint),
+                );
+            }
+        });
+        if let Some(v) = set_3d {
+            self.montage_3d = v;
+            self.save_pcb_prefs(root);
+        }
+        kit::hairline(ui, p);
 
         let full = fill_rect(ui);
         ui.painter().rect_filled(full, 0.0, p.bg);
@@ -3255,7 +5336,7 @@ impl Dev {
             body.y_range(),
             Stroke::new(1.0_f32, p.border),
         );
-        painter.rect_filled(canvas, 4.0, p.code_bg);
+        painter.rect_filled(canvas, 4.0, canvas_dark());
         if let Some((fx, fy)) = self.focus_pcb.take() {
             center_on(
                 canvas,
@@ -3274,7 +5355,9 @@ impl Dev {
         if resp.hovered() {
             let dy = ui.input(|i| i.smooth_scroll_delta.y);
             if dy.abs() > 0.0 {
-                if let Some(pos) = resp.hover_pos() {
+                if self.montage_3d {
+                    self.pcb_zoom = (self.pcb_zoom * (dy * 0.0025).exp()).clamp(0.3, 20.0);
+                } else if let Some(pos) = resp.hover_pos() {
                     zoom_at(
                         canvas,
                         self.pcb.width,
@@ -3290,105 +5373,125 @@ impl Dev {
         if resp.dragged_by(egui::PointerButton::Middle) {
             self.pcb_pan += resp.drag_delta();
         }
+        if self.montage_3d && resp.dragged_by(egui::PointerButton::Primary) {
+            let d = resp.drag_delta();
+            self.montage_yaw += d.x * 0.5;
+            self.montage_pitch = (self.montage_pitch + d.y * 0.3).clamp(8.0, 82.0);
+        }
         let (bw, bh) = (self.pcb.width, self.pcb.height);
         let s = fit_scale(canvas, bw, bh, self.pcb_zoom);
         let clip = ui
             .painter()
             .with_clip_rect(canvas.intersect(ui.clip_rect()));
-        if self.pcb.outline.len() >= 3 {
-            let pts: Vec<Pos2> = self
-                .pcb
-                .outline_points()
-                .into_iter()
-                .map(|q| to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, q))
-                .collect();
-            clip.add(egui::Shape::convex_polygon(
-                pts,
-                board_bg(),
-                Stroke::new(1.2_f32, p.accent_strong),
-            ));
-        } else {
-            let tl = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (0.0, 0.0));
-            let br = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (bw, bh));
-            let r = Rect::from_two_pos(tl, br);
-            clip.rect_filled(r, 2.0, board_bg());
-            clip.rect_stroke(
-                r,
-                2.0,
-                Stroke::new(1.2_f32, p.accent_strong),
-                egui::StrokeKind::Inside,
+        if self.montage_3d {
+            draw_assembly_3d(
+                &clip,
+                canvas,
+                &self.pcb,
+                &self.montagem,
+                self.montagem_sel.as_deref(),
+                self.show_refs,
+                self.pcb_zoom,
+                self.pcb_pan,
+                self.montage_yaw,
+                self.montage_pitch,
+                p,
             );
-        }
-        // tracks / pads / vias
-        for t in &self.pcb.tracks {
-            let a = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, t.a);
-            let b = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, t.b);
-            let col = if t.layer == Layer::Top {
-                copper_top()
+        } else {
+            if self.pcb.outline.len() >= 3 {
+                let pts: Vec<Pos2> = self
+                    .pcb
+                    .outline_points()
+                    .into_iter()
+                    .map(|q| to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, q))
+                    .collect();
+                clip.add(egui::Shape::convex_polygon(
+                    pts,
+                    board_bg(),
+                    Stroke::new(1.2_f32, canvas_outline()),
+                ));
             } else {
-                copper_bottom()
-            };
-            clip.line_segment([a, b], Stroke::new((t.width * s).max(1.2), col));
-        }
-        for f in &self.pcb.footprints {
-            let side_bottom = self.pcb.footprint_side(&f.reference) == Layer::Bottom;
-            let col = if side_bottom {
-                pad_bottom_color()
-            } else {
-                pad_color()
-            };
-            for pad in &f.pads {
-                let (wx, wy) = f.pad_world(pad);
-                let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (wx, wy));
-                if pad.round {
-                    clip.circle_filled(c, (pad.w.min(pad.h) / 2.0 * s).max(1.2), col);
-                } else {
-                    let corners: Vec<Pos2> = pad_corners(f, pad)
-                        .into_iter()
-                        .map(|q| to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, q))
-                        .collect();
-                    clip.add(egui::Shape::convex_polygon(corners, col, Stroke::NONE));
-                }
+                let tl = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (0.0, 0.0));
+                let br = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (bw, bh));
+                let r = Rect::from_two_pos(tl, br);
+                clip.rect_filled(r, 2.0, board_bg());
+                clip.rect_stroke(
+                    r,
+                    2.0,
+                    Stroke::new(1.2_f32, canvas_outline()),
+                    egui::StrokeKind::Inside,
+                );
             }
-        }
-        for v in &self.pcb.vias {
-            let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (v.x, v.y));
-            clip.circle_filled(c, (v.size / 2.0 * s).max(2.0), pad_color());
-            clip.circle_filled(c, (v.drill / 2.0 * s).max(1.0), p.code_bg);
-        }
-        for f in &self.pcb.footprints {
-            let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (f.x, f.y));
-            let selected = self.montagem_sel.as_deref() == Some(f.reference.as_str());
-            let soldado = self.montagem.get(&f.reference).copied().unwrap_or(false);
-            let col = if selected {
-                p.accent_strong
-            } else if soldado {
-                ok_color()
-            } else {
-                p.text
-            };
-            if selected {
-                // ring around all pads of the footprint
+            // tracks / pads / vias
+            for t in &self.pcb.tracks {
+                let a = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, t.a);
+                let b = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, t.b);
+                let col = if t.layer == Layer::Top {
+                    copper_top()
+                } else {
+                    copper_bottom()
+                };
+                clip.line_segment([a, b], Stroke::new((t.width * s).max(1.2), col));
+            }
+            for f in &self.pcb.footprints {
+                let side_bottom = self.pcb.footprint_side(&f.reference) == Layer::Bottom;
+                let col = if side_bottom {
+                    pad_bottom_color()
+                } else {
+                    pad_color()
+                };
                 for pad in &f.pads {
                     let (wx, wy) = f.pad_world(pad);
-                    let pc = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (wx, wy));
-                    clip.circle_stroke(
-                        pc,
-                        (pad.w.max(pad.h) / 2.0 * s + 3.0).max(5.0),
-                        Stroke::new(1.6_f32, p.accent_strong),
-                    );
+                    let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (wx, wy));
+                    if pad.round {
+                        clip.circle_filled(c, (pad.w.min(pad.h) / 2.0 * s).max(1.2), col);
+                    } else {
+                        let corners: Vec<Pos2> = pad_corners(f, pad)
+                            .into_iter()
+                            .map(|q| to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, q))
+                            .collect();
+                        clip.add(egui::Shape::convex_polygon(corners, col, Stroke::NONE));
+                    }
                 }
-                clip.circle_stroke(c, 4.0, Stroke::new(1.4_f32, p.accent_strong));
             }
-            clip.text(
-                c + Vec2::new(0.0, -3.0),
-                Align2::CENTER_BOTTOM,
-                &f.reference,
-                FontId::proportional(9.5),
-                col,
-            );
+            for v in &self.pcb.vias {
+                let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (v.x, v.y));
+                clip.circle_filled(c, (v.size / 2.0 * s).max(2.0), pad_color());
+                clip.circle_filled(c, (v.drill / 2.0 * s).max(1.0), canvas_dark());
+            }
+            for f in &self.pcb.footprints {
+                let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (f.x, f.y));
+                let selected = self.montagem_sel.as_deref() == Some(f.reference.as_str());
+                let soldado = self.montagem.get(&f.reference).copied().unwrap_or(false);
+                let col = if selected {
+                    canvas_selected()
+                } else if soldado {
+                    canvas_ok()
+                } else {
+                    canvas_ref()
+                };
+                if selected {
+                    // ring around all pads of the footprint
+                    for pad in &f.pads {
+                        let (wx, wy) = f.pad_world(pad);
+                        let pc = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (wx, wy));
+                        clip.circle_stroke(
+                            pc,
+                            (pad.w.max(pad.h) / 2.0 * s + 3.0).max(5.0),
+                            Stroke::new(1.6_f32, canvas_selected()),
+                        );
+                    }
+                    clip.circle_stroke(c, 4.0, Stroke::new(1.4_f32, canvas_selected()));
+                }
+                clip.text(
+                    c + Vec2::new(0.0, -3.0),
+                    Align2::CENTER_BOTTOM,
+                    &f.reference,
+                    FontId::proportional(9.5),
+                    col,
+                );
+            }
         }
-
         // side list
         let filtered_refs = items.clone();
         let all_count = self.pcb.footprints.len();
@@ -3398,6 +5501,22 @@ impl Dev {
             .iter()
             .filter(|f| self.montagem.get(&f.reference).copied().unwrap_or(false))
             .count();
+        let mut front_total = 0usize;
+        let mut front_sold = 0usize;
+        let mut back_total = 0usize;
+        let mut back_sold = 0usize;
+        for f in &self.pcb.footprints {
+            let bottom = self.pcb.footprint_side(&f.reference) == Layer::Bottom;
+            let sold = self.montagem.get(&f.reference).copied().unwrap_or(false);
+            if bottom {
+                back_total += 1;
+                back_sold += usize::from(sold);
+            } else {
+                front_total += 1;
+                front_sold += usize::from(sold);
+            }
+        }
+        let mut reset_montagem = false;
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(2.0, 6.0))),
             |ui| {
@@ -3414,6 +5533,13 @@ impl Dev {
                 } else {
                     let frac = soldados as f32 / all_count as f32;
                     kit::progress(ui, frac, &format!("{soldados} de {all_count} soldados"), p);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "frente {front_sold}/{front_total} · verso {back_sold}/{back_total}"
+                        ))
+                        .size(9.5)
+                        .color(p.muted),
+                    );
                     kit::search_field(ui, &mut self.montagem_query, "buscar peça", p);
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical()
@@ -3434,16 +5560,15 @@ impl Dev {
                                     self.montagem_sel.as_deref() == Some(f.reference.as_str());
                                 let soldado =
                                     self.montagem.get(&f.reference).copied().unwrap_or(false);
-                                let r = ui.horizontal(|ui| {
-                                    let mark = if soldado { "✓" } else { "○" };
+                                ui.horizontal(|ui| {
                                     if kit::quiet(
                                         ui,
                                         Some(if soldado { icons::CHECK } else { icons::CIRCLE }),
-                                        mark,
+                                        if soldado { "soldado" } else { "marcar" },
                                         p,
                                     )
                                     .on_hover_text(if soldado {
-                                        "desmarcar"
+                                        "desmarcar como não soldado"
                                     } else {
                                         "marcar como soldado"
                                     })
@@ -3457,7 +5582,7 @@ impl Dev {
                                             selected,
                                             egui::RichText::new(label)
                                                 .size(10.5)
-                                                .color(if soldado { p.faint } else { p.text }),
+                                                .color(if soldado { p.muted } else { p.text }),
                                         );
                                     if resp.clicked() {
                                         select = Some((*i, (f.x, f.y)));
@@ -3466,25 +5591,32 @@ impl Dev {
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             ui.label(
-                                                egui::RichText::new(format!("{}p", f.pads.len()))
-                                                    .monospace()
-                                                    .size(9.0)
-                                                    .color(p.faint),
+                                                egui::RichText::new(format!(
+                                                    "{} pad{}",
+                                                    f.pads.len(),
+                                                    if f.pads.len() == 1 { "" } else { "s" }
+                                                ))
+                                                .monospace()
+                                                .size(9.0)
+                                                .color(p.muted),
                                             );
                                         },
                                     );
                                 });
-                                let _ = r;
                             }
                             if filtered_refs.is_empty() {
+                                ui.add_space(4.0);
                                 ui.label(
                                     egui::RichText::new(format!(
                                         "nenhuma peça com «{}».",
                                         self.montagem_query.trim()
                                     ))
                                     .size(10.5)
-                                    .color(p.faint),
+                                    .color(p.muted),
                                 );
+                                if kit::quiet(ui, None, "limpar busca", p).clicked() {
+                                    self.montagem_query.clear();
+                                }
                             }
                         });
                     ui.add_space(4.0);
@@ -3492,6 +5624,26 @@ impl Dev {
                         hint(ui, "espaço", "marcar soldado", p);
                         hint(ui, "↑↓", "navegar", p);
                     });
+                    if soldados > 0 {
+                        ui.add_space(4.0);
+                        let label = if self.montagem_reset_armed {
+                            "confirmar reinício?"
+                        } else {
+                            "reiniciar montagem"
+                        };
+                        if kit::quiet(ui, Some(icons::REFRESH_CW), label, p).clicked() {
+                            if self.montagem_reset_armed {
+                                reset_montagem = true;
+                            } else {
+                                self.montagem_reset_armed = true;
+                            }
+                        }
+                        if self.montagem_reset_armed
+                            && kit::quiet(ui, None, "cancelar", p).clicked()
+                        {
+                            self.montagem_reset_armed = false;
+                        }
+                    }
                 }
             },
         );
@@ -3502,7 +5654,11 @@ impl Dev {
             chrome::status_bar(
                 ui,
                 &format!("montagem · {soldados}/{all_count} soldados"),
-                "clique numa peça para destacar · espaço marca soldado",
+                if self.montage_3d {
+                    "3d isométrico · arraste para orbitar · espaço marca soldado"
+                } else {
+                    "clique numa peça para destacar · espaço marca soldado"
+                },
                 p,
             );
         });
@@ -3523,6 +5679,9 @@ impl Dev {
         }
         if let Some(r) = toggle {
             self.montage_toggle(root, &r);
+        }
+        if reset_montagem {
+            self.montage_reset(root);
         }
     }
 }
@@ -3546,16 +5705,15 @@ fn fold_case(s: &str) -> String {
 // ── inspetor (abas objeto / redes / camadas / verificação) ─────────────────
 impl Dev {
     fn inspector(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let tabs = ["objeto", "redes", "camadas", "verificação"];
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (i, label) in tabs.iter().enumerate() {
-                let on = self.inspector_tab as usize == i;
-                if kit::chip(ui, None, label, on, p).clicked() {
-                    self.inspector_tab = i as u8;
-                }
-            }
-        });
+        let tabs = [
+            ("", "objeto"),
+            ("", "redes"),
+            ("", "camadas"),
+            ("", "verificação"),
+        ];
+        if let Some(i) = kit::tabs(ui, &tabs, self.inspector_tab as usize, p) {
+            self.inspector_tab = i as u8;
+        }
         kit::hairline(ui, p);
         ui.add_space(2.0);
         match self.inspector_tab {
@@ -4274,13 +6432,13 @@ impl Dev {
             ui.label(
                 egui::RichText::new("em dia com a placa · sem erros de ERC")
                     .size(10.0)
-                    .color(ok_color()),
+                    .color(ui_ok(p)),
             );
         } else if self.sch_dirty {
             ui.label(
                 egui::RichText::new("há mudanças no esquema ainda não aplicadas à placa")
                     .size(10.0)
-                    .color(warn_color()),
+                    .color(ui_warn(p)),
             );
             if kit::primary(ui, "atualizar placa", p).clicked() {
                 self.open_sync();
@@ -4291,25 +6449,23 @@ impl Dev {
 
     fn inspector_board_summary(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         chrome::panel_head(ui, Some(icons::COMPONENT), "placa", p);
-        ui.label(
-            egui::RichText::new(format!(
-                "{} pegadas · {} pads · {} trilhas · {} vias",
-                self.pcb.footprints.len(),
-                self.pcb.pad_worlds().len(),
-                self.pcb.tracks.len(),
-                self.pcb.vias.len()
-            ))
-            .size(10.0)
-            .color(p.muted),
-        );
-        ui.add_space(6.0);
+        let pads = self.pcb.pad_worlds().len();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            stat_tile(ui, &self.pcb.footprints.len().to_string(), "pegadas", p);
+            stat_tile(ui, &pads.to_string(), "pads", p);
+            stat_tile(ui, &self.pcb.tracks.len().to_string(), "trilhas", p);
+            stat_tile(ui, &self.pcb.vias.len().to_string(), "vias", p);
+        });
+        ui.add_space(8.0);
+        kit::section(ui, "documento", p);
         // name + size
         let old_name = self.pcb.name.clone();
         let mut name = old_name.clone();
         let mut r = None;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("nome").size(10.0).color(p.faint));
-            r = Some(ui.add(egui::TextEdit::singleline(&mut name).desired_width(150.0)));
+            r = Some(ui.add(egui::TextEdit::singleline(&mut name).desired_width(170.0)));
         });
         if let Some(resp) = r {
             if resp.gained_focus() {
@@ -4354,40 +6510,175 @@ impl Dev {
                 dev.pcb.height = val.max(10.0);
             },
         );
-        ui.add_space(6.0);
-        let air = self.pcb.ratsnest().len();
-        ui.label(
-            egui::RichText::new(format!(
-                "{} conexões abertas · {} erros de DRC",
-                air,
-                self.drc_report.errors()
-            ))
-            .size(10.0)
-            .color(if air == 0 && self.drc_report.errors() == 0 {
-                ok_color()
-            } else {
-                warn_color()
-            }),
-        );
-        if self.sch_dirty {
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new("esquema mudou desde a última atualização da placa")
-                    .size(9.5)
-                    .color(warn_color()),
-            );
-            if kit::primary(ui, "atualizar placa", p).clicked() {
-                self.open_sync();
-            }
-        } else if air == 0 && self.drc_report.errors() == 0 {
-            ui.add_space(6.0);
-            if kit::primary(ui, "fabricar…", p).clicked() {
-                self.fab_open = true;
-                self.fab_report = None;
-            }
-        }
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("clique num pad, trilha, via ou pegada para editar. `X` roteia; `V` põe via; `PgUp`/`PgDn` troca de camada; `Del` apaga.").size(9.5).color(p.faint));
+        let air = self.pcb.ratsnest().len();
+        let errs = self.drc_report.errors();
+        let warns = self.drc_report.warnings();
+        let empty = self.pcb.footprints.is_empty();
+        let checks_stale = self.checks_stale || self.pcb_check_due.is_some();
+        ui.horizontal_wrapped(|ui| {
+            let (tag, col) = if empty {
+                ("placa vazia", ui_warn(p))
+            } else if self.sch_dirty {
+                ("placa exige atualização", ui_warn(p))
+            } else if checks_stale {
+                ("verificação desatualizada", ui_warn(p))
+            } else if errs > 0 || air > 0 {
+                ("requer atenção", ui_warn(p))
+            } else if warns > 0 {
+                ("ok com avisos", ui_warn(p))
+            } else {
+                ("pronta para fabricar", ui_ok(p))
+            };
+            ui.label(egui::RichText::new(tag).font(kit::medium(10.5)).color(col));
+            ui.label(
+                egui::RichText::new(format!(
+                    "{air} conexões abertas · {errs} erros · {warns} avisos"
+                ))
+                .size(9.5)
+                .color(p.muted),
+            );
+        });
+        ui.add_space(6.0);
+        // next-step callout: what to do now, with one clear primary action
+        let mut act_sync = false;
+        let mut act_nets = false;
+        let mut act_route = false;
+        let mut act_checks = false;
+        let mut act_fab = false;
+        let mut act_lib = false;
+        egui::Frame::new()
+            .fill(p.bg_secondary)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::same(9))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("próximo passo")
+                        .font(kit::medium(10.5))
+                        .color(p.text),
+                );
+                ui.add_space(2.0);
+                if empty {
+                    ui.label(
+                        egui::RichText::new(
+                            "a placa ainda não tem pegadas: traga do esquema com F8 ou coloque uma peça pela biblioteca.",
+                        )
+                        .size(9.5)
+                        .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if kit::primary(ui, "atualizar do esquema", p).clicked() {
+                            act_sync = true;
+                        }
+                        if kit::quiet(ui, Some(icons::LIBRARY), "biblioteca", p).clicked() {
+                            act_lib = true;
+                        }
+                    });
+                } else if self.sch_dirty {
+                    ui.label(
+                        egui::RichText::new(
+                            "o esquema mudou desde a última atualização da placa; revise o que muda antes de aplicar.",
+                        )
+                        .size(9.5)
+                        .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    if kit::primary(ui, "atualizar placa", p).clicked() {
+                        act_sync = true;
+                    }
+                } else if checks_stale {
+                    ui.label(
+                        egui::RichText::new(
+                            "a verificação ainda não rodou depois da última edição; rode para confiar no resultado.",
+                        )
+                        .size(9.5)
+                        .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    if kit::button(ui, Some(icons::REFRESH_CW), "rodar verificação", p).clicked() {
+                        act_checks = true;
+                    }
+                } else if air > 0 {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{air} conexões ainda sem cobre. roteie ou veja as redes ilhadas."
+                        ))
+                        .size(9.5)
+                        .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if kit::button(ui, Some(icons::SPLINE), "rotear com X", p).clicked() {
+                            act_route = true;
+                        }
+                        if kit::quiet(ui, None, "ver redes", p).clicked() {
+                            act_nets = true;
+                        }
+                    });
+                } else if errs > 0 {
+                    ui.label(
+                        egui::RichText::new("há erros de DRC; abra a verificação e clique no achado para ir até ele.")
+                            .size(9.5)
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    if kit::primary(ui, "abrir verificação", p).clicked() {
+                        act_checks = true;
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new("sem conexões abertas nem erros de DRC: pode gerar o pacote de fabricação.")
+                            .size(9.5)
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    if kit::primary(ui, "fabricar…", p).clicked() {
+                        act_fab = true;
+                    }
+                }
+            });
+        if act_sync {
+            self.open_sync();
+        }
+        if act_nets {
+            self.inspector_tab = 1;
+        }
+        if act_route {
+            self.placa_view = PlacaView::Placa;
+            self.pcb_tool = PcbTool::Route;
+            self.route_start = None;
+            self.route_base = None;
+        }
+        if act_checks {
+            self.inspector_tab = 3;
+            self.recompute_checks();
+        }
+        if act_fab {
+            self.fab_open = true;
+            self.fab_report = None;
+        }
+        if act_lib {
+            self.library_open = true;
+        }
+        ui.add_space(10.0);
+        kit::section(ui, "atalhos do palco", p);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            hint(ui, "X", "rotear", p);
+            hint(ui, "V", "via", p);
+            hint(ui, "R", "girar", p);
+            hint(ui, "F", "enquadrar", p);
+            hint(ui, "Del", "apagar", p);
+            hint(ui, "PgUp/PgDn", "camada", p);
+        });
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("clique num pad, trilha, via ou pegada para editar.")
+                .size(9.0)
+                .color(p.faint),
+        );
     }
 
     fn inspector_nets(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
@@ -4436,7 +6727,7 @@ impl Dev {
                                 .color(if selected {
                                     p.accent_strong
                                 } else if islands > 1 {
-                                    warn_color()
+                                    ui_warn(p)
                                 } else {
                                     p.text
                                 }),
@@ -4639,6 +6930,7 @@ impl Dev {
     }
 
     fn inspector_checks(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let mut excl_edit = self.excl_edit.take();
         let esum = CheckSummary::from_errors(&self.erc_report.violations);
         let dsum = CheckSummary::from_errors(&self.drc_report.violations);
         let psum = CheckSummary::from_errors(&self.parity_report.violations);
@@ -4650,10 +6942,12 @@ impl Dev {
                 if kit::quiet(ui, Some(icons::REFRESH_CW), "rodar", p).clicked() {
                     self.recompute_checks();
                 }
-                let (txt, col) = if self.checks_stale || self.pcb_check_due.is_some() {
-                    ("desatualizado".to_string(), warn_color())
+                let (txt, col) = if self.pcb_check_due.is_some() {
+                    ("verificando…".to_string(), ui_warn(p))
+                } else if self.checks_stale {
+                    ("desatualizado".to_string(), ui_warn(p))
                 } else if total_e == 0 && total_w == 0 {
-                    ("✓ tudo em ordem".to_string(), ok_color())
+                    ("✓ tudo em ordem".to_string(), ui_ok(p))
                 } else {
                     (
                         format!(
@@ -4661,7 +6955,7 @@ impl Dev {
                             if total_e == 1 { "" } else { "s" },
                             if total_w == 1 { "" } else { "s" }
                         ),
-                        if total_e > 0 { p.error } else { warn_color() },
+                        if total_e > 0 { p.error } else { ui_warn(p) },
                     )
                 };
                 ui.label(egui::RichText::new(txt).size(9.5).color(col));
@@ -4679,29 +6973,136 @@ impl Dev {
         });
         ui.add_space(2.0);
         if self.checks_stale || self.pcb_check_due.is_some() {
-            ui.label(egui::RichText::new("editado depois da última verificação; os resultados abaixo podem estar velhos.").size(9.5).color(warn_color()));
+            ui.label(egui::RichText::new("editado depois da última verificação; os resultados abaixo podem estar velhos.").size(9.5).color(ui_warn(p)));
         }
         if self.check_tab == 1 && self.pcb.preserved.iter().any(|n| n.contains("(zone")) {
-            ui.label(egui::RichText::new("relatório parcial: zonas importadas são preservadas, não preenchidas nem verificadas.").size(9.5).color(warn_color()));
+            ui.label(egui::RichText::new("relatório parcial: zonas importadas são preservadas, não preenchidas nem verificadas.").size(9.5).color(ui_warn(p)));
         }
-        let violations: Vec<DrcError> = match self.check_tab {
+        let raw_violations: Vec<DrcError> = match self.check_tab {
             0 => self.erc_report.violations.clone(),
             2 => self.parity_report.violations.clone(),
             _ => self.drc_report.violations.clone(),
         };
-        if violations.is_empty() {
+        if !raw_violations.is_empty() {
+            ui.add_space(2.0);
+            kit::search_field(ui, &mut self.check_query, "filtrar achados", p);
+            ui.add_space(2.0);
+        }
+        let q = fold_case(self.check_query.trim());
+        let violations: Vec<DrcError> = raw_violations
+            .into_iter()
+            .filter(|e| {
+                q.is_empty()
+                    || fold_case(&format!(
+                        "{} {} {} {}",
+                        techne_core::eda::checks::rule_label(&e.rule),
+                        e.rule,
+                        e.text,
+                        e.net
+                    ))
+                    .contains(&q)
+            })
+            .collect();
+        let mut ask_exclude: Option<DrcError> = None;
+        let mut apply_fix: Option<DrcError> = None;
+        let mut confirm_excl = false;
+        let mut cancel_excl = false;
+        if let Some((err, comment)) = excl_edit.as_mut() {
+            egui::Frame::new()
+                .fill(p.bg_secondary)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("excluir achado: {}", err.text))
+                            .size(9.5)
+                            .color(p.text),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("comentário").size(9.5).color(p.faint));
+                        ui.add(
+                            egui::TextEdit::singleline(comment)
+                                .desired_width(170.0)
+                                .hint_text("por que este achado é aceito?"),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        let ok = !comment.trim().is_empty();
+                        let clicked = ui
+                            .add_enabled_ui(ok, |ui| kit::primary(ui, "excluir", p).clicked())
+                            .inner;
+                        if clicked {
+                            confirm_excl = true;
+                        }
+                        if kit::quiet(ui, None, "cancelar", p).clicked() {
+                            cancel_excl = true;
+                        }
+                    });
+                    if comment.trim().is_empty() {
+                        ui.label(
+                            egui::RichText::new(
+                                "escreva o motivo: a exclusão fica registrada no relatório.",
+                            )
+                            .size(9.0)
+                            .color(p.faint),
+                        );
+                    }
+                });
+            ui.add_space(4.0);
+        }
+        if confirm_excl {
+            if let Some((err, comment)) = excl_edit.take() {
+                let comment = comment.trim().to_string();
+                if !comment.is_empty() {
+                    self.remember_pcb_label("excluir achado");
+                    let ex = DrcExclusion {
+                        rule: err.rule.clone(),
+                        side: err.side.clone(),
+                        net: err.net.clone(),
+                        refs: err.refs.clone(),
+                        text: err.text.clone(),
+                        comment,
+                    };
+                    if !self.drc_rules.exclusions.contains(&ex) {
+                        self.drc_rules.exclusions.push(ex);
+                    }
+                    self.pcb_touch();
+                    self.recompute_checks();
+                    self.pcb_save_now(root);
+                    self.status = Some(
+                        "achado excluído com comentário (undo restaura; lista em regras drc)."
+                            .into(),
+                    );
+                }
+            }
+        }
+        if cancel_excl {
+            excl_edit = None;
+        }
+        if violations.is_empty() && !q.is_empty() {
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(format!("nenhum achado para «{}».", self.check_query.trim()))
+                    .size(10.5)
+                    .color(p.muted),
+            );
+            if kit::quiet(ui, None, "limpar filtro", p).clicked() {
+                self.check_query.clear();
+            }
+        } else if violations.is_empty() {
             ui.add_space(8.0);
             let (msg, col) = if self.checks_stale || self.pcb_check_due.is_some() {
                 ("sem resultados ainda · rode a verificação", p.faint)
             } else if self.check_tab == 0 {
-                ("nenhum problema elétrico no esquema", ok_color())
+                ("nenhum problema elétrico no esquema", ui_ok(p))
             } else if self.check_tab == 2 {
                 (
                     "esquema e placa concordam em peças, redes e valores",
-                    ok_color(),
+                    ui_ok(p),
                 )
             } else {
-                ("nenhum problema de DRC", ok_color())
+                ("nenhum problema de DRC", ui_ok(p))
             };
             ui.label(egui::RichText::new(msg).size(10.5).color(col));
         } else {
@@ -4733,20 +7134,35 @@ impl Dev {
                         );
                         for e in items {
                             let mark = if e.error { "✕" } else { "!" };
-                            let col = if e.error { p.error } else { warn_color() };
-                            let resp = ui
-                                .add(
-                                    egui::Label::new(
-                                        egui::RichText::new(format!("  {mark} {}", e.text))
-                                            .size(10.0)
-                                            .color(col),
+                            let col = if e.error { p.error } else { ui_warn(p) };
+                            ui.horizontal(|ui| {
+                                let resp = ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!("  {mark} {}", e.text))
+                                                .size(10.0)
+                                                .color(col),
+                                        )
+                                        .sense(egui::Sense::click()),
                                     )
-                                    .sense(egui::Sense::click()),
-                                )
-                                .on_hover_text("ir para o problema (clique)");
-                            if resp.clicked() {
-                                jump = Some(e.clone());
-                            }
+                                    .on_hover_text("ir para o problema (clique)");
+                                if resp.clicked() {
+                                    jump = Some(e.clone());
+                                }
+                                if e.fix.is_some()
+                                    && kit::quiet(ui, None, "corrigir", p)
+                                        .on_hover_text("aplica a correção segura e revalida")
+                                        .clicked()
+                                {
+                                    apply_fix = Some(e.clone());
+                                }
+                                if kit::quiet(ui, None, "excluir", p)
+                                    .on_hover_text("excluir este achado com comentário")
+                                    .clicked()
+                                {
+                                    ask_exclude = Some(e.clone());
+                                }
+                            });
                         }
                     }
                 });
@@ -4754,12 +7170,32 @@ impl Dev {
                 self.go_to_finding(&e);
             }
         }
+        if let Some(e) = apply_fix {
+            if let Some(fix) = e.fix.clone() {
+                self.remember_pcb_label("corrigir achado");
+                if techne_core::eda::checks::apply_fix(&mut self.pcb, &fix) {
+                    self.pcb_touch();
+                    self.recompute_checks();
+                    self.pcb_save_now(root);
+                    self.status = Some(format!("corrigido: {}", e.text));
+                } else {
+                    // stale target: drop the snapshot that was just pushed
+                    self.pcb_undo.pop();
+                    self.status = Some("o achado mudou; rode a verificação de novo.".into());
+                }
+            }
+        }
+        if let Some(e) = ask_exclude {
+            excl_edit = Some((e, String::new()));
+        }
         ui.add_space(6.0);
         kit::hairline(ui, p);
         // rules
         let mut rules = self.drc_rules.clone();
         let mut changed = false;
         let mut sev_change: Option<(String, RuleSeverity)> = None;
+        let mut remove_excl: Option<usize> = None;
+        let mut export_report = false;
         egui::CollapsingHeader::new("regras drc")
             .id_salt("pcb-drc-rules")
             .default_open(false)
@@ -4772,6 +7208,7 @@ impl Dev {
                     ("anel mín.", &mut rules.min_annular_ring, 0.01, 2.0),
                     ("pad mín.", &mut rules.min_pad_size, 0.01, 5.0),
                     ("borda", &mut rules.edge_clearance, 0.01, 5.0),
+                    ("furo-furo", &mut rules.min_hole_clearance, 0.01, 5.0),
                 ] {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(label).size(9.5).color(p.faint));
@@ -4809,6 +7246,29 @@ impl Dev {
                         }
                     });
                 }
+                if !rules.exclusions.is_empty() {
+                    ui.add_space(4.0);
+                    kit::section(ui, "exclusões ativas", p);
+                    for (i, ex) in rules.exclusions.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} — \"{}\"",
+                                    ex.describe(),
+                                    ex.comment
+                                ))
+                                .size(9.0)
+                                .color(p.muted),
+                            );
+                            if kit::quiet(ui, Some(icons::X), "remover", p)
+                                .on_hover_text("remover esta exclusão")
+                                .clicked()
+                            {
+                                remove_excl = Some(i);
+                            }
+                        });
+                    }
+                }
             });
         if let Some((rule, sev)) = sev_change {
             self.remember_pcb_label("severidade da regra");
@@ -4820,6 +7280,16 @@ impl Dev {
             self.pcb_touch();
             self.recompute_checks();
             self.pcb_save_now(root);
+        }
+        if let Some(i) = remove_excl {
+            if i < self.drc_rules.exclusions.len() {
+                self.remember_pcb_label("remover exclusão");
+                self.drc_rules.exclusions.remove(i);
+                self.pcb_touch();
+                self.recompute_checks();
+                self.pcb_save_now(root);
+                self.status = Some("exclusão removida.".into());
+            }
         }
         if changed {
             if !self.edit_changed {
@@ -4857,7 +7327,26 @@ impl Dev {
             if self.rules_reset_armed && kit::quiet(ui, None, "cancelar", p).clicked() {
                 self.rules_reset_armed = false;
             }
+            if kit::quiet(ui, Some(icons::DOWNLOAD), "exportar relatório", p).clicked() {
+                export_report = true;
+            }
         });
+        if export_report {
+            let md = techne_core::eda::checks::report_markdown(
+                &self.pcb.name,
+                &self.erc_report,
+                &self.drc_report,
+                &self.parity_report,
+                &self.drc_rules,
+            );
+            match write_atomic(&root.join("Dev/relatorio-verificacao.md"), &md) {
+                Ok(()) => {
+                    self.status = Some("relatório salvo em Dev/relatorio-verificacao.md".into())
+                }
+                Err(e) => self.status = Some(format!("não consegui salvar o relatório: {e}")),
+            }
+        }
+        self.excl_edit = excl_edit;
     }
 }
 
@@ -4918,7 +7407,15 @@ enum PalAct {
     ImportKicad,
     Sync,
     Fab,
+    Gerber,
+    Preview,
+    History,
+    Ibom,
+    ImportLib,
     Library,
+    NewFootprint,
+    NewSymbol,
+    Split,
     Sim,
     Fit,
     Stage(PlacaView),
@@ -5061,6 +7558,54 @@ impl Dev {
             "pré-voo e pacote completo",
             icons::DOWNLOAD,
             PalAct::Fab,
+        );
+        cmd(
+            "visualizador Gerber",
+            "ver e conferir o pacote de fabricação",
+            icons::IMAGE,
+            PalAct::Gerber,
+        );
+        cmd(
+            "pré-visualização da placa",
+            "prévia real 2D/3D (GPU/CPU · raytracing Kelvin) e ZIP de fabricação · ⌘⇧P",
+            icons::IMAGE,
+            PalAct::Preview,
+        );
+        cmd(
+            "histórico de versões",
+            "revisões em Dev/historico/ para restaurar (entra no undo)",
+            icons::CLOCK,
+            PalAct::History,
+        );
+        cmd(
+            "nova pegada",
+            "editor de pads para a biblioteca do projeto",
+            icons::PLUS,
+            PalAct::NewFootprint,
+        );
+        cmd(
+            "novo símbolo",
+            "glifo, valor e nome na biblioteca do projeto",
+            icons::PLUS,
+            PalAct::NewSymbol,
+        );
+        cmd(
+            "abrir bancada",
+            "3D + placa + esquema juntos, câmeras independentes",
+            icons::GRID_2X2,
+            PalAct::Split,
+        );
+        cmd(
+            "exportar iBOM HTML",
+            "BOM interativa offline do pacote de fabricação",
+            icons::TABLE,
+            PalAct::Ibom,
+        );
+        cmd(
+            "importar biblioteca KiCad",
+            ".kicad_mod e .kicad_sym para a biblioteca do projeto",
+            icons::UPLOAD,
+            PalAct::ImportLib,
         );
         cmd("desfazer", "⌘Z", icons::UNDO_2, PalAct::Undo);
         cmd("refazer", "⇧⌘Z", icons::REDO_2, PalAct::Redo);
@@ -5210,7 +7755,7 @@ impl Dev {
                 }
             }
         }
-        out.truncate(24);
+        out.truncate(40);
         out
     }
 
@@ -5218,7 +7763,7 @@ impl Dev {
         match act {
             PalAct::Save => {
                 if self.pcb_save_now(root) {
-                    self.status = Some("PCB salvo.".into());
+                    self.status = Some("Techne EDA salvo.".into());
                 }
             }
             PalAct::Undo => {
@@ -5239,6 +7784,26 @@ impl Dev {
                 self.fab_open = true;
                 self.fab_report = None;
             }
+            PalAct::Gerber => self.open_gerber(root),
+            PalAct::Preview => self.open_pcb_preview(),
+            PalAct::History => {
+                self.history_open = true;
+                self.history_sel = None;
+            }
+            PalAct::NewFootprint => {
+                self.library_open = true;
+                self.open_part_editor(false);
+            }
+            PalAct::NewSymbol => {
+                self.library_open = true;
+                self.open_part_editor(true);
+            }
+            PalAct::Split => self.split_open = !self.split_open,
+            PalAct::Ibom => match fab::write_ibom(root, &self.pcb, &self.montagem) {
+                Ok(rel) => self.status = Some(format!("iBOM salvo em {rel}")),
+                Err(e) => self.status = Some(format!("não consegui exportar o iBOM: {e}")),
+            },
+            PalAct::ImportLib => self.pick_import_kicad_lib(root),
             PalAct::Library => self.library_open = true,
             PalAct::Sim => {
                 self.placa_view = PlacaView::Esquema;
@@ -5342,6 +7907,10 @@ impl Dev {
         let mut close = false;
         let mut down = false;
         let mut up = false;
+        let mut page_down = false;
+        let mut page_up = false;
+        let mut home = false;
+        let mut end = false;
         let mut enter = false;
         let mut esc = false;
         egui::Window::new("busca")
@@ -5383,16 +7952,38 @@ impl Dev {
                 ui.input_mut(|i| {
                     down = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
                     up = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                    page_down = i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown);
+                    page_up = i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp);
+                    home = i.consume_key(egui::Modifiers::NONE, egui::Key::Home);
+                    end = i.consume_key(egui::Modifiers::NONE, egui::Key::End);
                     enter = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
                     esc = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
                 });
-                if down && !items.is_empty() {
-                    sel = (cur + 1).min(items.len() - 1);
-                    self.pcb_palette_sel = sel;
-                }
-                if up && !items.is_empty() {
-                    sel = cur.saturating_sub(1);
-                    self.pcb_palette_sel = sel;
+                if !items.is_empty() {
+                    if down {
+                        sel = (cur + 1).min(items.len() - 1);
+                        self.pcb_palette_sel = sel;
+                    }
+                    if up {
+                        sel = cur.saturating_sub(1);
+                        self.pcb_palette_sel = sel;
+                    }
+                    if page_down {
+                        sel = (cur + 8).min(items.len() - 1);
+                        self.pcb_palette_sel = sel;
+                    }
+                    if page_up {
+                        sel = cur.saturating_sub(8);
+                        self.pcb_palette_sel = sel;
+                    }
+                    if home {
+                        sel = 0;
+                        self.pcb_palette_sel = sel;
+                    }
+                    if end {
+                        sel = items.len() - 1;
+                        self.pcb_palette_sel = sel;
+                    }
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("pcb-palette-list")
@@ -5403,11 +7994,24 @@ impl Dev {
                                 .icon(it.icon)
                                 .selected(i == sel)
                                 .trailing(it.detail.clone())
-                                .show(ui, p);
+                                .show(ui, p)
+                                .on_hover_text(format!("{}\n{}", it.title, it.detail));
+                            if i == sel {
+                                r.scroll_to_me(Some(egui::Align::Center));
+                            }
                             if r.clicked() {
                                 exec = Some(it.act.clone());
                                 close = true;
                             }
+                        }
+                        if items.len() >= 40 {
+                            ui.label(
+                                egui::RichText::new(
+                                    "mostrando 40 resultados — digite mais para refinar",
+                                )
+                                .size(9.5)
+                                .color(p.muted),
+                            );
                         }
                         if items.is_empty() {
                             let q = self.pcb_palette_query.trim();
@@ -5437,6 +8041,7 @@ impl Dev {
         let _ = items;
         if let Some(act) = exec {
             self.run_palette_action(root, act);
+            ctx.request_repaint();
         }
         if close || esc {
             self.pcb_palette_open = false;
@@ -5458,7 +8063,7 @@ impl Dev {
         let mut pick_fp: Option<String> = None;
         let mut import = false;
         let mut close = false;
-        let mut add_custom: Option<&str> = None;
+        let mut open_editor: Option<bool> = None;
         let h = (ctx.content_rect().height() - 156.0).max(280.0);
         egui::Window::new("biblioteca")
             .id(egui::Id::unique("pcb-library-drawer"))
@@ -5477,7 +8082,15 @@ impl Dev {
                         }
                     });
                 });
-                kit::search_field(ui, &mut self.library_query, "buscar símbolo ou pegada", p);
+                let sr =
+                    kit::search_field(ui, &mut self.library_query, "buscar símbolo ou pegada", p);
+                if !self.library_focus {
+                    sr.request_focus();
+                    self.library_focus = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
                 if !recents.is_empty() {
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new("recentes").size(9.0).color(p.faint));
@@ -5641,21 +8254,29 @@ impl Dev {
                             .size(9.0)
                             .color(p.faint),
                     );
-                    if kit::quiet(ui, Some(icons::PLUS), "pegada 2p", p)
-                        .on_hover_text("salva uma pegada de exemplo em Dev/biblioteca.json")
+                    if kit::quiet(ui, Some(icons::PLUS), "nova pegada", p)
+                        .on_hover_text("abre o editor de pads e salva em Dev/biblioteca.json")
                         .clicked()
                     {
-                        add_custom = Some("fp");
+                        open_editor = Some(false);
                     }
-                    if kit::quiet(ui, Some(icons::PLUS), "símbolo 10k", p)
-                        .on_hover_text("salva um símbolo de exemplo em Dev/biblioteca.json")
+                    if kit::quiet(ui, Some(icons::PLUS), "novo símbolo", p)
+                        .on_hover_text("escolhe glifo/valor e salva em Dev/biblioteca.json")
                         .clicked()
                     {
-                        add_custom = Some("sym");
+                        open_editor = Some(true);
                     }
                 });
                 ui.horizontal(|ui| {
-                    if kit::quiet(ui, Some(icons::UPLOAD), "importar .kicad_pcb…", p).clicked() {
+                    if kit::quiet(
+                        ui,
+                        Some(icons::UPLOAD),
+                        "importar KiCad (.kicad_mod/.kicad_sym)…",
+                        p,
+                    )
+                    .on_hover_text("importa pegadas e símbolos para Dev/biblioteca.json")
+                    .clicked()
+                    {
                         import = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -5665,53 +8286,13 @@ impl Dev {
             });
         if close {
             self.library_open = false;
+            self.library_focus = false;
         }
-        if let Some(which) = add_custom {
-            let saved = match which {
-                "fp" => self.user_library.add_footprint(board_lib::CustomFootprint {
-                    name: "MINHA-2P".into(),
-                    prefix: "J".into(),
-                    tags: "minha custom conector 2 pinos".into(),
-                    pads: vec![
-                        board_lib::PadSpec {
-                            x: -1.27,
-                            y: 0.0,
-                            w: 1.6,
-                            h: 1.6,
-                            round: true,
-                        },
-                        board_lib::PadSpec {
-                            x: 1.27,
-                            y: 0.0,
-                            w: 1.6,
-                            h: 1.6,
-                            round: true,
-                        },
-                    ],
-                }),
-                _ => self.user_library.add_symbol(board_lib::CustomSymbol {
-                    name: "resistor 10k".into(),
-                    symbol: Symbol::Resistor,
-                    tags: "meu resistor 10k".into(),
-                    value: "10k".into(),
-                }),
-            };
-            match saved.and_then(|()| self.user_library.save(root)) {
-                Ok(()) => {
-                    self.pcb_touch();
-                    self.pcb_save_now(root);
-                    self.status = Some(if which == "fp" {
-                        "pegada MINHA-2P salva em Dev/biblioteca.json.".into()
-                    } else {
-                        "símbolo resistor 10k salvo em Dev/biblioteca.json.".into()
-                    });
-                }
-                Err(e) => self.status = Some(e),
-            }
+        if let Some(symbol) = open_editor {
+            self.open_part_editor(symbol);
         }
         if import {
-            self.library_open = false;
-            self.pick_import_kicad(root);
+            self.pick_import_kicad_lib(root);
         }
         if let Some((sym, value, name)) = pick_sym {
             self.remember_library(&name);
@@ -5721,6 +8302,7 @@ impl Dev {
             self.sch_place_value = value;
             self.arm_fp = None;
             self.library_open = false;
+            self.library_focus = false;
             self.status = Some(format!(
                 "clique no esquema para colocar {name} · esc cancela"
             ));
@@ -5734,6 +8316,7 @@ impl Dev {
                 self.sch_tool = SchTool::Select;
                 self.arm_fp = Some((name.clone(), fp));
                 self.library_open = false;
+                self.library_focus = false;
                 self.status = Some(format!("clique na placa para colocar {name} · esc cancela"));
             }
         }
@@ -5948,14 +8531,14 @@ impl Dev {
                             ui.label(
                                 egui::RichText::new(format!("{}: {}", u.reference, u.reason))
                                     .size(9.5)
-                                    .color(warn_color()),
+                                    .color(ui_warn(p)),
                             );
                         }
                         for w in &derived.warnings {
                             ui.label(
                                 egui::RichText::new(format!("! {w}"))
                                     .size(9.5)
-                                    .color(warn_color()),
+                                    .color(ui_warn(p)),
                             );
                         }
                     });
@@ -5963,7 +8546,7 @@ impl Dev {
                     ui.label(
                         egui::RichText::new("circuito manual — não acompanha o esquema")
                             .size(9.5)
-                            .color(warn_color()),
+                            .color(ui_warn(p)),
                     );
                     egui::ScrollArea::vertical()
                         .id_salt("pcb-sim-manual")
@@ -6321,7 +8904,7 @@ fn sim_plot_ui(ui: &mut egui::Ui, plot: &SimPlot, p: Palette) {
         p.accent_strong,
         copper_top(),
         copper_bottom(),
-        ok_color(),
+        ui_ok(p),
         p.error,
     ];
     for (si, (_, ys)) in plot.series.iter().enumerate() {
@@ -6420,6 +9003,24 @@ mod tests {
     }
 
     #[test]
+    fn paleta_e_estado_abrem_e_fecham_previa_da_placa() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        assert!(!dev.pcb_preview.is_open());
+        dev.pcb_palette_query = "prévia".into();
+        assert!(dev
+            .palette_items()
+            .iter()
+            .any(|i| matches!(&i.act, PalAct::Preview)));
+        dev.run_palette_action(d.path(), PalAct::Preview);
+        assert!(dev.pcb_preview.is_open());
+        assert!(dev.pcb_preview.rendering);
+        dev.pcb_preview.close();
+        assert!(!dev.pcb_preview.is_open());
+        assert!(!dev.pcb_preview.rendering);
+    }
+
+    #[test]
     fn sincronizar_mostra_revisao_e_so_aplica_depois() {
         let d = tempfile::tempdir().unwrap();
         let mut dev = Dev::default();
@@ -6472,6 +9073,7 @@ mod tests {
             net: "GND".into(),
             layer: "F.Cu".into(),
             side: "placa".into(),
+            fix: None,
         };
         dev.placa_view = PlacaView::Esquema;
         dev.go_to_finding(&err);
@@ -6486,6 +9088,224 @@ mod tests {
             Some("R1")
         );
         assert!(dev.finding_marker.is_some());
+    }
+
+    #[test]
+    fn exclusao_com_comentario_esconde_achado_e_salva_relatorio() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.recompute_checks();
+        let before = dev.drc_report.count("conexoes_abertas");
+        assert!(
+            before > 0,
+            "o projeto demo tem conexões abertas: {:?}",
+            dev.drc_report.violations
+        );
+        dev.drc_rules.exclusions.push(DrcExclusion {
+            rule: "conexoes_abertas".into(),
+            side: "placa".into(),
+            comment: "revisado no teste".into(),
+            ..Default::default()
+        });
+        dev.recompute_checks();
+        assert_eq!(dev.drc_report.count("conexoes_abertas"), 0);
+        assert!(dev.pcb_save_now(d.path()));
+        let saved = std::fs::read_to_string(d.path().join("Dev/drc-regras.json")).unwrap();
+        assert!(saved.contains("revisado no teste"), "{saved}");
+        let md = techne_core::eda::checks::report_markdown(
+            &dev.pcb.name,
+            &dev.erc_report,
+            &dev.drc_report,
+            &dev.parity_report,
+            &dev.drc_rules,
+        );
+        assert!(md.contains("exclusões ativas"), "{md}");
+        assert!(md.contains("revisado no teste"), "{md}");
+    }
+
+    #[test]
+    fn regra_alterada_entra_no_undo_mesmo_com_placa_igual() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.remember_pcb_label("editar regras");
+        dev.drc_rules
+            .severity
+            .insert("borda".into(), RuleSeverity::Warning);
+        dev.remember_pcb_label("editar regras");
+        assert_eq!(
+            dev.pcb_undo.len(),
+            2,
+            "a mudança só de regra também empilha"
+        );
+        assert!(dev.undo_pcb(d.path()));
+        assert_eq!(
+            dev.drc_rules.severity.get("borda"),
+            Some(&RuleSeverity::Warning)
+        );
+        assert!(dev.undo_pcb(d.path()));
+        assert!(dev.drc_rules.severity.is_empty());
+    }
+
+    #[test]
+    fn mudanca_externa_avisa_e_recarrega_ou_mantem() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.pcb_rel = Some("Dev/placa.json".into());
+        assert!(dev.pcb_save_now(d.path()));
+        let mut ext = dev.pcb.clone();
+        ext.name = "externa".into();
+        std::fs::write(
+            d.path().join("Dev/placa.json"),
+            serde_json::to_string_pretty(&ext).unwrap(),
+        )
+        .unwrap();
+        assert!(dev.check_external_change(d.path()));
+        let ch = dev.external_change.clone().unwrap();
+        assert!(
+            ch.files.contains(&"Dev/placa.json".to_string()),
+            "{:?}",
+            ch.files
+        );
+        assert_eq!(ch.pcb.as_ref().unwrap().name, "externa");
+        assert!(ch.errors.is_empty(), "{:?}", ch.errors);
+
+        // "manter o meu" acknowledges the disk state without touching the buffer
+        dev.keep_external_change();
+        assert!(dev.external_change.is_none());
+        assert_ne!(dev.pcb.name, "externa");
+        assert!(!dev.check_external_change(d.path()));
+
+        // a newer external edit: reload applies and undo restores the old board
+        let mut ext2 = ext.clone();
+        ext2.name = "externa2".into();
+        std::fs::write(
+            d.path().join("Dev/placa.json"),
+            serde_json::to_string_pretty(&ext2).unwrap(),
+        )
+        .unwrap();
+        assert!(dev.check_external_change(d.path()));
+        dev.reload_external_change(d.path());
+        assert_eq!(dev.pcb.name, "externa2");
+        assert!(dev.external_change.is_none());
+        assert!(dev.undo_pcb(d.path()));
+        assert_ne!(dev.pcb.name, "externa2");
+
+        // invalid JSON cannot reload; the sheet keeps the error visible
+        std::fs::write(d.path().join("Dev/placa.json"), "{ quebrado").unwrap();
+        assert!(dev.check_external_change(d.path()));
+        let ch = dev.external_change.clone().unwrap();
+        assert!(!ch.errors.is_empty(), "{:?}", ch.errors);
+        dev.reload_external_change(d.path());
+        assert!(dev.external_change.is_some());
+        assert_ne!(dev.pcb.name, "externa2");
+        dev.keep_external_change();
+        assert!(dev.external_change.is_none());
+    }
+
+    #[test]
+    fn editor_de_peca_salva_pegada_e_simbolo_na_biblioteca() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.open_part_editor(false);
+        let mut ed = dev.part_editor.take().unwrap();
+        ed.name = "MINHA-X".into();
+        ed.prefix = "J".into();
+        let msg = dev.save_part_editor(d.path(), &ed).unwrap();
+        assert!(msg.contains("MINHA-X") && msg.contains("2 pads"), "{msg}");
+        assert!(board_lib::find_footprint(&dev.user_library, "MINHA-X").is_some());
+        assert!(d.path().join("Dev/biblioteca.json").is_file());
+
+        dev.open_part_editor(true);
+        let mut sym = dev.part_editor.take().unwrap();
+        sym.name = "MEU-CI".into();
+        sym.value = "LM358".into();
+        sym.glyph = Symbol::Ic;
+        let msg = dev.save_part_editor(d.path(), &sym).unwrap();
+        assert!(msg.contains("MEU-CI"), "{msg}");
+        assert!(board_lib::find_symbol(&dev.user_library, "MEU-CI").is_some());
+
+        // duplicates and empty names are refused without overwriting
+        assert!(dev.save_part_editor(d.path(), &sym).is_err());
+        let mut empty = sym.clone();
+        empty.name = "  ".into();
+        assert!(dev.save_part_editor(d.path(), &empty).is_err());
+        let mut no_pads = ed.clone();
+        no_pads.name = "VAZIA".into();
+        no_pads.pads.clear();
+        assert!(dev.save_part_editor(d.path(), &no_pads).is_err());
+    }
+
+    #[test]
+    fn historico_grava_e_restaura_versao_com_undo() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        assert!(dev.pcb_save_now(d.path()));
+        dev.pcb.name = "v2".into();
+        dev.pcb_touch();
+        assert!(dev.pcb_save_now(d.path()));
+        let files = Dev::history_files(d.path());
+        assert_eq!(files.len(), 2, "{files:?}");
+        let oldest = files.last().unwrap().clone();
+        dev.restore_history(d.path(), &oldest).unwrap();
+        assert_ne!(dev.pcb.name, "v2");
+        assert!(dev.undo_pcb(d.path()));
+        assert_eq!(dev.pcb.name, "v2");
+        assert!(Dev::history_files(d.path()).len() >= 2);
+    }
+
+    #[test]
+    fn undo_restaura_estado_de_montagem() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.remember_pcb_label("marcar soldado");
+        dev.montagem.insert("R1".into(), true);
+        assert_eq!(dev.montagem.get("R1"), Some(&true));
+        assert!(dev.undo_pcb(d.path()));
+        assert!(dev.montagem.get("R1").copied().unwrap_or(false) == false);
+    }
+
+    #[test]
+    fn modelos_de_projeto_criam_componentes_e_redes() {
+        assert!(template_schematic(0).comps.is_empty());
+        for kind in [1u8, 2, 3] {
+            let s = template_schematic(kind);
+            assert!(!s.comps.is_empty(), "modelo {kind} sem componentes");
+            assert!(!s.wires.is_empty(), "modelo {kind} sem fios");
+            assert!(!s.netlist().nets.is_empty(), "modelo {kind} sem redes");
+        }
+    }
+
+    #[test]
+    fn bancada_divide_paineis_sem_sobreposicao() {
+        let body = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(1010.0, 620.0));
+        let (a, b, c) = split_panes(body);
+        assert!(!a.intersects(b), "{a:?} {b:?}");
+        assert!(!a.intersects(c), "{a:?} {c:?}");
+        assert!(!b.intersects(c), "{b:?} {c:?}");
+        assert!(a.width() > 300.0 && b.width() > 300.0 && c.width() > 900.0);
+        assert!(c.top() > a.bottom() && b.top() == a.top());
+        assert!(body.contains_rect(a) && body.contains_rect(b) && body.contains_rect(c));
+    }
+
+    #[test]
+    fn visualizador_gerber_carrega_pacote_e_confere() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        fab::write_fab_package(d.path(), &dev.pcb, &dev.pcb.name, 0, 0).unwrap();
+        dev.open_gerber(d.path());
+        assert!(dev.gerber_open);
+        assert_eq!(dev.gerber_layers.len(), 7);
+        assert!(
+            dev.gerber_layers.iter().any(|l| l.kind() == "silk_top")
+                && dev.gerber_layers.iter().any(|l| l.kind() == "silk_bottom")
+        );
+        assert!(dev.gerber_visible.iter().all(|v| *v));
+        assert!(dev.gerber_verify.is_some(), "{:?}", dev.gerber_msg);
+        dev.pcb_palette_query = "gerber".into();
+        assert!(dev
+            .palette_items()
+            .iter()
+            .any(|i| matches!(i.act, PalAct::Gerber)));
     }
 
     impl PalItem {
@@ -6562,5 +9382,294 @@ mod prefs_tests {
             back.drc_rules.severity.get("largura_trilha"),
             Some(&RuleSeverity::Warning)
         );
+    }
+}
+
+// ── vista 3D isométrica simples do palco montagem ──────────────────────────
+/// Rotates a model point (mm) and returns `(screen_x, screen_y, depth)` in
+/// projected units. Z is up; the board lies on z = 0 with thickness downwards.
+fn project3(
+    x: f32,
+    y: f32,
+    z: f32,
+    board_w: f32,
+    board_h: f32,
+    yaw_deg: f32,
+    pitch_deg: f32,
+) -> (f32, f32, f32) {
+    let yaw = yaw_deg.to_radians();
+    let pitch = pitch_deg.to_radians();
+    let dx = x - board_w / 2.0;
+    let dy = y - board_h / 2.0;
+    let xr = dx * yaw.cos() - dy * yaw.sin();
+    let rotated_y = dx * yaw.sin() + dy * yaw.cos();
+    let sy = rotated_y * pitch.sin() - z * pitch.cos();
+    (xr, sy, rotated_y)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_assembly_3d(
+    painter: &egui::Painter,
+    rect: Rect,
+    pcb: &Pcb,
+    montagem: &BTreeMap<String, bool>,
+    selected: Option<&str>,
+    show_refs: bool,
+    zoom: f32,
+    pan: Vec2,
+    yaw: f32,
+    pitch: f32,
+    p: Palette,
+) {
+    let thickness = 1.6_f32;
+    let base = (rect.width() / (pcb.width * 1.55).max(1.0))
+        .min(rect.height() / (pcb.height * 1.35 + 6.0).max(1.0))
+        * 0.92
+        * zoom;
+    let to2 = |x: f32, y: f32, z: f32| -> Pos2 {
+        let (px, py, _) = project3(x, y, z, pcb.width, pcb.height, yaw, pitch);
+        Pos2::new(
+            rect.center().x + pan.x + px * base,
+            rect.center().y + pan.y + py * base,
+        )
+    };
+    let outline = pcb.outline_points();
+    // bottom face
+    let bottom: Vec<Pos2> = outline.iter().map(|q| to2(q.0, q.1, -thickness)).collect();
+    painter.add(egui::Shape::convex_polygon(
+        bottom,
+        Color32::from_rgb(0x09, 0x27, 0x1e),
+        Stroke::new(0.8_f32, p.border),
+    ));
+    // slab sides
+    for i in 0..outline.len() {
+        let j = (i + 1) % outline.len();
+        let quad = vec![
+            to2(outline[i].0, outline[i].1, 0.0),
+            to2(outline[j].0, outline[j].1, 0.0),
+            to2(outline[j].0, outline[j].1, -thickness),
+            to2(outline[i].0, outline[i].1, -thickness),
+        ];
+        painter.add(egui::Shape::convex_polygon(
+            quad,
+            Color32::from_rgb(0x0c, 0x30, 0x24),
+            Stroke::new(0.6_f32, Color32::from_rgb(0x1a, 0x45, 0x36)),
+        ));
+    }
+    // top face
+    let top: Vec<Pos2> = outline.iter().map(|q| to2(q.0, q.1, 0.0)).collect();
+    painter.add(egui::Shape::convex_polygon(
+        top,
+        board_bg(),
+        Stroke::new(1.2_f32, canvas_selected()),
+    ));
+    // copper on the top face
+    for t in &pcb.tracks {
+        if t.layer != Layer::Top {
+            continue;
+        }
+        let a = to2(t.a.0, t.a.1, 0.05);
+        let b = to2(t.b.0, t.b.1, 0.05);
+        painter.line_segment([a, b], Stroke::new((t.width * base).max(1.2), copper_top()));
+    }
+    for v in &pcb.vias {
+        let outer: Vec<Pos2> = (0..12)
+            .map(|k| {
+                let a = k as f32 / 12.0 * std::f32::consts::TAU;
+                to2(
+                    v.x + v.size / 2.0 * a.cos(),
+                    v.y + v.size / 2.0 * a.sin(),
+                    0.07,
+                )
+            })
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            outer,
+            pad_color(),
+            Stroke::new(0.5_f32, p.text),
+        ));
+        let hole: Vec<Pos2> = (0..10)
+            .map(|k| {
+                let a = k as f32 / 10.0 * std::f32::consts::TAU;
+                to2(
+                    v.x + v.drill / 2.0 * a.cos(),
+                    v.y + v.drill / 2.0 * a.sin(),
+                    0.075,
+                )
+            })
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            hole,
+            canvas_dark(),
+            Stroke::NONE,
+        ));
+    }
+    // pads (top and bottom faces of the slab)
+    for f in &pcb.footprints {
+        let bottom_side = pcb.footprint_side(&f.reference) == Layer::Bottom;
+        let z = if bottom_side { -thickness - 0.06 } else { 0.06 };
+        let hot = selected == Some(f.reference.as_str());
+        let col = if bottom_side {
+            pad_bottom_color()
+        } else {
+            pad_color()
+        };
+        let stroke = if hot {
+            Stroke::new(1.2_f32, canvas_selected())
+        } else {
+            Stroke::new(0.4_f32, p.text)
+        };
+        for pad in &f.pads {
+            if pad.round {
+                let (cx, cy) = f.pad_world(pad);
+                let r = pad.w.min(pad.h) / 2.0;
+                let pts: Vec<Pos2> = (0..10)
+                    .map(|k| {
+                        let a = k as f32 / 10.0 * std::f32::consts::TAU;
+                        to2(cx + r * a.cos(), cy + r * a.sin(), z)
+                    })
+                    .collect();
+                painter.add(egui::Shape::convex_polygon(pts, col, stroke));
+            } else {
+                let corners = pad_corners(f, pad);
+                let pts: Vec<Pos2> = corners.iter().map(|q| to2(q.0, q.1, z)).collect();
+                painter.add(egui::Shape::convex_polygon(pts, col, stroke));
+            }
+        }
+    }
+    // component bodies, far to near
+    let mut bodies: Vec<(usize, f32)> = pcb
+        .footprints
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let (_, _, depth) = project3(f.x, f.y, 0.8, pcb.width, pcb.height, yaw, pitch);
+            (i, depth)
+        })
+        .collect();
+    bodies.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    for (i, _) in bodies {
+        let f = &pcb.footprints[i];
+        let bottom_side = pcb.footprint_side(&f.reference) == Layer::Bottom;
+        let mut x0 = f32::MAX;
+        let mut y0 = f32::MAX;
+        let mut x1 = f32::MIN;
+        let mut y1 = f32::MIN;
+        for pad in &f.pads {
+            let (wx, wy) = f.pad_world(pad);
+            let hw = pad.w.max(pad.h) / 2.0;
+            x0 = x0.min(wx - hw);
+            y0 = y0.min(wy - hw);
+            x1 = x1.max(wx + hw);
+            y1 = y1.max(wy + hw);
+        }
+        if f.pads.is_empty() {
+            x0 = f.x - 1.5;
+            y0 = f.y - 1.5;
+            x1 = f.x + 1.5;
+            y1 = f.y + 1.5;
+        }
+        let cx = (x0 + x1) / 2.0;
+        let cy = (y0 + y1) / 2.0;
+        if x1 - x0 < 2.5 {
+            x0 = cx - 1.25;
+            x1 = cx + 1.25;
+        }
+        if y1 - y0 < 2.0 {
+            y0 = cy - 1.0;
+            y1 = cy + 1.0;
+        }
+        let (z0, z1) = if bottom_side {
+            (-thickness - 0.15, -thickness - 1.45)
+        } else {
+            (0.15, 1.45)
+        };
+        let hot = selected == Some(f.reference.as_str());
+        let soldado = montagem.get(&f.reference).copied().unwrap_or(false);
+        let top_fill = if hot {
+            Color32::from_rgb(0x5c, 0x4c, 0x22)
+        } else if soldado {
+            Color32::from_rgb(0x1f, 0x4a, 0x38)
+        } else if bottom_side {
+            Color32::from_rgb(0x33, 0x38, 0x3d)
+        } else {
+            Color32::from_rgb(0x25, 0x2c, 0x30)
+        };
+        let side_fill = if hot {
+            Color32::from_rgb(0x3a, 0x31, 0x1a)
+        } else if bottom_side {
+            Color32::from_rgb(0x23, 0x26, 0x2a)
+        } else {
+            Color32::from_rgb(0x1a, 0x21, 0x25)
+        };
+        let edge = if hot {
+            Stroke::new(1.8_f32, canvas_selected())
+        } else if soldado {
+            Stroke::new(1.1_f32, canvas_ok())
+        } else {
+            Stroke::new(
+                0.8_f32,
+                Color32::from_rgba_unmultiplied(0xb8, 0xc2, 0xb4, 150),
+            )
+        };
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        for e in 0..4 {
+            let j = (e + 1) % 4;
+            let quad = vec![
+                to2(corners[e].0, corners[e].1, z1),
+                to2(corners[j].0, corners[j].1, z1),
+                to2(corners[j].0, corners[j].1, z0),
+                to2(corners[e].0, corners[e].1, z0),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                quad,
+                side_fill,
+                Stroke::new(0.5_f32, p.border),
+            ));
+        }
+        let top_pts: Vec<Pos2> = corners.iter().map(|q| to2(q.0, q.1, z1)).collect();
+        painter.add(egui::Shape::convex_polygon(top_pts, top_fill, edge));
+        if show_refs {
+            let tc = to2(cx, cy, z1 + 0.05);
+            painter.text(
+                tc + Vec2::new(0.0, -2.0),
+                Align2::CENTER_BOTTOM,
+                &f.reference,
+                FontId::proportional(8.5),
+                if hot {
+                    canvas_selected()
+                } else if soldado {
+                    canvas_ok()
+                } else {
+                    canvas_ref()
+                },
+            );
+        }
+        if soldado {
+            let tc = to2(cx, cy, z1 + 0.05);
+            painter.text(
+                tc + Vec2::new(0.0, 2.0),
+                Align2::CENTER_TOP,
+                "✓",
+                FontId::proportional(8.0),
+                canvas_ok(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod iso_tests {
+    use super::*;
+
+    #[test]
+    fn projecao_isometrica_sobe_com_z_e_gira_com_yaw() {
+        let a = project3(20.0, 10.0, 0.0, 100.0, 80.0, -35.0, 38.0);
+        let b = project3(20.0, 10.0, 5.0, 100.0, 80.0, -35.0, 38.0);
+        assert!(b.1 < a.1, "z maior sobe na tela: {a:?} {b:?}");
+        assert_eq!(a.2, b.2);
+        let c = project3(20.0, 10.0, 0.0, 100.0, 80.0, 25.0, 38.0);
+        assert!((c.0 - a.0).abs() > 1.0, "yaw gira em torno de z");
+        assert!(a.0.is_finite() && a.1.is_finite());
     }
 }

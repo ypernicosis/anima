@@ -1,0 +1,120 @@
+{
+ "code": 200,
+ "data": {
+  "componentPageInfo": {
+   "total": 5,
+   "list": [
+    {
+     "componentCode": "C800001",
+     "componentBrandEn": "Example",
+     "componentModelEn": "APM32F103VET6",
+     "componentSpecificationEn": "LQFP-100",
+     "componentTypeEn": "Microcontrollers",
+     "describe": "10kΩ ±1%、（55℃）",
+     "dataManualUrl": "https://example.invalid/C800001.pdf",
+     "stockCount": 90000,
+     "componentLibraryType": "base",
+     "componentPrices": [
+      {
+       "startNumber": 100,
+       "productPrice": 0.001
+      },
+      {
+       "startNumber": 1,
+       "productPrice": 0.002
+      }
+     ],
+     "lcscGoodsUrl": "https://example.invalid/C800001"
+    },
+    {
+     "componentCode": "C800002",
+     "componentBrandEn": "Example",
+     "componentModelEn": "STM32F103VET6TR",
+     "componentSpecificationEn": "LQFP-100",
+     "componentTypeEn": "Microcontrollers",
+     "describe": "10kΩ ±1%、（55℃）",
+     "dataManualUrl": "https://example.invalid/C800002.pdf",
+     "stockCount": 50,
+     "componentLibraryType": "base",
+     "componentPrices": [
+      {
+       "startNumber": 100,
+       "productPrice": 0.001
+      },
+      {
+       "startNumber": 1,
+       "productPrice": 0.002
+      }
+     ],
+     "lcscGoodsUrl": "https://example.invalid/C800002"
+    },
+    {
+     "componentCode": "C800003",
+     "componentBrandEn": "Example",
+     "componentModelEn": "[JLCSMT]-STM32F103VET6",
+     "componentSpecificationEn": "LQFP-100",
+     "componentTypeEn": "Microcontrollers",
+     "describe": "10kΩ ±1%、（55℃）",
+     "dataManualUrl": "https://example.invalid/C800003.pdf",
+     "stockCount": 0,
+     "componentLibraryType": "base",
+     "componentPrices": [
+      {
+       "startNumber": 100,
+       "productPrice": 0.001
+      },
+      {
+       "startNumber": 1,
+       "productPrice": 0.002
+      }
+     ],
+     "lcscGoodsUrl": "https://example.invalid/C800003"
+    },
+    {
+     "componentCode": "C800004",
+     "componentBrandEn": "Example",
+     "componentModelEn": "STM32F103VET6",
+     "componentSpecificationEn": "LQFP-100",
+     "componentTypeEn": "Microcontrollers",
+     "describe": "10kΩ ±1%、（55℃）",
+     "dataManualUrl": "https://example.invalid/C800004.pdf",
+     "stockCount": 10,
+     "componentLibraryType": "base",
+     "componentPrices": [
+      {
+       "startNumber": 100,
+       "productPrice": 0.001
+      },
+      {
+       "startNumber": 1,
+       "productPrice": 0.002
+      }
+     ],
+     "lcscGoodsUrl": "https://example.invalid/C800004"
+    },
+    {
+     "componentCode": "C800005",
+     "componentBrandEn": "JLCPCB Assembly",
+     "componentModelEn": "STM32F103VET6",
+     "componentSpecificationEn": "LQFP-100",
+     "componentTypeEn": "Microcontrollers",
+     "describe": "10kΩ ±1%、（55℃）",
+     "dataManualUrl": "https://example.invalid/C800005.pdf",
+     "stockCount": 7,
+     "componentLibraryType": "base",
+     "componentPrices": [
+      {
+       "startNumber": 100,
+       "productPrice": 0.001
+      },
+      {
+       "startNumber": 1,
+       "productPrice": 0.002
+      }
+     ],
+     "lcscGoodsUrl": "https://example.invalid/C800005"
+    }
+   ]
+  }
+ }
+}

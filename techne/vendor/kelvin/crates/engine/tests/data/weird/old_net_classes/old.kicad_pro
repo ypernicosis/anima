@@ -1,0 +1,10 @@
+{
+  "meta": { "filename": "old.kicad_pro", "version": 1 },
+  "net_settings": {
+    "classes": [
+      { "name": "Default", "clearance": 0.2 },
+      { "name": "Power", "clearance": 0.3, "nets": ["VBUS"] }
+    ],
+    "meta": { "version": 2 }
+  }
+}

@@ -1,0 +1,140 @@
+// Port of KiCad 10.0.8 common/api/api_handler_editor.cpp: the commits of API clients, and the checks that every editor
+// handler makes.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kelvin_engine::core::pcb_item::BoardItem;
+use kelvin_engine::core::typed_items::{Typed, REPLACE_TYPED};
+use kelvin_engine::core::{describe, Applied, Author, BatchError, Call, Engine, Transaction};
+use kelvin_engine::import::common::render_cache::fill_footprint_render_caches;
+use kelvin_engine::kiid::Kiid;
+use kelvin_engine::pcb::footprint::Footprint;
+
+use crate::kiapi::common::commands as cmd;
+use crate::kiapi::common::types as ct;
+use crate::kiapi::common::ApiResponseStatus;
+use crate::server::bad_request;
+
+const DEFAULT_COMMIT_MESSAGE: &str = "Modification from API";
+
+#[derive(Default)]
+pub struct PendingCommit {
+    pub calls: Vec<Call>,
+    pub footprints: BTreeMap<Kiid, Footprint>,
+    pub nets: Option<Vec<String>>,
+    pub typed: Vec<BoardItem>,
+}
+
+#[derive(Default)]
+pub struct Commits {
+    commits: BTreeMap<(u64, String), (Kiid, PendingCommit)>,
+    active_clients: BTreeSet<(u64, String)>,
+}
+
+fn commit_key(connection: u64, client: &str) -> (u64, String) {
+    (connection, client.to_owned())
+}
+
+impl Commits {
+    pub fn is_active(&self, connection: u64, client: &str) -> bool {
+        self.active_clients.contains(&commit_key(connection, client))
+    }
+
+    pub fn staged_calls(&self) -> usize {
+        self.commits.values().map(|(_, pending)| pending.calls.len()).sum()
+    }
+
+    pub fn current(&mut self, connection: u64, client: &str) -> &mut PendingCommit {
+        &mut self.commits.entry(commit_key(connection, client)).or_insert_with(|| (Kiid::random(), PendingCommit::default())).1
+    }
+
+    pub fn drop_connection(&mut self, connection: u64) {
+        self.commits.retain(|key, _| key.0 != connection);
+        self.active_clients.retain(|key| key.0 != connection);
+    }
+
+    pub fn push(&mut self, engine: &mut Engine, connection: u64, client: &str, message: &str) -> Result<(), ApiResponseStatus> {
+        let key = commit_key(connection, client);
+        self.active_clients.remove(&key);
+        let Some((_, pending)) = self.commits.remove(&key) else {
+            return Ok(());
+        };
+        let mut calls = pending.calls;
+        let nets = pending.nets.unwrap_or_else(|| board_nets(engine));
+        let mut typed = pending.typed;
+        if !pending.footprints.is_empty() && engine.design().board.is_none() {
+            return Err(bad_request("the board is not open"));
+        }
+        for mut footprint in pending.footprints.into_values() {
+            let Some((_, board)) = engine.design().board.as_ref() else {
+                return Err(bad_request("the board is not open"));
+            };
+            fill_footprint_render_caches(board, &mut footprint);
+            calls.push(Call { command: REPLACE_TYPED.to_owned(), args: serde_json::json!({ "index": typed.len() }) });
+            typed.push(BoardItem::Footprint(footprint));
+        }
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let label = if message.is_empty() { DEFAULT_COMMIT_MESSAGE } else { message };
+        as_client(engine, client, |engine, author| engine.apply_typed(Transaction { label: label.to_owned(), author, calls }, Typed { nets: Some(nets), items: typed }))
+            .map(|_| ())
+            .map_err(|error| bad_request(error.to_string()))
+    }
+
+    pub fn begin(&mut self, connection: u64, client: &str) -> Result<cmd::BeginCommitResponse, ApiResponseStatus> {
+        let key = commit_key(connection, client);
+        if self.commits.contains_key(&key) {
+            return Err(bad_request(format!("the client {client} already has a commit in progress")));
+        }
+        let id = Kiid::random();
+        self.commits.insert(key.clone(), (id, PendingCommit::default()));
+        self.active_clients.insert(key);
+        Ok(cmd::BeginCommitResponse { id: Some(ct::Kiid { value: id.to_string() }) })
+    }
+
+    pub fn end(&mut self, engine: &mut Engine, connection: u64, client: &str, request: &cmd::EndCommit) -> Result<cmd::EndCommitResponse, ApiResponseStatus> {
+        let key = commit_key(connection, client);
+        let Some((id, _)) = self.commits.get(&key) else {
+            return Err(bad_request(format!("the client {client} does not has a commit in progress")));
+        };
+        match request.action() {
+            cmd::CommitAction::CmaDrop => {
+                self.commits.remove(&key);
+                self.active_clients.remove(&key);
+            }
+            cmd::CommitAction::CmaCommit => {
+                let requested = request.id.as_ref().map_or("", |id| id.value.as_str());
+                if requested != id.to_string() {
+                    return Err(bad_request(format!("the id {requested} does not match the commit in progress")));
+                }
+                self.push(engine, connection, client, &request.message)?;
+            }
+            _ => {}
+        }
+        Ok(cmd::EndCommitResponse {})
+    }
+}
+
+pub(crate) fn apply_as(engine: &mut Engine, client: &str, calls: &[Call]) -> Result<Applied, BatchError> {
+    as_client(engine, client, |engine, author| engine.apply(Transaction { label: describe(calls), author, calls: calls.to_vec() }))
+}
+
+fn as_client<T>(engine: &mut Engine, client: &str, edit: impl FnOnce(&mut Engine, Author) -> T) -> T {
+    let name = if client.is_empty() { "API client" } else { client };
+    let run = engine.agent_run();
+    engine.set_agent_run(None);
+    let edited = edit(engine, Author::Agent { name: name.to_owned() });
+    engine.set_agent_run(run);
+    edited
+}
+
+fn board_nets(engine: &Engine) -> Vec<String> {
+    engine.design().board.as_ref().map_or_else(Vec::new, |(_, board)| board.nets.clone())
+}
+
+pub fn reject_if_multiple_editors(engine: &Engine, func_name: &str) -> Option<ApiResponseStatus> {
+    let design = engine.design();
+    let editors = usize::from(design.board.is_some()) + usize::from(design.schematic.is_some());
+    (editors > 1).then(|| bad_request(format!("{func_name} without a document specified is not allowed when multiple editors are open")))
+}

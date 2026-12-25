@@ -1,0 +1,25 @@
+[package]
+name = "kelvin-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kelvin"
+path = "src/main.rs"
+
+[features]
+mem-probe = ["kelvin-engine/mem-probe"]
+
+[dependencies]
+kelvin-ax.workspace = true
+kelvin-engine.workspace = true
+kelvin-render.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+mimalloc = { version = "0.1", features = ["v2","no_thp"] }

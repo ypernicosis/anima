@@ -1,0 +1,43 @@
+id = "part-import"
+name = "Part Import"
+version = "1.0.0"
+description = "Paste an LCSC number, its product page or a part number, or choose a datasheet PDF: the symbol, footprint, 3D model and BOM fields go into the project library kelvin-parts."
+runtime = "js"
+entry = "index.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "files.read", "files.write", "network"]
+
+[[params]]
+name = "part"
+kind = "string"
+label = "Part"
+description = "An LCSC number such as C25804, its product page, or a part number such as STM32G431CBU6"
+default = ""
+
+[[params]]
+name = "datasheet"
+kind = "file"
+extensions = ["pdf"]
+label = "Datasheet PDF"
+description = "Reads the pin table and the land pattern instead of fetching the part"
+default = ""
+
+[[params]]
+name = "package"
+kind = "string"
+label = "Package"
+description = "For a datasheet: its pin table column, such as D, SOT-23-5 or SOT25. Empty takes the first SOIC or SOT column"
+default = ""
+
+[[params]]
+name = "mpn"
+kind = "string"
+label = "Part number"
+description = "For a datasheet: the order number to store. Empty takes the file name"
+default = ""
+
+[[params]]
+name = "replace"
+kind = "bool"
+label = "Draw again if present"
+default = false

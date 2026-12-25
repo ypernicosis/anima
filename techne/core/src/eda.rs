@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 pub mod checks;
 pub mod connect;
 pub mod fab;
+pub mod gerber;
 pub mod kicad;
 pub mod sim;
 pub mod sync;
@@ -933,6 +934,118 @@ pub struct DrcError {
     /// "placa", "esquema" or "paridade".
     #[serde(default)]
     pub side: String,
+    /// Safe automatic fix when the check knows one exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<DrcFix>,
+}
+
+/// Structured safe fix attached to a finding (indices into the live Pcb).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DrcFix {
+    TrackWidth {
+        track: usize,
+        width: f32,
+    },
+    ViaSize {
+        via: usize,
+        size: f32,
+    },
+    ViaDrill {
+        via: usize,
+        drill: f32,
+    },
+    PadSize {
+        footprint: usize,
+        pad: usize,
+        w: f32,
+        h: f32,
+    },
+}
+
+/// A deliberate, documented exception to one or more findings. Empty fields
+/// are wildcards; at least one criterion is required so a blank entry can
+/// never hide the whole report.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DrcExclusion {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule: String,
+    /// "placa", "esquema" or "paridade"; empty = any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub side: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub net: String,
+    /// Every listed reference must be involved in the finding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+    /// Substring of the finding text (case-insensitive); empty = any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Why this finding is accepted; persisted with the exclusion.
+    pub comment: String,
+}
+
+impl DrcExclusion {
+    pub fn matches(&self, e: &DrcError) -> bool {
+        let mut constrained = false;
+        if !self.rule.is_empty() {
+            constrained = true;
+            if self.rule != e.rule {
+                return false;
+            }
+        }
+        if !self.side.is_empty() {
+            constrained = true;
+            if self.side != e.side {
+                return false;
+            }
+        }
+        if !self.net.is_empty() {
+            constrained = true;
+            if self.net != e.net {
+                return false;
+            }
+        }
+        if !self.refs.is_empty() {
+            constrained = true;
+            if !self.refs.iter().all(|r| e.refs.iter().any(|x| x == r)) {
+                return false;
+            }
+        }
+        if !self.text.is_empty() {
+            constrained = true;
+            let hay = e.text.to_lowercase();
+            if !hay.contains(&self.text.to_lowercase()) {
+                return false;
+            }
+        }
+        constrained
+    }
+
+    /// Short human description used by the inspector and the report.
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if !self.rule.is_empty() {
+            parts.push(format!("regra {}", self.rule));
+        }
+        if !self.side.is_empty() {
+            parts.push(format!("lado {}", self.side));
+        }
+        if !self.net.is_empty() {
+            parts.push(format!("rede {}", self.net));
+        }
+        if !self.refs.is_empty() {
+            parts.push(format!("refs {}", self.refs.join(",")));
+        }
+        if !self.text.is_empty() {
+            parts.push(format!("texto \"{}\"", self.text));
+        }
+        if parts.is_empty() {
+            "exclusão vazia".into()
+        } else {
+            parts.join(" · ")
+        }
+    }
 }
 
 /// Configurable DRC rules, persisted as JSON in the project
@@ -965,9 +1078,20 @@ pub struct DrcRules {
     pub min_pad_size: f32,
     /// Minimum distance from copper to the board edge (0 disables the rule).
     pub edge_clearance: f32,
+    /// Minimum clearance between drilled holes (via/pad), edge to edge.
+    #[serde(default = "default_hole_clearance")]
+    pub min_hole_clearance: f32,
     /// Per-rule overrides (`erro`, `aviso`, `off`). Empty = defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub severity: BTreeMap<String, RuleSeverity>,
+    /// Documented exclusions with comment; matching findings are hidden
+    /// from the active report and listed in the exported report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<DrcExclusion>,
+}
+
+fn default_hole_clearance() -> f32 {
+    0.25
 }
 
 impl Default for DrcRules {
@@ -980,7 +1104,9 @@ impl Default for DrcRules {
             min_annular_ring: 0.15,
             min_pad_size: 0.5,
             edge_clearance: 0.0,
+            min_hole_clearance: 0.25,
             severity: BTreeMap::new(),
+            exclusions: Vec::new(),
         }
     }
 }
@@ -988,6 +1114,11 @@ impl Default for DrcRules {
 impl DrcRules {
     pub fn rel() -> &'static str {
         "Dev/drc-regras.json"
+    }
+
+    /// True when a documented exclusion hides this finding.
+    pub fn is_excluded(&self, e: &DrcError) -> bool {
+        self.exclusions.iter().any(|x| x.matches(e))
     }
 
     pub fn load(root: &std::path::Path, rel: &str) -> Result<DrcRules, String> {

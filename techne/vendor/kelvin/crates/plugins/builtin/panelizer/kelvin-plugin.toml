@@ -1,0 +1,131 @@
+id = "panelizer"
+name = "Panelizer"
+version = "1.0.0"
+description = "A panel of this board, or of a mix with a second one: mouse-bite tabs or V-score lines, rails, fiducials and tooling holes, written as a KiCad board beside the original and checked with DRC."
+runtime = "js"
+entry = "index.js"
+preview = "preview.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "files.read", "files.write"]
+
+[[params]]
+name = "rows"
+kind = "int"
+default = 2
+min = 1
+max = 20
+
+[[params]]
+name = "columns"
+kind = "int"
+default = 2
+min = 1
+max = 20
+
+[[params]]
+name = "separation"
+kind = "choice"
+choices = ["Mouse-bite tabs", "V-score"]
+default = "Mouse-bite tabs"
+
+[[params]]
+name = "rails"
+kind = "choice"
+choices = ["Top/bottom", "Left/right", "All four", "None"]
+default = "Top/bottom"
+
+[[params]]
+name = "rail_mm"
+kind = "length_mm"
+label = "Rail width"
+default = 5.0
+min = 2.0
+max = 50.0
+
+[[params]]
+name = "gap_mm"
+kind = "length_mm"
+label = "Routed gap"
+default = 2.0
+min = 0.5
+max = 20.0
+
+[[params]]
+name = "tabs"
+kind = "int"
+label = "Tabs per side"
+default = 2
+min = 1
+max = 8
+
+[[params]]
+name = "tab_mm"
+kind = "length_mm"
+label = "Tab width"
+default = 3.0
+min = 1.0
+max = 20.0
+
+[[params]]
+name = "turn"
+kind = "choice"
+label = "Turn the boards"
+choices = ["0°", "90°", "180°", "270°"]
+default = "0°"
+
+[[params]]
+name = "alternate"
+kind = "bool"
+label = "Turn every second column"
+default = false
+
+[[params]]
+name = "fiducials"
+kind = "bool"
+default = true
+
+[[params]]
+name = "tooling_mm"
+kind = "length_mm"
+label = "Tooling holes"
+description = "Drill of the four holes on the rails. 0 leaves them out"
+default = 2.0
+min = 0.0
+max = 6.0
+
+[[params]]
+name = "house"
+kind = "choice"
+label = "Board house"
+description = "Sets the panel size limits and the copper distance at a V-score"
+choices = ["JLCPCB", "PCBWay", "OSHPark"]
+default = "JLCPCB"
+
+[[params]]
+name = "also"
+kind = "file"
+extensions = ["kicad_pcb"]
+label = "Second board"
+description = "A mixed panel: this .kicad_pcb fills rows after this board"
+default = ""
+
+[[params]]
+name = "also_copies"
+kind = "int"
+label = "Copies of the second board"
+default = 1
+min = 1
+max = 50
+
+[[params]]
+name = "drc"
+kind = "bool"
+label = "Run DRC on the panel"
+default = true
+
+[[params]]
+name = "output"
+kind = "string"
+label = "Panel file"
+description = "Path inside the project. Leave blank to write <board>-panel.kicad_pcb beside the board."
+default = ""

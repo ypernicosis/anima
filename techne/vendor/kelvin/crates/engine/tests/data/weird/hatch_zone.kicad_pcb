@@ -1,0 +1,22 @@
+(kicad_pcb
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layers
+		(0 "F.Cu" signal)
+		(2 "B.Cu" signal)
+		(25 "Edge.Cuts" user)
+	)
+	(gr_rect (start 0 0) (end 30 30) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+	(zone
+		(net "")
+		(layer "F.Cu")
+		(uuid "00000000-0000-4000-8000-000000000031")
+		(hatch edge 0.5)
+		(connect_pads (clearance 0.5))
+		(min_thickness 0.25)
+		(filled_areas_thickness no)
+		(fill yes (mode hatch) (thermal_gap 0.5) (thermal_bridge_width 0.5) (hatch_thickness 0.5) (hatch_gap 1) (hatch_orientation 0))
+		(polygon (pts (xy 2 2) (xy 28 2) (xy 28 28) (xy 2 28)))
+	)
+)

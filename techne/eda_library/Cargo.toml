@@ -1,0 +1,18 @@
+[package]
+name = "techne_eda_library"
+version = "0.1.0"
+description = "Pré-visualização PNG de pegadas (.kicad_mod) e símbolos (.kicad_sym) do Techne EDA"
+edition = "2021"
+
+[dependencies]
+kelvin-engine = { workspace = true }
+kelvin-render = { workspace = true }
+techne_teda = { path = "../teda" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+png = { workspace = true }
+tempfile = "3"
+
+[lints]

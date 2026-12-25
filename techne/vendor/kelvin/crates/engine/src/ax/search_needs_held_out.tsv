@@ -1,0 +1,12 @@
+discover	which parts sit on the back side	read	kelvin.footprints kelvin.find board.statistics	board_item.flip
+discover	tell me what is connected to U2 pin 5	read	kelvin.pads kelvin.find kelvin.footprint kelvin.item board.net_items	wire.add
+schematic	join two pins with a wire	change	wire.add wire.connect	board.route
+schematic	renumber the resistors	change	schematic.annotate board.reannotate	item.delete
+board	make the designator of R9 invisible	change	board.patch_fields	item.delete
+board	shift J1 left without rotating it	change	item.move board_item.move_exact kelvin.apply	board_item.rotate
+rules	what is the smallest track allowed	read	kelvin.rules kelvin.query board.inspect_constraints	constraints.set
+rules	make holes for the via class bigger	change	net_classes.merge net_classes.set	board.set_pad_properties
+route	wire up the rest of the board automatically	change	board.autoroute	wire.add
+route	are there any design rule errors	read	drc.report kelvin.drc	drc.exclude
+fab	produce manufacturing files for JLCPCB	change	kelvin.export.fab	kelvin.panel.write
+fab	list my unsaved modifications	read	kelvin.changes	undo

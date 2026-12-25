@@ -1,8 +1,92 @@
 [workspace]
-members = [".", "core", "motor", "cinematica", "godot"]
+members = [
+    ".",
+    "core",
+    "motor",
+    "cinematica",
+    "godot",
+    "teda",
+    "eda_kicad",
+    "eda_geom",
+    "eda_render",
+    "eda_raster",
+    "eda_check",
+    "eda_edit",
+    "eda_ui",
+    "eda_fab",
+    "eda_library",
+    "eda_3d",
+    "eda_gerber",
+    "vendor/kelvin/crates/engine",
+    "vendor/kelvin/crates/render",
+    "vendor/kelvin/crates/launcher",
+    "vendor/kelvin/crates/ax",
+    "vendor/kelvin/crates/cli",
+    "vendor/kelvin/crates/plugins",
+    "vendor/kelvin/crates/api",
+]
 # `character-cli` and `character-test` are local work, outside the repository
 # (see .gitignore); excluding them keeps a fresh clone loading.
 exclude = ["character-cli", "character-test"]
+
+[workspace.package]
+version = "0.2.5"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+
+[workspace.dependencies]
+kelvin-engine = { path = "vendor/kelvin/crates/engine" }
+kelvin-render = { path = "vendor/kelvin/crates/render" }
+kelvin-api = { path = "vendor/kelvin/crates/api" }
+kelvin-plugins = { path = "vendor/kelvin/crates/plugins" }
+kelvin-ax = { path = "vendor/kelvin/crates/ax" }
+kelvin-launcher = { path = "vendor/kelvin/crates/launcher" }
+wgpu = { version = "~30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "metal"] }
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+rustybuzz = "0.20"
+fontdb = "0.23"
+skrifa = "0.44"
+regex = "1.13"
+image = { version = "0.25", default-features = false }
+windows-sys = { version = "0.61" }
+getrandom = "0.3"
+libc = "0.2"
+rayon = "1"
+rustc-hash = "2"
+prost = "0.14"
+prost-types = "0.14"
+miniz_oxide = "0.8"
+
+
+[workspace.lints.clippy]
+all = { level = "allow", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+approx_constant = "allow"
+bool_comparison = "deny"
+cloned_instead_of_copied = "deny"
+dbg_macro = "deny"
+explicit_into_iter_loop = "deny"
+filter_next = "deny"
+flat_map_option = "deny"
+inefficient_to_string = "deny"
+into_iter_on_ref = "deny"
+len_zero = "deny"
+manual_string_new = "deny"
+needless_option_as_deref = "deny"
+needless_splitn = "deny"
+redundant_closure = "deny"
+redundant_field_names = "deny"
+todo = "deny"
+unimplemented = "deny"
+unnecessary_to_owned = "deny"
+unwrap_or_default = "deny"
+useless_format = "deny"
+useless_vec = "deny"
+
 
 [package]
 name = "techne"
@@ -36,13 +120,16 @@ screenshot = ["eframe/__screenshot"]
 [dependencies]
 anima-core = { path = "../crates/anima-core" }
 techne_core = { path = "core" }
+techne_render = { path = "eda_render" }
+techne_eda_3d = { path = "eda_3d" }
+techne_eda_fab = { path = "eda_fab" }
 motor = { path = "motor" }
 cinematica = { path = "cinematica" }
 godot_ponte = { path = "godot" }
 # `clipboard` and `links` connect egui to the system (copy/paste, `http(s)`
 # in the browser); `persistence` saves the window geometry. They are part of
 # eframe's default set, which `default-features = false` would otherwise drop.
-eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard", "links", "persistence"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard", "links", "persistence", "accesskit"] }
 raw-window-handle = "0.6"
 egui_extras = { version = "0.38", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -98,6 +185,10 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.zune-jpeg]
 opt-level = 2
+# The interactive city viewport and scene generators are too slow unoptimised;
+# tests also build city scenes, so this keeps the editor responsive in dev.
+[profile.dev.package.cinematica]
+opt-level = 2
 
 # The self-updater rebuilds in this profile on the user's machine, so it is
 # tuned for rebuild time: with fat LTO and one codegen unit, any change took
@@ -109,3 +200,11 @@ opt-level = 3
 incremental = true
 strip = true
 panic = "abort"
+
+
+[patch.crates-io]
+skrifa = { path = "vendor/kelvin/vendor/skrifa" }
+earcut = { path = "vendor/kelvin/vendor/earcut" }
+wgpu-hal = { path = "vendor/kelvin/vendor/wgpu-hal" }
+
+[lints]

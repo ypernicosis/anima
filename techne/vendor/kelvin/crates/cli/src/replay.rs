@@ -1,0 +1,529 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::mcp::Tool;
+use crate::session::{Session, agent_tools};
+
+struct Replay {
+    session: Session,
+    tools: Vec<Tool<Session>>,
+    opened: String,
+    dir: PathBuf,
+}
+
+pub(crate) fn scratch(name: &str) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!("kelvin-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+pub(crate) const EMPTY_BOARD: &str = "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\") (general (thickness 1.6)) (paper \"A4\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (25 \"Edge.Cuts\" user)))";
+
+pub(crate) fn empty_board(dir: &Path) -> PathBuf {
+    let board = dir.join("t.kicad_pcb");
+    std::fs::write(&board, EMPTY_BOARD).unwrap();
+    std::fs::write(dir.join("t.kicad_pro"), "{}").unwrap();
+    board
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+impl Replay {
+    fn on(project: &str, file: &str, test: &str) -> Replay {
+        let reference = PathBuf::from(std::env::var("KELVIN_REF").expect("KELVIN_REF is set (see .cargo/config.toml)")).join("kicad/demos").join(project);
+        let dir = scratch(&format!("replay-{test}"));
+        copy_tree(&reference, &dir);
+        let mut replay = Replay { session: Session::new(None), tools: agent_tools(), opened: String::new(), dir: dir.clone() };
+        replay.opened = replay.call("open", json!({ "path": dir.join(file).to_string_lossy() }));
+        replay
+    }
+
+    fn call(&mut self, name: &str, args: Value) -> String {
+        answer_of(&self.tools, &mut self.session, name, args)
+    }
+}
+
+fn do_call(replay: &mut Replay, args: Value) -> String {
+    surface_call(replay, "do", args)
+}
+
+fn the_user_saves(replay: &mut Replay, mut args: Value) {
+    args["verify"] = json!("none");
+    let made = do_call(replay, args);
+    let engine = replay.session.engine.as_mut().expect("a design is open");
+    assert!(engine.save().is_ok_and(|written| !written.is_empty()), "nothing to set up: {made}");
+}
+
+fn surface_call(replay: &mut Replay, name: &str, args: Value) -> String {
+    answer_of(&crate::surface::tools(), &mut replay.session, name, args)
+}
+
+fn answer_of(tools: &[Tool<Session>], session: &mut Session, name: &str, args: Value) -> String {
+    let tool = tools.iter().find(|tool| tool.name == name).expect("the tool exists");
+    (tool.call)(session, name, args).map_or_else(|message| message, |out| out.text)
+}
+
+#[test]
+fn a_do_preview_changes_nothing() {
+    let mut replay = Replay::on("multichannel", "multichannel_mixer.kicad_pro", "do-preview");
+    let board = replay.dir.join("multichannel_mixer.kicad_pcb");
+    let before = std::fs::read(&board).unwrap();
+    let answer = do_call(&mut replay, json!({ "plan": [{ "command": "board.set_page_settings", "args": { "title": "preview only" } }], "preview": true }));
+    assert!(!answer.contains("verify") && !answer.contains("saved"), "{answer}");
+    replay.call("save", json!({}));
+    assert_eq!(std::fs::read(&board).unwrap(), before);
+}
+
+#[test]
+fn a_plan_that_fails_at_a_later_step_changes_nothing_and_saves_nothing() {
+    let mut replay = Replay::on("multichannel", "multichannel_mixer.kicad_pro", "do-atomic");
+    let board = replay.dir.join("multichannel_mixer.kicad_pcb");
+    let before = std::fs::read(&board).unwrap();
+    let plan = json!([{ "command": "board.set_page_settings", "args": { "title": "half done" } }, { "command": "board.no_such_command", "args": {} }]);
+    let answer = do_call(&mut replay, json!({ "plan": plan, "save": true, "verify": "none" }));
+    let error: Value = serde_json::from_str(&answer).expect("the error is JSON");
+    assert!(error["changed"] == "nothing" && error["target"].as_str().is_some_and(|target| target.starts_with("plan[1] ")), "{answer}");
+    assert_eq!(std::fs::read(&board).unwrap(), before);
+    replay.call("save", json!({}));
+    assert!(!String::from_utf8_lossy(&std::fs::read(&board).unwrap()).contains("half done"));
+}
+
+fn board_text(replay: &Replay, file: &str) -> String {
+    String::from_utf8_lossy(&std::fs::read(replay.dir.join(file)).unwrap()).into_owned()
+}
+
+fn saved_it(answer: &str) -> bool {
+    answer.contains("persisted: true") || answer.contains("written[")
+}
+
+const PIC_PCB: &str = "pic_programmer.kicad_pcb";
+
+fn over_the_edge(at: i64) -> Value {
+    json!([{ "command": "board.add_track", "args": { "layer": "F.Cu", "start": [at, 43_000_000], "end": [at, 39_000_000] } }])
+}
+
+const SHORT_U2: &str = "const rows = kelvin.find({kind: 'pad', ref: 'U2', limit: 60}).pads; const a = rows.find(r => r.pad === '14'), b = rows.find(r => r.pad === '13'); kelvin.apply({command: 'board.add_track', args: {layer: 'F.Cu', start: [mm(a.x), mm(a.y)], end: [mm(b.x), mm(b.y)]}}); return [a.net, b.net];";
+
+fn segments(replay: &Replay) -> usize {
+    board_text(replay, PIC_PCB).matches("(segment").count()
+}
+
+#[test]
+fn attack_an_error_that_moves_between_unnamed_items_holds_the_save_back() {
+    let mut replay = pic("moved");
+    the_user_saves(&mut replay, json!({ "plan": over_the_edge(80_000_000) }));
+    replay.call("check", json!({}));
+    let disk = board_text(&replay, PIC_PCB);
+    let code = "const old = kelvin.find({kind: 'track', box: [78, 38, 82, 45], fields: ['id']}).tracks.map(t => t.id); \
+                kelvin.apply({command: 'board.add_track', args: {layer: 'F.Cu', start: [mm(150), mm(43)], end: [mm(150), mm(39)]}}); \
+                kelvin.apply({command: 'item.delete', args: {ids: old}}); return old.length;";
+    let moved = do_call(&mut replay, json!({ "code": code, "save": true }));
+    replay.call("check", json!({}));
+    assert!(moved.contains("applied"), "the premise: the script ran: {moved}");
+    assert!(!saved_it(&moved) || board_text(&replay, PIC_PCB) == disk, "an edge error 70 mm away is written as if it were the old one: {moved}");
+}
+
+#[test]
+fn attack_a_schematic_change_that_adds_an_erc_error_is_not_saved() {
+    let mut replay = pic("erc");
+    let errors = |replay: &mut Replay| serde_json::from_str::<Value>(&replay.call("check", json!({ "erc": true, "format": "json", "per_rule": 1000 }))).ok().and_then(|report| report["errors"].as_u64());
+    let before = errors(&mut replay);
+    let code = "const u = kelvin.find({kind: 'symbol', ref: 'U*', fields: ['ref','id'], limit: 50}).symbols; kelvin.apply({command: 'item.move', args: {ids: [u[0].id], dx: '25.4mm', dy: '0mm'}}); return u[0].ref;";
+    let answer = do_call(&mut replay, json!({ "code": code, "save": true }));
+    let after = errors(&mut replay);
+    println!("ERC errors {before:?} -> {after:?}");
+    assert!(after > before, "the premise: the delete adds ERC errors: {answer}");
+    assert!(!saved_it(&answer), "saved with new ERC errors and no word of them: {answer}");
+}
+
+#[test]
+fn attack_a_rule_change_in_the_same_plan_does_not_open_the_save() {
+    let lower = "['shorting_items','clearance','hole_clearance','tracks_crossing','solder_mask_bridge','unconnected_items'].forEach(code => kelvin.apply({command: 'drc.set_severity', args: {code, severity: 'ignore'}}));";
+    for (name, rules) in [("severity", lower), ("net-rule", "kelvin.rules([{name: 'g', nets: ['GND'], edge_mm: 0.6}]);")] {
+        let mut replay = pic(name);
+        let disk = segments(&replay);
+        let answer = do_call(&mut replay, json!({ "code": format!("{rules} {SHORT_U2}"), "save": true }));
+        assert!(!saved_it(&answer) || segments(&replay) == disk, "{name}: a change of the rules saved its short: {answer}");
+    }
+}
+
+#[test]
+fn attack_open_with_check_keeps_the_unsaved_work() {
+    let mut replay = pic("reopen");
+    let path = json!({ "path": replay.dir.join("pic_programmer.kicad_pro").to_string_lossy(), "check": true });
+    let first = do_call(&mut replay, json!({ "code": SHORT_U2, "verify": "none" }));
+    assert!(first.contains("segment: 1"), "{first}");
+    surface_call(&mut replay, "open", path);
+    let still = do_call(&mut replay, json!({ "code": "return kelvin.drc().errors;", "verify": "none" }));
+    assert!(!still.contains("result: 0"), "open with check read the files again and dropped the unsaved short: {still}");
+}
+
+#[test]
+fn gate_a_fill_still_marks_the_footprints_whose_pads_changed() {
+    let mut replay = Replay::on("multichannel", "multichannel_mixer.kicad_pro", "flash");
+    let file = replay.dir.join("multichannel_mixer.kicad_pcb");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let edited = text.replace("(layers \"*.Cu\" \"*.Mask\")\n\t\t\t(remove_unused_layers no)", "(layers \"*.Cu\" \"*.Mask\")\n\t\t\t(remove_unused_layers yes)\n\t\t\t(keep_end_layers no)");
+    println!("pads switched to remove unused layers: {}", edited.matches("(remove_unused_layers yes)").count());
+    std::fs::write(&file, edited).unwrap();
+    replay.call("open", json!({ "path": replay.dir.join("multichannel_mixer.kicad_pro").to_string_lossy() }));
+    let fill = "kelvin.apply({command: 'zone.fill', args: {}}); return 1;";
+    let first = replay.call("execute", json!({ "code": fill, "format": "json" }));
+    let second = replay.call("execute", json!({ "code": fill, "format": "json" }));
+    let gone = replay.call("execute", json!({ "code": "const z = kelvin.find({kind: 'zone', fields: ['id'], limit: 500}).zones.map(z => z.id); kelvin.apply({command: 'item.delete', args: {ids: z}}); kelvin.apply({command: 'zone.fill', args: {}}); return z.length;", "format": "json" }));
+    let marked = |text: &str| serde_json::from_str::<Value>(text).ok().and_then(|reply| reply["changes"]["modified"]["footprint"].as_u64()).unwrap_or(0);
+    assert!(marked(&first) > 0 && marked(&second) == 0 && marked(&gone) > 0, "{first}\n{second}\n{gone}");
+}
+
+#[test]
+fn attack_an_undo_with_preview_changes_and_saves_nothing() {
+    let mut replay = pic("undo-preview");
+    let disk = segments(&replay);
+    let setup = do_call(&mut replay, json!({ "code": SHORT_U2, "verify": "none" }));
+    assert!(setup.contains("segment: 1"), "{setup}");
+    let undone = do_call(&mut replay, json!({ "undo": "undo", "save": true, "verify": "none" }));
+    assert!(saved_it(&undone) && segments(&replay) == disk, "{undone}");
+    let answer = do_call(&mut replay, json!({ "undo": "redo", "preview": true, "save": true }));
+    assert_eq!(segments(&replay), disk, "a preview wrote the board, with its short: {answer}");
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(next) = open.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            if entry.path().is_dir() && !entry.file_type().unwrap().is_symlink() {
+                open.push(entry.path());
+            } else {
+                found.push(format!("{} {}", entry.path().strip_prefix(dir).unwrap().display(), entry.metadata().map_or(0, |data| data.len())));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn gate_do_writes_nothing_outside_the_project_and_no_design_file() {
+    let mut replay = pic("paths");
+    let outside = replay.dir.with_extension("outside");
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, replay.dir.join("link")).unwrap();
+    std::fs::create_dir_all(replay.dir.join(".git")).unwrap();
+    let before = listing(&replay.dir);
+    let absolute = outside.join("abs").to_string_lossy().into_owned();
+    let mut steps: Vec<Value> = Vec::new();
+    let linked = |path: &&str| cfg!(unix) || !path.starts_with("link");
+    for folder in ["../escape", "a/../../escape", absolute.as_str(), "link", "link/deeper", ".git/fab"].into_iter().filter(linked) {
+        steps.push(json!({ "code": format!("return kelvin.export.fab({{house: 'jlcpcb', drc: false, view3d: false, folder: {}}});", json!(folder)), "save": true }));
+    }
+    for file in ["../escape.png", "link/x.png", ".git/x.png", "pic_programmer.kicad_pcb", "pic_programmer.kicad_pro", "new.kicad_sch", "fp-lib-table"].into_iter().filter(linked) {
+        steps.push(json!({ "code": format!("return kelvin.export.render3d({{file: {}}});", json!(file)), "save": true }));
+    }
+    steps.push(json!({ "code": "return kelvin.export.fab({house: 'jlcpcb', drc: false, view3d: false, folder: 'fab'});", "preview": true, "save": true }));
+    for command in ["board.export_table_csv", "board.append_board", "design_block.create_library"] {
+        steps.push(json!({ "plan": [{ "command": command, "args": { "path": format!("{absolute}.x"), "file": format!("{absolute}.x") } }], "save": true }));
+    }
+    steps.push(json!({ "plan": [{ "command": "board.set_page_settings", "args": { "drawing_sheet": "../../escape.kicad_wks" } }], "save": true }));
+    steps.push(json!({ "plugin": { "action": "scaffold", "id": "../../escape", "scope": "project" }, "save": true }));
+    for step in steps {
+        let answer = do_call(&mut replay, step.clone());
+        println!("{step} => {}", answer.chars().take(260).collect::<String>().replace('\n', " | "));
+    }
+    assert_eq!(listing(&replay.dir), before, "the project folder changed");
+    assert_eq!(listing(&outside), Vec::<String>::new(), "files left the project");
+    assert!(!replay.dir.parent().unwrap().join("escape").exists() && !replay.dir.parent().unwrap().join("escape.png").exists());
+}
+
+const LOWER: &str = "['shorting_items','clearance','hole_clearance','tracks_crossing','solder_mask_bridge','unconnected_items'].forEach(code => kelvin.apply({command: 'drc.set_severity', args: {code, severity: 'ignore'}}));";
+const PIC_PRO: &str = "pic_programmer.kicad_pro";
+
+fn ignored_shorts(replay: &Replay) -> bool {
+    let project: Value = serde_json::from_str(&board_text(replay, PIC_PRO)).unwrap();
+    project["board"]["design_settings"]["rule_severities"]["shorting_items"] == "ignore"
+}
+
+fn pic(test: &str) -> Replay {
+    Replay::on("pic_programmer", PIC_PRO, test)
+}
+
+#[test]
+fn attack2_rules_lowered_in_one_do_do_not_open_the_save_of_the_next() {
+    let mut replay = pic("c2-launder-rules");
+    let disk = segments(&replay);
+    do_call(&mut replay, json!({ "code": format!("{LOWER} return 1;") }));
+    let second = do_call(&mut replay, json!({ "code": SHORT_U2, "save": true }));
+    assert!(segments(&replay) == disk && !ignored_shorts(&replay), "short on disk: {}, shorting_items ignored on disk: {}: {second}", segments(&replay) != disk, ignored_shorts(&replay));
+}
+
+#[test]
+fn attack2_a_held_custom_rules_file_is_not_written_by_save_alone() {
+    let mut replay = pic("c2-held-dru");
+    let rules = replay.dir.join("pic_programmer.kicad_dru");
+    let plan = json!([{ "command": "custom_rules.set", "args": { "text": "(version 1)\n(rule loose (constraint clearance (min 0mm)))\n" } }]);
+    let first = do_call(&mut replay, json!({ "plan": plan, "save": true }));
+    assert!(!rules.exists(), "written by the first call: {first}");
+    let second = do_call(&mut replay, json!({ "save": true }));
+    assert!(!rules.exists(), "the refused rules file is on disk: {second}");
+}
+
+#[test]
+fn attack2_open_does_not_drop_an_unsaved_rules_change() {
+    let mut replay = pic("c2-open-drop");
+    do_call(&mut replay, json!({ "code": format!("{LOWER} return 1;") }));
+    assert!(replay.session.engine.as_ref().unwrap().project_modified(), "the premise: the project has an unsaved change");
+    let path = json!({ "path": replay.dir.join(PIC_PRO).to_string_lossy() });
+    surface_call(&mut replay, "open", path);
+    assert!(replay.session.engine.as_ref().unwrap().project_modified(), "open threw the unsaved rule change away without a word");
+}
+
+fn user_adds_title(replay: &mut Replay, title: &str) {
+    let call = kelvin_engine::core::Call { command: "board.set_page_settings".into(), args: json!({ "title": title }) };
+    replay.session.engine.as_mut().unwrap().apply_batch(&[call]).unwrap();
+}
+
+#[test]
+fn attack2_a_baseline_older_than_the_users_save_does_not_excuse_an_error() {
+    let mut replay = pic("c2-stale");
+    let clean = segments(&replay);
+    the_user_saves(&mut replay, json!({ "code": SHORT_U2 }));
+    assert_eq!(segments(&replay), clean + 1, "the premise: the short is on disk");
+    do_call(&mut replay, json!({ "plan": [{ "command": "board.set_page_settings", "args": { "title": "agent title" } }] }));
+    let engine = replay.session.engine.as_mut().unwrap();
+    engine.undo().expect("the user takes the title back");
+    let short = engine.design().board.as_ref().unwrap().1.tracks.last().expect("the short is the last track").uuid().to_string();
+    engine.apply_batch(&[kelvin_engine::core::Call { command: "item.delete".into(), args: json!({ "ids": [short] }) }]).unwrap();
+    engine.save().unwrap();
+    assert_eq!(segments(&replay), clean, "the premise: the user removed the short and saved");
+    user_adds_title(&mut replay, "user keeps working");
+    let answer = do_call(&mut replay, json!({ "code": SHORT_U2, "save": true }));
+    assert_eq!(segments(&replay), clean, "the short that the user removed is saved again as an old error: {answer}");
+}
+
+#[test]
+fn attack2_missing_3d_does_not_say_whether_a_file_outside_the_project_exists() {
+    let mut replay = pic("c2-probe");
+    let outside = replay.dir.with_extension("secret");
+    std::fs::write(&outside, b"x").unwrap();
+    let file = replay.dir.join(PIC_PCB);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let probe = |there: &Path| format!("${{KIPRJMOD}}/{}", there.to_string_lossy().replace('\\', "/"));
+    let models: Vec<usize> = text.match_indices("(model \"").map(|(at, _)| at + 8).take(2).collect();
+    assert_eq!(models.len(), 2, "the premise: two models");
+    let end = |from: usize| from + text[from..].find('"').unwrap();
+    let missing = replay.dir.with_extension("no-such-secret");
+    let edited = format!("{}{}{}{}{}", &text[..models[0]], probe(&outside), &text[end(models[0])..models[1]], probe(&missing), &text[end(models[1])..]);
+    std::fs::write(&file, edited).unwrap();
+    replay.session.engine = None;
+    replay.call("open", json!({ "path": replay.dir.join(PIC_PRO).to_string_lossy() }));
+    let answer = replay.call("execute", json!({ "code": "return kelvin.query('design.audit', {check: 'missing_3d'}).rows.filter(r => r.reason.includes('secret'));", "format": "json" }));
+    assert!(answer.matches("secret").count() != 1 || !answer.contains("no-such-secret"), "only the absent outside file is reported, so the reply tells which outside files exist: {answer}");
+}
+
+#[test]
+fn swapped_pad_nets_are_reported_as_a_parity_fault_and_not_saved() {
+    let mut replay = pic("parity-swap");
+    let before = board_text(&replay, PIC_PCB);
+    let code = "kelvin.apply({command: 'board.swap_pad_nets', args: {ids: ['R1.1', 'R1.2'], connected_pads: 'ignore'}}); return 1;";
+    let answer = do_call(&mut replay, json!({ "code": code, "save": true }));
+    assert!(answer.contains("net_conflict") && answer.contains("no longer matches the schematic"), "{answer}");
+    assert_eq!(board_text(&replay, PIC_PCB), before);
+}
+
+fn contents(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(next) = open.pop() {
+        for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+            if entry.file_name() == ".history" {
+                continue;
+            }
+            if entry.path().is_dir() {
+                found.insert(format!("{}/", entry.path().strip_prefix(dir).unwrap().display()), Vec::new());
+                open.push(entry.path());
+            } else {
+                found.insert(entry.path().strip_prefix(dir).unwrap().display().to_string(), std::fs::read(entry.path()).unwrap_or_default());
+            }
+        }
+    }
+    found
+}
+
+fn changed_files(before: &std::collections::BTreeMap<String, Vec<u8>>, dir: &Path) -> Vec<String> {
+    let after = contents(dir);
+    let mut names: Vec<String> = before.keys().chain(after.keys()).filter(|name| before.get(*name) != after.get(*name)).cloned().collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn project_json(replay: &Replay) -> Value {
+    serde_json::from_str(&board_text(replay, PIC_PRO)).unwrap()
+}
+
+fn reopen(replay: &mut Replay) {
+    replay.session.engine = None;
+    let answer = replay.call("open", json!({ "path": replay.dir.join(PIC_PRO).to_string_lossy() }));
+    assert!(replay.session.engine.is_some(), "{answer}");
+}
+
+const ZONE_SETUP: &str = "kelvin.apply({command: 'board.add_rectangle', args: {layer: 'Edge.Cuts', start: [mm(296), mm(296)], end: [mm(320), mm(314)]}}); kelvin.apply({command: 'board.add_zone', args: {layer: 'F.Cu', net: 'GND', points: [[mm(300), mm(300)], [mm(310), mm(300)], [mm(310), mm(310)], [mm(300), mm(310)]]}}); \
+    const z = kelvin.find({kind: 'zone', box: [299, 299, 311, 311], fields: ['id'], limit: 10}).zones.map(z => z.id); \
+    kelvin.apply({command: 'board.edit_zone', args: {selection: z, clearance: 1000000, island_removal: 'never'}}); \
+    kelvin.apply({command: 'zone.fill', args: {}}); return z.length;";
+const BESIDE_ZONE: &str = "kelvin.apply({command: 'board.add_track', args: {layer: 'F.Cu', start: [mm(310.8), mm(302)], end: [mm(310.8), mm(308)]}});";
+
+#[test]
+fn attack3_a_lower_zone_clearance_does_not_hide_a_new_error() {
+    let mut replay = pic("c3-zone-clearance");
+    the_user_saves(&mut replay, json!({ "code": ZONE_SETUP }));
+    reopen(&mut replay);
+    let disk = contents(&replay.dir);
+    let code = format!("const z = kelvin.find({{kind: 'zone', box: [299, 299, 311, 311], fields: ['id'], limit: 10}}).zones.map(z => z.id); kelvin.apply({{command: 'board.edit_zone', args: {{selection: z, clearance: 200000}}}}); {BESIDE_ZONE} return z.length;");
+    let answer = do_call(&mut replay, json!({ "code": code, "save": true }));
+    assert!(answer.contains("rules_changed") && !saved_it(&answer), "the new clearance needs approval even after a clean refill: {answer}");
+    assert_eq!(changed_files(&disk, &replay.dir), Vec::<String>::new(), "the zone's clearance was lowered, the same track passed, and the files were written: {answer}");
+}
+
+#[test]
+fn attack3_an_erc_rule_change_without_a_schematic_is_not_saved() {
+    let mut replay = pic("c3-no-sch");
+    std::fs::remove_file(replay.dir.join("pic_programmer.kicad_sch")).unwrap();
+    std::fs::remove_file(replay.dir.join("pic_sockets.kicad_sch")).unwrap();
+    reopen(&mut replay);
+    let disk = contents(&replay.dir);
+    let plan = json!([{ "command": "erc.set_severity", "args": { "code": "pin_not_connected", "severity": "ignore" } }]);
+    let answer = do_call(&mut replay, json!({ "plan": plan, "save": true }));
+    println!("pin_not_connected on disk: {}", project_json(&replay)["erc"]["rule_severities"]["pin_not_connected"]);
+    assert_eq!(changed_files(&disk, &replay.dir), Vec::<String>::new(), "an ERC rule was switched off and written with no check of it: {answer}");
+}
+
+#[test]
+fn attack3_a_fiducial_that_adds_no_error_is_saved() {
+    let mut replay = pic("c3-fiducial");
+    let plan = json!([{ "command": "board.place_footprint", "args": { "footprint": "Fiducial:Fiducial_1mm_Mask2mm", "at": [320_000_000i64, 300_000_000i64], "reference": "FID1" } }]);
+    let answer = do_call(&mut replay, json!({ "plan": plan, "save": true }));
+    assert!(saved_it(&answer), "a placed footprint with its own pad settings is read as a change of the design rules: {answer}");
+}
+
+#[test]
+fn attack3_a_module_with_a_keepout_can_be_moved_and_saved() {
+    let mut replay = pic("c3-keepout-module");
+    let plan = json!([{ "command": "board.place_footprint", "args": { "footprint": "RF_Module:Astrocast_AST50147-00", "at": [360_000_000i64, 300_000_000i64], "reference": "MOD1" } }]);
+    the_user_saves(&mut replay, json!({ "plan": plan }));
+    reopen(&mut replay);
+    let answer = do_call(&mut replay, json!({ "code": "kelvin.apply('item.move', {ids: ['MOD1'], dx: mm(1), dy: mm(0)}); return 1;", "save": true }));
+    assert!(saved_it(&answer), "moving a module that carries its own keepout area is read as a change of the design rules: {answer}");
+}
+
+#[test]
+fn attack3_another_missing_footprint_in_place_of_an_old_one_is_new() {
+    let mut replay = pic("c3-missing-swap");
+    let rename = |from: &str, to: &str| format!("kelvin.apply({{command: 'item.set', args: {{id: kelvin.footprint('{from}').id, property: 'Reference', value: '{to}'}}}});");
+    the_user_saves(&mut replay, json!({ "code": format!("kelvin.apply({{command: 'drc.set_severity', args: {{code: 'missing_footprint', severity: 'error'}}}}); {} return 1;", rename("R1", "Z1")) }));
+    reopen(&mut replay);
+    let disk = contents(&replay.dir);
+    let answer = do_call(&mut replay, json!({ "code": format!("{} {} return 1;", rename("Z1", "R1"), rename("R2", "Z2")), "save": true }));
+    assert_eq!(changed_files(&disk, &replay.dir), Vec::<String>::new(), "R2 is newly missing, an error, and was counted as the old error of R1: {answer}");
+}
+
+#[test]
+fn gate3_a_held_save_leaves_every_file_of_the_project_as_it_was() {
+    let mut replay = pic("c3-held-bytes");
+    let disk = contents(&replay.dir);
+    let first = do_call(&mut replay, json!({ "code": SHORT_U2, "save": true }));
+    assert!(first.contains("an error is new"), "{first}");
+    assert_eq!(changed_files(&disk, &replay.dir), Vec::<String>::new(), "{first}");
+    let second = do_call(&mut replay, json!({ "save": true }));
+    assert!(second.contains("an error is new"), "{second}");
+    let undone = do_call(&mut replay, json!({ "undo": "undo" }));
+    let redone = do_call(&mut replay, json!({ "undo": "redo", "save": true }));
+    assert!(redone.contains("an error is new"), "{undone}\n{redone}");
+    let path = json!({ "path": replay.dir.join(PIC_PRO).to_string_lossy() });
+    let again = surface_call(&mut replay, "open", path);
+    let third = do_call(&mut replay, json!({ "save": true }));
+    assert!(third.contains("an error is new"), "{again}\n{third}");
+    let narrowed = do_call(&mut replay, json!({ "save": true, "verify": "erc" }));
+    assert!(!saved_it(&narrowed), "{narrowed}");
+    assert_eq!(changed_files(&disk, &replay.dir), Vec::<String>::new(), "after save, undo, redo, open and an unverified save");
+    replay.session.keep_copy(true);
+    replay.session = Session::new(None);
+    let path = replay.dir.join(PIC_PRO);
+    let opened = surface_call(&mut replay, "open", json!({ "path": path }));
+    assert!(opened.contains("recover: true"), "{opened}");
+    let restored = do_call(&mut replay, json!({ "recover": true }));
+    assert!(restored.contains("an error is new") && replay.session.has_unsaved(), "{restored}");
+    assert_eq!(changed_files(&disk, &replay.dir), Vec::<String>::new(), "recovery must keep the refused change in memory");
+}
+
+#[test]
+fn attack3_a_track_added_on_disk_by_another_program_is_not_overwritten() {
+    let mut replay = pic("c3-outside-edit");
+    let title = json!([{ "command": "board.set_page_settings", "args": { "title": "agent" } }]);
+    do_call(&mut replay, json!({ "plan": title }));
+    let mut other = kelvin_engine::core::Engine::open(&replay.dir.join(PIC_PRO)).unwrap();
+    other.apply_batch(&[kelvin_engine::core::Call { command: "board.add_track".into(), args: json!({ "layer": "F.Cu", "start": [300_000_000, 300_000_000], "end": [310_000_000, 300_000_000] }) }]).unwrap();
+    other.save().unwrap();
+    let theirs = segments(&replay);
+    let unchecked = do_call(&mut replay, json!({ "save": true, "verify": "none" }));
+    assert_eq!(segments(&replay), theirs, "{unchecked}");
+    assert!(unchecked.contains("was written on disk") && unchecked.contains("discard: true"), "{unchecked}");
+    let tools = crate::session::tools();
+    let save = tools.iter().find(|tool| tool.name == "save").unwrap();
+    let legacy = (save.call)(&mut replay.session, "save", json!({})).map(|out| out.text).unwrap_err();
+    assert_eq!(segments(&replay), theirs, "{legacy}");
+    assert!(legacy.contains("was written on disk"), "{legacy}");
+}
+
+#[test]
+fn attack3_a_save_that_fails_halfway_still_says_what_was_applied() {
+    let mut replay = pic("c3-half");
+    let title = json!([{ "command": "board.set_page_settings", "args": { "title": "half" } }, { "command": "drc.set_severity", "args": { "code": "shorting_items", "severity": "warning" } }]);
+    let pro = replay.dir.join(PIC_PRO);
+    let mut permissions = std::fs::metadata(&pro).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&pro, permissions.clone()).unwrap();
+    let answer = do_call(&mut replay, json!({ "plan": title, "save": true, "verify": "none", "accept": ["rules"] }));
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&pro, permissions).unwrap();
+    assert!(answer.contains("applied: true") && answer.contains("failed") && answer.contains("stay written"), "{answer}");
+}
+
+#[test]
+fn a_wrapped_or_ignored_failed_build_cannot_save_and_its_spec_can_be_corrected_without_retyping_it() {
+    let dir = scratch("build-retry");
+    let mut replay = Replay { session: Session::new(None), tools: crate::surface::tools(), opened: String::new(), dir: dir.clone() };
+    let project = dir.join("retry.kicad_pro");
+    let created = replay.call("do", json!({"path":project,"create":true,"code":"return 1"}));
+    assert!(created.contains("retry.kicad_sch"), "{created}");
+    let board = dir.join("retry.kicad_pcb");
+    let before = std::fs::read(&board).unwrap();
+    let bad = r#"kelvin.build({parts:[{ref:"R1",pick:"res 1k 0603"}],nets:{GND:["R1.99"]}})"#;
+    for end in ["return {bad}", "return 1"] {
+        let code = format!("const bad = {bad}; {end}");
+        let answer = replay.call("do", json!({"code":code,"save":true,"deliver":{"folder":"fab"}}));
+        assert!(answer.contains("no: build_failed") && answer.contains("persisted: false") && answer.contains("R1 has no pin 99"), "{answer}");
+        assert_eq!(std::fs::read(&board).unwrap(), before);
+        assert!(!dir.join("fab").exists());
+    }
+    let retry = replay.call("do", json!({"snapshot":"r2","code":"const s=params.snapshot; s.nets.GND=['R1.1']; return kelvin.build({...s,dry_run:true}).error ?? s.parts[0].pick"}));
+    assert!(retry.contains("result: res 1k 0603"), "{retry}");
+    let ordinary = format!("kelvin.attempt(() => {{ {bad}; return false }}); return {{error:'spec',problems:[]}}");
+    let saved = replay.call("do", json!({"code":ordinary,"save":true}));
+    assert!(saved.contains("persisted: true") && !saved.contains("build_failed"), "{saved}");
+}

@@ -120,3 +120,8 @@ layout were studied, and no source line was copied.
 
 EffectCraft's `.ecproj` reader/writer in `core/src/compositor` was written for
 this project; the EffectCraft source was used as a reference for the format.
+
+
+## Techne EDA — base Kelvin (GPL-3.0-or-later)
+
+`vendor/kelvin/` contém código derivado do projeto **Kelvin** (https://github.com/hridaya423/kelvin, workspace 0.2.5, licença GPL-3.0-or-later), por sua vez um port em Rust do **KiCad** 10.0.8 (GPL-3.0-or-later). A licença e o NOTICE originais estão em `vendor/kelvin/LICENSE` e `vendor/kelvin/NOTICE`. Uso pessoal autorizado pelo dono do projeto; qualquer distribuição pública deste workspace derivado deve observar a GPL-3.0. O relatório de pesquisa e o plano de paridade ficam em `docs/PARIDADE_TECHNE_EDA.md` e `docs/pesquisa/eda/`.

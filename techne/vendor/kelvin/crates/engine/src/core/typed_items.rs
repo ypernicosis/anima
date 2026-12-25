@@ -1,0 +1,59 @@
+use serde_json::Value;
+
+use super::commit::Commit;
+use super::design::{DocId, Item};
+use super::pcb_item::BoardItem;
+use crate::pcb::item::Drawing;
+use super::CommandError;
+
+pub const ADD_TYPED: &str = "item.add_typed";
+pub const REPLACE_TYPED: &str = "item.replace_typed";
+
+#[derive(Debug, Clone, Default)]
+pub struct Typed {
+    pub nets: Option<Vec<String>>,
+    pub items: Vec<BoardItem>,
+}
+
+fn staged_item(commit: &mut Commit, args: &Value) -> Result<BoardItem, CommandError> {
+    let index = args.get("index").and_then(Value::as_u64).ok_or_else(|| CommandError::bad_argument("index", "the index of a staged item"))?;
+    let typed = commit.typed().ok_or_else(|| CommandError::Refused("the call names a staged item and the transaction has none".to_string()))?;
+    let item = typed
+        .items
+        .get(index as usize)
+        .cloned()
+        .ok_or_else(|| CommandError::argument("index", format!("no staged item {index}")))?;
+    if let Some(nets) = typed.nets.clone() {
+        commit.set_nets(nets);
+    }
+    Ok(item)
+}
+
+fn add_typed(commit: &mut Commit, args: &Value) -> Result<(), CommandError> {
+    let item = staged_item(commit, args)?;
+    commit.add(DocId::Board, Item::Board(item))
+}
+
+fn replace_typed(commit: &mut Commit, args: &Value) -> Result<(), CommandError> {
+    let mut item = Item::Board(staged_item(commit, args)?);
+    let id = item.uuid();
+    let doc = DocId::Board;
+    let slot = commit.design().locate(doc, id).ok_or(CommandError::UnknownItem(id))?;
+    let current = commit.design().get(doc, slot);
+    let both_shapes = matches!((&item, &current), (&Item::Board(BoardItem::Drawing(Drawing::Shape(_))), &Item::Board(BoardItem::Drawing(Drawing::Shape(_)))));
+    if item.kind() != current.kind() && !both_shapes {
+        return Err(CommandError::argument("index", format!("the item is a {}, and {id} is a {}", item.kind(), current.kind())));
+    }
+    if let (Some(new), Some(old)) = (item.members_mut(), current.members()) {
+        new.clone_from(old);
+    }
+    commit.modify(doc, id, |slot| *slot = item)
+}
+
+pub(super) fn run(commit: &mut Commit, command: &str, args: &Value) -> Option<Result<(), CommandError>> {
+    match command {
+        ADD_TYPED => Some(add_typed(commit, args)),
+        REPLACE_TYPED => Some(replace_typed(commit, args)),
+        _ => None,
+    }
+}

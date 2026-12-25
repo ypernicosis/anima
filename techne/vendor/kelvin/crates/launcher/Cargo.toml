@@ -1,0 +1,19 @@
+[package]
+name = "kelvin-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kelvin-launcher"
+path = "src/bin/gui.rs"
+
+[[bin]]
+name = "kelvin-cli-launcher"
+path = "src/bin/cli.rs"

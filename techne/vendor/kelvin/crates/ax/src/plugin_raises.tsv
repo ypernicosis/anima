@@ -1,0 +1,177 @@
+R	_barcode.py	PCB_BARCODE.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_barcode.py	PCB_BARCODE.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_board.py	TITLE_BLOCK.GetContextualTextVars	TypeError for every argument in Kelvin's pcbnew
+R	_board_extra.py	BOARD_EXTRA.OnItemsChanged	TypeError for every argument in Kelvin's pcbnew
+R	_board_extra.py	BOARD_EXTRA.FillItemMap	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.GetContextualTextVars	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.BulkRemoveStaleTeardrops	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.FinalizeBulkAdd	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.FinalizeBulkRemove	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.OnItemsCompositeUpdate	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.SaveToHistory	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.SynchronizeComponentClasses	TypeError for every argument in Kelvin's pcbnew
+R	_board_more.py	BOARD_MORE.RunOnNestedEmbeddedFiles	TypeError for every argument in Kelvin's pcbnew
+R	_color.py	COLOR4D.ToColour	NotImplementedError: wxColour is not provided
+R	_color.py	COLOR4D.ToHSL	TypeError for every argument in Kelvin's pcbnew
+R	_color.py	COLOR4D.ToHSV	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.GetConnectedPadsAndVias	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.GetNetItems	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.GetConnectedItemsAtAnchor	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.BlockRatsnestItems	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.ComputeLocalRatsnest	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.FillIsolatedIslandsMap	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.RunOnUnconnectedEdges	TypeError for every argument in Kelvin's pcbnew
+R	_connectivity.py	CONNECTIVITY_DATA.SetProgressReporter	TypeError for every argument in Kelvin's pcbnew
+R	_containers.py	BOARD_ITEM_CONTAINER.Add	NotImplementedError
+R	_containers.py	BOARD_ITEM_CONTAINER.Remove	NotImplementedError
+R	_containers.py	BOARD_ITEM_CONTAINER.Delete	NotImplementedError
+R	_containers.py	MARKER_BASE.GetSeverity	NotImplementedError: MARKER_BASE.GetSeverity needs an RC_ITEM: not provided
+R	_containers.py	MARKER_BASE.GetUUID	NotImplementedError: MARKER_BASE.GetUUID needs an RC_ITEM: not provided
+R	_containers.py	MARKER_BASE.HitTestMarker	NotImplementedError: MARKER_BASE.HitTestMarker is not provided
+R	_containers.py	MARKER_BASE.ShapeToPolygon	NotImplementedError: MARKER_BASE.ShapeToPolygon is not provided
+R	_containers.py	PCB_MARKER.GetColorLayer	NotImplementedError: PCB_MARKER.GetColorLayer needs an RC_ITEM: not provided
+R	_containers.py	PCB_MARKER.GetPath	NotImplementedError: PCB_MARKER.GetPath needs an RC_ITEM: not provided
+R	_containers.py	PCB_MARKER.SetPath	NotImplementedError: PCB_MARKER.SetPath needs an RC_ITEM: not provided
+R	_containers.py	PCB_MARKER.GetShapes	NotImplementedError: PCB_MARKER.GetShapes needs an RC_ITEM: not provided
+R	_containers.py	PCB_MARKER.SetZoom	NotImplementedError: PCB_MARKER.SetZoom needs an RC_ITEM: not provided
+R	_containers.py	PCB_MARKER.DeserializeFromString	NotImplementedError: PCB_MARKER.DeserializeFromString needs an RC_ITEM: not provided
+R	_eda_shape_set.py	EDA_SHAPE_SET.SetLineStyle	TypeError for every argument in Kelvin's pcbnew
+R	_eda_shape_set.py	EDA_SHAPE_SET.ShapeGetMsgPanelInfo	TypeError for every argument in Kelvin's pcbnew
+R	_eda_shape_set.py	EDA_SHAPE_SET.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_eda_shape_set.py	EDA_SHAPE_SET.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.Replace	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.GetLinePositions	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.GetRenderCache	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.AddRenderCacheGlyph	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.Print	TypeError for every argument in Kelvin's pcbnew
+R	_eda_text_set.py	EDA_TEXT_SET.ShowSyntaxHelp	TypeError for every argument in Kelvin's pcbnew
+R	_export_functions.py	EnsureFileDirectoryExists	TypeError for every argument in Kelvin's pcbnew
+R	_export_functions.py	MessageTextFromMinOptMax	TypeError for every argument in Kelvin's pcbnew
+R	_export_functions.py	ResolveTextVars	TypeError for every argument in Kelvin's pcbnew
+R	_export_functions.py	InvokeCopperZonesEditor	NotImplementedError: InvokeCopperZonesEditor needs the zone dialog of the editor window
+R	_export_functions.py	InvokeNonCopperZonesEditor	NotImplementedError: InvokeNonCopperZonesEditor needs the zone dialog of the editor window
+R	_export_functions.py	InvokeRuleAreaEditor	NotImplementedError: InvokeRuleAreaEditor needs the zone dialog of the editor window
+R	_export_functions.py	PlotDrawingSheet	NotImplementedError: PlotDrawingSheet needs a PLOTTER that draws into the engine
+R	_footprint_extra.py	FOOTPRINT_EXTRA.SetInitialComments	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.SetUnitInfo	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.SetTransientComponentClassNames	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.ResolveComponentClassNames	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.ViewGetLOD	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.CheckClippedSilk	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.CheckFootprintAttributes	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.CheckNetTiePadGroups	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.CheckNetTies	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.CheckPads	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.CheckShortingPads	TypeError for every argument in Kelvin's pcbnew
+R	_footprint_extra.py	FOOTPRINT_EXTRA.GetContextualTextVars	TypeError for every argument in Kelvin's pcbnew
+R	_functions.py	JoinExtensions	TypeError for every argument in Kelvin's pcbnew
+R	_item_geometry.py	FOOTPRINT_GEOMETRY.CoverageRatio	TypeError for every argument in Kelvin's pcbnew
+R	_item_geometry.py	FOOTPRINT_GEOMETRY.GetCoverageArea	TypeError for every argument in Kelvin's pcbnew
+R	_items.py	EDA_ITEM.IsType	TypeError for every argument in Kelvin's pcbnew
+R	_items_board_extra.py	BOARD_ITEM_EXTRA.GetStroke	NotImplementedError
+R	_items_board_extra.py	BOARD_ITEM_EXTRA.SetStroke	NotImplementedError
+R	_items_board_extra.py	BOARD_CONNECTED_ITEM_EXTRA.PackNet	TypeError for every argument in Kelvin's pcbnew
+R	_items_board_extra.py	BOARD_CONNECTED_ITEM_EXTRA.UnpackNet	TypeError for every argument in Kelvin's pcbnew
+R	_items_board_extra.py	BOARD_CONNECTED_ITEM_EXTRA.PackNet	TypeError for every argument in Kelvin's pcbnew
+R	_items_board_extra.py	BOARD_CONNECTED_ITEM_EXTRA.UnpackNet	TypeError for every argument in Kelvin's pcbnew
+R	_items_extra.py	EDA_ITEM_EXTRA.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_items_extra.py	EDA_ITEM_EXTRA.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_items_extra.py	EDA_ITEM_EXTRA.GetMsgPanelInfo	TypeError for every argument in Kelvin's pcbnew
+R	_items_extra.py	EDA_ITEM_EXTRA.Replace	TypeError for every argument in Kelvin's pcbnew
+R	_lset.py	LSET.RunOnLayers	TypeError for every argument in Kelvin's pcbnew
+R	_misc_functions.py	BOX2ISafe	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NETCLASS.SetConstituentNetclasses	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NETCLASS.SetConstituentOwners	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NETCLASS.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NETCLASS.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NET_SETTINGS.SetNetclassPatternAssignments	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NET_SETTINGS.ParseBusVector	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NET_SETTINGS.ParseBusGroup	TypeError for every argument in Kelvin's pcbnew
+R	_netclass.py	NET_SETTINGS.ForEachBusMember	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PADSTACK_FORWARD.SetPrimaryDrillCapped	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PADSTACK_FORWARD.SetPrimaryDrillFilled	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PADSTACK_FORWARD.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PADSTACK_FORWARD.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PAD_EXTRA.AppendPrimitives	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PAD_EXTRA.ReplacePrimitives	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PAD_EXTRA.CheckPad	TypeError for every argument in Kelvin's pcbnew
+R	_pad_extra.py	PAD_EXTRA.ViewGetLOD	TypeError for every argument in Kelvin's pcbnew
+R	_padstack.py	PADSTACK.ForEachUniqueLayer	TypeError for every argument in Kelvin's pcbnew
+R	_padstack.py	PADSTACK.AppendPrimitives	TypeError for every argument in Kelvin's pcbnew
+R	_padstack.py	PADSTACK.ReplacePrimitives	TypeError for every argument in Kelvin's pcbnew
+R	_padstack.py	PADSTACK.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_padstack.py	PADSTACK.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_pcb_io.py	PCB_IO.LoadBoard	NotImplementedError: PCB_IO.LoadBoard returns a board without a server: use pcbnew.LoadBoard
+R	_pcb_io.py	PCB_IO.SaveBoard	NotImplementedError: PCB_IO.SaveBoard: use pcbnew.SaveBoard
+R	_pcb_io.py	PCB_IO_KICAD_SEXPR.Parse	NotImplementedError: PCB_IO_KICAD_SEXPR.Parse is not provided: the package has no single-item parser
+R	_pcb_io.py	PCB_IO_KICAD_SEXPR.DoLoad	NotImplementedError: PCB_IO_KICAD_SEXPR.DoLoad is not provided: the package loads a board through LoadBoard
+R	_pcb_io.py	PCB_IO_KICAD_SEXPR.FormatBoardToFormatter	NotImplementedError: PCB_IO_KICAD_SEXPR.FormatBoardToFormatter is not provided: the package saves a board through SaveBoard
+R	_pcb_io.py	PCB_IO_MGR.Load	NotImplementedError: PCB_IO_MGR.Load returns a board without a server: use pcbnew.LoadBoard
+R	_pcb_io.py	PCB_IO_MGR.Save	NotImplementedError: PCB_IO_MGR.Save: use pcbnew.SaveBoard
+R	_pcb_io.py	PCB_IO_MGR.ConvertLibrary	NotImplementedError: PCB_IO_MGR.ConvertLibrary needs the library plugins of other formats
+R	_plot.py	PCB_PLOT_PARAMS.Parse	TypeError for every argument in Kelvin's pcbnew
+R	_plotter_object.py	PLOTTER.SetPageSettings	TypeError for every argument in Kelvin's pcbnew
+R	_plotter_object.py	PLOTTER.SetRenderSettings	TypeError for every argument in Kelvin's pcbnew
+R	_plotter_object.py	PLOTTER.SetLayersToExport	TypeError for every argument in Kelvin's pcbnew
+R	_plotter_object.py	PLOTTER.PlotImage	TypeError for every argument in Kelvin's pcbnew
+R	_plotter_object.py	PLOTTER.HyperlinkMenu	TypeError for every argument in Kelvin's pcbnew
+R	_seg.py	SEG.CanonicalCoefs	TypeError for every argument in Kelvin's pcbnew
+R	_seg.py	SEG.NearestPoints	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.LoadProject	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.SaveProjectAs	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.SaveProjectCopy	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.BackupProject	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.TriggerBackupIfNeeded	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.MigrateFromPreviousVersion	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.SaveColorSettings	TypeError for every argument in Kelvin's pcbnew
+R	_settings.py	SETTINGS_MANAGER.GetPathForSettingsFile	TypeError for every argument in Kelvin's pcbnew
+R	_shape_arc.py	SHAPE_ARC.NearestPoints	TypeError for every argument in Kelvin's pcbnew
+R	_shape_base.py	SHAPE_BASE.GetIndexableSubshapes	TypeError for every argument in Kelvin's pcbnew
+R	_shape_base.py	SHAPE.Clone	NotImplementedError: SHAPE.Clone is not ported for this shape type
+R	_shape_base.py	SHAPE.BBox	NotImplementedError: SHAPE.BBox is not ported for this shape type
+R	_shape_base.py	SHAPE.Move	NotImplementedError: SHAPE.Move is not ported for this shape type
+R	_shape_base.py	SHAPE.Rotate	NotImplementedError: SHAPE.Rotate is not ported for this shape type
+R	_shape_base.py	SHAPE.IsSolid	NotImplementedError: SHAPE.IsSolid is not ported for this shape type
+R	_shape_base.py	SHAPE.TransformToPolygon	NotImplementedError: SHAPE.TransformToPolygon is not ported for this shape type
+R	_shape_base.py	SHAPE.Parse	TypeError for every argument in Kelvin's pcbnew
+R	_shape_chain.py	SHAPE_LINE_CHAIN_BASE.Parse	TypeError for every argument in Kelvin's pcbnew
+R	_shape_chain.py	SHAPE_LINE_CHAIN.Intersect	TypeError for every argument in Kelvin's pcbnew
+R	_shape_chain.py	SHAPE_LINE_CHAIN.ClosestPoints	TypeError for every argument in Kelvin's pcbnew
+R	_shape_chain.py	SHAPE_LINE_CHAIN.ClosestSegments	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.GetArcs	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.GetNeighbourIndexes	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.GetRelativeIndices	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.GetGlobalIndex	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.AddPolygon	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.BuildPolysetFromOrientedPaths	TypeError for every argument in Kelvin's pcbnew
+R	_shape_poly.py	SHAPE_POLY_SET.GenerateHatchLines	TypeError for every argument in Kelvin's pcbnew
+R	_string.py	string.copy	TypeError for every argument in Kelvin's pcbnew
+R	_structs.py	TEMPLATE_FIELDNAME.Parse	TypeError for every argument in Kelvin's pcbnew
+R	_table.py	PCB_TABLE.SetBorderStyle	TypeError for every argument in Kelvin's pcbnew
+R	_table.py	PCB_TABLE.SetSeparatorsStyle	TypeError for every argument in Kelvin's pcbnew
+R	_table.py	PCB_TABLE.SetBorderStroke	TypeError for every argument in Kelvin's pcbnew
+R	_table.py	PCB_TABLE.SetSeparatorsStroke	TypeError for every argument in Kelvin's pcbnew
+R	_table.py	PCB_TABLE.AddCell	NotImplementedError: PCB_TABLE.AddCell needs PCB_TABLECELL: not provided
+R	_table.py	PCB_TABLE.ClearCells	NotImplementedError: PCB_TABLE.ClearCells is not provided
+R	_table.py	PCB_TABLE.DeleteMarkedCells	NotImplementedError: PCB_TABLE.DeleteMarkedCells is not provided
+R	_table.py	PCB_TABLE.Autosize	NotImplementedError: PCB_TABLE.Autosize needs the text polygons of each cell: not provided
+R	_table.py	PCB_TABLE.DrawBorders	NotImplementedError: PCB_TABLE.DrawBorders needs a drawing callback: not provided
+R	_table.py	PCB_TABLE.Compare	NotImplementedError: PCB_TABLE.Compare is not provided
+R	_table.py	PCB_TABLE.Serialize	NotImplementedError: PCB_TABLE.Serialize is not provided
+R	_table.py	PCB_TABLE.Deserialize	NotImplementedError: PCB_TABLE.Deserialize is not provided
+R	_table.py	PCB_TABLE.TransformGraphicItemsToPolySet	NotImplementedError: PCB_TABLE.TransformGraphicItemsToPolySet is not provided
+R	_track_extra.py	TRACK_EXTRA.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_track_extra.py	TRACK_EXTRA.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_track_extra.py	TRACK_EXTRA.ViewGetLOD	TypeError for every argument in Kelvin's pcbnew
+R	_units.py	FetchUnitsFromString	TypeError for every argument in Kelvin's pcbnew
+R	_units.py	UNITS_PROVIDER.GetUnitPair	TypeError for every argument in Kelvin's pcbnew
+R	_units.py	UNITS_PROVIDER.MessageTextFromMinOptMax	TypeError for every argument in Kelvin's pcbnew
+R	_via_extra.py	VIA_EXTRA.LayerPair	TypeError for every argument in Kelvin's pcbnew
+R	_via_extra.py	VIA_EXTRA.GetOutermostConnectedLayers	TypeError for every argument in Kelvin's pcbnew
+R	_zone_extra.py	ZONE_EXTRA.Serialize	TypeError for every argument in Kelvin's pcbnew
+R	_zone_extra.py	ZONE_EXTRA.Deserialize	TypeError for every argument in Kelvin's pcbnew
+R	_zone_settings.py	ZONE_SETTINGS.SetupLayersList	TypeError for every argument in Kelvin's pcbnew

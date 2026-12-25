@@ -1,0 +1,46 @@
+id = "fab-bundle"
+name = "Fab Bundle"
+version = "1.0.0"
+description = "One zip for JLCPCB, PCBWay or OSHPark: Gerbers, drills, BOM and placement file, checked against the house limits, with a preflight sheet that shows every layer and the board in 3D."
+runtime = "js"
+entry = "index.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "files.write"]
+
+[[params]]
+name = "house"
+kind = "choice"
+label = "Board house"
+choices = ["JLCPCB", "PCBWay", "OSHPark"]
+default = "JLCPCB"
+
+[[params]]
+name = "folder"
+kind = "string"
+label = "Output folder"
+description = "Inside the project. Empty writes fab/<house>"
+default = ""
+
+[[params]]
+name = "smd_only"
+kind = "bool"
+label = "SMD parts only"
+default = false
+
+[[params]]
+name = "drc"
+kind = "bool"
+label = "Run DRC"
+default = true
+
+[[params]]
+name = "refill"
+kind = "bool"
+label = "Check zone fills"
+default = true
+
+[[params]]
+name = "view3d"
+kind = "bool"
+label = "3D view on the sheet"
+default = true

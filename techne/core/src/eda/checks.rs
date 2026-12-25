@@ -27,6 +27,7 @@ pub fn rule_label(rule: &str) -> &'static str {
         "clearance_via_pad" => "clearance via-pad",
         "clearance_via_via" => "clearance via-via",
         "furo" => "furo inválido no pad",
+        "furo_furo" => "clearance furo-furo",
         "pad" => "pad inválido",
         "ref_duplicada" => "referência duplicada",
         "pino_solto" => "pino solto",
@@ -99,6 +100,52 @@ fn issue(
         net,
         layer,
         side: side.into(),
+        fix: None,
+    }
+}
+
+/// Applies a structured fix to the board. Returns false when the target no
+/// longer exists (stale finding).
+pub fn apply_fix(pcb: &mut Pcb, fix: &DrcFix) -> bool {
+    match fix {
+        DrcFix::TrackWidth { track, width } => match pcb.tracks.get_mut(*track) {
+            Some(t) => {
+                t.width = *width;
+                true
+            }
+            None => false,
+        },
+        DrcFix::ViaSize { via, size } => match pcb.vias.get_mut(*via) {
+            Some(v) => {
+                v.size = *size;
+                true
+            }
+            None => false,
+        },
+        DrcFix::ViaDrill { via, drill } => match pcb.vias.get_mut(*via) {
+            Some(v) => {
+                v.drill = *drill;
+                true
+            }
+            None => false,
+        },
+        DrcFix::PadSize {
+            footprint,
+            pad,
+            w,
+            h,
+        } => match pcb
+            .footprints
+            .get_mut(*footprint)
+            .and_then(|f| f.pads.get_mut(*pad))
+        {
+            Some(p) => {
+                p.w = *w;
+                p.h = *h;
+                true
+            }
+            None => false,
+        },
     }
 }
 
@@ -291,9 +338,9 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
     let poly = pcb.outline_points();
 
     // ── per-pad rules ──────────────────────────────────────────────────
-    for f in &pcb.footprints {
+    for (fi, f) in pcb.footprints.iter().enumerate() {
         let flayer = pcb.footprint_side(&f.reference).kicad().to_string();
-        for p in &f.pads {
+        for (pi, p) in f.pads.iter().enumerate() {
             let b = PadBox::new(f, p);
             let (x, y) = (b.cx, b.cy);
             if x < 0.0 || y < 0.0 || x > pcb.width || y > pcb.height {
@@ -311,7 +358,7 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
             }
             let min_side = p.w.min(p.h);
             if min_side < rules.min_pad_size {
-                out.push(issue(
+                let mut e = issue(
                     "placa",
                     "pad_tamanho",
                     true,
@@ -324,7 +371,14 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
                     vec![f.reference.clone()],
                     p.net.clone(),
                     flayer.clone(),
-                ));
+                );
+                e.fix = Some(DrcFix::PadSize {
+                    footprint: fi,
+                    pad: pi,
+                    w: p.w.max(rules.min_pad_size),
+                    h: p.h.max(rules.min_pad_size),
+                });
+                out.push(e);
             }
             if matches!(p.kind, PadKind::ThruHole | PadKind::NpThruHole)
                 && (p.drill <= 0.0 || p.drill >= min_side)
@@ -374,7 +428,7 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
         let mid = ((t.a.0 + t.b.0) / 2.0, (t.a.1 + t.b.1) / 2.0);
         let tlayer = t.layer.kicad().to_string();
         if t.width < rules.min_track_width {
-            out.push(issue(
+            let mut e = issue(
                 "placa",
                 "largura_trilha",
                 true,
@@ -389,7 +443,12 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
                 Vec::new(),
                 t.net.clone(),
                 tlayer.clone(),
-            ));
+            );
+            e.fix = Some(DrcFix::TrackWidth {
+                track: i,
+                width: rules.min_track_width,
+            });
+            out.push(e);
         }
         let fora = t.a.0 < 0.0
             || t.a.1 < 0.0
@@ -456,7 +515,7 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
             ));
         }
         if v.size < rules.min_via_size {
-            out.push(issue(
+            let mut e = issue(
                 "placa",
                 "via_tamanho",
                 true,
@@ -471,10 +530,15 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
                 Vec::new(),
                 v.net.clone(),
                 "F.Cu".into(),
-            ));
+            );
+            e.fix = Some(DrcFix::ViaSize {
+                via: i,
+                size: rules.min_via_size,
+            });
+            out.push(e);
         }
         if v.drill < rules.min_via_drill {
-            out.push(issue(
+            let mut e = issue(
                 "placa",
                 "via_furo",
                 true,
@@ -489,7 +553,12 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
                 Vec::new(),
                 v.net.clone(),
                 "F.Cu".into(),
-            ));
+            );
+            e.fix = Some(DrcFix::ViaDrill {
+                via: i,
+                drill: rules.min_via_drill,
+            });
+            out.push(e);
         }
         let ring = (v.size - v.drill) / 2.0;
         if ring < rules.min_annular_ring || v.drill >= v.size {
@@ -793,6 +862,78 @@ pub fn drc(pcb: &Pcb, rules: &DrcRules) -> Vec<DrcError> {
         ));
     }
 
+    // ── hole-to-hole clearance (via drill × via drill × pad drill) ─────
+    let hole_clear = rules.min_hole_clearance.max(0.0);
+    if hole_clear > 0.0 {
+        struct Hole {
+            x: f32,
+            y: f32,
+            r: f32,
+            label: String,
+            refs: Vec<String>,
+            net: String,
+        }
+        let mut holes: Vec<Hole> = Vec::new();
+        for (i, v) in pcb.vias.iter().enumerate() {
+            if v.drill > 0.0 {
+                holes.push(Hole {
+                    x: v.x,
+                    y: v.y,
+                    r: v.drill / 2.0,
+                    label: format!("via {}", i + 1),
+                    refs: Vec::new(),
+                    net: v.net.clone(),
+                });
+            }
+        }
+        for f in &pcb.footprints {
+            for p in &f.pads {
+                if matches!(p.kind, PadKind::ThruHole | PadKind::NpThruHole) && p.drill > 0.0 {
+                    let (x, y) = f.pad_world(p);
+                    holes.push(Hole {
+                        x,
+                        y,
+                        r: p.drill / 2.0,
+                        label: format!("{}.{}", f.reference, p.number),
+                        refs: vec![f.reference.clone()],
+                        net: p.net.clone(),
+                    });
+                }
+            }
+        }
+        for i in 0..holes.len() {
+            for j in i + 1..holes.len() {
+                let a = &holes[i];
+                let b = &holes[j];
+                let d = dist((a.x, a.y), (b.x, b.y)) - a.r - b.r;
+                if d < hole_clear - 1e-4 {
+                    let mid = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+                    out.push(issue(
+                        "placa",
+                        "furo_furo",
+                        true,
+                        format!(
+                            "furos {} e {} a {:.2} mm (mínimo {:.2} mm)",
+                            a.label,
+                            b.label,
+                            d.max(0.0),
+                            hole_clear
+                        ),
+                        mid.0,
+                        mid.1,
+                        merge_refs(a.refs.clone(), b.refs.clone()),
+                        if !a.net.is_empty() {
+                            a.net.clone()
+                        } else {
+                            b.net.clone()
+                        },
+                        String::new(),
+                    ));
+                }
+            }
+        }
+    }
+
     apply_severities(out, rules)
 }
 
@@ -812,6 +953,7 @@ pub const RULE_IDS: &[&str] = &[
     "via_furo",
     "via_anel",
     "furo",
+    "furo_furo",
     "curto",
     "conexoes_abertas",
     "ref_duplicada",
@@ -835,8 +977,9 @@ pub fn default_severity(rule: &str) -> RuleSeverity {
     }
 }
 
-/// Applies the per-rule overrides (`erro`/`aviso`/`off`); an `off` rule
-/// removes its findings, a warning/error override changes `error`.
+/// Applies the per-rule overrides (`erro`/`aviso`/`off`) and the documented
+/// exclusions; an `off` rule removes its findings, a warning/error override
+/// changes `error`, and a matching exclusion hides the finding.
 pub fn apply_severities(mut v: Vec<DrcError>, rules: &DrcRules) -> Vec<DrcError> {
     v.retain_mut(|e| match rules.severity.get(&e.rule) {
         Some(RuleSeverity::Off) => false,
@@ -850,7 +993,104 @@ pub fn apply_severities(mut v: Vec<DrcError>, rules: &DrcRules) -> Vec<DrcError>
         }
         None => true,
     });
+    v.retain(|e| !rules.is_excluded(e));
     v
+}
+
+/// Deterministic Markdown report of ERC, DRC and parity plus rules and
+/// documented exclusions. Written by the UI to `Dev/relatorio-verificacao.md`.
+pub fn report_markdown(
+    project: &str,
+    erc: &DrcReport,
+    drc: &DrcReport,
+    parity: &DrcReport,
+    rules: &DrcRules,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("# relatório de verificação — {project}\n\n"));
+    out.push_str(&format!(
+        "- regras: {}; exclusões ativas: {}\n",
+        report_rules_summary(rules),
+        rules.exclusions.len()
+    ));
+    for (title, report) in [
+        ("esquema (ERC)", erc),
+        ("placa (DRC)", drc),
+        ("paridade", parity),
+    ] {
+        let e = report.errors();
+        let w = report.warnings();
+        let mark = if e == 0 && w == 0 { "✓" } else { "✕" };
+        out.push_str(&format!(
+            "\n## {title} — {mark} {e} erro(s) · {w} aviso(s)\n\n"
+        ));
+        if report.violations.is_empty() {
+            out.push_str("sem achados ativos.\n");
+            continue;
+        }
+        for v in &report.violations {
+            let sev = if v.error { "erro" } else { "aviso" };
+            out.push_str(&format!(
+                "- [{sev}] {} — regra `{}` ({}) em ({:.2}, {:.2}){}{}\n",
+                v.text,
+                v.rule,
+                rule_label(&v.rule),
+                v.x,
+                v.y,
+                if v.net.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · rede {}", v.net)
+                },
+                if v.refs.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · refs {}", v.refs.join(","))
+                }
+            ));
+        }
+    }
+    out.push_str("\n## exclusões ativas\n\n");
+    if rules.exclusions.is_empty() {
+        out.push_str("nenhuma.\n");
+    } else {
+        for x in &rules.exclusions {
+            out.push_str(&format!("- {} — \"{}\"\n", x.describe(), x.comment));
+        }
+    }
+    out
+}
+
+fn report_rules_summary(rules: &DrcRules) -> String {
+    let mut s = format!(
+        "clearance {:.2} mm, trilha {:.2} mm, via {:.2}/{:.2} mm, pad {:.2} mm, borda {:.2} mm",
+        rules.clearance,
+        rules.min_track_width,
+        rules.min_via_size,
+        rules.min_via_drill,
+        rules.min_pad_size,
+        rules.edge_clearance
+    );
+    s.push_str(&format!(", furo-furo {:.2} mm", rules.min_hole_clearance));
+    if !rules.severity.is_empty() {
+        let items: Vec<String> = rules
+            .severity
+            .iter()
+            .map(|(r, sev)| {
+                format!(
+                    "{}={}",
+                    r,
+                    match sev {
+                        RuleSeverity::Error => "erro",
+                        RuleSeverity::Warning => "aviso",
+                        RuleSeverity::Off => "off",
+                    }
+                )
+            })
+            .collect();
+        s.push_str(&format!("; severidades: {}", items.join(", ")));
+    }
+    s
 }
 
 fn comp_pin_point(c: &Comp, pin: u8) -> Option<(f32, f32)> {
@@ -1947,6 +2187,238 @@ mod tests {
         assert_eq!(sem.text, "R1: componente do esquema sem pegada na placa");
         assert_eq!(sem.x, 20.0);
         assert_eq!(sem.y, 20.0);
+    }
+
+    #[test]
+    fn exclusoes_com_comentario_escondem_so_o_achado_casado() {
+        let mut p = pad_board();
+        p.tracks.push(Track {
+            a: (10.0, 45.0),
+            b: (20.0, 45.0),
+            width: 0.08,
+            layer: Layer::Top,
+            net: "A".into(),
+        });
+        let mut rules = DrcRules::default();
+        rules.min_track_width = 0.25;
+        let base = p.drc_report(&rules);
+        let n = base.count("largura_trilha");
+        assert!(n >= 1, "{:?}", base.violations);
+
+        // blank exclusion never hides anything
+        rules.exclusions.push(DrcExclusion::default());
+        assert_eq!(p.drc_report(&rules).count("largura_trilha"), n);
+
+        // matching rule + net + text substring hides only that finding
+        rules.exclusions.clear();
+        rules.exclusions.push(DrcExclusion {
+            rule: "largura_trilha".into(),
+            side: "placa".into(),
+            net: "A".into(),
+            refs: Vec::new(),
+            text: "estreita".into(),
+            comment: "trilha curta de teste".into(),
+        });
+        let filtered = p.drc_report(&rules);
+        assert_eq!(
+            filtered.count("largura_trilha"),
+            0,
+            "{:?}",
+            filtered.violations
+        );
+        assert_eq!(
+            rules.exclusions[0]
+                .describe()
+                .contains("regra largura_trilha"),
+            true
+        );
+        assert!(!DrcExclusion::default().matches(&base.violations[0]));
+
+        // a different rule or net does not match
+        let wrong = DrcExclusion {
+            rule: "borda".into(),
+            side: "placa".into(),
+            net: "A".into(),
+            refs: Vec::new(),
+            text: String::new(),
+            comment: "não casa".into(),
+        };
+        assert!(!wrong.matches(&base.violations[0]));
+
+        // exclusions persist in drc-regras.json (and old files still load)
+        let d = tempfile::tempdir().unwrap();
+        rules.save(d.path(), DrcRules::rel()).unwrap();
+        let back = DrcRules::load(d.path(), DrcRules::rel()).unwrap();
+        assert_eq!(back.exclusions, rules.exclusions);
+        std::fs::write(d.path().join(DrcRules::rel()), r#"{"clearance": 0.3}"#).unwrap();
+        let old = DrcRules::load(d.path(), DrcRules::rel()).unwrap();
+        assert!(old.exclusions.is_empty());
+
+        let erc = DrcReport::from_violations(Vec::new());
+        let parity = DrcReport::from_violations(Vec::new());
+        let md = report_markdown("placa-teste", &erc, &p.drc_report(&rules), &parity, &rules);
+        assert!(
+            md.contains("# relatório de verificação — placa-teste"),
+            "{md}"
+        );
+        assert!(md.contains("placa (DRC)"), "{md}");
+        assert!(md.contains("exclusões ativas"), "{md}");
+        assert!(md.contains("trilha curta de teste"), "{md}");
+    }
+
+    #[test]
+    fn corrigir_aplica_fix_estruturado_e_limpa_o_achado() {
+        let mut p = pad_board();
+        p.footprints[0].pads[0].w = 0.3;
+        p.footprints[0].pads[0].h = 0.3;
+        p.tracks.push(Track {
+            a: (10.0, 45.0),
+            b: (20.0, 45.0),
+            width: 0.08,
+            layer: Layer::Top,
+            net: "A".into(),
+        });
+        p.vias.push(Via {
+            x: 30.0,
+            y: 30.0,
+            size: 0.4,
+            drill: 0.15,
+            net: "A".into(),
+        });
+        let mut rules = DrcRules::default();
+        rules.min_track_width = 0.25;
+        let report = p.drc_report(&rules);
+        let track = report
+            .violations
+            .iter()
+            .find(|e| e.rule == "largura_trilha")
+            .unwrap();
+        assert!(matches!(track.fix, Some(DrcFix::TrackWidth { .. })));
+        assert!(apply_fix(&mut p, track.fix.as_ref().unwrap()));
+        let pad = report
+            .violations
+            .iter()
+            .find(|e| e.rule == "pad_tamanho")
+            .unwrap();
+        assert!(matches!(pad.fix, Some(DrcFix::PadSize { .. })));
+        assert!(apply_fix(&mut p, pad.fix.as_ref().unwrap()));
+        let vs = report
+            .violations
+            .iter()
+            .find(|e| e.rule == "via_tamanho")
+            .unwrap();
+        assert!(apply_fix(&mut p, vs.fix.as_ref().unwrap()));
+        let vd = report
+            .violations
+            .iter()
+            .find(|e| e.rule == "via_furo")
+            .unwrap();
+        assert!(apply_fix(&mut p, vd.fix.as_ref().unwrap()));
+        let after = p.drc_report(&rules);
+        for rule in ["largura_trilha", "pad_tamanho", "via_tamanho", "via_furo"] {
+            assert_eq!(after.count(rule), 0, "{rule}: {:?}", after.violations);
+        }
+        // stale targets are refused safely
+        assert!(!apply_fix(
+            &mut p,
+            &DrcFix::TrackWidth {
+                track: 99,
+                width: 0.2
+            }
+        ));
+        assert!(!apply_fix(
+            &mut p,
+            &DrcFix::PadSize {
+                footprint: 99,
+                pad: 0,
+                w: 1.0,
+                h: 1.0
+            }
+        ));
+    }
+
+    #[test]
+    fn furo_furo_acusa_furos_proximos_e_respeita_o_minimo() {
+        let mut p = Pcb::new("furos", 40.0, 40.0);
+        p.vias.push(Via {
+            x: 10.0,
+            y: 10.0,
+            size: 0.8,
+            drill: 0.4,
+            net: "A".into(),
+        });
+        p.vias.push(Via {
+            x: 10.5,
+            y: 10.0,
+            size: 0.8,
+            drill: 0.4,
+            net: "A".into(),
+        });
+        let rules = DrcRules::default();
+        let rep = p.drc_report(&rules);
+        assert_eq!(rep.count("furo_furo"), 1, "{:?}", rep.violations);
+        let e = rep
+            .violations
+            .iter()
+            .find(|e| e.rule == "furo_furo")
+            .unwrap();
+        assert!(
+            e.text.contains("via 1") && e.text.contains("via 2"),
+            "{}",
+            e.text
+        );
+        assert!(e.fix.is_none());
+        let mut loose = rules.clone();
+        loose.min_hole_clearance = 0.05;
+        assert_eq!(p.drc_report(&loose).count("furo_furo"), 0);
+        // far apart: clean; a THT pad hole also participates
+        let mut q = Pcb::new("furos", 50.0, 50.0);
+        q.vias.push(Via {
+            x: 10.0,
+            y: 10.0,
+            size: 0.8,
+            drill: 0.4,
+            net: "A".into(),
+        });
+        q.footprints.push(Footprint {
+            reference: "J1".into(),
+            value: "conn".into(),
+            x: 10.5,
+            y: 10.0,
+            rotation: 0,
+            pads: vec![Pad {
+                number: "1".into(),
+                net: "A".into(),
+                w: 1.2,
+                h: 1.2,
+                round: true,
+                kind: PadKind::ThruHole,
+                drill: 0.6,
+                ..Pad::default()
+            }],
+        });
+        let rep2 = q.drc_report(&rules);
+        let e2 = rep2
+            .violations
+            .iter()
+            .find(|e| e.rule == "furo_furo")
+            .expect("via e pad THT próximos");
+        assert!(
+            e2.text.contains("via 1") && e2.text.contains("J1.1"),
+            "{}",
+            e2.text
+        );
+        assert_eq!(e2.refs, vec!["J1".to_string()]);
+        // label and summary
+        assert_eq!(rule_label("furo_furo"), "clearance furo-furo");
+        assert!(report_markdown(
+            "x",
+            &DrcReport::default(),
+            &rep,
+            &DrcReport::default(),
+            &rules
+        )
+        .contains("furo-furo"));
     }
 
     #[test]

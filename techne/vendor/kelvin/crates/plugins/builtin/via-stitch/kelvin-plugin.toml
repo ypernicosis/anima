@@ -1,0 +1,57 @@
+id = "via-stitch"
+name = "Via Stitching"
+version = "1.0.0"
+description = "Rows of stitching vias inside the board edge, or inside each copper zone of a net to shield it. A via stays only where the full DRC finds nothing new."
+runtime = "js"
+entry = "index.js"
+preview = "preview.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "board.write"]
+
+[[params]]
+name = "net"
+kind = "net"
+default = "GND"
+
+[[params]]
+name = "along"
+kind = "choice"
+choices = ["Board edge", "Zones"]
+default = "Board edge"
+
+[[params]]
+name = "spacing_mm"
+kind = "length_mm"
+default = 2.0
+min = 0.3
+max = 25.0
+
+[[params]]
+name = "offset_mm"
+kind = "length_mm"
+label = "Inset"
+zero = "Automatic"
+description = "From the outline to the via centres. 0 takes the edge clearance, half a via and 0.25 mm"
+default = 0.0
+min = 0.0
+max = 25.0
+
+[[params]]
+name = "diameter_mm"
+kind = "length_mm"
+label = "Via diameter"
+zero = "Board default"
+description = "0 takes the via of the net's class"
+default = 0.0
+min = 0.0
+max = 6.0
+
+[[params]]
+name = "drill_mm"
+kind = "length_mm"
+label = "Via drill"
+zero = "Board default"
+description = "0 takes the drill of the net's class"
+default = 0.0
+min = 0.0
+max = 5.0

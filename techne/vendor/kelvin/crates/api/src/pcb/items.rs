@@ -1,0 +1,140 @@
+// Port of KiCad 10.0.8 BOARD::ResolveItem of pcbnew/board.cpp, with the item lists that handleGetItems of
+// pcbnew/api/api_handler_pcb.cpp reads and the `Serialize` that each item's class gives.
+
+use kelvin_engine::kiid::Kiid;
+use kelvin_engine::pcb::board::Board;
+use kelvin_engine::pcb::dimension::DimensionKind;
+use kelvin_engine::pcb::footprint::Footprint;
+use kelvin_engine::pcb::generator::Generator;
+use kelvin_engine::pcb::group::Group;
+use kelvin_engine::pcb::item::Drawing;
+use kelvin_engine::pcb::pad::Pad;
+use kelvin_engine::pcb::point::Point;
+use kelvin_engine::pcb::text::Field;
+use kelvin_engine::pcb::track::BoardTrack;
+use kelvin_engine::pcb::zone::Zone;
+use prost_types::Any;
+
+use crate::board::*;
+use crate::enums::KicadT;
+use crate::utils::pack_any;
+
+#[derive(Clone, Copy)]
+pub enum ItemRef<'a> {
+    Track(&'a BoardTrack),
+    Footprint(&'a Footprint),
+    Pad(&'a Pad, &'a Footprint),
+    Field(&'a Field, &'a Footprint),
+    Drawing(&'a Drawing, Option<&'a Footprint>),
+    Zone(&'a Zone, Option<&'a Footprint>),
+    Group(&'a Group, Option<&'a Footprint>),
+    Point(&'a Point, Option<&'a Footprint>),
+    Generator(&'a Generator),
+    Board,
+}
+
+pub fn drawing_type(drawing: &Drawing) -> KicadT {
+    match drawing {
+        Drawing::Shape(_) => KicadT::PcbShape,
+        Drawing::Text(_) => KicadT::PcbText,
+        Drawing::TextBox(_) => KicadT::PcbTextbox,
+        Drawing::Dimension(dimension) => match dimension.kind {
+            DimensionKind::Aligned { .. } => KicadT::PcbDimAligned,
+            DimensionKind::Orthogonal { .. } => KicadT::PcbDimOrthogonal,
+            DimensionKind::Radial { .. } => KicadT::PcbDimRadial,
+            DimensionKind::Leader { .. } => KicadT::PcbDimLeader,
+            DimensionKind::Center => KicadT::PcbDimCenter,
+        },
+        Drawing::Target(_) => KicadT::PcbTarget,
+        Drawing::ReferenceImage(_) => KicadT::PcbReferenceImage,
+        Drawing::Table(_) => KicadT::PcbTable,
+        Drawing::Barcode(_) => KicadT::PcbBarcode,
+    }
+}
+
+impl ItemRef<'_> {
+    pub fn kicad_type(self) -> Option<KicadT> {
+        Some(match self {
+            ItemRef::Track(BoardTrack::Track(track)) if track.mid.is_some() => KicadT::PcbArc,
+            ItemRef::Track(BoardTrack::Track(_)) => KicadT::PcbTrace,
+            ItemRef::Track(BoardTrack::Via(_)) => KicadT::PcbVia,
+            ItemRef::Footprint(_) => KicadT::PcbFootprint,
+            ItemRef::Pad(..) => KicadT::PcbPad,
+            ItemRef::Field(..) => KicadT::PcbField,
+            ItemRef::Drawing(drawing, _) => drawing_type(drawing),
+            ItemRef::Zone(..) => KicadT::PcbZone,
+            ItemRef::Group(..) => KicadT::PcbGroup,
+            ItemRef::Point(..) => KicadT::PcbPoint,
+            ItemRef::Generator(_) => KicadT::PcbGenerator,
+            ItemRef::Board => return None,
+        })
+    }
+
+    pub fn pack(self, ctx: &BoardCtx) -> Any {
+        match self {
+            ItemRef::Track(BoardTrack::Track(track)) if track.mid.is_some() => pack_any(&pack_arc(ctx, track)),
+            ItemRef::Track(BoardTrack::Track(track)) => pack_any(&pack_track(ctx, track)),
+            ItemRef::Track(BoardTrack::Via(via)) => pack_any(&pack_via(ctx, via)),
+            ItemRef::Footprint(footprint) => pack_any(&pack_footprint(ctx, footprint)),
+            ItemRef::Pad(pad, footprint) => pack_any(&pack_pad(ctx, pad, footprint)),
+            ItemRef::Field(field, footprint) => pack_any(&pack_field(ctx, field, footprint.uuid)),
+            ItemRef::Drawing(drawing, footprint) => pack_drawing(ctx, drawing, footprint.map(|f| f.uuid)),
+            ItemRef::Zone(zone, footprint) => pack_any(&pack_zone(ctx, zone, footprint.map(|f| f.uuid))),
+            ItemRef::Group(group, footprint) => pack_any(&pack_group(ctx, group, footprint.map(|f| f.uuid))),
+            ItemRef::Point(point, footprint) => pack_any(&pack_point(ctx, point, footprint.map(|f| f.uuid))),
+            ItemRef::Generator(_) | ItemRef::Board => Any::default(),
+        }
+    }
+}
+
+pub fn resolve_item(board: &Board, board_uuid: Kiid, id: Kiid) -> Option<ItemRef<'_>> {
+    if let Some(group) = board.groups.iter().find(|group| group.uuid == id) {
+        return Some(ItemRef::Group(group, None));
+    }
+    if let Some(generator) = board.generators.iter().find(|generator| generator.uuid == id) {
+        return Some(ItemRef::Generator(generator));
+    }
+    if let Some(track) = board.tracks.iter().find(|track| track.uuid() == id) {
+        return Some(ItemRef::Track(track));
+    }
+    for footprint in &board.footprints {
+        if footprint.uuid == id {
+            return Some(ItemRef::Footprint(footprint));
+        }
+        if let Some(pad) = footprint.pads.iter().find(|pad| pad.uuid == id) {
+            return Some(ItemRef::Pad(pad, footprint));
+        }
+        if let Some(field) = footprint.fields.iter().find(|field| field.text.uuid == id) {
+            return Some(ItemRef::Field(field, footprint));
+        }
+        if let Some(drawing) = footprint.drawings.iter().find(|drawing| drawing.uuid() == id) {
+            return Some(ItemRef::Drawing(drawing, Some(footprint)));
+        }
+        if let Some(zone) = footprint.zones.iter().find(|zone| zone.uuid == id) {
+            return Some(ItemRef::Zone(zone, Some(footprint)));
+        }
+        if let Some(group) = footprint.groups.iter().find(|group| group.uuid == id) {
+            return Some(ItemRef::Group(group, Some(footprint)));
+        }
+        if let Some(point) = footprint.points.iter().find(|point| point.uuid == id) {
+            return Some(ItemRef::Point(point, Some(footprint)));
+        }
+    }
+    if let Some(zone) = board.zones.iter().find(|zone| zone.uuid == id) {
+        return Some(ItemRef::Zone(zone, None));
+    }
+    for drawing in &board.drawings {
+        if let Drawing::Table(table) = drawing
+            && table.cells.iter().any(|cell| cell.textbox.uuid == id)
+        {
+            return Some(ItemRef::Drawing(drawing, None));
+        }
+        if drawing.uuid() == id {
+            return Some(ItemRef::Drawing(drawing, None));
+        }
+    }
+    if let Some(point) = board.points.iter().find(|point| point.uuid == id) {
+        return Some(ItemRef::Point(point, None));
+    }
+    (id == board_uuid).then_some(ItemRef::Board)
+}

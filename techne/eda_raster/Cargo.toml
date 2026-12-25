@@ -1,0 +1,17 @@
+[package]
+name = "techne_eda_raster"
+version = "0.1.0"
+description = "Rasterizador CPU (tiny-skia) de placas para fallback headless do Techne EDA"
+edition = "2021"
+
+[dependencies]
+kelvin-engine = { workspace = true }
+kelvin-render = { workspace = true }
+tiny-skia = "0.12"
+png = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]

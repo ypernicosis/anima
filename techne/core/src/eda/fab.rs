@@ -279,6 +279,65 @@ pub fn gerber_edge(pcb: &Pcb) -> String {
     out
 }
 
+/// Silkscreen Gerber X2 for one side. The current footprint model has no
+/// imported silk primitives, so this draws a simplified body outline around
+/// each footprint's pads plus a pin-1 cross; imported KiCad silk still lives
+/// only in the preserved `.kicad_pcb` nodes.
+pub fn gerber_silk(pcb: &Pcb, side: Layer) -> String {
+    let (ox, oy) = pcb.origin;
+    let file_function = match side {
+        Layer::Top => "Other,Silkscreen,Top",
+        Layer::Bottom => "Other,Silkscreen,Bot",
+    };
+    let mut out = String::new();
+    let _ = writeln!(out, "G04 techne EDA silkscreen*");
+    let _ = writeln!(out, "%FSLAX46Y46*%");
+    let _ = writeln!(out, "%MOMM*%");
+    let _ = writeln!(out, "%TF.GenerationSoftware,techne,EDA,1.0*%");
+    let _ = writeln!(out, "%TF.FilePolarity,Positive*%");
+    let _ = writeln!(out, "%TF.FileFunction,{}*%", file_function);
+    let _ = writeln!(out, "%LPD*%");
+    let _ = writeln!(out, "%ADD10C,0.1500*%");
+    let _ = writeln!(out, "G01*");
+    let _ = writeln!(out, "D10*");
+    for f in &pcb.footprints {
+        if pcb.footprint_side(&f.reference) != side || f.pads.is_empty() {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for p in &f.pads {
+            let (px, py) = f.pad_world(p);
+            let hw = p.w.max(p.h) / 2.0;
+            x0 = x0.min(px - hw);
+            y0 = y0.min(py - hw);
+            x1 = x1.max(px + hw);
+            y1 = y1.max(py + hw);
+        }
+        let m = 0.35;
+        let gx0 = (x0 - m + ox).max(ox);
+        let gy0 = (y0 - m + oy).max(oy);
+        let gx1 = (x1 + m + ox).min(ox + pcb.width);
+        let gy1 = (y1 + m + oy).min(oy + pcb.height);
+        if gx1 <= gx0 || gy1 <= gy0 {
+            continue;
+        }
+        let corners = [(gx0, gy0), (gx1, gy0), (gx1, gy1), (gx0, gy1)];
+        let _ = writeln!(out, "{}D02*", gxy(corners[0].0, corners[0].1));
+        for c in corners.iter().skip(1).chain(std::iter::once(&corners[0])) {
+            let _ = writeln!(out, "{}D01*", gxy(c.0, c.1));
+        }
+        // pin-1 marker: small cross at the first pad
+        let (p1x, p1y) = f.pad_world(&f.pads[0]);
+        let (px, py) = (p1x + ox, p1y + oy);
+        let _ = writeln!(out, "{}D02*", gxy(px - 0.3, py));
+        let _ = writeln!(out, "{}D01*", gxy(px + 0.3, py));
+        let _ = writeln!(out, "{}D02*", gxy(px, py - 0.3));
+        let _ = writeln!(out, "{}D01*", gxy(px, py + 0.3));
+    }
+    let _ = writeln!(out, "M02*");
+    out
+}
+
 // ── Excellon drill ──────────────────────────────────────────────────────────
 
 /// Excellon drill file with via and through-hole pad holes, grouped by
@@ -583,6 +642,8 @@ pub fn fab_files(pcb: &Pcb, slug: &str) -> Vec<(String, Vec<u8>)> {
     push("B_Cu.gbr".into(), gerber_layer(pcb, Layer::Bottom));
     push("F_Mask.gbr".into(), gerber_mask(pcb, Layer::Top));
     push("B_Mask.gbr".into(), gerber_mask(pcb, Layer::Bottom));
+    push("F_SilkS.gbr".into(), gerber_silk(pcb, Layer::Top));
+    push("B_SilkS.gbr".into(), gerber_silk(pcb, Layer::Bottom));
     push("Edge_Cuts.gbr".into(), gerber_edge(pcb));
     push("furos.drl".into(), excellon_drill(pcb));
     push(format!("{slug}.kicad_pcb"), super::kicad::export_pcb(pcb));
@@ -851,6 +912,194 @@ pub fn write_fab_package(
 
 // ── tests ───────────────────────────────────────────────────────────────────
 
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Offline, self-contained interactive BOM (HTML + CSS + JS inline, no
+/// network resources). Checkboxes persist in `localStorage`; the initial
+/// soldered state comes from `soldados` (`Dev/montagem.json`).
+pub fn ibom_html(pcb: &Pcb, soldados: &BTreeMap<String, bool>) -> String {
+    let mut rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        f32,
+        f32,
+        i32,
+        bool,
+    )> = Vec::new();
+    let mut bom: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for f in &pcb.footprints {
+        let side = if pcb.footprint_side(&f.reference) == Layer::Bottom {
+            "B.Cu"
+        } else {
+            "F.Cu"
+        };
+        let lib = pcb
+            .meta
+            .get(&f.reference)
+            .map(|m| m.library_id.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "—".into());
+        let sold = soldados.get(&f.reference).copied().unwrap_or(false);
+        bom.entry((f.value.clone(), lib.clone()))
+            .or_default()
+            .push(f.reference.clone());
+        rows.push((
+            f.reference.clone(),
+            f.value.clone(),
+            lib,
+            side.to_string(),
+            f.pads.len().to_string(),
+            f.reference.clone(),
+            f.x,
+            f.y,
+            f.rotation,
+            sold,
+        ));
+    }
+    rows.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.0.cmp(&b.0)));
+    let total = rows.len();
+    let sold_count = rows.iter().filter(|r| r.9).count();
+
+    let mut out = String::new();
+    out.push_str("<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    out.push_str(&format!(
+        "<title>iBOM — {}</title>\n",
+        html_escape(&pcb.name)
+    ));
+    out.push_str(
+        "<style>\n:root{color-scheme:dark;--bg:#101418;--panel:#161c22;--line:#2a343e;--text:#dce4ec;--muted:#93a1ae;--accent:#c9a227;--ok:#3c7f5e;--err:#c0504d}\n*{box-sizing:border-box}body{margin:0;font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}header{padding:18px 22px;border-bottom:1px solid var(--line);background:var(--panel)}h1{margin:0 0 4px;font-size:18px;font-weight:600}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:22px 0 8px}main{padding:0 22px 28px}.muted{color:var(--muted)}.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}input[type=search],select{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px 8px;min-width:180px}label{display:inline-flex;gap:6px;align-items:center;color:var(--muted)}table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:4px;overflow:hidden}th,td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;font-size:12px}th{color:var(--muted);font-weight:600;background:#131920}td.num{text-align:right;font-variant-numeric:tabular-nums}tr.sold td{color:var(--muted)}tr.sold td.ref{text-decoration:line-through}tr.hidden{display:none}tr:hover td{background:#1b232c}.side{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.ok{color:var(--ok)}.accent{color:var(--accent)}.foot{margin-top:18px;color:var(--muted);font-size:11px}</style>\n</head>\n<body>\n",
+    );
+    out.push_str("<header>");
+    out.push_str(&format!("<h1>iBOM — {}</h1>\n", html_escape(&pcb.name)));
+    out.push_str(&format!(
+        "<div class=\"muted\">{:.1}×{:.1} mm · {} pegadas · {} pads · {} soldados</div>\n",
+        pcb.width,
+        pcb.height,
+        total,
+        pcb.pad_worlds().len(),
+        sold_count
+    ));
+    out.push_str("</header>\n<main>\n");
+    out.push_str("<h2>bom</h2>\n<table id=\"bom\"><thead><tr><th>valor</th><th>pegada</th><th>qtd</th><th>referências</th></tr></thead><tbody>\n");
+    for ((value, lib), refs) in &bom {
+        out.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td class=\"num\">{}</td><td>{}</td></tr>\n",
+            html_escape(value),
+            html_escape(lib),
+            refs.len(),
+            html_escape(&refs.join(", "))
+        ));
+    }
+    if bom.is_empty() {
+        out.push_str("<tr><td colspan=\"4\" class=\"muted\">placa sem pegadas</td></tr>\n");
+    }
+    out.push_str("</tbody></table>\n");
+    out.push_str("<h2>montagem</h2>\n<div class=\"bar\">\n");
+    out.push_str("<input id=\"q\" type=\"search\" placeholder=\"buscar ref, valor ou pegada\" aria-label=\"buscar componentes\">\n");
+    out.push_str("<select id=\"side\" aria-label=\"lado\"><option value=\"\">todos os lados</option><option value=\"F.Cu\">frente (F.Cu)</option><option value=\"B.Cu\">verso (B.Cu)</option></select>\n");
+    out.push_str("<label><input id=\"hideSold\" type=\"checkbox\"> ocultar soldados</label>\n");
+    out.push_str(&format!(
+        "<span class=\"muted\"><b id=\"sold\">{sold_count}</b>/{total} soldados · <span id=\"shown\">{total}</span> visíveis</span>\n"
+    ));
+    out.push_str("</div>\n<table id=\"parts\"><thead><tr><th>soldado</th><th>ref</th><th>valor</th><th>lado</th><th>pads</th><th>posição (mm)</th><th>rotação</th></tr></thead><tbody>\n");
+    for (reference, value, lib, side, pads, _, x, y, rotation, sold) in &rows {
+        let r = html_escape(reference);
+        let v = html_escape(value);
+        let l = html_escape(lib);
+        let checked = if *sold { " checked" } else { "" };
+        out.push_str(&format!(
+            "<tr data-ref=\"{r}\" class=\"{}\"><td><input type=\"checkbox\" aria-label=\"soldado {r}\"{checked}></td><td class=\"ref\">{r}</td><td>{v}</td><td class=\"side\">{side} · {l}</td><td class=\"num\">{pads}</td><td class=\"num\">{x:.2}, {y:.2}</td><td class=\"num\">{rotation}°</td></tr>\n",
+            if *sold { "sold" } else { "" }
+        ));
+    }
+    if rows.is_empty() {
+        out.push_str(
+            "<tr><td colspan=\"7\" class=\"muted\">placa sem componentes para montar</td></tr>\n",
+        );
+    }
+    out.push_str("</tbody></table>\n<div class=\"foot\">arquivo offline gerado pelo anima; marque os itens conforme soldar (fica salvo neste navegador).</div>\n</main>\n");
+    let key_js = serde_json::to_string(&format!("anima-ibom:{}", pcb.name))
+        .unwrap_or_else(|_| "\"anima-ibom\"".into());
+    let js = r##"<script>
+(function () {
+  var KEY = __KEY__;
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { saved = {}; }
+  var rows = Array.prototype.slice.call(document.querySelectorAll("#parts tbody tr"));
+  var q = document.getElementById("q");
+  var side = document.getElementById("side");
+  var hideSold = document.getElementById("hideSold");
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+  rows.forEach(function (tr) {
+    var cb = tr.querySelector("input");
+    if (!cb) return;
+    var ref = tr.getAttribute("data-ref");
+    if (Object.prototype.hasOwnProperty.call(saved, ref)) cb.checked = !!saved[ref];
+    cb.addEventListener("change", function () { saved[ref] = cb.checked; save(); update(); });
+  });
+  function update() {
+    var text = (q.value || "").trim().toLowerCase();
+    var s = side.value;
+    var sold = 0, shown = 0;
+    rows.forEach(function (tr) {
+      var cb = tr.querySelector("input");
+      var isSold = !!(cb && cb.checked);
+      if (isSold) sold++;
+      tr.classList.toggle("sold", isSold);
+      var okText = !text || tr.textContent.toLowerCase().indexOf(text) >= 0;
+      var okSide = !s || tr.getAttribute("data-side") === s;
+      var okSold = !hideSold.checked || !isSold;
+      var vis = okText && okSide && okSold;
+      tr.classList.toggle("hidden", !vis);
+      if (vis) shown++;
+    });
+    document.getElementById("sold").textContent = String(sold);
+    document.getElementById("shown").textContent = String(shown);
+  }
+  [q, side, hideSold].forEach(function (el) { el.addEventListener("input", update); el.addEventListener("change", update); });
+  update();
+})();
+</script>
+</body>
+</html>
+"##;
+    out.push_str(&js.replace("__KEY__", &key_js));
+    out
+}
+
+/// Writes the offline iBOM next to the fabrication package, creating the
+/// folder if needed. Returns the relative path written.
+pub fn write_ibom(
+    root: &Path,
+    pcb: &Pcb,
+    soldados: &BTreeMap<String, bool>,
+) -> Result<String, String> {
+    let slug_raw = crate::techne::slug(&pcb.name);
+    let slug = if slug_raw.is_empty() {
+        "placa".to_string()
+    } else {
+        slug_raw
+    };
+    let rel = format!("Dev/fabricacao/{slug}/ibom.html");
+    let path = root.join(&rel);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{rel}: {e}"))?;
+    }
+    crate::vault::write_atomic(&path, &ibom_html(pcb, soldados))
+        .map_err(|e| format!("{rel}: {e}"))?;
+    Ok(rel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1046,6 +1295,8 @@ mod tests {
             "B_Cu.gbr",
             "F_Mask.gbr",
             "B_Mask.gbr",
+            "F_SilkS.gbr",
+            "B_SilkS.gbr",
             "Edge_Cuts.gbr",
             "furos.drl",
             "teste.kicad_pcb",
@@ -1072,6 +1323,8 @@ mod tests {
             "B_Cu.gbr",
             "F_Mask.gbr",
             "B_Mask.gbr",
+            "F_SilkS.gbr",
+            "B_SilkS.gbr",
             "Edge_Cuts.gbr",
             "furos.drl",
             "minha-placa.kicad_pcb",
@@ -1083,7 +1336,7 @@ mod tests {
         ] {
             assert!(out.join(name).is_file(), "faltou {name}");
         }
-        assert_eq!(report.files.len(), 12);
+        assert_eq!(report.files.len(), 14);
         let manifest_text = std::fs::read_to_string(out.join("manifest.json")).unwrap();
         let manifest: serde_json::Value = serde_json::from_str(&manifest_text).unwrap();
         let arr = manifest["files"].as_array().unwrap();
@@ -1099,6 +1352,28 @@ mod tests {
         let md = std::fs::read_to_string(out.join("FABRICACAO.md")).unwrap();
         assert!(md.contains("Fabricação"), "{md}");
         assert!(md.contains("F_Cu.gbr"), "{md}");
+    }
+
+    #[test]
+    fn gerber_silk_desenha_contorno_e_marca_pino_1_por_lado() {
+        let p = test_pcb();
+        let top = gerber_silk(&p, Layer::Top);
+        let bot = gerber_silk(&p, Layer::Bottom);
+        assert!(
+            top.contains("%TF.FileFunction,Other,Silkscreen,Top*%"),
+            "{top}"
+        );
+        assert!(
+            bot.contains("%TF.FileFunction,Other,Silkscreen,Bot*%"),
+            "{bot}"
+        );
+        assert!(top.contains("D01*") && top.ends_with("M02*\n"), "{top}");
+        // R1 outline only on top (x≈12.05), R2 only on bottom (x≈37.05).
+        assert!(top.contains("X1204") && !top.contains("X3705"), "{top}");
+        assert!(bot.contains("X3705") && !bot.contains("X1204"), "{bot}");
+        let empty = Pcb::new("vazia", 20.0, 20.0);
+        let e = gerber_silk(&empty, Layer::Top);
+        assert!(!e.contains("D01*") && e.contains("M02*"), "{e}");
     }
 
     #[test]
@@ -1133,5 +1408,53 @@ mod tests {
         let items = preflight(&empty, 0);
         let fps = items.iter().find(|i| i.label == "Pegadas").unwrap();
         assert!(!fps.ok);
+    }
+    #[test]
+    fn ibom_html_e_offline_escapa_e_persiste_marcacoes() {
+        let mut p = test_pcb();
+        p.name = "placa <b>&\"x\"".into();
+        p.footprints[0].reference = "R<&>1".into();
+        p.footprints[0].value = "<script>alert(1)</script>".into();
+        let mut sold = BTreeMap::new();
+        sold.insert("R2".into(), true);
+        let html = ibom_html(&p, &sold);
+        assert!(
+            html.starts_with("<!DOCTYPE html>"),
+            "{}",
+            &html[..40.min(html.len())]
+        );
+        assert!(
+            html.contains("iBOM — placa &lt;b&gt;&amp;&quot;x&quot;"),
+            "{html}"
+        );
+        assert!(html.contains("R&lt;&amp;&gt;1"), "{html}");
+        assert!(
+            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{html}"
+        );
+        assert!(!html.contains("<script>alert(1)"), "valor escapado");
+        assert!(
+            !html.contains("http://") && !html.contains("https://"),
+            "sem rede"
+        );
+        assert!(!html.contains("<link "), "sem css externo");
+        assert!(html.contains("localStorage"), "{html}");
+        assert!(html.contains("data-ref=\"R2\" class=\"sold\""), "{html}");
+        assert!(
+            html.contains("1/2 soldados") || html.contains(">1</b>/2"),
+            "{html}"
+        );
+        assert!(html.contains("F.Cu") && html.contains("B.Cu"), "{html}");
+        // empty board still produces a valid page; writer creates the folder
+        let empty = Pcb::new("vazia", 50.0, 40.0);
+        let h = ibom_html(&empty, &sold);
+        assert!(
+            h.contains("placa sem pegadas") && h.contains("placa sem componentes"),
+            "{h}"
+        );
+        let d = tempfile::tempdir().unwrap();
+        let rel = write_ibom(d.path(), &p, &sold).unwrap();
+        assert_eq!(rel, "Dev/fabricacao/placa-b-x/ibom.html");
+        assert!(d.path().join(&rel).is_file());
     }
 }

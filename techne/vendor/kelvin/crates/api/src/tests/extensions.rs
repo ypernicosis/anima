@@ -1,0 +1,162 @@
+use kelvin_engine::core::Call;
+use kelvin_engine::pcb::dimension::DimUnits;
+use serde_json::json;
+
+use super::*;
+
+const BOARD: &str = "pic_programmer.kicad_pcb";
+const ORIGIN: &str = "(grid_origin 1.234567 -7.654321)";
+
+fn open_copy(name: &str) -> (ApiServer, PathBuf) {
+    let directory = pic_programmer_copy(name);
+    let server = ApiServer::new(Engine::open(&directory.join(BOARD)).expect("the board opens"));
+    (server, directory)
+}
+
+fn header() -> Option<ct::ItemHeader> {
+    Some(item_header(board_document(BOARD)))
+}
+
+fn kiid(value: impl ToString) -> ct::Kiid {
+    ct::Kiid { value: value.to_string() }
+}
+
+fn assert_ok(response: &ApiResponse) {
+    assert_eq!(status_of(response), ApiStatusCode::AsOk as i32, "{:?}", response.status);
+}
+
+fn answer<M: prost::Name + Default>(response: &ApiResponse) -> M {
+    assert_ok(response);
+    unpack_any(response.message.as_ref().expect("a message")).expect("the response unpacks")
+}
+
+fn apply(server: &mut ApiServer, command: &str, args: serde_json::Value) {
+    server.engine.apply_batch(&[Call { command: command.to_string(), args }]).expect("the engine command applies");
+}
+
+fn move_the_grid_origin(server: &mut ApiServer) {
+    let origin = ct::Vector2 { x_nm: 1_234_567, y_nm: -7_654_321 };
+    let set = bc::SetBoardOrigin { board: Some(board_document(BOARD)), r#type: bc::BoardOriginType::BotGrid as i32, origin: Some(origin) };
+    assert_ok(&send(server, &set));
+}
+
+fn checked_save(server: &mut ApiServer, file: &str) -> ApiResponse {
+    send(server, &bc::KelvinCheckedSave { document: Some(board_document(file)), ..Default::default() })
+}
+
+fn passes(_: &mut Engine, _: Option<serde_json::Value>) -> Result<(), String> {
+    Ok(())
+}
+
+#[test]
+fn a_checked_save_inside_the_callers_open_commit_cannot_report_a_partial_write_as_complete() {
+    let (mut server, directory) = open_copy("checked-pending");
+    let file = directory.join(BOARD);
+    let before = fs::read(&file).unwrap();
+    server.set_save_gate(passes);
+    move_the_grid_origin(&mut server);
+    let header = Some(ct::ItemHeader { document: Some(board_document(BOARD)), ..Default::default() });
+    let begin = send(&mut server, &cmd::BeginCommit { header: header.clone() });
+    assert_ok(&begin);
+    let id = unpack_any::<cmd::BeginCommitResponse>(begin.message.as_ref().unwrap()).unwrap().id;
+    let held = checked_save(&mut server, BOARD);
+    assert_eq!(status_of(&held), ApiStatusCode::AsBadRequest as i32);
+    assert!(held.status.unwrap().error_message.contains("EndCommit"));
+    assert!(fs::read(&file).unwrap() == before);
+    let end = cmd::EndCommit { header, id, action: cmd::CommitAction::CmaDrop as i32, message: String::new() };
+    assert_ok(&send(&mut server, &end));
+    assert_ok(&checked_save(&mut server, BOARD));
+    assert!(fs::read_to_string(file).unwrap().contains(ORIGIN));
+    let _ = fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_checked_save_without_a_gate_is_refused_and_writes_nothing() {
+    let (mut server, directory) = open_copy("checked-save-no-gate");
+    let file = directory.join(BOARD);
+    let before = fs::read(&file).expect("the board file is read");
+    move_the_grid_origin(&mut server);
+    assert_eq!(status_of(&checked_save(&mut server, BOARD)), ApiStatusCode::AsUnimplemented as i32);
+    assert_eq!(fs::read(&file).expect("the board file is read"), before);
+    let _ = fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn a_passed_checked_save_writes_the_open_board_and_no_save_happens_for_another_document() {
+    let (mut server, directory) = open_copy("checked-save-passed");
+    let file = directory.join(BOARD);
+    let before = fs::read(&file).expect("the board file is read");
+    move_the_grid_origin(&mut server);
+    server.set_save_gate(passes);
+    assert_eq!(status_of(&checked_save(&mut server, "other.kicad_pcb")), ApiStatusCode::AsBadRequest as i32);
+    assert_eq!(fs::read(&file).expect("the board file is read"), before);
+    assert_ok(&checked_save(&mut server, BOARD));
+    assert!(fs::read_to_string(&file).expect("the board file is read").contains(ORIGIN));
+    let _ = fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn kelvin_fill_zones_fills_the_named_zone() {
+    let (mut server, directory) = open_copy("extension-fill");
+    let zone = server.engine.design().pcb().zones[0].uuid;
+    apply(&mut server, "zone.unfill", json!({}));
+    assert!(!server.engine.design().pcb().zones[0].is_filled);
+    assert_ok(&send(&mut server, &bc::KelvinFillZones { header: header(), zones: vec![kiid(zone)] }));
+    let filled = &server.engine.design().pcb().zones[0];
+    assert!(filled.is_filled && filled.fills.values().any(|fill| !fill.outlines.is_empty()));
+    let refused = send(&mut server, &bc::KelvinFillZones { header: header(), zones: Vec::new() });
+    assert_eq!(status_of(&refused), ApiStatusCode::AsBadRequest as i32);
+    let _ = fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn kelvin_set_item_settings_reaches_the_next_text_box_and_dimension_that_name_the_id() {
+    const TEXT_BOX: &str = "11111111-2222-4333-8444-555555555555";
+    const DIMENSION: &str = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+    let (mut server, directory) = open_copy("extension-settings");
+    let distance = |value_nm| Some(ct::Distance { value_nm });
+    let point = |x_nm, y_nm| Some(ct::Vector2 { x_nm, y_nm });
+    let box_settings = bc::KelvinTextBoxSettings {
+        border_enabled: true,
+        border_width: distance(123_000),
+        margin_left: distance(11_000),
+        margin_top: distance(22_000),
+        margin_right: distance(33_000),
+        margin_bottom: distance(44_000),
+    };
+    assert_ok(&send(&mut server, &bc::KelvinSetItemSettings { header: header(), item: Some(kiid(TEXT_BOX)), text_box: Some(box_settings), dimension_units: 0 }));
+    let units = bt::DimensionUnit::DuMils as i32;
+    assert_ok(&send(&mut server, &bc::KelvinSetItemSettings { header: header(), item: Some(kiid(DIMENSION)), text_box: None, dimension_units: units }));
+    let text_box = bt::BoardTextBox {
+        id: Some(kiid(TEXT_BOX)),
+        textbox: Some(ct::TextBox { top_left: point(100_000_000, 100_000_000), bottom_right: point(120_000_000, 110_000_000), text: "note".to_string(), ..Default::default() }),
+        layer: bt::BoardLayer::BlDwgsUser as i32,
+        ..Default::default()
+    };
+    let aligned = bt::AlignedDimensionAttributes { start: point(100_000_000, 120_000_000), end: point(125_400_000, 120_000_000), height: distance(2_000_000), ..Default::default() };
+    let dimension = bt::Dimension {
+        id: Some(kiid(DIMENSION)),
+        layer: bt::BoardLayer::BlDwgsUser as i32,
+        unit: bt::DimensionUnit::DuAutomatic as i32,
+        dimension_style: Some(bt::dimension::DimensionStyle::Aligned(aligned)),
+        ..Default::default()
+    };
+    let create = cmd::CreateItems { header: header(), items: vec![pack_any(&text_box), pack_any(&dimension)], container: None };
+    let created: cmd::CreateItemsResponse = answer(&send(&mut server, &create));
+    for result in &created.created_items {
+        let status = result.status.as_ref().expect("a status");
+        assert_eq!(status.code, cmd::ItemStatusCode::IscOk as i32, "{}", status.error_message);
+    }
+    let drawings = &server.engine.design().pcb().drawings;
+    let found = |id: &str| drawings.iter().find(|drawing| drawing.uuid().to_string() == id).expect("the item was created");
+    let Drawing::TextBox(made) = found(TEXT_BOX) else { panic!("not a text box") };
+    assert_eq!(
+        (made.border_enabled, made.shape.stroke.width, made.margin_left, made.margin_top, made.margin_right, made.margin_bottom),
+        (true, 123_000, 11_000, 22_000, 33_000, 44_000)
+    );
+    let Drawing::Dimension(made) = found(DIMENSION) else { panic!("not a dimension") };
+    assert_eq!((made.auto_units, made.units), (true, DimUnits::Mils));
+    let refused = send(&mut server, &bc::KelvinSetItemSettings { header: header(), item: Some(kiid("no-uuid")), text_box: None, dimension_units: 0 });
+    assert_eq!(status_of(&refused), ApiStatusCode::AsBadRequest as i32);
+    let _ = fs::remove_dir_all(&directory);
+}

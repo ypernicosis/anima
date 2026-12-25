@@ -1,0 +1,32 @@
+{
+ "code": 200,
+ "data": {
+  "componentPageInfo": {
+   "total": 1,
+   "list": [
+    {
+     "componentCode": "C900002",
+     "componentBrandEn": "Example",
+     "componentModelEn": "USB-TEST",
+     "componentSpecificationEn": "SMD",
+     "componentTypeEn": "USB Connectors",
+     "describe": "10kΩ ±1%、（55℃）",
+     "dataManualUrl": "https://example.invalid/C900002.pdf",
+     "stockCount": 1200,
+     "componentLibraryType": "base",
+     "componentPrices": [
+      {
+       "startNumber": 100,
+       "productPrice": 0.001
+      },
+      {
+       "startNumber": 1,
+       "productPrice": 0.002
+      }
+     ],
+     "lcscGoodsUrl": "https://example.invalid/C900002"
+    }
+   ]
+  }
+ }
+}

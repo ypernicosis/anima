@@ -1,0 +1,440 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "5b9623a5-6d01-41fc-9865-e1bc779418c8")
+	(paper "User" 152.4 127)
+	(title_block
+		(title "Color Preview")
+	)
+	(lib_symbols
+		(symbol "preview:OPA604"
+			(pin_names
+				(offset 0)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(property "Reference" "U"
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "OPA604"
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "OPA604_0_1"
+				(polyline
+					(pts
+						(xy -5.08 -5.08) (xy 5.08 0) (xy -5.08 5.08) (xy -5.08 -5.08)
+					)
+					(stroke
+						(width 0.254)
+						(type solid)
+					)
+					(fill
+						(type background)
+					)
+				)
+			)
+			(symbol "OPA604_1_1"
+				(pin input line
+					(at -7.62 2.54 0)
+					(length 2.54)
+					(name "-"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -7.62 -2.54 0)
+					(length 2.54)
+					(name "+"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin output line
+					(at 7.62 0 180)
+					(length 2.54)
+					(name "OUT"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 49.53 38.1) (xy 59.055 38.1)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000001")
+	)
+	(wire
+		(pts
+			(xy 49.53 66.04) (xy 59.69 66.04)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000002")
+	)
+	(wire
+		(pts
+			(xy 54.61 43.18) (xy 59.055 43.18)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000003")
+	)
+	(wire
+		(pts
+			(xy 54.61 50.8) (xy 54.61 43.18)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000004")
+	)
+	(wire
+		(pts
+			(xy 74.295 40.64) (xy 78.105 40.64)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000005")
+	)
+	(wire
+		(pts
+			(xy 78.105 40.64) (xy 78.105 50.8)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000006")
+	)
+	(wire
+		(pts
+			(xy 78.105 40.64) (xy 82.55 40.64)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000007")
+	)
+	(wire
+		(pts
+			(xy 78.105 50.8) (xy 54.61 50.8)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000008")
+	)
+	(bus
+		(pts
+			(xy 44.45 33.02) (xy 46.99 33.02)
+		)
+		(stroke
+			(width 0.3048)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000009")
+	)
+	(bus
+		(pts
+			(xy 46.99 63.5) (xy 46.99 33.02)
+		)
+		(stroke
+			(width 0.3048)
+			(type solid)
+		)
+		(uuid "00000000-0000-4000-8000-000000000010")
+	)
+	(polyline
+		(pts
+			(xy 59.69 53.975) (xy 59.69 58.42)
+		)
+		(stroke
+			(width 0.1524)
+			(type default)
+		)
+		(uuid "00000000-0000-4000-8000-000000000011")
+	)
+	(polyline
+		(pts
+			(xy 59.69 53.975) (xy 74.93 53.975)
+		)
+		(stroke
+			(width 0.1524)
+			(type default)
+		)
+		(uuid "00000000-0000-4000-8000-000000000012")
+	)
+	(polyline
+		(pts
+			(xy 74.93 53.975) (xy 74.93 58.42)
+		)
+		(stroke
+			(width 0.1524)
+			(type default)
+		)
+		(uuid "00000000-0000-4000-8000-000000000013")
+	)
+	(polyline
+		(pts
+			(xy 74.93 58.42) (xy 59.69 58.42)
+		)
+		(stroke
+			(width 0.1524)
+			(type default)
+		)
+		(uuid "00000000-0000-4000-8000-000000000014")
+	)
+	(no_connect
+		(at 59.69 66.04)
+		(uuid "00000000-0000-4000-8000-000000000015")
+	)
+	(bus_entry
+		(at 46.99 35.56)
+		(size 2.54 2.54)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "00000000-0000-4000-8000-000000000016")
+	)
+	(bus_entry
+		(at 46.99 63.5)
+		(size 2.54 2.54)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "00000000-0000-4000-8000-000000000017")
+	)
+	(text "PLAIN TEXT"
+		(exclude_from_sim no)
+		(at 67.31 56.896 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+		(uuid "00000000-0000-4000-8000-000000000018")
+	)
+	(label "LABEL_{0}"
+		(at 50.165 38.1 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "00000000-0000-4000-8000-000000000019")
+	)
+	(label "LABEL_{1}"
+		(at 50.165 66.04 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "00000000-0000-4000-8000-000000000020")
+	)
+	(global_label "GLOBAL[0..3]"
+		(shape input)
+		(at 44.45 33.02 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "00000000-0000-4000-8000-000000000021")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 44.45 33.02 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+				(hide yes)
+			)
+		)
+	)
+	(hierarchical_label "HIER_LABEL"
+		(shape input)
+		(at 82.55 40.64 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "00000000-0000-4000-8000-000000000022")
+	)
+	(junction
+		(at 78.105 40.64)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "00000000-0000-4000-8000-000000000023")
+	)
+	(symbol
+		(lib_id "preview:OPA604")
+		(at 66.675 40.64 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "00000000-0000-4000-8000-000000000024")
+		(property "Reference" "U1"
+			(at 67.437 34.036 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "OPA604"
+			(at 67.437 36.068 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "00000000-0000-4000-8000-000000000025")
+		)
+		(pin "2"
+			(uuid "00000000-0000-4000-8000-000000000026")
+		)
+		(pin "3"
+			(uuid "00000000-0000-4000-8000-000000000027")
+		)
+		(instances
+			(project ""
+				(path "/5b9623a5-6d01-41fc-9865-e1bc779418c8"
+					(reference "U1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(sheet
+		(at 101.6 33.02)
+		(size 20.32 33.02)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "00000000-0000-4000-8000-000000000028")
+		(property "Sheetname" "SHEET"
+			(at 101.6 32.258 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "/path/to/sheet"
+			(at 101.6 66.802 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "SHEET PIN" input
+			(at 114.3 33.02 90)
+			(uuid "00000000-0000-4000-8000-000000000029")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(instances
+			(project ""
+				(path "/5b9623a5-6d01-41fc-9865-e1bc779418c8"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)

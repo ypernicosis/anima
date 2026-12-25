@@ -1,0 +1,51 @@
+[package]
+name = "kelvin-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+kernel-oracle = []
+mem-probe = []
+
+[dependencies]
+kelvin-launcher.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+rustybuzz.workspace = true
+fontdb.workspace = true
+skrifa.workspace = true
+miniz_oxide.workspace = true
+regex.workspace = true
+flate2 = "1"
+same-file = "1.0.6"
+self_cell = "1.2"
+zstd-safe = { version = "7.2", default-features = false }
+truck-stepio = "=0.3.0"
+truck-meshalgo = "=0.4.0"
+truck-topology = "=0.6.0"
+native-tls = "0.2"
+getrandom.workspace = true
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype"] }
+libloading = "0.8"
+image = { workspace = true, features = ["png", "jpeg", "gif", "bmp"] }
+png.workspace = true
+mozjpeg = { version = "0.10", default-features = false }
+libz-sys = { version = "1", default-features = false, features = ["static"] }
+rayon.workspace = true
+pdf-extract = "0.12.1"
+rustc-hash.workspace = true
+blake3 = { version = "1.8.7", features = ["rayon"] }
+ed25519-compact = { version = "2", default-features = false }
+sha2 = "0.10"
+faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg"] }
+spade = "2.15"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_Graphics_Printing", "Win32_Security", "Win32_Security_Credentials", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

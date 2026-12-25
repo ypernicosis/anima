@@ -1,0 +1,29 @@
+Kelvin
+Copyright (C) 2026 the Kelvin authors, https://github.com/hridaya423/kelvin
+
+Kelvin is a derivative work of KiCad 10.0.8.
+
+    KiCad      https://www.kicad.org
+    Source     https://gitlab.com/kicad/code/kicad, tag 10.0.8
+
+Each Rust file in this repository that begins with the line
+"// Port of KiCad 10.0.8 <path>." is a translation of the KiCad source file
+that the line names. The design, the algorithms and the file formats in those
+files are the work of the KiCad developers.
+
+KiCad is Copyright (C) The KiCad Developers and the authors named in each
+KiCad source file. docs/credits/KICAD-AUTHORS.txt is KiCad's AUTHORS.txt at
+tag 10.0.8, unchanged.
+
+Most of KiCad's source code is licensed under the GNU General Public License,
+version 3 or any later version. Some KiCad files carry other compatible
+licences, which KiCad's LICENSE.README lists; the combined work is governed by
+the GPL, version 3 or later. Kelvin is distributed under the GNU General
+Public License, version 3 or any later version. See LICENSE.
+
+A library that Kelvin ports from another project keeps that project's licence
+text at the top of its files.
+
+KiCad is a registered trademark of LF Projects, LLC. Kelvin is an independent
+project and is not affiliated with or endorsed by the KiCad project or
+LF Projects.

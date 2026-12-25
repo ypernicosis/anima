@@ -1,0 +1,25 @@
+(kicad_sch
+	(version 20250114)
+	(generator "eeschema")
+	(generator_version "9.0")
+	(uuid "8e7f3a2b-5d4c-4e3f-9a0b-2c3d4e5f6071")
+	(paper "A4")
+	(lib_symbols)
+	(bus_alias "ADDR"
+		(members "A0" "A1")
+	)
+	(bus_alias "DATA"
+		(members "D0" "D1" "D2")
+	)
+	(label "ADDR{ADDR}"
+		(at 25.4 25.4 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "22222222-3333-4444-8555-666666666666")
+	)
+	(embedded_fonts no)
+)

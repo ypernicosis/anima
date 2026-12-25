@@ -1,0 +1,27 @@
+[package]
+name = "kelvin-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kelvin-engine.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+earcut = "0.4"
+rayon.workspace = true
+rustc-hash.workspace = true
+skrifa.workspace = true
+png.workspace = true
+image = { workspace = true, features = ["jpeg"] }
+pollster = "1"
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wgpu-hal = { version = "30.0.1", features = ["dx12"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { workspace = true, features = ["vulkan"] }

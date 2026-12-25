@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}: assembly BOM</title>
+<style>
+/*STYLE*/</style>
+</head>
+<body>
+<header class="bar">
+  <div class="identity">
+    <h1 id="title">{{title}}</h1>
+    <p id="meta"></p>
+  </div>
+  <div class="progress" aria-live="polite">
+    <div class="meter" data-kind="sourced"><span class="label">Sourced</span><span class="count"></span><span class="track"><span class="fill"></span></span></div>
+    <div class="meter" data-kind="placed"><span class="label">Placed</span><span class="count"></span><span class="track"><span class="fill"></span></span></div>
+  </div>
+  <div class="tools">
+    <div class="segmented" role="group" aria-label="Board side">
+      <button type="button" data-side="F" aria-keyshortcuts="1">Front</button>
+      <button type="button" data-side="FB" aria-keyshortcuts="2">Both</button>
+      <button type="button" data-side="B" aria-keyshortcuts="3">Back</button>
+    </div>
+    <button type="button" class="button" id="view-button" popovertarget="view">View</button>
+  </div>
+  <div id="view" popover>
+    <label><input type="checkbox" data-option="silk"> Silkscreen</label>
+    <label><input type="checkbox" data-option="fab"> Fabrication drawing</label>
+    <label><input type="checkbox" data-option="pins"> Pin 1 on every part <kbd>P</kbd></label>
+    <label id="tracks-option"><input type="checkbox" data-option="tracks"> Tracks and vias</label>
+    <label><input type="checkbox" data-option="dnp"> Show parts not populated</label>
+    <label><input type="checkbox" data-option="dark"> Dark colours</label>
+    <hr>
+    <button type="button" data-action="rotate">Rotate board 90° <kbd>R</kbd></button>
+    <button type="button" data-action="fit">Fit board <kbd>0</kbd></button>
+    <button type="button" data-action="export">Download BOM as CSV</button>
+    <button type="button" data-action="reset">Clear all check marks</button>
+    <hr>
+    <p class="keys"><kbd>↑</kbd><kbd>↓</kbd> row <kbd>Space</kbd> placed <kbd>S</kbd> sourced <kbd>/</kbd> search <kbd>Esc</kbd> clear<br>Shift-click a pad to light its net.</p>
+  </div>
+</header>
+<main>
+  <section class="list" aria-label="Bill of materials">
+    <div class="search">
+      <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Search parts, a reference like R12, or a net name" aria-label="Search parts and nets">
+    </div>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th class="check" scope="col">Sourced</th>
+            <th class="check" scope="col">Placed</th>
+            <th scope="col"><button type="button" data-sort="refs">References</button></th>
+            <th scope="col"><button type="button" data-sort="value">Value</button></th>
+            <th scope="col"><button type="button" data-sort="footprint">Footprint</button></th>
+            <th scope="col" class="number"><button type="button" data-sort="count">Qty</button></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" hidden></p>
+    </div>
+  </section>
+  <div id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0"></div>
+  <section id="board" aria-label="Board"></section>
+</main>
+<div id="tip" role="status" hidden></div>
+<p id="failure" hidden></p>
+<script type="application/octet-stream" id="data">/*DATA*/</script>
+<script>
+/*SCRIPT*/</script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+mm kelvin.mm	read	convert a length in millimetres into internal board units	-
+mil kelvin.mil	read	turn a measurement given in thousandths of an inch into internal units	-
+toMm kelvin.toMm	read	express an internal nanometre coordinate as millimetres	-
+toMil kelvin.toMil	read	express an internal length in thousandths of an inch	-
+kelvin.summary	read	give me a quick overview of this design including its size	-
+kelvin.inspect	read	audit the whole project for every kind of design problem in one go	-
+kelvin.brief	read	hand back a short answer while stashing the bulky data for a later look	-
+kelvin.item	read	look up a single object when I already hold its identifier	-
+kelvin.find	read	search for objects matching a wildcard filter such as every capacitor near the regulator	-
+kelvin.near	read	what surrounds the crystal within a few millimetres	-
+kelvin.documents	read	which files make up the open project	-
+kelvin.items	read	dump every raw object on a sheet or board filtered by type	-
+kelvin.footprints	read	get the placement coordinates of all packages on the PCB	-
+kelvin.footprint	read	read the anchor position of exactly one package by its designator	-
+kelvin.symbols	read	enumerate the schematic components on every sheet	-
+kelvin.nets	read	list the signal names with their net class	-
+kelvin.connections	read	trace which pins each signal ties together	-
+kelvin.pads	read	where are the solder lands of the microcontroller along with their signals	-
+kelvin.layers	read	show the enabled stack of technical layers	-
+kelvin.properties	read	show every editable attribute of one object by name	-
+kelvin.drc	read	run the full board rule check	-
+kelvin.drc.local	read	check clearances only in the small area I just changed	-
+kelvin.erc	read	run the electrical rules check on the schematic	-
+kelvin.rules	read	what manufacturing minimums does this project require	-
+kelvin.review	read	get design advice such as missing decoupling capacitors with suggested fixes	-
+kelvin.measure	read	how far is it from the edge of one part to another	-
+kelvin.measure.neck	read	find the skinniest section of the power trace	-
+kelvin.measure.coverage	read	what fraction of this rectangle is filled with ground copper	-
+kelvin.changes	read	what have I modified since the last save	-
+kelvin.checkpoint	change	bookmark the current state so I can roll back to it later	-
+kelvin.apply	change	execute engine commands by name from inside my script	-
+kelvin.query	read	call a named read only engine lookup from inside my script	-
+kelvin.attempt	change	try an edit that automatically reverts itself if it fails	-
+kelvin.tryLabels	change	place captions where they will not collide with exposed pads	-
+kelvin.tryCopper	change	test several alternative routing options to keep the first legal one	-
+kelvin.build	change	generate a wired schematic from a parts list in one step	-
+kelvin.setup	change	edit the revision in the title block of the project	-
+kelvin.lib.find	read	search the installed libraries for a USB connector symbol	-
+kelvin.lib.resolve	read	verify pin numbers match pad numbers for a whole batch of candidate parts	-
+kelvin.lib.create	change	draw a brand new custom component with its matching land pattern from a pin list	-
+kelvin.lib.symbol	read	show the pinout of a specific library symbol	-
+kelvin.lib.footprint	read	show the pad dimensions of a specific library package	-
+kelvin.lib.pick	read	suggest a stock part for a 10k 0402 resistor	-
+kelvin.lib.libraries	read	which library nicknames are available to me	-
+kelvin.board.opens	read	which ratsnest connections are still unfinished at which pads	-
+kelvin.board.outline	read	get the polygon shape of the board edge	-
+kelvin.board.setOutline	change	resize the PCB to a new rectangle	-
+kelvin.board.zonesAt	read	which filled planes cover this particular point	-
+kelvin.board.pour	change	fill both faces of the PCB with a grounded plane	-
+kelvin.board.pours	read	which zones belong to the ground net	-
+kelvin.board.stitchPlan	read	preview where stitching vias would fit before adding any	-
+kelvin.shape.setPoints	change	move the corners of an existing polygon drawing	-
+kelvin.panel.plan	read	preview how several copies would tile onto one manufacturing panel	-
+kelvin.panel.write	change	save a panelized board file with rails plus break tabs	-
+kelvin.parts.search	read	look up a distributor catalogue for an in stock voltage regulator	-
+kelvin.parts.import	change	download the symbol with its package for an LCSC part number	-
+kelvin.parts.specFromDatasheet	read	extract the recommended land pattern from a component PDF	-
+kelvin.parts.create	change	turn an extracted part specification into project library entries	-
+kelvin.datasheet	read	search the text of a PDF manual for thermal resistance	-
+kelvin.export.fab	change	produce the order bundle for JLCPCB	kelvin.fab
+kelvin.fab	change	write plain Gerber drill files with no particular board house	kelvin.export.fab
+kelvin.fab.check	read	verify that the exported manufacturing folder still matches the board	-
+kelvin.export.ibom	change	make an interactive assembly page for hand soldering	-
+kelvin.export.model	change	save the board as a GLB file for mechanical CAD	-
+kelvin.export.render3d	change	save a studio style picture of the populated board	-
+kelvin.export.layers	change	save a flat PNG of just the silkscreen layer	-
+kelvin.blender.open	change	set up a lit photorealistic scene of the board model in Blender	-
+kelvin.sim.run	read	simulate the circuit to measure the output ripple	-
+kelvin.selection	read	what has the user highlighted on screen right now	-
+kelvin.plugins	read	which extensions are available to call	-
+kelvin.plugin	change	run an installed extension by its id	-
+kelvin.commands	read	list engine operations whose description mentions a keyword	-
+kelvin.help	read	what arguments does a particular function take	-
+kelvin.log	read	print an intermediate value while my script is running	-

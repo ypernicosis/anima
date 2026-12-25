@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "filename": "intersheet_order.kicad_pro",
+    "version": 3
+  },
+  "schematic": {
+    "drawing": {
+      "intersheets_ref_own_page": true,
+      "intersheets_ref_show": true
+    }
+  }
+}

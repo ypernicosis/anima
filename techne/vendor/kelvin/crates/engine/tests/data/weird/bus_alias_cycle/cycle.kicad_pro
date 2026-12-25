@@ -1,0 +1,22 @@
+{
+  "meta": {
+    "filename": "cycle.kicad_pro",
+    "version": 3
+  },
+  "schematic": {
+    "bus_aliases": {
+      "SELF": [
+        "{SELF}",
+        "x"
+      ],
+      "LOOPA": [
+        "{LOOPB}",
+        "a"
+      ],
+      "LOOPB": [
+        "{LOOPA}",
+        "b"
+      ]
+    }
+  }
+}

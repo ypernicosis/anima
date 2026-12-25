@@ -1,0 +1,125 @@
+board.add_embedded_file | reads - | refused - | alone false |  | file:Path | project
+board.add_footprint_embedded_file | reads - | refused - | alone false |  | file:Path | project
+board.add_microwave_polygon | reads - | refused - | alone false |  | file:Path | project
+board.add_reference_image | reads - | refused - | alone false |  | file:Path | project
+board.append_board | reads - | refused - | alone false |  | file:Path | project
+board.auto_migrate_3d_models | reads - | refused - | alone false |  | directories:Reads | project
+board.export_specctra_dsn | reads board.read | refused file | alone false |  | path:TextPath | read
+board.export_table_csv | reads - | refused - | alone true | StagesFiles,ExportsCsv | path:Path | project
+board.export_vrml | reads board.read | refused file | alone false | CopiesModelFiles | models_dir:Target,path:TextPath | read
+board.import_graphics | reads - | refused - | alone false |  | file:Path | project
+board.import_layers | reads board.read | refused - | alone false |  | input:Reads | read
+board.import_netlist | reads - | refused - | alone false |  | netlist:Reads | project
+board.migrate_3d_models | reads - | refused - | alone false |  | directories:Reads | project
+board.migrate_3d_models_missing | reads board.read | refused - | alone false |  | directories:Reads | read
+board.set_page_settings | reads - | refused - | alone false |  | drawing_sheet:Worksheet,drawing_sheet_embed:Reads | design
+design_block.create_library | reads - | refused - | alone false | StagesFiles | path:Path | project
+design_block.delete | reads - | refused - | alone false | StagesFiles |  | project
+design_block.place | reads - | refused - | alone false | StagesFiles |  | project
+design_block.place_as_sheet | reads - | refused - | alone false | StagesFiles | file:Path | project
+design_block.place_linked | reads - | refused - | alone false | StagesFiles |  | project
+design_block.save_board | reads - | refused - | alone false | StagesFiles |  | project
+design_block.save_selection | reads - | refused - | alone false | StagesFiles |  | project
+design_block.save_sheet | reads - | refused - | alone false | StagesFiles |  | project
+design_block.save_to_linked | reads - | refused - | alone false | StagesFiles |  | project
+design_block.set_properties | reads - | refused - | alone false | StagesFiles |  | project
+design_block.update_from_board | reads - | refused - | alone false | StagesFiles |  | project
+design_block.update_from_selection | reads - | refused - | alone false | StagesFiles |  | project
+design_block.update_from_sheet | reads - | refused - | alone false | StagesFiles |  | project
+ds_item.add | reads - | refused - | alone false |  | file:Path | project
+ds_sheet.append | reads - | refused - | alone false |  | file:Path | project
+footprint.add_embedded_file | reads - | refused - | alone false |  | file:Path | project
+footprint.auto_associate | reads board.read | refused - | alone false |  | equivalence_files:Reads | read
+footprint.import | reads - | refused - | alone false |  | file:Path | project
+footprint.set_equivalence_files | reads - | refused - | alone false |  | files:Reads | project
+footprint_library.add | reads - | refused - | alone false | StagesFiles | path:Path | project
+footprint_library.create | reads - | refused - | alone false | StagesFiles | path:Path | project
+graphics.import | reads - | refused - | alone false |  | file:Path | project
+image.add | reads - | refused - | alone false |  | file:Path | project
+lib_graphics.import | reads - | refused - | alone false |  | file:Path | project
+lib_pin.import_table | reads - | refused - | alone false |  | path:Path | project
+lib_pin.parse_table | reads any | refused file | alone false |  | path:Path | project
+lib_symbol.add_embedded_file | reads - | refused - | alone false |  | file:Path | project
+lib_symbol.export | reads - | refused - | alone true | StagesFiles,ExportsSymbolFile | path:Path | project
+lib_symbol.export_svg | reads - | refused - | alone true | ExportsPictures | directory:Path,file:Path | project
+lib_symbol.file_symbols | reads schematic.read | refused file | alone false |  | path:Path | project
+lib_symbol.import | reads - | refused - | alone false |  | path:Path | project
+library.item | reads any | refused - | alone false | ContactsLibraryServer |  | read
+library.items | reads any | refused - | alone false | ContactsLibraryServer |  | read
+library.search | reads any | refused - | alone false | ContactsLibraryServer |  | read
+part.import | reads - | refused download | alone true | StagesFiles,DownloadsPart |  | all
+part.search | reads network | refused - | alone false | SearchesParts |  | all
+plot_settings.set | reads - | refused - | alone false |  | output_directory:Target | project
+project.copy_setup | reads - | refused - | alone false |  | from:Path | project
+project.create | reads - | refused - | alone false | StagesFiles |  | project
+project.remap_symbols | reads - | refused - | alone false | StagesFiles |  | project
+project.rescue_candidates | reads schematic.read | refused - | alone false | ContactsLibraryServer |  | read
+project.rescue_symbols | reads - | refused - | alone false | StagesFiles,ContactsLibraryServer |  | project
+sch.add_embedded_file | reads - | refused - | alone false |  | file:Path | project
+sch.bom_generator | reads schematic.read | refused file | alone false |  | path:Path | project
+schematic.set_page_settings | reads - | refused - | alone false |  | drawing_sheet:Worksheet,drawing_sheet_embed:Reads | design
+schematic.tidy | reads - | refused - | alone false | ContactsLibraryServer |  | design
+schematic.update_symbol_fields | reads schematic.read | refused - | alone false | ContactsLibraryServer |  | read
+sheet.add | reads - | refused - | alone false | StagesFiles | file:Path | project
+sheet.add_from_file | reads - | refused - | alone false | StagesFiles | source:Reads,file:Path | project
+sheet.import | reads - | refused - | alone false | StagesFiles | file:Path | project
+sheet.save_copy | reads - | refused - | alone true | StagesFiles,ExportsSheetCopy | path:Path | project
+sim.command_build | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.command_form | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.library_model_editor | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.model_editor | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.ngspice | reads any | refused simulator | alone false | RunsSimulator | path:Path | all
+sim.probe | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.run | reads any | refused simulator | alone false | RunsSimulator | ngspice:Reads | all
+sim.set_library_model | reads - | refused simulator | alone false | RunsSimulator |  | all
+sim.set_model | reads - | refused simulator | alone false | RunsSimulator |  | all
+sim.signals | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.trace | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.tuner | reads any | refused simulator | alone false | RunsSimulator |  | all
+sim.update_tuner_value | reads - | refused simulator | alone false | RunsSimulator |  | all
+sim.workbook | reads any | refused simulator | alone false | RunsSimulator | file:Path | all
+sim.workbook_text | reads any | refused simulator | alone false | RunsSimulator |  | all
+symbol.add_power_flag | reads - | refused - | alone false | ContactsLibraryServer |  | design
+symbol.auto_assign_footprints | reads - | refused - | alone false |  | equivalence_files:Reads | project
+symbol.import_footprint_assignments | reads - | refused - | alone false |  | file:Path | project
+symbol.library_links | reads schematic.read | refused - | alone false | ContactsLibraryServer |  | read
+symbol.place | reads - | refused - | alone false | ContactsLibraryServer |  | design
+symbol.set_library_links | reads - | refused - | alone false | ContactsLibraryServer |  | design
+symbol.set_unit | reads - | refused - | alone false | ContactsLibraryServer |  | design
+symbol.update | reads - | refused - | alone false | ContactsLibraryServer |  | design
+symbol_library.add | reads - | refused - | alone false | StagesFiles | path:Path | project
+symbol_library.create | reads - | refused - | alone false |  | path:Path | project
+symbol_library.save_as | reads - | refused - | alone false | StagesFiles | path:Path | project
+table.export_csv | reads - | refused - | alone true | StagesFiles,ExportsCsv | path:Path | project
+vcs.add | reads - | refused git | alone false | RunsGit |  | all
+vcs.amend | reads - | refused git | alone false | RunsGit |  | all
+vcs.branch | reads - | refused git | alone false | RunsGit |  | all
+vcs.branches | reads any | refused git | alone false | RunsGit |  | project
+vcs.changes | reads any | refused git | alone false | RunsGit |  | project
+vcs.clone | reads - | refused git | alone false | RunsGit | path:Path,ssh_key:Reads | all
+vcs.commit | reads - | refused git | alone false | RunsGit |  | all
+vcs.compare | reads any | refused git | alone false | RunsGit |  | project
+vcs.diff | reads any | refused git | alone false | RunsGit |  | project
+vcs.fetch | reads - | refused git | alone false | RunsGit |  | all
+vcs.history | reads any | refused git | alone false | RunsGit |  | project
+vcs.history_restore | reads - | refused git | alone false | RunsGit |  | project
+vcs.history_snapshot | reads - | refused git | alone false | RunsGit |  | project
+vcs.history_tag_save | reads - | refused git | alone false | RunsGit |  | project
+vcs.init | reads - | refused git | alone false | RunsGit |  | all
+vcs.log | reads any | refused git | alone false | RunsGit |  | project
+vcs.pcb_merge | reads any | refused git | alone false | RunsGit | path:Path | project
+vcs.pin_add | reads - | refused git | alone false | RunsGit | file:Path | all
+vcs.pin_remove | reads - | refused git | alone false | RunsGit |  | all
+vcs.pin_resolve | reads - | refused git | alone false | RunsGit |  | all
+vcs.pull | reads - | refused git | alone false | RunsGit |  | all
+vcs.push | reads - | refused git | alone false | RunsGit |  | all
+vcs.rebase | reads - | refused git | alone false | RunsGit |  | all
+vcs.remote | reads - | refused git | alone false | RunsGit | ssh_key:Reads | all
+vcs.remove | reads - | refused git | alone false | RunsGit |  | all
+vcs.remove_from_index | reads - | refused git | alone false | RunsGit |  | all
+vcs.repository | reads any | refused git | alone false | RunsGit |  | project
+vcs.reset_to_upstream | reads - | refused git | alone false | RunsGit |  | all
+vcs.revert | reads - | refused git | alone false | RunsGit |  | all
+vcs.review | reads any | refused git | alone false | RunsGit |  | project
+vcs.status | reads any | refused git | alone false | RunsGit |  | project
+vcs.switch | reads - | refused git | alone false | RunsGit |  | all

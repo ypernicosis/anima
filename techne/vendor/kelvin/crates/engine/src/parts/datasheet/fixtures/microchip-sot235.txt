@@ -1,0 +1,38 @@
+page 11
+80 | 81-117:3.0 ¦ 117-230:PIN DESCRIPTION
+120 | 81-134:TABLE 3-1: ¦ 153-266:PIN FUNCTION TABLES
+136 | 115-146:Pin No.
+145 | 200-233:Symbol ¦ 382-420:Function
+154 | 95-114:DFN ¦ 134-173:SOT-23-5
+170 | 102-107:1 ¦ 151-156:4 ¦ 208-225:VDD ¦ 256-392:Input supply
+184 | 102-107:2 ¦ 149-158:— ¦ 208-225:VDD ¦ 256-392:Input supply
+198 | 102-107:3 ¦ 151-156:3 ¦ 207-226:VBAT ¦ 256-377:Charge control output
+212 | 102-107:4 ¦ 149-158:— ¦ 207-226:VBAT ¦ 256-377:Charge control output
+226 | 102-107:5 ¦ 151-156:1 ¦ 206-227:STAT ¦ 256-343:Charge status output
+240 | 102-107:6 ¦ 151-156:2 ¦ 209-224:VSS ¦ 256-397:Ground reference
+254 | 102-107:7 ¦ 149-158:— ¦ 210-223:NC ¦ 256-315:No connection
+268 | 102-107:8 ¦ 151-156:5 ¦ 203-230:PROG ¦ 256-459:Current set and charge enable
+282 | 102-107:9 ¦ 149-158:— ¦ 210-223:EP ¦ 256-459:Exposed pad
+307 | 81-96:3.1 ¦ 117-300:Input supply
+page 23
+93 | 83-365:5-Lead Plastic Small Outline Transistor (OT) [SOT23]
+434 | 295-313:Units ¦ 356-411:MILLIMETERS
+445 | 247-310:Dimension Limits ¦ 331-346:MIN ¦ 374-393:NOM ¦ 420-437:MAX
+456 | 168-224:Number of Pins ¦ 300-306:N ¦ 381-386:5
+467 | 168-186:Pitch ¦ 301-305:e ¦ 366-401:0.95 BSC
+522 | 168-216:Overall Width ¦ 300-306:E ¦ 366-401:2.80 BSC
+533 | 168-251:Molded Package Width ¦ 298-308:E1 ¦ 366-401:1.60 BSC
+544 | 168-221:Overall Length ¦ 300-306:D ¦ 366-401:2.90 BSC
+556 | 168-211:Foot Length ¦ 301-305:L ¦ 331-346:0.30 ¦ 382-385:- ¦ 421-436:0.60
+page 24
+95 | 65-347:5-Lead Plastic Small Outline Transistor (OT) [SOT23]
+477 | 209-387:RECOMMENDED LAND PATTERN
+540 | 280-299:Units ¦ 342-396:MILLIMETERS
+551 | 237-299:Dimension Limits ¦ 317-331:MIN ¦ 360-379:NOM ¦ 405-423:MAX
+562 | 147-196:Contact Pitch ¦ 286-291:E ¦ 352-387:0.95 BSC
+573 | 147-224:Contact Pad Spacing ¦ 286-292:C ¦ 361-377:2.80
+584 | 147-233:Contact Pad Width (X5) ¦ 286-291:X ¦ 406-422:0.60
+595 | 147-237:Contact Pad Length (X5) ¦ 286-291:Y ¦ 406-422:1.10
+606 | 147-234:Distance Between Pads ¦ 285-292:G ¦ 316-332:1.70
+628 | 147-196:Overall Width ¦ 286-291:Z ¦ 406-422:3.90
+675 | 108-380:Microchip Technology Drawing

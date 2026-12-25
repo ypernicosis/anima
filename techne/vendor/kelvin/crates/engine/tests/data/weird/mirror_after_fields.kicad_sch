@@ -1,0 +1,8 @@
+(kicad_sch (version 20250114) (generator "eeschema") (uuid "bdc6b779-6f53-4c80-b54e-a168c50fc7a7") (paper "A4")
+	(lib_symbols)
+	(symbol (lib_id "x:Y") (at 215.9 71.12 0) (unit 1) (uuid "d6f0e65d-1889-4c84-9bc7-460ac4e280e3")
+		(property "Reference" "J2" (at 210.82 43.18 0))
+		(property "Value" "V" (at 210.82 45.72 0))
+		(mirror y)
+	)
+)

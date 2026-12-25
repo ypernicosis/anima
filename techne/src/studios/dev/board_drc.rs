@@ -40,6 +40,7 @@ pub fn rule_label(rule: &str) -> &'static str {
         "clearance_via_pad" => "clearance via-pad",
         "clearance_via_via" => "clearance via-via",
         "furo" => "furo de pad inválido",
+        "furo_furo" => "clearance furo-furo",
         "ref_duplicada" => "referência duplicada",
         "pino_solto" => "pino solto",
         "fio_solto" => "fio solto",
@@ -68,13 +69,14 @@ pub fn report_lines(report: &DrcReport) -> Vec<String> {
 #[allow(dead_code)]
 pub fn rules_summary(rules: &DrcRules) -> String {
     format!(
-        "clearance {:.2} · trilha {:.2} · via {:.2}/{:.2} · pad {:.2} · borda {:.2} mm",
+        "clearance {:.2} · trilha {:.2} · via {:.2}/{:.2} · pad {:.2} · borda {:.2} · furos {:.2} mm",
         rules.clearance,
         rules.min_track_width,
         rules.min_via_size,
         rules.min_via_drill,
         rules.min_pad_size,
-        rules.edge_clearance
+        rules.edge_clearance,
+        rules.min_hole_clearance
     )
 }
 

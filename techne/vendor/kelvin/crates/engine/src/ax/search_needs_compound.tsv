@@ -1,0 +1,20 @@
+zone.fill; hide the reference label of R1; frobnicate the flux	zone.fill / board.patch_fields / ?
+hide R1's reference, leave the value	board.patch_fields / -
+hide the reference of R1 and show the value of R2	board.patch_fields / board.footprint_field_table
+show violations; do not move footprints	drc.report drc.markers kelvin.drc / -
+refill the zones then run drc	zone.fill / drc.report kelvin.drc
+run ERC and list the unrouted nets	erc.report kelvin.erc / board.ratsnest
+autoroute the board without moving parts	board.autoroute / -
+lock the connector and tidy the silkscreen	board_item.lock / board.tidy_silkscreen
+add a net label; draw a wire; annotate the schematic	label.add / wire.add / schematic.annotate
+set minimum drill; assign the net class	constraints.set / netclass.assign
+route the differential pair and stitch ground vias	board.route_diff_pair / board.stitch_vias
+rename the net; run erc	net.rename / erc.report kelvin.erc
+search the symbol libraries for a regulator; place the symbol	library.search kelvin.lib.find / symbol.place
+add a mounting hole footprint; lock it	board.place_footprint / board_item.lock
+run drc; export gerbers; export a 3d model	drc.report kelvin.drc / kelvin.export.fab / kelvin.export.model board.export_vrml
+show the net classes; change the track width	kelvin.query kelvin.rules board.netclass_assignment schematic.netclass_assignment / board_item.change_track_width board_item.set_track_via_properties
+pour ground copper; refill zones	board.add_zone / zone.fill
+flip the footprint, keep its position	board_item.flip footprint_item.flip / -
+board.patch_fields; run drc; email the gizmo to mars	board.patch_fields / drc.report kelvin.drc / ?
+delete the tracks; keep the vias	board.delete_items item.delete board.unroute_selected / -

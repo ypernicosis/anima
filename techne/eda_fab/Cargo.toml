@@ -1,0 +1,20 @@
+[package]
+name = "techne_eda_fab"
+version = "0.1.0"
+description = "Pacote de fabricação do Techne EDA: Gerber X2, furos, posição, BOM/CPL, SVG/PDF e manifesto determinístico"
+edition = "2021"
+
+[dependencies]
+kelvin-engine = { workspace = true }
+techne_teda = { path = "../teda" }
+techne_eda_edit = { path = "../eda_edit" }
+techne_core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]

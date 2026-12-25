@@ -1,0 +1,27 @@
+[package]
+name = "kelvin-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kelvin-engine.workspace = true
+prost.workspace = true
+prost-types.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
+
+[build-dependencies]
+prost-build = "0.14"
+protox = "0.10"
+
+[[bin]]
+name = "fake_python"
+path = "tests/support/fake_python.rs"
+test = false

@@ -1,12 +1,13 @@
-# PCB — estudo de ui/ux, arquitetura e formatos
+# Techne EDA — estudo de ui/ux, arquitetura e formatos
 
 > **fase 1 — estudo.** nada de código de produto foi alterado nesta fase. este
-> documento compara a área de PCB do dev studio com quatro referências, mede o
-> fluxo atual, propõe a ux e o backlog, e diz o que fazer com os formatos.
-> a implementação (fase 2) só começa depois da aprovação das decisões da
-> [seção 6](#6-decisões-para-aprovação).
+> documento compara a área **Techne EDA** (antes PCB) do dev studio com quatro
+> referências, mede o fluxo atual, propõe a ux e o backlog, e diz o que fazer
+> com os formatos. a implementação (fase 2) só começa depois da aprovação das
+> decisões da [seção 6](#6-decisões-para-aprovação). os princípios de UI/UX da
+> área estão na [seção 8](#8-princípios-de-uiux--techne-eda).
 
-data: 2026-12-24 · âmbito: `techne` — dev studio, modo `pcb`
+data: 2026-12-24 · âmbito: `techne` — dev studio, Techne EDA, modo `pcb`
 (`techne/core/src/eda.rs`, `techne/src/studios/dev.rs`,
 `techne/src/studios/dev/board_*.rs`, `techne/core/src/dev.rs`,
 `techne/core/src/spice.rs`).
@@ -18,7 +19,7 @@ data: 2026-12-24 · âmbito: `techne` — dev studio, modo `pcb`
 
 ## 0. sumário executivo
 
-**onde estamos.** o PCB do anima já tem o esqueleto completo de um editor:
+**onde estamos.** o Techne EDA no anima já tem o esqueleto completo de um editor:
 esquema com 12 símbolos, fios, rótulos e netlist; placa de duas camadas com
 pegadas, pads, trilhas, vias, ratsnest, DRC configurável, biblioteca embutida
 e do usuário, simulador linear em Rust (DC, transiente, varredura), exportação
@@ -38,7 +39,7 @@ depender do KiCad. isso é a base, não o começo.
   edições no painel de propriedades não entram no undo nem no arquivo
   (`dev.rs:3905-3957`, `dev.rs:4027-4098`);
 - o **esquema** não tem undo, atalhos nem autosave; o `⌘S` não existe no modo
-  PCB; a persistência depende de sair da área ou de uma ação específica;
+  Techne EDA; a persistência depende de sair da área ou de uma ação específica;
 - **DRC/ERC**: só há DRC; a lista não leva ao problema, não há marcadores nem
   paridade esquema↔placa; ERC não existe;
 - **fabricação**: os Gerbers são só F.Cu e B.Cu; não há furo, máscara, contorno,
@@ -56,7 +57,7 @@ formas diferentes:
 | **Kelvin** | uma **busca unificada** (`⌘K`: comandos, peças, redes, achados) resolve o "onde está/ como faço"; proposta de agente comparada no canvas com DRC nas proximidades antes de Aceitar; leitura ao vivo de comprimento/impedância durante o roteamento; Checks com estado (`desatualizado`, `incompleto`) e "Zoom to issue"; fluxo de montagem/solda e Gerber viewer |
 | **KiCad** | a fonte da semântica: formatos S-expression, regras de DRC/ERC, severidades e exclusões, marcadores, cross-probe, roteador interativo, GerbView X2, 3D viewer, bibliotecas; também é o exemplo do que **não** copiar: diálogos modais densos e excesso de opções |
 
-**a proposta em uma frase.** transformar o PCB em um **projeto único com três
+**a proposta em uma frase.** transformar o Techne EDA em um **projeto único com três
 palcos** (`esquema · placa · montagem`), um **dock de inspetor com abas**
 (`objeto · redes · camadas · verificação`), dois **drawers** (`biblioteca`,
 `simulação`) e uma **folha de fabricação**; tudo sobre **um undo unificado**,
@@ -94,7 +95,7 @@ ao problema**.
 | simulador | solver linear puro em Rust: DC, transiente (RLC linear), varredura; importa/exporta subconjunto SPICE (`.cir`), modos DC/transiente/varredura; resultados em linhas de texto | `techne/core/src/dev.rs`, `spice.rs`; `dev/board_spice.rs`; `dev.rs:2588-2909` | 3 testes em `board_spice.rs`, `o_simulador_roda_transiente_e_varredura_pelo_painel` |
 | import/export | importa `.kicad_pcb` (subconjunto), exporta `.kicad_pcb`, Gerber F.Cu/B.Cu e SVG; pacote `.tpcb` | `eda.rs:627-722`, `1231-1310`; `dev.rs:3441-3518` | `a_placa_recebe_pegadas_e_rede` (checa presença de `footprint`, `segment`, `Edge.Cuts`, `%ADD`, `D01`/`D03`), `le_um_kicad_pcb_minimo` |
 | persistência | arquivos JSON/pacotes gravados com `write_atomic` (temp + rename + sync) | `dev.rs:277-308`, `eda.rs:608-623`, `dev.rs:703-763` | `os_saves_do_dev_são_atômicos_e_limpam_o_temporário` |
-| integração | área PCB no seletor do dev (`engine | ide | pcb`); `dev.json` guarda modo e caminhos; `enviar para obra` no cabeçalho do estúdio | `dev.rs:53-132`, `543-763`, `4224-4343` | `os_tres_modos_e_a_engine_tem_dois_workspaces`, `o_dev_guarda_e_relê_...` |
+| integração | área Techne EDA no seletor do dev (`engine | ide | pcb`); `dev.json` guarda modo e caminhos; `enviar para obra` no cabeçalho do estúdio | `dev.rs:53-132`, `543-763`, `4224-4343` | `os_tres_modos_e_a_engine_tem_dois_workspaces`, `o_dev_guarda_e_relê_...` |
 
 ### 1.2 fluxos atuais e fricção medida
 
@@ -132,7 +133,7 @@ ordenados por impacto. **perda de dados** primeiro, depois **correção**, depoi
 | 1 | perda | **trilhas e vias recém-criadas não são salvas nem recalculam DRC**. `PcbTool::Route` e `PcbTool::Via` chamam `remember_pcb` e empurram o item, mas não chamam `save_pcb`/`recompute_drc`; se o app fechar ou a sessão cair, o traço some | `dev.rs:3905-3948` |
 | 2 | perda | **edições do painel de propriedades não são undo/save/DRC**. largura/layer/net de trilha, net/tamanho de pad, ref/x/y/rot de pegada mutam o `Pcb` direto; só saem no `Dev::save` seguinte | `dev.rs:4027-4098`; `remember_pcb` só é chamado em drag/route/via/delete/biblioteca |
 | 3 | perda | **sem undo/autosave no esquema**. colocar símbolo, fio, rótulo, girar, arrastar e apagar não têm snapshot; `has_unsaved_work` só olha buffers do IDE e o projeto 3D | `dev.rs:918-920`, `2911-3400` |
-| 4 | perda | **sem `⌘S` no PCB**. o salvamento de arquivo só existe no `codigo`; no PCB grava-se ao trocar de área/sair, ao atualizar a placa e em ações isoladas | `dev.rs:1457` (só `codigo`); `dev.rs:703-763` |
+| 4 | perda | **sem `⌘S` no Techne EDA**. o salvamento de arquivo só existe no `codigo`; no Techne EDA grava-se ao trocar de área/sair, ao atualizar a placa e em ações isoladas | `dev.rs:1457` (só `codigo`); `dev.rs:703-763` |
 | 5 | perda | **abrir `.kicad_pcb` sobrescreve o projeto ativo no próximo save**: o import substitui `self.pcb`, mas `pcb_rel` continua sendo `Dev/placa.json`; não há backup nem revisão | `dev.rs:3476-3500` |
 | 6 | correção | **pegadas da biblioteca somem no sync**. `insert_library_footprint` cria uma ref nova (ex.: `U1`, `J1`) que não existe no esquema; `update_from_schematic` retém só refs do esquema e descarta o resto | `eda.rs:430-454`, `451`; `dev.rs:1111-1129` |
 | 7 | correção | **pads são fabricados do símbolo**, não da pegada: dois pinos viram pads em ±3,75 mm; CI vira ±10/±5 mm; não há campo de pegada no componente | `eda.rs:437-449`; `Comp` em `eda.rs:61-71` |
@@ -150,9 +151,9 @@ ordenados por impacto. **perda de dados** primeiro, depois **correção**, depoi
 | 19 | atrito | **DRC não navegável**: `drc: Vec<DrcError>` só tem `texto`/`rule`/`error`; sem âncora (item, ponto), sem seleção, sem zoom, sem marcador | `eda.rs:725-731`; `dev.rs:4111-4118` |
 | 20 | atrito | **sem ERC, sem paridade esquema↔placa**, sem severidades/exclusões | ausência em `eda.rs` e `board_drc.rs` |
 | 21 | atrito | **canvas sem pan/zoom de roda nem fit**: zoom só por slider; sem arrastar a vista; sem enquadrar seleção; a placa fica sempre centrada em escala fixa | `dev.rs:3394`, `4024`; `pcb_scale` em `dev.rs:4641-4658` |
-| 22 | atrito | **atalhos inexistentes no PCB**: só `Esc`, `⌘Z`/`⇧⌘Z` (placa) e o `⌘P` do IDE; ferramentas só pelo rail; sem `W`/`X`/`V`/`R`/`Del` | `dev.rs:2911-2922`, `3402-3434` |
+| 22 | atrito | **atalhos inexistentes no Techne EDA**: só `Esc`, `⌘Z`/`⇧⌘Z` (placa) e o `⌘P` do IDE; ferramentas só pelo rail; sem `W`/`X`/`V`/`R`/`Del` | `dev.rs:2911-2922`, `3402-3434` |
 | 23 | atrito | **sem cross-probe**: `sel_comp` e `sel_fp` são independentes; selecionar `R1` no esquema não destaca `R1` na placa; a netlist não destaca fios/pads | `Dev` em `dev.rs:351-360` |
-| 24 | atrito | **paleta só no IDE** e limitada a comandos/arquivos; não abre peças, redes, achados nem comandos do PCB | `dev.rs:1421-1462`, `2010-2220`; chamada só em `codigo` |
+| 24 | atrito | **paleta só no IDE** e limitada a comandos/arquivos; não abre peças, redes, achados nem comandos do Techne EDA | `dev.rs:1421-1462`, `2010-2220`; chamada só em `codigo` |
 | 25 | atrito | **biblioteca longe do canvas**: inserir exige trocar de aba; não há editor de símbolo/pegada (só dois botões de exemplo `MINHA-2P` e `resistor 10k`); não importa biblioteca KiCad | `dev.rs:2443-2495`; `board_lib.rs:717-793` |
 | 26 | atrito | **estado do projeto invisível**: sem indicador de salvo/sujo, sem nome de placa editável, sem tamanho de placa editável (100×80 fixo no código), sem "novo" | `eda.rs:418-427`; `dev.rs:542-660` |
 | 27 | atrito | **sem montagem, BOM, posição, 3D**; não há como conferir a placa montada nem fechar a obra | ausência |
@@ -586,13 +587,13 @@ preços online; plugins; auto-update; multi-cliente. o anima tem um recorte
 mais estreito (2 camadas, Rust+egui, cofre de arquivos) e deve ser o melhor
 editor **desse recorte**, não um KiCad menor.
 
-## 3. proposta de ux para o anima
+## 3. proposta de ux para o Techne EDA
 
 ### 3.1 princípios
 
 herda as leis da casa (uma continuação, uma tecla; o índice é o atalho;
 estado vazio com saída; o teclado respeita o texto; três cores e fios de
-cabelo; barra de status ensina) e acrescenta seis regras de PCB:
+cabelo; barra de status ensina) e acrescenta seis regras do Techne EDA:
 
 1. **um projeto, três palcos.** `esquema · placa · montagem` são o fluxo;
    biblioteca, simulação, verificação e fabricação são **ferramentas** que
@@ -617,7 +618,7 @@ cabelo; barra de status ensina) e acrescenta seis regras de PCB:
 dev studio
 ├─ engine   (jogo 3d · cidade cinemática)
 ├─ ide
-└─ pcb
+└─ techne eda
    ├─ barra do projeto:   placa · 100×80 mm · salvo 14:32   [esquema|placa|montagem]      [biblioteca B] [✓ 0 e · 1 a] [fabricar…]
    ├─ palco esquema
    │   ├─ canvas (rail esquerdo: selecionar, fio, rótulo, girar, apagar)
@@ -645,14 +646,14 @@ dev studio
 | painel direito único com rolagem longa (aparência → sobreposições → DRC → regras → dica) | inspetor com 4 abas: `objeto`, `redes`, `camadas`, `verificação` | o essencial fica a um clique; regras e DRC não disputam espaço com propriedades |
 | menus `arquivo`, `placa`/`esquema`, `ver` com ações duplicadas | um menu `arquivo` (novo, abrir/importar, salvar como, exportar) e `ver` (grade, camadas, zoom); ações frequentes viram botões/chips | Hick: tira opções duplicadas; cada ação frequente fica visível uma vez |
 | DRC só no painel da placa | chip de verificação com contagem em todos os palcos; painel com `esquema`/`placa`/`paridade` | o problema aparece onde o usuário está |
-| sem paleta em PCB | `⌘K` unificada em todos os palcos do PCB (e a paleta do IDE continua) | acha peça, rede, comando e achado sem saber onde está |
+| sem paleta no Techne EDA | `⌘K` unificada em todos os palcos do Techne EDA (e a paleta do IDE continua) | acha peça, rede, comando e achado sem saber onde está |
 | status dentro do painel e no topo | barra de status fixa: coordenada, grade, ferramenta, resumo curto; projeto e salvo na barra do projeto | uma casa para cada informação |
 
 ### 3.3 cromo e navegação
 
 ```text
 ┌ techne / dev studio ─────────────────────────────────────────────────────────────────────────┐
-│ [⚙ engine] [‹› ide] [◈ pcb]                                                                  │
+│ [⚙ engine] [‹› ide] [◈ techne eda]                                                           │
 │ ┌ placa 100×80 mm · salvo 14:32 ───────────────────────────────────────────────────────────┐ │
 │ │ [esquema]  [placa]  [montagem]                 [biblioteca B] [✓ 0 e · 1 a] [fabricar…] │ │
 │ └──────────────────────────────────────────────────────────────────────────────────────────┘ │
@@ -723,11 +724,22 @@ dev studio
   **pegada associada** vem do componente (padrão do símbolo ou escolhida em
   `objeto`). o cartão de pegada mostra "compatível com 2 pinos" quando o
   contexto é um componente de 2 pinos.
-- `importar KiCad…` lê `.kicad_mod` e `.kicad_sym` (P1; na fase 2 o mínimo é
-  importar `.kicad_pcb` com as pegadas embutidas como pegadas da biblioteca do
-  projeto, com procedência).
-- `nova pegada` (P1) abre um editor simples de pads (linha, coluna, DIP/SOIC
-  por número de pinos) em vez dos dois botões de exemplo atuais.
+- `importar KiCad (.kicad_mod/.kicad_sym)…` (implementado; também no menu
+  `arquivo › importar biblioteca KiCad…` e na paleta) lê a pegada ou os
+  símbolos e acrescenta à biblioteca do projeto em `Dev/biblioteca.json`
+  (`UserLibrary`), com procedência nas tags. `.kicad_pcb` continua entrando
+  pelo menu `importar .kicad_pcb…` com revisão antes de aplicar.
+- **limites da importação de biblioteca**: a pegada entra com posição,
+  tamanho e redondez dos pads (formas `rect`/`roundrect` viram retângulo,
+  `circle` vira redondo; `oval`/custom são aproximados por retângulo com
+  aviso); os pads recebem numeração 1..n porque `PadSpec` não guarda número;
+  silk/fab/courtyard e modelos 3D são contados/avisados, não desenhados. o
+  símbolo vira uma linha com o glifo embutido mais próximo do prefixo/nome
+  (`R`, `C`, `L`, `D`, `LED`, `Q`, `Y`, `J`, `GND`, `U`…), guarda valor,
+  referência e contagem de pinos nas tags, mas não reproduz a geometria nem
+  os nomes de pinos do KiCad (o modelo `Comp` só desenha glifos embutidos).
+- `nova pegada` (P1, ainda não) abre um editor simples de pads (linha, coluna,
+  DIP/SOIC por número de pinos) em vez dos dois botões de exemplo atuais.
 
 ### 3.5 palco esquema
 
@@ -889,6 +901,21 @@ busca: [               ]    severidade: [todos ▾]
   e limite; valores salvos em `Dev/drc-regras.json` (mantendo os campos
   atuais; campos novos com default). «restaurar padrão» pede um clique de
   confirmação e entra no undo.
+- **exclusões com comentário** (implementado): cada achado na lista tem o
+  botão `excluir`; abre um campo de motivo (obrigatório) e grava
+  `DrcExclusion { rule, side, net, refs, text, comment }` em
+  `Dev/drc-regras.json`. campos vazios são curinga, mas é preciso pelo menos
+  um critério (uma exclusão vazia nunca esconde tudo); a exclusão esconde só
+  achados que casam em todos os critérios preenchidos e vale para DRC, ERC e
+  paridade. em «regras drc › exclusões ativas» cada uma aparece com o
+  comentário e `remover`; ambas as ações entram no undo e recalculam a
+  verificação. exclusões nunca apagam o achado do relatório exportado: elas
+  são listadas com o comentário.
+- **relatório exportável** (implementado): `exportar relatório` no rodapé da
+  verificação grava `Dev/relatorio-verificacao.md` com cabeçalho do projeto,
+  resumo das regras/severidades/exclusões, seções `esquema (ERC)`,
+  `placa (DRC)` e `paridade` (contagem e cada achado com severidade, regra,
+  coordenadas, rede e refs) e a lista de exclusões ativas com comentário.
 - **ERC mínimo (fase 2)**: `ref_duplicada`, `pino_solto` (pino sem fio, sem
   rótulo e sem flag de não-conectar), `rotulo_solto`, `rede_sem_driver`
   (rede só com entradas/passivos), `conflito_de_driver` (duas saídas),
@@ -956,7 +983,8 @@ depois:  ✓ exportado · 11 arquivos · 0 erros        [abrir pasta] [revelar]
   como ação secundária («exportar mesmo assim») com aviso no `manifest.json`.
 - **saídas**: Gerber X2 com `%TF.GenerationSoftware`, `%TF.FileFunction`,
   `%TF.FilePolarity` e atributos de pad/rede; camadas F.Cu, B.Cu, F.Mask,
-  B.Mask, Edge.Cuts e (quando houver desenho de silk) F.Silkscreen/B.Silkscreen;
+  B.Mask, **F.SilkS/B.SilkS** (contorno simplificado da pegada + marca de pin-1,
+  0,15 mm; ver 7.10) e Edge.Cuts;
   Excellon `.drl` com furos de vias e pads PTH; `.kicad_pcb` no formato KiCad
   10; `.svg`; `bom.csv` (referência, valor, pegada, lado, quantidade);
   `posicao.csv` (ref, x, y, rotação, lado) para pick-and-place;
@@ -969,6 +997,28 @@ depois:  ✓ exportado · 11 arquivos · 0 erros        [abrir pasta] [revelar]
 - **individual**: o menu `arquivo › exportar` mantém atalhos para um arquivo
   só (KiCad, Gerber, SVG, `.cir`), mas gravam no mesmo destino e avisam o
   caminho.
+- **iBOM HTML offline** (`arquivo › exportar iBOM HTML`, `⌘K › exportar iBOM
+  HTML` ou botão `iBOM HTML` na folha de fabricação): grava
+  `Dev/fabricacao/<slug>/ibom.html`, um arquivo único sem rede externa com
+  BOM agrupada (valor, pegada, qtd, referências), tabela de montagem com
+  frente/verso, posição/rotação, busca, filtro de lado, "ocultar soldados" e
+  caixas de soldado que persistem em `localStorage` e partem de
+  `Dev/montagem.json`. o HTML/CSS/JS é inline; nomes/valores são escapados.
+- **visualizador Gerber** (`arquivo › visualizador Gerber…`, `⌘K ›
+  visualizador Gerber` ou `ver Gerbers` depois de exportar): abre uma janela
+  sobre o palco com as cinco camadas Gerber e `furos.drl` do pacote em
+  `Dev/fabricacao/<slug>/`; chips ligam/desligam camada e furos, arraste faz
+  pan, roda faz zoom (a 1:1 no enquadramento inicial), `Esc` fecha e
+  `recarregar do disco` relê os arquivos. abaixo do desenho, a **conferência
+  independente** (`eda/gerber.rs`): refaz o cobre a partir dos flashes,
+  traços e furos dos Gerbers e compara com pads/redes/vias da placa; mostra
+  `✓ OK`, `✕ PROBLEMAS` ou `? INCONCLUSIVO` com contagem de flashes, traços,
+  pads com flash, furos esperados/encontrados, abertas, curtos, pads sem
+  flash, avisos (ex.: `LPC` clear, macro/arco aproximado, `.drl` ausente) e
+  notas. a pasta precisa existir (exporte fabricação antes); se faltar, a
+  janela explica. a checagem é geométrica e conservadora: regiões `G36/G37`
+  não entram na conectividade, arcos/macros são aproximados e o resultado é
+  `inconclusivo` quando há avisos sem falha dura — não é prova formal.
 
 ### 3.10 montagem (e 3D)
 
@@ -991,18 +1041,22 @@ depois:  ✓ exportado · 11 arquivos · 0 erros        [abrir pasta] [revelar]
   («12 de 24 soldados · frente 12/12 · verso 0/8»), e o estado persiste em
   `Dev/montagem.json` por referência (referências que sumirem do projeto são
   descartadas; `reiniciar montagem` com confirmação de um clique).
-- **3D** (P1): um viewport isométrico simples desenhado em egui com a placa
-  extrudada (espessura 1,6 mm), pads/trilhas/vias e caixas de pegada por
-  altura aproximada; sem STEP/GLB nem modelos de componente na fase 2.
-  fica como aba/alternância dentro de `montagem` («2D | 3D»), com órbita por
-  arraste e zoom por roda. modelos 3D reais (`.step`/`.wrl`) e render com
-  materiais ficam fora do escopo.
+- **3D** (`P1`, implementado): o chip `3d` ao lado de `2d` alterna o palco
+  para um viewport isométrico em egui: placa extrudada (1,6 mm), contorno
+  poligonal, trilhas de F.Cu, pads nas duas faces, vias com furo e caixas de
+  pegada por altura aproximada (frente sobe, verso desce; soldadas em verde,
+  selecionada em destaque, referência e `✓`). arraste com o botão esquerdo
+  orbita (`yaw`/`pitch`), roda faz zoom, botão do meio faz pan, `F` reenquadra
+  (também volta `yaw`/`pitch` ao padrão). a escolha 2d/3d e os ângulos
+  persistem em `Dev/preferencias-pcb.json`; `TECHNE_PCB_3D=1` abre em 3D.
+  sem STEP/GLB nem modelos de componente; render com materiais fica fora do
+  escopo.
 
 ### 3.11 fluxo principal passo a passo e contagem de ações
 
 **da placa vazia à obra pronta (proposto):**
 
-1. **abrir/criar**: no dev, `pcb` já abre o projeto do cofre. `⌘K` →
+1. **abrir/criar**: no dev, a área Techne EDA (`pcb`) já abre o projeto do cofre. `⌘K` →
    `novo projeto` (ou menu `arquivo › novo…`) abre uma folha: nome, tamanho
    (padrão 100×80 mm), `criar` (`Enter`). o projeto anterior é copiado para
    `Dev/backups/<data>-<slug>/` antes de qualquer substituição. 2 ações +
@@ -1059,18 +1113,18 @@ estúdios do techne (por isso camadas usam `PgUp`/`PgDn`).
 
 | tecla | onde | ação |
 | --- | --- | --- |
-| `⌘K` ou `⌘P` | PCB | busca unificada (comandos, peças, redes, achados, menus) |
-| `⌘Z` / `⇧⌘Z` | PCB | desfazer / refazer unificado (esquema, placa, biblioteca, simulação) |
-| `⌘S` | PCB | salvar agora (o autosave já grava; isto força e confirma) |
-| `⌘0` ou `F` | PCB | enquadrar tudo; `⇧F` enquadra a seleção |
-| `Esc` | PCB | cancela ferramenta/gesto; segunda vez limpa a seleção |
+| `⌘K` ou `⌘P` | Techne EDA | busca unificada (comandos, peças, redes, achados, menus) |
+| `⌘Z` / `⇧⌘Z` | Techne EDA | desfazer / refazer unificado (esquema, placa, biblioteca, simulação) |
+| `⌘S` | Techne EDA | salvar agora (o autosave já grava; isto força e confirma) |
+| `⌘0` ou `F` | Techne EDA | enquadrar tudo; `⇧F` enquadra a seleção |
+| `Esc` | Techne EDA | cancela ferramenta/gesto; segunda vez limpa a seleção |
 | `⌘Enter` | folhas | aplicar/confirmar (revisão de sync, importar, exportar) |
-| `E` | PCB | foca o inspetor em `objeto` |
-| `⌥C` | PCB | mostra/esconde o inspetor em `verificação` |
-| `B` | PCB | abre/fecha a biblioteca (consulta) |
+| `E` | Techne EDA | foca o inspetor em `objeto` |
+| `⌥C` | Techne EDA | mostra/esconde o inspetor em `verificação` |
+| `B` | Techne EDA | abre/fecha a biblioteca (consulta) |
 | `A` | esquema/placa | abre a biblioteca para adicionar (arma colocação) |
 | `F6` | esquema | abre/fecha o drawer de simulação |
-| `F8` | PCB | atualizar placa a partir do esquema (abre a revisão) |
+| `F8` | Techne EDA | atualizar placa a partir do esquema (abre a revisão) |
 | `W` | esquema | fio |
 | `L` | esquema | rótulo |
 | `X` | placa | trilha |
@@ -1102,7 +1156,7 @@ estúdios do techne (por isso camadas usam `PgUp`/`PgDn`).
   `verificação`, seleciona o achado e vai ao lugar; comando → executa.
 - **nada encontrado**: «nada para "xyz" — tente `@R1`, `#GND`, `!curto` ou
   `>fabricar`».
-- a paleta do IDE (`codigo`) continua com o comportamento atual; a do PCB
+- a paleta do IDE (`codigo`) continua com o comportamento atual; a do Techne EDA
   entra no mesmo componente de janela e nos testes de teclado.
 
 ### 3.14 estados vazios, erros e mensagens
@@ -1216,7 +1270,7 @@ estarem listadas; pegadas da biblioteca/criadas à mão recebem `origem:
 | zonas/preenchimento | não (import ignorado) | sim | sim | sim | sim | P1 |
 | par diferencial/ajuste de comprimento | não | sim (KiCad) | não (só regra) | sim | sim | P2 |
 | ERC | não | sim (KiCad + review) | sim | sim | sim | **P0** (básico) |
-| DRC expansível + severidade/exclusão | parcial, sem âncora | sim + 2ª opinião stock | read-only com severidade | sim + exclusões | completo | **P0** (âncora + conectividade) / P1 exclusões |
+| DRC expansível + severidade/exclusão | severidade por regra + âncora; exclusões ainda não | sim + 2ª opinião stock | read-only com severidade | sim + exclusões | completo | **P0** (âncora + conectividade) / P1 exclusões |
 | paridade esquema↔placa | não | via DRC | sincronização | Parity tab | DRC parity | **P0** |
 | achado → ir ao problema | não | sim | sim | sim | sim (markers) | **P0** |
 | cross-probe/destaque de rede | não | sim (bi-direcional) | cross-mode highlight | split + Link Selection | sim (PCB↔SCH) | **P0** |
@@ -1226,9 +1280,9 @@ estarem listadas; pegadas da biblioteca/criadas à mão recebem `origem:
 | fabricação completa (Gerber X2, Excellon, máscara, BOM, CPL) | não (só 2 Gerbers) | via KiCad + revisão | sim | sim + Fab Bundle | sim | **P0** (pacote base) |
 | pré-voo/DFM | não | sim (fab review) | verifica conservador | Fab Bundle pass/warn/FAIL | DRC + fabricante | **P0** (pré-voo simples) |
 | importar KiCad sem perder dados | parcial e silencioso | nativo (KiCad) | nativo com bytes preservados | nativo | nativo | **P0** (placa + cobertura) / P1 (esquema) |
-| montagem/solda | não | não | Assembly (3D) | Assembly mode + iBOM | não | **P0** (lista 2D) |
-| 3D/STEP | não | sim (3D próprio/embutido) | sim | sim | sim | P1 (isométrico simples) / P2 (STEP) |
-| Gerber viewer / verificação Gerber-vs-netlist | não | sim (kernel formal) | não (só exporta) | sim (GerbView) | sim (GerbView) | P1 (viewer) / P2 (isomorfismo) |
+| montagem/solda | sim (lista 2D + progresso persistido) | não | Assembly (3D) | Assembly mode + iBOM | não | **P0** (lista 2D) |
+| 3D/STEP | isométrico simples (sem STEP/GLB) | sim (3D próprio/embutido) | sim | sim | sim | P1 (isométrico simples, feito) / P2 (STEP) |
+| Gerber viewer / verificação Gerber-vs-netlist | viewer próprio + conferência geométrica independente (sem Lean) | sim (kernel formal) | não (só exporta) | sim (GerbView) | sim (GerbView) | P1 (viewer, feito) / P2 (isomorfismo formal) |
 | agente/revisão antes de aplicar | não | sim (coedição + review) | sim (Review/Apply) | sim (Review/Auto/Trusted) | — | P1 (gancho; sem agente novo) |
 | histórico de versões/git | não (histórico unificado de undo) | sim (git/checkpoint) | sim (git local) | opcional | não | P1 |
 
@@ -1248,34 +1302,43 @@ esquema→placa→DRC/ERC→simulação; 6–7 fecham fabricação e montagem).
 | **5. simulação** | drawer no esquema derivado da netlist (R/C/L/V→Part, GND→nó 0, sufixos de engenharia, valores inválidos apontados); lista de não suportados + exportar `.cir`; modos dc/transiente/varredura; gráfico de linhas + tabela; erros com causa; modo avançado manual com `Dev/circuito.json` preservado; thread se >100 ms | testes: divisor do esquema demo dá 6,0 V / 3,0 V etc. (segundo os valores); erro sem fonte/sem terra/singular; não suportado listado; modo manual continua igual; `Dev/circuito.json` antigo carrega |
 | **6. fabricação e KiCad** | folha de fabricação com pré-voo e `exportar tudo` para `Dev/fabricacao/<slug>/`; Gerber X2 (F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts, silk quando houver) + Excellon + `.kicad_pcb` versão 20260206 + SVG + `bom.csv` + `posicao.csv` + `manifest.json` + `FABRICACAO.md`; import `.kicad_pcb` robusto (contorno por `gr_line/rect/arc/poly`, pads/props/rotação/lado, trilhas/vias/redes) com cópia da origem, nós preservados (`zonas`, gráficos, textos, dimensões, setup) e relatório de cobertura; export KiCad 10 válido com rotação de pad/camadas certas/escapes; menu individual mantido | testes: importa fixture real KiCad 10 e confere contagens/contorno/rotas; roundtrip `from(to(pcb))` preserva pegadas/pads/trilhas/vias/redes/rotação; nós preservados voltam no export; Gerber contém X2/atributos e cancela o que não suporta (não omite em silêncio); drill = furos de vias + PTH; manifest com sha256; folha mostra pré-voo e `done_row`; SVGs com texto escapado e vias; opcionalmente `kicad-cli pcb drc` no corpus |
 | **7. montagem** | palco `montagem` com placa 2D, lista frente/verso, busca, destaque/seleção cruzada, `Espaço` marca soldado, progresso `kit::progress`, `Dev/montagem.json`, `reiniciar montagem`; 3D isométrico simples fica para P1 | testes: marcar persiste e reabre; refs que somem são descartadas; progresso soma certo; clique na lista seleciona a pegada; funciona com placa importada |
-| **8. documentação e QA** | atualizar `docs/ESTUDIOS.md` (PCB × KiCad), `docs/FORMATOS.md`, `docs/UX.md`, `docs/COMPATIBILIDADE.md`, `README.md`; este `PCB.md` vira manual (formatos, limites, atalhos); capturas de tela das telas principais; script de corpus com licenças e instruções; `make test`, `make check` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` verdes; nenhum teste antigo removido/ajustado para passar sem justificativa; docs conferem com o código |
+| **8. documentação e QA** | atualizar `docs/ESTUDIOS.md` (Techne EDA × KiCad), `docs/FORMATOS.md`, `docs/UX.md`, `docs/COMPATIBILIDADE.md`, `README.md`; este `PCB.md` vira manual (formatos, limites, atalhos); capturas de tela das telas principais; script de corpus com licenças e instruções; `make test`, `make check` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` verdes; nenhum teste antigo removido/ajustado para passar sem justificativa; docs conferem com o código |
 
 **P1 — desejável (depois do fluxo ponta a ponta).**
 
 - importar `.kicad_sch` (símbolos genéricos a partir de `lib_symbols` embutidos,
-  fios/rótulos/folhas) e `.kicad_sym`/`.kicad_mod` como biblioteca; exportar
-  `.kicad_sch` simples;
-- editor de pegada/símbolo no app (pads, contorno, silk, pinos), biblioteca
-  com pastas e remoção;
+  fios/rótulos/folhas) e exportar `.kicad_sch` simples (pendente);
+  ~~`.kicad_sym`/`.kicad_mod` como biblioteca~~ — **feito de forma aproximada**
+  (seção 7.7);
+- ~~editor de pegada/símbolo no app~~ **parcial: feito** editor de pads
+  (x/y/w/h/redondo) e de símbolo (glifo/valor/tags) salvando em
+  `Dev/biblioteca.json` (seção 7.10); faltam contorno/silk, pinos próprios,
+  pastas e remoção pela UI;
 - zonas de cobre/preenchimento, arcos de trilha, contorno poligonal/arco,
   keepouts, furos de montagem, PTH/NPTH e pads ovais;
 - classes de rede, larguras por classe, par diferencial, ajuste de comprimento,
   comprimento por rede na aba `redes` (leitura ao vivo já em P0);
-- DRC: furo-furo, trilha-trilha via, via-via, via-pad, isolamento de cobre,
-  seda, pátio, regras por classe, exclusões com comentário, relatório
-  exportável; ERC mais regras de driver/tipo de pino;
-- "corrigir" inline para achados simples; sugestões de correção no achado;
-- visualizador de Gerber no app e conferência independente Gerber+drill ×
-  netlist do próprio esquema (sem Lean; checagem geométrica em Rust);
-- 3D isométrico simples no palco `montagem`; importar modelos `.step`/`.wrl`
-  se houver demanda;
-- histórico de versões por git local/snapshots e restauração; recarregar
-  quando `Dev/*.json` mudar fora do app; modo revisão para o agente do IDE
-  (propostas com preview/Drc delta/Aceitar/Rejeitar);
-- multi-placa por projeto (`Dev/placas/<slug>/`) e projeto novo a partir de
-  modelo (divisor, fonte, filtro RC);
-- iBOM HTML offline, BOM com MPN/fornecedor, preços/estoque; DXF; IPC-2581;
-  pick-and-place por lado; painelização simples;
+- DRC: ~~furo-furo~~ **feito** (7.10), trilha-via/via-via/via-pad já em P0;
+  faltam isolamento de cobre genérico, seda, pátio, regras por classe; ERC
+  mais regras de driver/tipo de pino;
+- ~~"corrigir" inline para achados simples~~ **feito** para largura de trilha,
+  tamanho/furo de via e tamanho de pad (`DrcFix` + botão `corrigir`, 7.10);
+  sugestões para os demais pendentes;
+- ~~visualizador de Gerber no app e conferência independente Gerber+drill ×
+  netlist do próprio esquema (sem Lean; checagem geométrica em Rust)~~ —
+  **feito** (seção 7.5);
+- ~~3D isométrico simples no palco `montagem`~~ — **feito** (seção 7.5);
+  importar modelos `.step`/`.wrl` se houver demanda;
+- ~~histórico de versões por snapshots e restauração~~ **feito** local em
+  `Dev/historico/` (seção 7.10; falta integração git/checkpoints nomeados);
+  ~~recarregar quando `Dev/*.json` mudar fora do app~~ — **feito** (seção
+  7.9); modo revisão para o agente do IDE (propostas com preview/DRC
+  delta/Aceitar/Rejeitar) pendente;
+- multi-placa por projeto (`Dev/placas/<slug>/`); ~~projeto novo a partir de
+  modelo (divisor, fonte, filtro RC)~~ **feito** (seção 7.10);
+- ~~iBOM HTML offline~~ — **feito** (seção 7.8); BOM com MPN/fornecedor,
+  preços/estoque; DXF; IPC-2581; pick-and-place por lado; painelização
+  simples;
 - análise DC de cobre (queda IR/potência) reaproveitando o grafo de
   conectividade e o solver linear; térmica/EMC/PI ficam para depois.
 
@@ -1296,7 +1359,7 @@ esquema→placa→DRC/ERC→simulação; 6–7 fecham fabricação e montagem).
 - sistema de plugins.
 
 **arquitetura de código sugerida para a fase 2.** não continuar engordando
-`dev.rs` (5.360 linhas, ~1.900 só de PCB). mover o PCB para
+`dev.rs` (5.360 linhas, ~1.900 só do Techne EDA). mover o Techne EDA para
 `techne/src/studios/dev/pcb/` com `mod.rs` (estado, dispatch), `doc.rs`
 (documento/revisão/undo/autosave), `lib.rs` (drawer), `schematic.rs`,
 `board.rs`, `checks.rs`, `sim.rs`, `fab.rs`, `assembly.rs`, `palette.rs`;
@@ -1313,7 +1376,7 @@ os nomes das funções públicas testadas.
 | escopo grande demais (8 etapas) para uma rodada | cada etapa é entregável e testável sozinha; o fluxo ponta a ponta fecha já em 1–5 (esquema→placa→verificação→simulação) e 6–7 fecham fabricação/montagem; P1/P2 explícitos |
 | perda de dados do usuário em mudança de formato | campos novos com `#[serde(default)]`, `extra` preservando o desconhecido, arquivo antigo como fixture de teste, backup antes de novo/importar, escrita atômica em tudo, `versao` só para migração aditiva |
 | prometer compatibilidade KiCad demais | cobertura declarada no app e na doc; nunca chamar de "paridade"; validar com projetos reais e, quando houver `kicad-cli`, rodar DRC no arquivo exportado; o `.kicad_pcb` importado original nunca é sobrescrito |
-| regressão nos outros estúdios / no IDE | PCB vive em módulo próprio; `dev.rs` só despacha; `palette_ui` do IDE intocada (a do PCB é um componente separado); testes existentes verdes a cada etapa |
+| regressão nos outros estúdios / no IDE | o Techne EDA vive em módulo próprio; `dev.rs` só despacha; `palette_ui` do IDE intocada (a do Techne EDA é um componente separado); testes existentes verdes a cada etapa |
 | egui imediato + undo por passo | snapshot no início do gesto e commit no fim; nunca `remember` durante arrasto; edições de campo só commitam em Enter/blur; `Esc` restaura o rascunho |
 | placa grande travar (import de 63 pegadas/370 trilhas já é pequeno, mas 2.000+ itens pesa) | cache por revisão; índice espacial; verificação/simulação fora do quadro quando >100 ms com progresso e cancelamento; teste de desempenho com `pic_programmer` e uma placa sintética de 2.000 trilhas |
 | corrupção de JSON por crash durante save | `write_atomic` (temp + sync + rename) já existe e é testado; manter em todo arquivo novo; autosave nunca durante gesto |
@@ -1331,14 +1394,16 @@ os nomes das funções públicas testadas.
 | `Dev/esquema.json` | `Schematic { comps, wires, labels }` em mm | editor, sync, autosave | arquivos atuais abrem; novos campos `Comp.footprint`, `Comp.origem`, `Wire` em segmentos, `Label.ancora` opcionais com default; `extra` preserva chaves desconhecidas |
 | `Dev/placa.json` (ou `cfg.pcb`, ex.: `Dev/placas/<slug>.pcb.json`) | `Pcb { name, width, height, footprints, tracks, vias }` + `outline`, `preservado`, `origem` | editor, sync, autosave | idem: `Footprint.lado`, `Footprint.library_id`, `Footprint.origem`, `Pad.shape` (com `round` legado lido e mantido), `Track` reto; `preservado` guarda nós KiCad brutos |
 | `Dev/biblioteca.json` | `UserLibrary { symbols, footprints }` | biblioteca | símbolos custom = nome + glifo + valor + tags; pegadas = pads (x,y,w,h,round; novos campos opcionais); entradas KiCad importadas ganham `fonte` e `id` |
-| `Dev/drc-regras.json` | `DrcRules` (7 campos atuais + novos) | painel de regras | leitura parcial com default por campo (como hoje); campos novos não quebram arquivo antigo; regras são documentadas em `PCB.md` e no tooltip |
+| `Dev/drc-regras.json` | `DrcRules` (limites de DRC incl. `min_hole_clearance` + `severity` por regra + `exclusions: DrcExclusion[]` com comentário) | painel de regras/verificação | leitura parcial com default por campo (como hoje); campos novos (`severity`, `exclusions`, `min_hole_clearance`) não quebram arquivo antigo; `exclusions` só casa achados quando tem ao menos um critério |
+| `Dev/historico/*.json` (novo) | `HistoryDoc { time, label, schematic, pcb, rules, montagem }` | autosave/edições | revisões automáticas (últimas 40, deduplicadas por conteúdo); restauração entra no undo; campos novos com default |
+| `Dev/relatorio-verificacao.md` (novo) | relatório Markdown de ERC + DRC + paridade + regras + exclusões | botão `exportar relatório` | derivado; regravado a cada exportação; não é fonte de verdade |
 | `Dev/circuito.json` / `Dev/circuito.cir` | `Circuit` manual / netlist SPICE | simulador avançado | preservado; o modo derivado do esquema não o sobrescreve sem ação do usuário |
 | `Dev/esquema.cir`, `Dev/netlist.csv` | export SPICE/CSV do esquema | menus e simulação | iguais aos atuais |
 | `Dev/esquema.tsch`, `Dev/placa.tpcb` | pacotes `techne/1` (`manifest.json` + `content.json`) | salvar como | **snapshot** do estado atual; não substitui o documento vivo; formato de pacote intocado |
 | `Dev/preferencias-pcb.json` (novo) | largura de trilha/via, modo de canto, grade, camada ativa, abas do inspetor, recentes da biblioteca | UI | descartável; ausência = padrões |
 | `Dev/montagem.json` (novo) | `{ "soldados": { "R1": true, ... }, "revisao": "..." }` | palco montagem | por referência; refs ausentes são ignoradas/limpas no load; “reiniciar” pede confirmação |
 | `Dev/importadas/<slug>/…` (novo) | cópia somente-leitura do `.kicad_pcb` importado | importação | nunca sobrescrita pela exportação; `origem` na placa aponta o sha256 |
-| `Dev/fabricacao/<slug>/` (novo) | Gerbers, `.drl`, `.kicad_pcb`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json`, `FABRICACAO.md` | folha fabricação | regravável; escrita atômica por arquivo; `manifest.json` registra sha256 e contagens |
+| `Dev/fabricacao/<slug>/` (novo) | Gerbers (Cu/Mask/Silk/Edge), `.drl`, `.kicad_pcb`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json`, `FABRICACAO.md`; opcional `ibom.html` | folha fabricação / menu | regravável; escrita atômica por arquivo; `manifest.json` registra sha256 e contagens; `ibom.html` é gerado sob demanda e não entra no manifest |
 | `Dev/backups/<AAAAMMDD-HHMMSS>-pcb/` (novo) | cópia dos arquivos PCB antes de novo/importar | projeto | preserva dados; retenção manual/P1 |
 | `.anima/techne/dev.json` | modo, workspace, caminhos, chaves antigas | dev | inalterado; `mode: "pcb"` continua |
 
@@ -1460,19 +1525,28 @@ os nomes das funções públicas testadas.
 
 - importação `.kicad_pcb` é do **subconjunto suportado**; zonas e gráficos
   ficam preservados, não editáveis nem preenchidos, e tornam o DRC `parcial`;
-  não há importação de `.kicad_sch`/`.kicad_sym`/`.kicad_mod` nem exportação
-  de `.kicad_sch` na fase 2;
+  `.kicad_mod`/`.kicad_sym` entram para a biblioteca de forma aproximada
+  (pads por posição/tamanho/redondez, símbolos com glifo embutido; sem
+  geometria de pinos nem silk/3D); há editor simples de pegada/símbolo no app
+  (pads tabelados, sem número/rotação/furo; glifos embutidos); não há
+  importação de `.kicad_sch` nem exportação de `.kicad_sch`;
 - o arquivo exportado é KiCad 10 (`20260206`); não se promete que KiCad 8/9
   abra recursos novos; o `.kicad_pcb` original importado nunca é reescrito;
 - duas camadas de cobre (F.Cu/B.Cu), trilhas retas/45°, vias passantes, pads
   retângulo/arredondado/oval/círculo; sem zonas editáveis, arcos, HDI,
   multidão, impedance controlada;
 - DRC/ERC do anima são regras próprias, **não** paridade com o KiCad;
+  exclusões são por regra/lado/rede/refs/texto com comentário e ficam no
+  relatório exportado (sem UI do KiCad nem `.kicad_dru`);
 - simulação é linear (R/C/L/V/I/controladas) e derivada do esquema; D/LED/Q/
   cristal/CI só saem em `.cir`;
-- sem 3D com modelos STEP/GLB; montagem é 2D (o 3D isométrico simples é P1);
-- sem Gerber viewer interno na fase 2; o pacote de fabricação é conferido por
-  pré-voo e manifest, não por um verificador formal Gerber-vs-netlist.
+- 3D é um isométrico simples desenhado em egui (placa extrudada + caixas),
+  sem modelos STEP/GLB/WRL, explosão ou materiais; montagem/lista continuam
+  em 2D;
+- Gerber viewer e conferência Gerber+drill × netlist são próprios e
+  geométricos (seção 7.5), não formais: regiões `G36/G37` não entram na
+  conectividade, arcos/macros/LPC são aproximados/avisados e o pacote ainda
+  deve passar pelo pré-voo e pelo manifest antes de fabricar.
 
 ## 6. decisões para aprovação
 
@@ -1513,7 +1587,7 @@ fabricação e montagem nas etapas 6 e 7 e a documentação/QA na etapa 8.
 | 1. fundação | documento único de undo (esquema + placa + regras, 128 passos) com rótulos no feed; autosave atômico com debounce de 300 ms; `⌘S`; indicador `salvo · hh:mm` / `salvando…` / `não salvou`; backup em `Dev/backups/<data>-pcb/` antes de novo/importar; barra do projeto, palcos `esquema · placa · montagem`; inspetor de 4 abas; drawers; atalhos; paleta `⌘K`/`⌘P`; campos novos com `serde(default)` e `extra` preservado | `dev.rs` (`PcbSnap`, undo, `pcb_save_now`, `pcb_poll`, `backup_pcb`), `dev/pcb_ui.rs` |
 | 2. biblioteca e esquema | biblioteca em drawer com busca, recentes, cartões e colocação por fantasma; `Comp.footprint` + seletor; sync com unidades de pegada (pads por número de pino), preservando pegadas fora do esquema e mostrando revisão; fio 45° com prévia e ímã, rótulo por nome arrastável, refs sem colisão, `A/W/L/R/Del/Esc`, pan/zoom no ponteiro | `eda/sync.rs`, `eda.rs` (netlist), `dev/board_lib.rs` (`template_map`), `pcb_ui.rs` |
 | 3. conectividade e placa | ilhas de cobre reais (pads, trilhas, vias), ratsnest entre ilhas, `pads_connected`, comprimento por rede; câmera pan/zoom/fit; rota 45° com `V` (via + troca de camada), faixa de parâmetros persistida em `Dev/preferencias-pcb.json`, readout vivo (rede, camada, largura, comprimento, clearance) e bloqueio de segmento em conflito (`segment_conflict`); rota = 1 undo; via, trilha, pad e pegada editáveis com undo/save/DRC; `Del` para via/trilha/pad/pegada; pegada girada gira pads no desenho/DRC/export; `show_edge` separado da grade | `eda/connect.rs`, `eda/checks.rs` (`segment_conflict`), `pcb_ui.rs` |
-| 4. verificação | painel com `esquema (ERC)` / `placa (DRC)` / `paridade`; achados agrupados por regra, com âncora, clicáveis (`ir para o problema`), marcador temporário; estado desatualizado em idle (400 ms); novas regras de DRC (`curto`, `conexoes_abertas` real, clearances de via, `furo`), ERC básico (6 regras) e paridade (4); **severidade por regra** (`erro`/`aviso`/`off`) para DRC/ERC/paridade persistida em `Dev/drc-regras.json`; regras com undo e `restaurar padrão` em dois cliques | `eda/checks.rs`, `dev/board_drc.rs`, `pcb_ui.rs` (`inspector_checks`) |
+| 4. verificação | painel com `esquema (ERC)` / `placa (DRC)` / `paridade`; achados agrupados por regra, com âncora, clicáveis (`ir para o problema`), marcador temporário; estado desatualizado em idle (400 ms); novas regras de DRC (`curto`, `conexoes_abertas` real, clearances de via, `furo`), ERC básico (6 regras) e paridade (4); **severidade por regra** (`erro`/`aviso`/`off`) para DRC/ERC/paridade persistida em `Dev/drc-regras.json`; regras com undo e `restaurar padrão` em dois cliques; **exclusões com comentário** (`excluir` em cada achado, `remover` em regras) e **relatório Markdown exportável** (`Dev/relatorio-verificacao.md`) — ver 7.6 | `eda/checks.rs`, `eda.rs` (`DrcExclusion`), `dev/board_drc.rs`, `pcb_ui.rs` (`inspector_checks`) |
 | 5. simulação | drawer no esquema com circuito derivado da netlist (`sim::derive_circuit`), sufixos de engenharia, terra por símbolo/rótulo, lista de não suportados, DC/transiente/varredura, gráfico de linhas, erros com causa, modo manual com `Dev/circuito.json`, exportar/abrir `.cir` | `eda/sim.rs`, `pcb_ui.rs` (`sim_drawer`, `sim_plot_ui`) |
 | 6. fabricação e KiCad | folha de fabricação com pré-voo, `exportar tudo`, `done_row` e `abrir pasta`; pacote em `Dev/fabricacao/<slug>/`: Gerber X2 (F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts), Excellon `furos.drl`, `.kicad_pcb` `20260206`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json` (sha256), `FABRICACAO.md`; importador KiCad 6–10 com contorno, pads/rotação/lado, cópia da origem, preservação de zonas/gráficos/textos/camadas internas/arcos/vias cegas e relatório de cobertura; versão > `20260206` recusada com mensagem; exportações individuais e `.tsch`/`.tpcb`/CSV/SPICE no menu | `eda/fab.rs`, `eda/kicad.rs`, `pcb_ui.rs` (`sheet_fab`, `sheet_import`) |
 | 7. montagem | palco com placa 2D, lista frente/verso, busca, progresso `kit::progress`, `↑/↓`, `Espaço` marca soldado persistido em `Dev/montagem.json`, destaque cruzado | `pcb_ui.rs` (`montage_stage`, `montage_toggle`) |
@@ -1527,10 +1601,10 @@ fabricação e montagem nas etapas 6 e 7 e a documentação/QA na etapa 8.
   `.kicad_mod`/`.kicad_sym`; `.kicad_sch`. (largura de trilha, via, recentes
   da biblioteca e aba do inspetor persistem em `Dev/preferencias-pcb.json`;
   a severidade por regra persiste em `Dev/drc-regras.json`.)
-- **silk na fabricação**: não é gerada (as pegadas do modelo não têm desenho
-  de seda); o pacote e a folha não prometem F.Silkscreen/B.Silkscreen. a seda
-  importada do KiCad fica preservada no nó bruto e é re-emitida no
-  `.kicad_pcb`, mas não entra nos Gerbers.
+- **silk na fabricação**: F_SilkS/B_SilkS são **simplificadas** — contorno
+  dos pads + cruz de pin-1, sem texto nem desenho importado; a seda original
+  do KiCad continua preservada só no nó bruto re-emitido no `.kicad_pcb` e não
+  é reproduzida nos Gerbers (ver 7.10).
 - **`.kicad_pro`/`.kicad_dru`**: o importador não os lê nem os altera; net
   classes/severidades do KiCad não são aplicadas. o `.kicad_pcb` original
   nunca é sobrescrito: uma cópia entra em `Dev/importadas/` (registrada em
@@ -1544,9 +1618,10 @@ fabricação e montagem nas etapas 6 e 7 e a documentação/QA na etapa 8.
   cristal/CI/conector aparecem como não suportados e vão para o `.cir`; o
   gráfico mostra tensões por nó em transiente/varredura; não há análise AC,
   Fourier, corrente de ramo no gráfico, nem térmica/parasitária.
-- **regras**: severidade por regra funciona (erro/aviso/off), mas sem
-  exclusões com comentário e sem "corrigir" automático (P1); `restaurar
-  padrão` confirma em dois cliques e é reversível pelo undo.
+- **regras**: severidade por regra funciona (erro/aviso/off); exclusões com
+  comentário e relatório exportável entraram na continuação P1 (7.6); ainda
+  não há "corrigir" automático; `restaurar padrão` confirma em dois cliques
+  e é reversível pelo undo.
 - **teclado**: `⌥C` (verificação) e o foco por `Tab` não foram ligados à
   navegação do inspetor; a verificação abre pelo chip de erros/avisos ou por
   `⌘K › verificação`. `⌘Enter` nas folhas funciona como `Enter` (aplicar).
@@ -1556,7 +1631,7 @@ fabricação e montagem nas etapas 6 e 7 e a documentação/QA na etapa 8.
   6 + 6 do catálogo) e a biblioteca drawer usa os mesmos cartões; os atalhos
   de exemplo «pegada 2p» e «símbolo 10k» continuam no rodapé da biblioteca
   (`Dev/biblioteca.json`); um editor de pegada/símbolo próprio fica para P1.
-- **cinematica**: o port de `cinematica/src/assets` (fora do PCB, em rascunho
+- **cinematica**: o port de `cinematica/src/assets` (fora do Techne EDA, em rascunho
   no worktree) não compilava e foi mantido atrás do feature `assets`
   (`cinematica/Cargo.toml`), sem apagar nenhum arquivo, para o workspace
   voltar a compilar.
@@ -1566,10 +1641,11 @@ fabricação e montagem nas etapas 6 e 7 e a documentação/QA na etapa 8.
 executados nesta máquina (Rust 1.100.1, macOS arm64):
 
 ```text
-cd techne && cargo test -p techne_core --lib                 580 ok (0 failed, 1 ignorado)
-cd techne && cargo test -p techne_core --lib eda::           62 ok
+cd techne && cargo test -p techne_core                      622 ok (0 failed, 1 ignorado) + 2 integração
+cd techne && cargo test -p techne_core --lib eda::           74 ok (DRC/ERC, sync, KiCad, Gerber, seda, iBOM)
 cd techne && cargo test -p techne_core --test pcb_fluxo      2 ok (fluxo completo + severidade)
-cd techne && cargo test -p techne --bin techne               340 ok, 9 ignorados
+cd techne && cargo test -p techne --bin techne pcb_ui        17 ok (3D, Gerber, exclusões, reload, bancada, editor, histórico, undo montagem, modelos)
+cd techne && cargo test -p techne --bin techne               370 ok, 9 ignorados (Techne EDA e cinemática verdes na rodada final)
 TECHNE_PCB_CORPUS=<pasta> cargo test -p techne_core \
   eda::kicad::tests::teste_opcional_corpus -- --nocapture    ok
   corpus: 63 pegadas, 247 pads, 370 trilhas, 6 vias, 111 redes;
@@ -1580,10 +1656,15 @@ make check                                                  verde (fmt + clippy 
 ```
 
 validação visual: o app foi aberto com `ATELIET_SCREENSHOT` em 1440×900
-(`TECHNE_DEV_MODE=pcb`, `TECHNE_DEV_TAB=esquema|placa|montagem`) sem panics;
-as capturas novas estão em `techne/docs/screenshots/dev-esquema.png` e
-`dev-placa.png`. o canvas cobre o dock inferior do shell (pintura de fundo
-`p.bg` em `full`) para não deixar vazar os painéis de obras/notas por baixo.
+(`TECHNE_DEV_MODE=pcb`, `TECHNE_DEV_TAB=esquema|placa|montagem`,
+`TECHNE_PCB_3D=1` e `TECHNE_PCB_GERBER=1`) sem panics; as capturas do Techne EDA
+anteriores estão em `techne/docs/screenshots/dev-esquema.png` e
+`dev-placa.png`, e nesta continuação foram conferidas capturas do palco
+`montagem` em 3D (placa extrudada + caixas de pegada + lista 0/4) e do
+`visualizador Gerber` (cinco camadas + furos, conferência com veredito
+`PROBLEMAS` num projeto demo sem trilhas: 7 flashes, 7/7 pads, 3 abertas).
+o canvas cobre o dock inferior do shell (pintura de fundo `p.bg` em `full`)
+para não deixar vazar os painéis de obras/notas por baixo.
 
 o corpus usado é o `demos/pic_programmer/pic_programmer.kicad_pcb` do
 KiCad 10 (o arquivo não é versionado neste repositório; o teste só roda com
@@ -1598,7 +1679,7 @@ desta entrega; o feature `assets` acima isola o rascunho alheio.
 
 ### 7.4 como usar (resumo)
 
-1. `dev studio → pcb`; menu `arquivo → novo projeto…` (ou `⌘K › novo projeto`).
+1. `dev studio → Techne EDA`; menu `arquivo → novo projeto…` (ou `⌘K › novo projeto`).
 2. esquema: `A` abre a biblioteca; clique num símbolo e clique no canvas;
    `W` desenha fio (clique pontos; direito encerra; Esc cancela); `L` põe
    rótulo (digite o texto na barra); `R` gira; `Del` apaga.
@@ -1611,3 +1692,262 @@ desta entrega; o feature `assets` acima isola o rascunho alheio.
    achado para ir ao lugar.
 6. `F6` (no esquema) simula o circuito derivado; `fabricar…` exporta o pacote
    em `Dev/fabricacao/<slug>/`; `montagem` marca o que já foi soldado.
+
+
+### 7.5 P1 — 3D isométrico e visualizador Gerber (esta entrega)
+
+- **3D no palco montagem**: `montage_stage` desenha em egui (sem shader, sem
+  GPU própria) a placa extrudada a partir de `Pcb::outline_points()`, trilhas
+  de F.Cu, pads frente/verso, vias com furo e caixas de pegada (altura
+  aproximada 1,45 mm; frente sobe, verso desce). chips `2d | 3d` na barra do
+  palco; arraste esquerdo orbita, roda faz zoom, botão do meio faz pan, `F`
+  reenquadra e zera a órbita; a escolha e `montage_yaw`/`montage_pitch`
+  persistem em `Dev/preferencias-pcb.json`; `TECHNE_PCB_3D=1` força 3D para
+  capturas. teste unitário da projeção (`iso_tests`): `z` sobe e `yaw` gira.
+- **Gerber/Excellon independentes** (`core/src/eda/gerber.rs`): parser Gerber
+  RS-274X/X2 (FS/MO/AD de C/R/O/P, D01/D02/D03, G01/G02/G03 aproximado por
+  reta com aviso, regiões G36/G37, `%TF.FileFunction`, `LPD/LPC`) e parser
+  Excellon (M48, METRIC/INCH, TnCdiâmetro, X/Y absolutos). `load_fab_dir`
+  lê F_Cu/B_Cu/F_Mask/B_Mask/Edge_Cuts e `furos.drl`; `verify_dir` remonta
+  união-busca de flashes+tracos (contato círculo/retângulo com tolerância
+  0,02 mm), liga pads (SMD pelo lado da pegada, PTH/NPTH nas duas camadas),
+  liga vias entre camadas, marca pads sem flash, redes abertas (ilhas
+  diferentes), curtos (duas redes na mesma ilha) e contagem de furos, com
+  veredito `ok`/`problemas`/`inconclusivo`. regiões não entram na
+  conectividade; LPC, macros e arcos geram aviso (podem virar
+  `inconclusivo`).
+- **UI**: janela `visualizador Gerber` (`gerber_sheet`) com chips por camada,
+  furos, pan/zoom, recarregar do disco, relatório da conferência e atalho no
+  menu `arquivo`, na paleta (`⌘K`) e botão `ver Gerbers` na folha de
+  fabricação após exportar. `Esc` fecha. estado em `Dev` (`gerber_*`).
+- **testes**: 5 testes novos em `eda::gerber` (parse de Gerber exportado,
+  pacote bom, aberto por falta de trilha, curto por ponte, Excellon, carga da
+  pasta, `LPC`); teste de UI `visualizador_gerber_carrega_pacote_e_confere`.
+
+### 7.6 P1 — exclusões com comentário e relatório exportável
+
+- **dados**: `DrcRules` ganhou `exclusions: Vec<DrcExclusion>` (default vazio,
+  `skip_serializing_if`); `DrcExclusion { rule, side, net, refs, text,
+  comment }` com `matches(&DrcError)` (todos os critérios preenchidos têm de
+  casar; refs exigem que todas apareçam no achado; texto é substring sem
+  caixa; entrada vazia não casa nada). `apply_severities` passou a aplicar
+  severidades e depois exclusions, então DRC (`Pcb::drc_report`/`drc_with`),
+  ERC e paridade escondem o mesmo achado sem lógica duplicada.
+- **UI** (`inspector_checks`): botão `excluir` em cada achado abre o campo de
+  comentário (confirmar só habilita com motivo); `excluir` grava a exclusão
+  copiando regra/lado/rede/refs/texto do achado, recalcula, salva
+  `Dev/drc-regras.json` e entra no undo; `regras drc › exclusões ativas`
+  lista `descrição — "comentário"` com `remover` (undo + recálculo). estado
+  transitório `Dev.excl_edit`.
+- **relatório**: `checks::report_markdown` + botão `exportar relatório`
+  gravam `Dev/relatorio-verificacao.md` (seções ERC/DRC/paridade, cada achado
+  com severidade, regra, coordenadas, rede e refs, resumo de regras e
+  exclusões ativas com comentário; sem timestamp para ser determinístico).
+- **testes**: `exclusoes_com_comentario_escondem_so_o_achado_casado` em
+  `eda::checks::tests` cobre curingas, casamento por regra/lado/rede/texto,
+  persistência/arquivo antigo e o Markdown; `o_relatorio_agrupa_por_regra`
+  continua verde.
+
+### 7.7 P1 — importar `.kicad_mod` e `.kicad_sym` para a biblioteca
+
+- **núcleo** (`eda/kicad.rs`): `import_mod(text, fallback)` lê a raiz
+  `(footprint …)` (KiCad 6+) ou `(module …)` (KiCad 5 legado), extrai nome,
+  pads via o mesmo `parse_pad` do `.kicad_pcb` (posição, tamanho, tipo, furo,
+  shape original) e conta elementos gráficos e modelos 3D como avisos;
+  `import_sym(text, fallback)` percorre `(kicad_symbol_lib … (symbol …))` e
+  devolve todos os símbolos com `Reference`/`Value`, nós `pin`
+  recursivamente (número:nome) e um glifo embutido sugerido por
+  prefixo/nome; avisa quando a contagem de pinos difere do glifo. erros de
+  leitura citam `.kicad_mod`/`.kicad_sym`.
+- **biblioteca/UI** (`pcb_ui.rs`, `board_lib.rs`): `pick_import_kicad_lib`
+  escolhe `.kicad_mod`/`.kicad_sym`, valida via `UserLibrary::add_footprint`
+  /`add_symbol` (duplicados são recusados sem sobrescrever), salva
+  `Dev/biblioteca.json` e mostra no `status` o resumo + avisos. pegada entra
+  com prefixo sugerido (`R`/`C`/`J`/`Q`/`U`), tags `kicad importada …`;
+  símbolos entram com tags com referência e nº de pinos. acessível pelo menu
+  `arquivo › importar biblioteca KiCad…`, pelo botão do drawer da biblioteca e
+  pela paleta (`⌘K › importar biblioteca KiCad`).
+- **testes**: `importa_kicad_mod_com_pads_geometria_e_avisos` e
+  `importa_kicad_sym_com_simbolos_pinos_e_glifo_sugerido` em
+  `eda::kicad::tests` cobrem formato novo/legado, formas e avisos, múltiplos
+  símbolos, propriedades, pinos e rejeição de arquivo errado.
+- **limitações honestas**: sem editor de pegada/símbolo; sem nomes/números
+  de pinos no desenho (o glifo embutido tem pinos fixos); `PadSpec` não
+  guarda número de pad, rotação nem furo; silk/courtyard/3D não entram.
+
+### 7.8 P1 — iBOM HTML offline
+
+- **núcleo** (`eda/fab.rs`): `ibom_html(pcb, soldados)` gera um HTML único com
+  CSS/JS inline (sem `http`/CDN/`<link>`), BOM agrupada por valor+pegada,
+  tabela de montagem ordenada por lado/ref com posição, rotação, nº de pads,
+  checkbox de soldado (estado inicial de `soldados`), busca, filtro de lado e
+  "ocultar soldados"; checkboxes persistem em `localStorage` com chave
+  `anima-ibom:<nome>`. todo texto do projeto passa por escape HTML.
+  `write_ibom(root, pcb, soldados)` grava atomicamente
+  `Dev/fabricacao/<slug>/ibom.html` (cria a pasta se preciso).
+- **UI**: menu `arquivo › exportar iBOM HTML`, comando `⌘K › exportar iBOM
+  HTML`, e botão `iBOM HTML` na folha de fabricação (funciona antes ou
+  depois de exportar o pacote; não altera `manifest.json`). estado de
+  montagem vem de `Dev/montagem.json` (`Dev.montagem`).
+- **testes**: `ibom_html_e_offline_escapa_e_persiste_marcacoes` em `fab.rs`
+  verifica DOCTYPE, escape de nome/ref/valor com `<script>`, ausência de
+  rede, `localStorage`, classe `sold`, contagem de soldados, placa vazia e o
+  arquivo gravado em `Dev/fabricacao/<slug>/ibom.html`.
+- **limites**: sem MPN/fornecedor/preço, sem layout gráfico do mapa da placa
+  (a tabela é a interface), sem canvas de posição; persistência é do
+  navegador que abrir o arquivo, não volta para `Dev/montagem.json`.
+
+### 7.9 P1 — recarregar quando `Dev/*.json` muda fora do app
+
+- **vigilância**: `Dev` guarda hashes por arquivo (`pcb_disk_state`) de
+  `Dev/esquema.json`, do arquivo da placa (`pcb_rel`, padrão
+  `Dev/placa.json`) e `Dev/drc-regras.json`; `pcb_save_now` atualiza esses
+  hashes, então o autosave do próprio app não dispara o aviso. `pcb_poll`
+  confere a cada ~800 ms quando não há edição suja nem folha aberta; se o
+  conteúdo mudou, `check_external_change` lê e valida os arquivos alterados
+  e abre a folha «arquivo mudou no disco».
+- **folha**: lista os arquivos alterados e um resumo do que veio do disco
+  (placa: nome/pegadas/trilhas/vias; esquema: contagens; regras: clearance e
+  exclusões); se algum JSON estiver inválido, mostra o erro e desabilita
+  `recarregar do disco`. `manter o meu` (ou `Esc`) descarta o aviso e grava o
+  novo estado no vigilante sem mexer no buffer; `recarregar do disco`
+  (`reload_external_change`) troca os documentos pelos do disco, limpa
+  seleções/caches de simulação, recalcula verificação e marca o estado como
+  limpo. o reload entra no undo unificado (`recarregar do disco`), então
+  `⌘Z` restaura o estado anterior do buffer. `TECHNE_PCB_GERBER=1` abre o
+  visualizador na inicialização (para capturas; exporta o pacote se faltar).
+- **testes**: `mudanca_externa_avisa_e_recarrega_ou_mantem` em
+  `pcb_ui::tests` cobre aviso com arquivo alterado, `manter o meu`, reload
+  com undo e JSON inválido bloqueando o reload; `cargo test -p techne --bin
+  techne pcb_ui` 12 ok.
+- **limites**: só os três arquivos do documento PCB são vigiados
+  (`montagem.json`, biblioteca e preferências não); a comparação é por
+  conteúdo a cada 800 ms, sem inotify/FSEvents; com uma folha/modal aberto o
+  poll espera o modal fechar; não há merge campo a campo (o arquivo inteiro
+  ou é aceito ou mantido).
+
+## 8. Princípios de UI/UX — Techne EDA
+
+> síntese das referências de design da área (`ui-ux-pro-max-skill`,
+> `design-anti-slop`, `emilkowalski/skills`, `jakubkrehel/skills` e os padrões
+> de `affectui.com/components`). valem para toda tela do Techne EDA, nova ou
+> existente. a implementação é original em Rust/egui (D10): as referências dão
+> padrões de interação, não código.
+
+### 8.1 diretrizes
+
+- **hierarquia e contraste antes de enfeite.** uma ação primária por tela,
+  agrupamento claro e texto com contraste mínimo de 4,5:1; o canvas e os dados
+  da placa mandam na composição. evitar dashboard genérico, cartões iguais sem
+  razão, gradientes roxo/índigo, sombras decorativas e hierarquia fraca. a
+  especificidade é de EDA: mm, camadas (`F.Cu`, `B.Cu`, `Edge.Cuts`), redes,
+  pegadas, DRC/ERC, Gerber — não vocabulário genérico.
+- **estados completos e visíveis.** todo controle e superfície prevê
+  `hover`, `focus`, `disabled`, `loading`, `empty`, `error` e `stale`
+  (desatualizado); estado nunca só por cor. foco de teclado sempre visível,
+  `badges` com texto/ícone/forma além da cor, `chips` que quebram linha sem
+  cortar texto. erro diz causa e saída; vazio diz o próximo passo (tecla/ação).
+- **movimento curto e discreto.** transições ≤ ~150 ms, fade/deslocamento
+  mínimo, sem animar seleção/zoom/troca de ferramenta, sem pulso em marcador
+  de achado; `reduced motion` desliga tudo.
+- **ritmo consistente e alinhamento óptico.** spacing, raio, borda, sombra,
+  tipografia e altura de alvo saem do `kit` (32/28 px, fios de cabelo), não
+  de valores soltos; alinhar por peso óptico, não só por caixa; ícones e
+  rótulos na mesma linha de base.
+- **copy direta e domínio primeiro.** rótulos curtos em português, sem jargão
+  de marketing; nome do objeto, unidade e consequência (ex.: «trilha 0,25 mm ·
+  F.Cu», «salvando…», «2 conexões abertas»). menus e paletas dizem o que será
+  feito, não só o nome do comando.
+- **padrões de interação, sem copiar React.** usar os padrões de
+  `affectui.com/components` reimplementados no kit: **Segmented Control**
+  (`2d | 3d`, severidade), **Command Menu** (`⌘K`/`⌘P`), **Context Menu**,
+  **Tooltip/Kbd**, **Empty State**, **Status/Toast** (salvar/exportar),
+  **Data Table** (BOM, montagem, redes), **Resizable/Split** (inspetor),
+  **Tabs** (inspetor), **Filter Menu** (verificação), **Popover**, **Progress
+  Tracker** (montagem, fabricação), **Badge** e **Switch** (camadas/olhos).
+  teclado não dispara com texto focado; foco volta ao gatilho ao fechar
+  popover/folha.
+
+### 8.2 checklist de pré-entrega
+
+- [ ] há uma ação primária clara e a hierarquia se lê sem zoom; texto ≥ 4,5:1.
+- [ ] `hover`, `focus`, `disabled`, `loading`, `empty`, `error` e `stale` conferidos quando aplicável.
+- [ ] foco de teclado visível; `Tab`/setas/`Esc`/`Enter` funcionam e não disparam com texto focado.
+- [ ] chips quebram linha sem cortar texto; badges não dependem só de cor.
+- [ ] vazio tem próximo passo; erro tem causa e saída; copy direta e em pt-BR.
+- [ ] sem dashboard genérico, cartões iguais sem razão, gradiente roxo/índigo, sombra decorativa ou hierarquia fraca; vocabulário e dados são de EDA.
+- [ ] spacing/raio/sombra/alvo vêm do kit; alinhamento óptico conferido; split/inspetor redimensionável não corta conteúdo.
+- [ ] movimento curto/discreto; reduced-motion desliga animações; nada pulsa.
+- [ ] padrões da lista (Segmented Control, Command Menu, Context Menu, Tooltip/Kbd, Empty State, Status/Toast, Data Table, Resizable/Split, Tabs, Filter Menu, Popover, Progress Tracker, Badge, Switch) usados quando cabem, sem copiar código/React.
+- [ ] `make check` e testes do estúdio verdes; nenhuma regressão de teclado ou estado.
+
+### 7.10 P1 — continuação: regras, seda, editor, histórico e modelos
+
+- **DRC `furo_furo`** (`min_hole_clearance`, padrão 0,25 mm): compara furo a
+  furo entre vias e pads PTH/NPTH (aresta a aresta), com achado ancorado no
+  ponto médio, refs do pad e regra na lista de severidades/relatório; UI ganhou
+  o campo `furo-furo` e `board_drc::rules_summary`/`report_markdown` incluem o
+  limite. teste `furo_furo_acusa_furos_proximos_e_respeita_o_minimo`.
+- **Gerber de seda simplificado**: `fab::gerber_silk(pcb, side)` gera
+  `F_SilkS.gbr`/`B_SilkS.gbr` (X2 `Other,Silkscreen,Top|Bot`) com contorno dos
+  pads de cada pegada + cruz de pin-1; o pacote passa a ter 14 arquivos e o
+  visualizador lê 7 camadas (F.Cu, B.Cu, F.Mask, B.Mask, F.SilkS, B.SilkS,
+  Edge.Cuts). seda artística/importada continua fora dos Gerbers (preservada
+  no `.kicad_pcb`). teste `gerber_silk_desenha_contorno_e_marca_pino_1_por_lado`.
+- **Editor de peça no app** (`nova pegada`/`novo símbolo` no drawer da
+  biblioteca, menu de paleta): folha com nome/prefixo/tags e tabela de pads
+  (x, y, w, h, redondo, adicionar/remover) ou glifo embutido/valor, com
+  preview; valida via `UserLibrary::add_*` e salva em `Dev/biblioteca.json`.
+  teste `editor_de_peca_salva_pegada_e_simbolo_na_biblioteca`.
+- **Histórico de versões**: `Dev/historico/*.json` (até 40 revisões
+  automáticas, deduplicadas por conteúdo, gravadas após cada save bem-sucedido
+  com `HistoryDoc` incluindo montagem); folha `histórico…` (menu `arquivo` e
+  paleta) lista revisões, mostra resumo e restaura (`restore_history`, entra
+  no undo). `PcbSnap` agora inclui `montagem`, então apagar/renomear peça e
+  desfazer restaura soldados. testes `historico_grava_e_restaura_versao_com_undo`
+  e `undo_restaura_estado_de_montagem`.
+- **Modelos de projeto**: folha `novo projeto` ganhou chips `vazio`, `divisor`
+  (`Schematic::add_demo`), `fonte` (12 V + resistor + GND) e `filtro RC`
+  (5 V + R 1k + C 100n + GND), já sincronizando as pegadas na placa. teste
+  `modelos_de_projeto_criam_componentes_e_redes`.
+- **Outros**: `R`/fix seguro de DRC (`DrcFix` estruturado em `DrcError` +
+  botão `corrigir` para largura de trilha, tamanho/furo de via e tamanho de
+  pad, com undo), busca em `verificação` (`check_query`), aviso `furo-furo`
+  nos logs, `⌥C` abre verificação, `Enter`/`Esc` em formulários simples e
+  validação inline de dimensões em `novo projeto`.
+
+### 7.11 UI/UX — Techne EDA (revisão aplicada)
+
+- **marca e navegação**: breadcrumb e seletor mostram `techne eda`; título da
+  área `techne eda · esquema, placa, montagem e fabricação`; removida a
+  duplicação grosseira de marca na barra (o eyebrow repetido) e o duplo check
+  do chip de verificação; chip agora fala `sem problemas`, `N erros · M avisos`
+  ou `verificação desatualizada`/`verificando…` (nunca limpo com relatório
+  velho; `fabricar…` só é primário com peças, sem dívida e verificação fresca).
+- **modalidade real**: qualquer folha/paleta fecha o teclado global, desabilita
+  a barra do projeto, bloqueia cliques nos três painéis da bancada e desenha
+  um scrim (`kit::scrim`) atrás das folhas; estado vazio de placa/esquema
+  ganhou chamada no canvas (`placa vazia · F8…`, `esquema vazio · A/⌘K`) e o
+  inspetor da placa ganhou tiles de métricas, tom de status, cartão `próximo
+  passo` acionável (`atualizar do esquema`, `rotear com X`, `ver redes`,
+  `abrir verificação`, `fabricar…`) e keycaps reais (`hint`).
+- **contraste/legibilidade**: canvases (placa, esquema, montagem, 3D, Gerber,
+  bancada) usam tinta escura fixa e cores de conteúdo independentes do tema
+  (`canvas_ref`, `canvas_selected`, `canvas_airwire`, `canvas_dark`), refs e
+  airwires legíveis no tema claro; tons de UI `ui_warn`/`ui_ok` escolhem
+  variante clara/escura com contraste ≥4,5:1; HUD de rota e marca de achado
+  usam cores de canvas; 3D ficou com corpo escuro/metal e destaque âmbar.
+- **bancada multipainel (`bancada`)**: chip na barra (ou `⌘K › abrir bancada`)
+  abre 3D + placa + esquema simultâneos, câmeras independentes (pan/zoom/órbita),
+  seleção cruzada por clique (peça destacada nos três, rede destacada), cabeçalhos
+  e rodapé com contagens; `Esc` não fecha a bancada (o chip alterna).
+- **desempenho/teclado**: `⌘K` rola até a seleção, PgUp/PgDn/Home/End e aviso de
+  limite de 40; busca do drawer de biblioteca recebe foco ao abrir, `Esc`
+  fecha; montagem mostra `frente x/y · verso x/y`, botões com texto
+  `marcar/soldado`, `N pads` e `reiniciar montagem` em dois cliques; folha de
+  fabricação com pendências promove `ver problemas` a primário e rebaixa
+  `exportar mesmo assim`.
+- **testes**: `pcb_ui` foi a 17 testes (bancada, editor, histórico, undo
+  montagem, modelos, gerber 7 camadas, exclusão, reload externo, paleta etc.);
+  capturas atualizadas em `docs/screenshots/dev-placa.png` e
+  `docs/screenshots/dev-bancada.png` (ver 7.3).

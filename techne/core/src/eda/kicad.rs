@@ -1467,6 +1467,675 @@ pub fn export_pcb(pcb: &Pcb) -> String {
     out
 }
 
+// ── biblioteca KiCad: .kicad_mod e .kicad_sym ──────────────────────────────
+
+/// One pad read from a `.kicad_mod` for the project library.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModPad {
+    pub number: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Original KiCad shape string ("rect", "roundrect", "circle", "oval"…).
+    pub shape: String,
+    pub kind: String,
+    pub round: bool,
+}
+
+/// Result of reading one `.kicad_mod` footprint.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModImport {
+    pub name: String,
+    pub prefix: String,
+    pub pads: Vec<ModPad>,
+    pub graphics: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Result of reading one symbol of a `.kicad_sym` library.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SymImport {
+    pub name: String,
+    pub reference: String,
+    pub value: String,
+    pub pins: Vec<String>,
+    /// Closest built-in glyph (the board library cannot draw arbitrary pins).
+    pub glyph: Symbol,
+    pub warnings: Vec<String>,
+}
+
+fn parse_lib_root(text: &str, what: &str) -> Result<Sexp, String> {
+    let root = parse_document(text).map_err(|e| e.replace(".kicad_pcb", what))?;
+    Ok(root)
+}
+
+fn find_property(node: &Sexp, key: &str) -> Option<String> {
+    for c in &node.items()[1..] {
+        if c.head() == Some("property") {
+            let k = c.items().get(1).and_then(|v| v.as_str()).unwrap_or("");
+            if k == key {
+                return c
+                    .items()
+                    .get(2)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+            }
+        }
+    }
+    None
+}
+
+fn collect_pins(node: &Sexp, out: &mut Vec<String>) {
+    let items = node.items();
+    if items.is_empty() {
+        return;
+    }
+    if node.head() == Some("pin") {
+        let number = child(node, "number")
+            .and_then(|n| n.items().get(1))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let name = child(node, "name")
+            .and_then(|n| n.items().get(1))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let label = if name.is_empty() {
+            number
+        } else if number.is_empty() || number == name {
+            name
+        } else {
+            format!("{number}:{name}")
+        };
+        if !label.is_empty() {
+            out.push(label);
+        }
+        return;
+    }
+    for item in &items[1..] {
+        collect_pins(item, out);
+    }
+}
+
+fn suggest_glyph(name: &str, reference: &str) -> Symbol {
+    let n = name.to_lowercase();
+    let r = reference
+        .trim()
+        .trim_end_matches(|c: char| c.is_ascii_digit() || c == '?' || c == '#' || c == '_')
+        .to_ascii_uppercase();
+    if n.contains("led") {
+        return Symbol::Led;
+    }
+    if n.contains("diode") || n.contains("diodo") || n.contains("schottky") || r == "D" {
+        return Symbol::Diode;
+    }
+    if n.contains("capacitor") || n.contains("cap") || r == "C" {
+        return Symbol::Capacitor;
+    }
+    if n.contains("inductor") || n.contains("indutor") || n.contains("ferrite") || r == "L" {
+        return Symbol::Inductor;
+    }
+    if n.contains("crystal")
+        || n.contains("oscillator")
+        || n.contains("cristal")
+        || r == "Y"
+        || r == "X"
+    {
+        return Symbol::Crystal;
+    }
+    if n.contains("ground") || n.contains("gnd") || n.contains("terra") || r == "GND" || r == "G" {
+        return Symbol::Ground;
+    }
+    if n.contains("connector")
+        || n.contains("conector")
+        || n.contains("header")
+        || r == "J"
+        || r == "P"
+        || r == "CN"
+    {
+        return Symbol::Connector;
+    }
+    if n.contains("pnp") {
+        return Symbol::Pnp;
+    }
+    if n.contains("transistor") || n.contains("npn") || r == "Q" {
+        return Symbol::Transistor;
+    }
+    if n.contains("resistor") || n.contains("pot") || r == "R" {
+        return Symbol::Resistor;
+    }
+    if n.contains("source") || n.contains("battery") || n.contains("fonte") || r == "V" {
+        return Symbol::Source;
+    }
+    Symbol::Ic
+}
+
+fn suggest_prefix(name: &str) -> String {
+    let n = name.to_lowercase();
+    if n.contains("conn") || n.contains("header") || n.contains("usb") {
+        "J".into()
+    } else if n.contains("sot") || n.contains("to-") || n.contains("transistor") {
+        "Q".into()
+    } else if n.starts_with("r_")
+        || n.contains("resistor")
+        || n.contains("0402")
+        || n.contains("0603")
+        || n.contains("0805")
+        || n.contains("1206")
+    {
+        "R".into()
+    } else if n.starts_with("c_") || n.contains("capacitor") || n.contains("cap_") {
+        "C".into()
+    } else if n.contains("led") {
+        "D".into()
+    } else if n.contains("crystal") || n.contains("hc49") {
+        "Y".into()
+    } else {
+        "U".into()
+    }
+}
+
+/// Reads a `.kicad_mod` footprint (KiCad 5 `(module …)` or 6+ `(footprint …)`).
+/// Pads keep position, size and roundness; silk/fab graphics are counted but
+/// not drawn, and unusual pad shapes are approximated by a rectangle.
+pub fn import_mod(text: &str, fallback_name: &str) -> Result<ModImport, String> {
+    let root = parse_lib_root(text, ".kicad_mod")?;
+    let head = root.head().unwrap_or("");
+    if head != "footprint" && head != "module" {
+        return Err(".kicad_mod: esperado (footprint \"nome\" …) na raiz".into());
+    }
+    let raw_name = root
+        .items()
+        .get(1)
+        .and_then(|v| v.as_str())
+        .unwrap_or(fallback_name);
+    let name = raw_name.rsplit(':').next().unwrap_or(raw_name).to_string();
+    let mut pads: Vec<ModPad> = Vec::new();
+    let mut graphics = 0usize;
+    let mut ignored_models = 0usize;
+    let mut approx_shapes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut empty_net = HashSet::new();
+    for c in &root.items()[1..] {
+        match c.head() {
+            Some("pad") => {
+                let shape = c
+                    .items()
+                    .get(3)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("rect")
+                    .to_string();
+                let pad = parse_pad(c, 0.0, &HashMap::new(), &mut empty_net, &mut approx_shapes);
+                pads.push(ModPad {
+                    number: pad.number,
+                    x: pad.x,
+                    y: pad.y,
+                    w: pad.w,
+                    h: pad.h,
+                    shape: shape.clone(),
+                    kind: match pad.kind {
+                        PadKind::Smd => "smd".into(),
+                        PadKind::ThruHole => "thru_hole".into(),
+                        PadKind::NpThruHole => "np_thru_hole".into(),
+                    },
+                    round: shape == "circle",
+                });
+            }
+            Some(
+                "fp_line" | "fp_arc" | "fp_circle" | "fp_rect" | "fp_poly" | "fp_curve" | "fp_text"
+                | "property",
+            ) => graphics += 1,
+            Some("model") => ignored_models += 1,
+            _ => {}
+        }
+    }
+    let mut warnings = Vec::new();
+    if !pads.is_empty() && pads.iter().all(|p| p.number.is_empty()) {
+        warnings.push("pads sem número no arquivo recebem numeração 1..n".into());
+    }
+    for (shape, n) in &approx_shapes {
+        if shape != "circle" && shape != "rect" && shape != "roundrect" {
+            warnings.push(format!(
+                "{n} pad(s) com forma {shape} aproximados por retângulo"
+            ));
+        }
+    }
+    if graphics > 0 {
+        warnings.push(format!(
+            "{graphics} elemento(s) gráfico(s)/texto(s) não entram na biblioteca"
+        ));
+    }
+    if ignored_models > 0 {
+        warnings.push(format!(
+            "{ignored_models} modelo(s) 3D ignorados (fora do escopo)"
+        ));
+    }
+    Ok(ModImport {
+        prefix: suggest_prefix(&name),
+        name,
+        pads,
+        graphics,
+        warnings,
+    })
+}
+
+/// Reads every symbol of a `.kicad_sym` library. Each symbol becomes a custom
+/// library row using the closest built-in glyph; pin count/names are kept as
+/// tags/warnings because the schematic model only draws built-in glyphs.
+pub fn import_sym(text: &str, _fallback_name: &str) -> Result<Vec<SymImport>, String> {
+    let root = parse_lib_root(text, ".kicad_sym")?;
+    if root.head() != Some("kicad_symbol_lib") {
+        return Err(".kicad_sym: esperado (kicad_symbol_lib …) na raiz".into());
+    }
+    let mut out = Vec::new();
+    for c in &root.items()[1..] {
+        if c.head() != Some("symbol") {
+            continue;
+        }
+        let raw_name = c.items().get(1).and_then(|v| v.as_str()).unwrap_or("");
+        if raw_name.is_empty() {
+            continue;
+        }
+        let name = raw_name.rsplit(':').next().unwrap_or(raw_name).to_string();
+        let reference = find_property(c, "Reference").unwrap_or_else(|| "U".into());
+        let value = find_property(c, "Value").unwrap_or_else(|| name.clone());
+        let mut pins = Vec::new();
+        collect_pins(c, &mut pins);
+        let glyph = suggest_glyph(&name, &reference);
+        let mut warnings = Vec::new();
+        if pins.is_empty() {
+            warnings.push("símbolo sem pinos no arquivo".into());
+        }
+        let built_in_pins = glyph.pins().len();
+        if !pins.is_empty() && pins.len() != built_in_pins {
+            warnings.push(format!(
+                "{} pino(s) no arquivo; o glifo embutido {} tem {} — geometria aproximada",
+                pins.len(),
+                glyph.label(),
+                built_in_pins
+            ));
+        }
+        out.push(SymImport {
+            name,
+            reference,
+            value,
+            pins,
+            glyph,
+            warnings,
+        });
+    }
+    if out.is_empty() {
+        return Err(".kicad_sym: nenhum símbolo encontrado".into());
+    }
+    Ok(out)
+}
+
+// ── KiCad schematic (.kicad_sch) ───────────────────────────────────────────
+
+/// Coverage summary of an imported `.kicad_sch`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SchImportReport {
+    pub comps: usize,
+    pub wires: usize,
+    pub labels: usize,
+    pub warnings: Vec<String>,
+}
+
+impl SchImportReport {
+    pub fn summary(&self) -> String {
+        format!(
+            "{} componente(s) · {} fio(s) · {} rótulo(s){}",
+            self.comps,
+            self.wires,
+            self.labels,
+            if self.warnings.is_empty() {
+                String::new()
+            } else {
+                format!(" · {} aviso(s)", self.warnings.len())
+            }
+        )
+    }
+}
+
+fn sch_at(node: &Sexp) -> (f32, f32, f32) {
+    let Some(at) = child(node, "at") else {
+        return (0.0, 0.0, 0.0);
+    };
+    (num_at(at, 1, 0.0), num_at(at, 2, 0.0), num_at(at, 3, 0.0))
+}
+
+/// Imports a `.kicad_sch` schematic: symbol instances (mapped to the closest
+/// built-in glyph by lib_id/reference), wires and labels. Hierarchical sheets,
+/// buses, images and custom symbol geometry are reported/ignored; positions
+/// are recentered/scaled into the 120×80 mm anima sheet.
+pub fn import_sch(text: &str, fallback_name: &str) -> Result<(Schematic, SchImportReport), String> {
+    let root = parse_lib_root(text, ".kicad_sch")?;
+    if root.head() != Some("kicad_sch") {
+        return Err(".kicad_sch: esperado (kicad_sch …) na raiz".into());
+    }
+    let mut sch = Schematic::default();
+    let mut report = SchImportReport::default();
+    let mut skipped = 0usize;
+    let mut labels_pending: Vec<Label> = Vec::new();
+    for c in &root.items()[1..] {
+        match c.head() {
+            Some("symbol") => {
+                let lib_id = child(c, "lib_id")
+                    .and_then(|n| n.items().get(1))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let short = lib_id.rsplit(':').next().unwrap_or(&lib_id).to_string();
+                let mut reference = find_property(c, "Reference").unwrap_or_default();
+                let value = find_property(c, "Value").unwrap_or_else(|| short.clone());
+                let (x, y, rot) = sch_at(c);
+                let is_power = lib_id.starts_with("power:")
+                    || reference.starts_with('#')
+                    || short.eq_ignore_ascii_case("gnd")
+                    || short.eq_ignore_ascii_case("earth");
+                if is_power {
+                    if reference.is_empty() || reference.starts_with('#') {
+                        reference = format!("GND{}", sch.comps.len() + 1);
+                    }
+                } else if reference.is_empty() {
+                    reference = format!("U{}", sch.comps.len() + 1);
+                }
+                let glyph = if is_power {
+                    Symbol::Ground
+                } else {
+                    suggest_glyph(&short, &reference)
+                };
+                let rotation = ((rot.round() as i32) % 360 + 360) % 360;
+                sch.comps.push(Comp {
+                    reference,
+                    value: if is_power && value.is_empty() {
+                        "GND".into()
+                    } else {
+                        value
+                    },
+                    symbol: glyph,
+                    x,
+                    y,
+                    rotation,
+                    footprint: find_property(c, "Footprint").unwrap_or_default(),
+                });
+                report.comps += 1;
+            }
+            Some("wire") => {
+                if let Some(pts) = child(c, "pts") {
+                    let pts: Vec<(f32, f32)> = pts
+                        .items()
+                        .iter()
+                        .skip(1)
+                        .filter(|n| n.head() == Some("xy"))
+                        .map(|n| (num_at(n, 1, 0.0), num_at(n, 2, 0.0)))
+                        .collect();
+                    for pair in pts.windows(2) {
+                        if (pair[0].0 - pair[1].0).abs() > 1e-6
+                            || (pair[0].1 - pair[1].1).abs() > 1e-6
+                        {
+                            sch.wires.push(Wire {
+                                a: pair[0],
+                                b: pair[1],
+                            });
+                            report.wires += 1;
+                        }
+                    }
+                }
+            }
+            Some("label" | "global_label" | "hierarchical_label") => {
+                let text = c
+                    .items()
+                    .get(1)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if !text.is_empty() {
+                    let (x, y, _) = sch_at(c);
+                    labels_pending.push(Label { text, x, y });
+                }
+            }
+            Some("sheet" | "bus" | "bus_entry" | "image" | "polyline") => skipped += 1,
+            _ => {}
+        }
+    }
+    if skipped > 0 {
+        report.warnings.push(format!(
+            "{skipped} elemento(s) não suportado(s) ignorado(s) (folhas, barramentos, imagens…)"
+        ));
+    }
+    if report.comps == 0 && report.wires == 0 && labels_pending.is_empty() {
+        report.warnings.push(format!(
+            "nenhum conteúdo reconhecido em {fallback_name}.kicad_sch"
+        ));
+    }
+    // Recenter + uniform scale into the 120×80 sheet with 6 mm margins.
+    let mut x0 = f32::MAX;
+    let mut y0 = f32::MAX;
+    let mut x1 = f32::MIN;
+    let mut y1 = f32::MIN;
+    let mut add_pt = |x: f32, y: f32| {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    };
+    for c in &sch.comps {
+        add_pt(c.x, c.y);
+    }
+    for w in &sch.wires {
+        add_pt(w.a.0, w.a.1);
+        add_pt(w.b.0, w.b.1);
+    }
+    for l in &labels_pending {
+        add_pt(l.x, l.y);
+    }
+    if x0.is_finite() {
+        let span_x = (x1 - x0).max(1e-3);
+        let span_y = (y1 - y0).max(1e-3);
+        let scale = (108.0 / span_x).min(68.0 / span_y).min(1.0);
+        let tx = |x: f32| 60.0 + (x - (x0 + x1) / 2.0) * scale;
+        let ty = |y: f32| 40.0 + (y - (y0 + y1) / 2.0) * scale;
+        for c in &mut sch.comps {
+            c.x = tx(c.x);
+            c.y = ty(c.y);
+        }
+        for w in &mut sch.wires {
+            w.a = (tx(w.a.0), ty(w.a.1));
+            w.b = (tx(w.b.0), ty(w.b.1));
+        }
+        for l in &mut labels_pending {
+            l.x = tx(l.x);
+            l.y = ty(l.y);
+        }
+    }
+    sch.labels = labels_pending;
+    report.labels = sch.labels.len();
+    Ok((sch, report))
+}
+
+fn kicad_lib_name(sym: Symbol) -> &'static str {
+    match sym {
+        Symbol::Resistor => "techne:R",
+        Symbol::Capacitor => "techne:C",
+        Symbol::Inductor => "techne:L",
+        Symbol::Diode => "techne:D",
+        Symbol::Led => "techne:LED",
+        Symbol::Source => "techne:Source",
+        Symbol::Ground => "power:GND",
+        Symbol::Ic => "techne:IC",
+        Symbol::Transistor => "techne:Q_NPN",
+        Symbol::Pnp => "techne:Q_PNP",
+        Symbol::Crystal => "techne:Y",
+        Symbol::Connector => "techne:J",
+    }
+}
+
+fn sch_escape(s: &str) -> String {
+    escape_str(s)
+}
+
+fn lib_symbol_block(sym: Symbol) -> String {
+    let lib = kicad_lib_name(sym);
+    let prefix = sym.label();
+    let pins = sym.pins();
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "  (symbol \"{}\" (pin_names (offset 0.5)) (in_bom yes) (on_board yes)",
+        sch_escape(lib)
+    );
+    let _ = writeln!(
+        out,
+        "    (property \"Reference\" \"{}\" (at 0 5.08 0) (effects (font (size 1.27 1.27))))",
+        sch_escape(prefix)
+    );
+    let _ = writeln!(
+        out,
+        "    (property \"Value\" \"{}\" (at 0 -5.08 0) (effects (font (size 1.27 1.27))))",
+        sch_escape(prefix)
+    );
+    let _ = writeln!(
+        out,
+        "    (property \"Footprint\" \"\" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))"
+    );
+    let _ = writeln!(
+        out,
+        "    (symbol \"{}_0_1\" (rectangle (start -2.54 3.81) (end 2.54 -3.81) (stroke (width 0.254) (type default)) (fill (type none))))",
+        sym.label()
+    );
+    let _ = writeln!(out, "    (symbol \"{}_1_1\"", sym.label());
+    for (n, x, y) in pins {
+        let angle = if *y > 0.0 {
+            90.0
+        } else if *y < 0.0 {
+            270.0
+        } else if *x > 0.0 {
+            0.0
+        } else {
+            180.0
+        };
+        let _ = writeln!(
+            out,
+            "      (pin passive line (at {} {} {}) (length 1.27) (name \"~\" (effects (font (size 1.27 1.27)))) (number \"{}\" (effects (font (size 1.27 1.27)))))",
+            fmt_num(*x),
+            fmt_num(*y),
+            fmt_num(angle),
+            n
+        );
+    }
+    let _ = writeln!(out, "    )");
+    let _ = writeln!(out, "  )");
+    out
+}
+
+/// Exports the anima schematic as a KiCad 10-compatible `.kicad_sch` with
+/// embedded `lib_symbols` (`techne:*` simple glyphs and `power:GND`), symbol
+/// instances, wires and labels. It is intentionally a generic conversion:
+/// custom KiCad graphics from an import are not preserved.
+pub fn export_sch(sch: &Schematic, project: &str) -> String {
+    let root_uuid = stable_uuid(&["kicad_sch".into(), project.into()]);
+    let mut used: Vec<Symbol> = Vec::new();
+    for c in &sch.comps {
+        if !used.contains(&c.symbol) {
+            used.push(c.symbol);
+        }
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "(kicad_sch (version 20231120) (generator \"techne\")");
+    let _ = writeln!(out, "  (uuid \"{}\")", root_uuid);
+    let _ = writeln!(out, "  (paper \"A4\")");
+    let _ = writeln!(out, "  (lib_symbols");
+    used.sort_by_key(|s| kicad_lib_name(*s));
+    for s in used {
+        out.push_str(&lib_symbol_block(s));
+    }
+    let _ = writeln!(out, "  )");
+    for (i, c) in sch.comps.iter().enumerate() {
+        let lib = kicad_lib_name(c.symbol);
+        let uuid = stable_uuid(&[
+            "sym".into(),
+            project.into(),
+            i.to_string(),
+            c.reference.clone(),
+        ]);
+        let _ = writeln!(
+            out,
+            "  (symbol (lib_id \"{}\") (at {} {} {}) (unit 1) (in_bom yes) (on_board yes) (uuid \"{}\")",
+            sch_escape(lib),
+            fmt_num(c.x),
+            fmt_num(c.y),
+            c.rotation % 360,
+            uuid
+        );
+        let _ = writeln!(
+            out,
+            "    (property \"Reference\" \"{}\" (at {} {} 0) (effects (font (size 1.27 1.27))))",
+            sch_escape(&c.reference),
+            fmt_num(c.x),
+            fmt_num(c.y - 6.0)
+        );
+        let _ = writeln!(
+            out,
+            "    (property \"Value\" \"{}\" (at {} {} 0) (effects (font (size 1.27 1.27))))",
+            sch_escape(&c.value),
+            fmt_num(c.x),
+            fmt_num(c.y + 6.0)
+        );
+        let fp = if c.footprint.is_empty() {
+            String::new()
+        } else {
+            c.footprint.clone()
+        };
+        let _ = writeln!(
+            out,
+            "    (property \"Footprint\" \"{}\" (at {} {} 0) (effects (font (size 1.27 1.27)) hide))",
+            sch_escape(&fp),
+            fmt_num(c.x),
+            fmt_num(c.y)
+        );
+        for (n, _, _) in c.symbol.pins() {
+            let puuid = stable_uuid(&["pin".into(), project.into(), i.to_string(), n.to_string()]);
+            let _ = writeln!(out, "    (pin \"{}\" (uuid \"{}\"))", n, puuid);
+        }
+        let _ = writeln!(
+            out,
+            "    (instances (project \"{}\" (path \"/{}\" (reference \"{}\") (unit 1))))",
+            sch_escape(project),
+            root_uuid,
+            sch_escape(&c.reference)
+        );
+        let _ = writeln!(out, "  )");
+    }
+    for (i, w) in sch.wires.iter().enumerate() {
+        let uuid = stable_uuid(&["wire".into(), project.into(), i.to_string()]);
+        let _ = writeln!(
+            out,
+            "  (wire (pts (xy {} {}) (xy {} {})) (stroke (width 0) (type default)) (uuid \"{}\"))",
+            fmt_num(w.a.0),
+            fmt_num(w.a.1),
+            fmt_num(w.b.0),
+            fmt_num(w.b.1),
+            uuid
+        );
+    }
+    for (i, l) in sch.labels.iter().enumerate() {
+        let uuid = stable_uuid(&["label".into(), project.into(), i.to_string()]);
+        let _ = writeln!(
+            out,
+            "  (label \"{}\" (at {} {} 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid \"{}\"))",
+            sch_escape(&l.text),
+            fmt_num(l.x),
+            fmt_num(l.y),
+            uuid
+        );
+    }
+    let _ = writeln!(out, "  (sheet_instances (path \"/\" (page \"1\")))");
+    let _ = writeln!(out, ")");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1932,5 +2601,207 @@ mod tests {
         assert_eq!(rep2.preserved, report.preserved);
         assert_eq!(pcb2.outline.len(), pcb.outline.len());
         println!("corpus: {}", report.summary());
+    }
+    #[test]
+    fn importa_kicad_sch_com_simbolos_fios_rotulos_e_power() {
+        let text = r##"(kicad_sch (version 20231120) (generator "eeschema")
+  (uuid "root")
+  (lib_symbols (symbol "Device:R"))
+  (symbol (lib_id "Device:R") (at 50 60 90)
+    (property "Reference" "R1" (at 50 60 0)) (property "Value" "10k" (at 50 60 0)))
+  (symbol (lib_id "Device:C") (at 80 60 0)
+    (property "Reference" "C1" (at 80 60 0)) (property "Value" "100n" (at 80 60 0)))
+  (symbol (lib_id "power:GND") (at 80 80 0)
+    (property "Reference" "#PWR01" (at 80 80 0)) (property "Value" "GND" (at 80 80 0)))
+  (wire (pts (xy 50 60) (xy 80 60)))
+  (wire (pts (xy 80 60) (xy 80 80)))
+  (wire (pts (xy 10 10) (xy 20 10) (xy 20 20)))
+  (label "SINAL" (at 60 55 0))
+  (global_label "GND" (at 80 80 0))
+  (sheet (at 1 1))
+  (text "nota" (at 0 0 0))
+)"##;
+        let (sch, rep) = import_sch(text, "teste").unwrap();
+        assert_eq!(rep.comps, 3);
+        assert_eq!(sch.comps.len(), 3);
+        assert_eq!(sch.comps[0].reference, "R1");
+        assert_eq!(sch.comps[0].value, "10k");
+        assert_eq!(sch.comps[0].symbol, Symbol::Resistor);
+        assert_eq!(sch.comps[0].rotation, 90);
+        assert_eq!(sch.comps[1].symbol, Symbol::Capacitor);
+        assert_eq!(sch.comps[2].symbol, Symbol::Ground);
+        assert!(
+            !sch.comps[2].reference.starts_with('#'),
+            "{}",
+            sch.comps[2].reference
+        );
+        // 3-point polyline becomes 2 wire segments; total 4 wires
+        assert_eq!(rep.wires, 4, "{:?}", sch.wires);
+        assert_eq!(sch.wires.len(), 4);
+        assert_eq!(rep.labels, 2);
+        assert_eq!(sch.labels[0].text, "SINAL");
+        assert!(
+            rep.warnings.iter().any(|w| w.contains("não suportado")),
+            "{:?}",
+            rep.warnings
+        );
+        // geometry is recentered/scaled inside the 120×80 sheet
+        for c in &sch.comps {
+            assert!(c.x > 0.0 && c.x < 120.0 && c.y > 0.0 && c.y < 80.0, "{c:?}");
+        }
+        assert!(import_sch("(kicad_pcb)", "x").is_err());
+        assert!(import_sch("", "x").is_err());
+    }
+
+    #[test]
+    fn exporta_kicad_sch_e_consegue_importar_de_volta() {
+        let s = Schematic::add_demo();
+        let text = export_sch(&s, "demo");
+        assert!(text.contains("(kicad_sch (version 20231120)"), "{text}");
+        assert!(text.contains("(lib_symbols"), "{text}");
+        assert!(text.contains("(property \"Reference\" \"R1\""), "{text}");
+        assert!(text.contains("(instances (project \"demo\""), "{text}");
+        assert!(text.contains("(label \"GND\""), "{text}");
+        assert!(text.contains("(sheet_instances"), "{text}");
+        let (back, rep) = import_sch(&text, "demo").unwrap();
+        assert_eq!(rep.comps, s.comps.len());
+        assert_eq!(back.comps.len(), s.comps.len());
+        assert!(!back.wires.is_empty());
+        assert!(!back.labels.is_empty());
+        let r = back.comps.iter().find(|c| c.reference == "R1").unwrap();
+        assert_eq!(r.value, "1k");
+        assert_eq!(r.symbol, Symbol::Resistor);
+        // specialized glyphs keep their type across export/import
+        let mut custom = Schematic::default();
+        custom.comps.push(Comp {
+            reference: "U1".into(),
+            value: "MCU".into(),
+            symbol: Symbol::Ic,
+            x: 30.0,
+            y: 20.0,
+            rotation: 0,
+            footprint: "DIP-8".into(),
+        });
+        custom.comps.push(Comp {
+            reference: "LED1".into(),
+            value: "red".into(),
+            symbol: Symbol::Led,
+            x: 70.0,
+            y: 20.0,
+            rotation: 180,
+            footprint: String::new(),
+        });
+        custom.comps.push(Comp {
+            reference: "Q1".into(),
+            value: "2N2222".into(),
+            symbol: Symbol::Transistor,
+            x: 50.0,
+            y: 50.0,
+            rotation: 270,
+            footprint: String::new(),
+        });
+        let out = export_sch(&custom, "custom");
+        assert!(out.contains("(lib_id \"techne:IC\")"), "{out}");
+        assert!(out.contains("(lib_id \"techne:LED\")"), "{out}");
+        assert!(out.contains("(lib_id \"techne:Q_NPN\")"), "{out}");
+        let (c2, _) = import_sch(&out, "custom").unwrap();
+        let g = |r: &str| c2.comps.iter().find(|c| c.reference == r).unwrap();
+        assert_eq!(g("U1").symbol, Symbol::Ic);
+        assert_eq!(g("U1").footprint, "DIP-8");
+        assert_eq!(g("LED1").symbol, Symbol::Led);
+        assert_eq!(g("LED1").rotation, 180);
+        assert_eq!(g("Q1").symbol, Symbol::Transistor);
+        assert_eq!(g("Q1").rotation, 270);
+    }
+
+    #[test]
+    fn importa_kicad_mod_com_pads_geometria_e_avisos() {
+        let text = r#"(footprint "SOIC-8_Test" (version 20240108) (generator "pcbnew")
+  (layer "F.Cu")
+  (fp_text reference "REF**" (at 0 -3) (layer "F.SilkS"))
+  (fp_line (start -1 0) (end 1 0) (layer "F.SilkS"))
+  (pad "1" smd roundrect (at -1.905 -1.27) (size 1.5 0.6) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))
+  (pad "2" smd rect (at -1.905 0) (size 1.5 0.6) (layers "F.Cu"))
+  (pad "3" thru_hole circle (at 0 0) (size 1.2 1.2) (drill 0.7) (layers "*.Cu" "*.Mask"))
+  (pad "4" smd oval (at 1.9 0) (size 1.2 0.7) (layers "F.Cu"))
+  (model "x.wrl" (at (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
+)"#;
+        let m = import_mod(text, "fallback").unwrap();
+        assert_eq!(m.name, "SOIC-8_Test");
+        assert_eq!(m.prefix, "U");
+        assert_eq!(m.pads.len(), 4, "{:?}", m.pads);
+        assert_eq!(m.pads[0].number, "1");
+        assert!((m.pads[0].x + 1.905).abs() < 1e-4);
+        assert!((m.pads[0].y + 1.27).abs() < 1e-4);
+        assert!((m.pads[0].w - 1.5).abs() < 1e-4);
+        assert_eq!(m.pads[0].shape, "roundrect");
+        assert_eq!(m.pads[0].kind, "smd");
+        assert!(!m.pads[0].round);
+        assert!(m.pads[2].round);
+        assert_eq!(m.pads[2].kind, "thru_hole");
+        assert_eq!(m.pads[3].shape, "oval");
+        assert_eq!(m.graphics, 2, "fp_text + fp_line");
+        assert!(
+            m.warnings.iter().any(|w| w.contains("oval")),
+            "{:?}",
+            m.warnings
+        );
+        assert!(
+            m.warnings.iter().any(|w| w.contains("modelo")),
+            "{:?}",
+            m.warnings
+        );
+        assert!(
+            m.warnings.iter().any(|w| w.contains("gráfico")),
+            "{:?}",
+            m.warnings
+        );
+
+        // KiCad 5 legacy root and malformed files
+        let legacy = r#"(module "Legacy" (layer F.Cu) (pad "1" smd rect (at 0 0) (size 1 1)))"#;
+        let l = import_mod(legacy, "fallback").unwrap();
+        assert_eq!(l.name, "Legacy");
+        assert_eq!(l.pads.len(), 1);
+        assert!(import_mod("(not_a_footprint)", "x").is_err());
+        assert!(import_mod("", "x").is_err());
+    }
+
+    #[test]
+    fn importa_kicad_sym_com_simbolos_pinos_e_glifo_sugerido() {
+        let text = r#"(kicad_symbol_lib (version 20241209) (generator kicad_symbol_editor)
+  (symbol "Device:R" (property "Reference" "R" (at 0 0 0)) (property "Value" "R" (at 0 0 0))
+    (symbol "R_0_1" (rectangle (start -1 -2) (end 1 2) (stroke (width 0.2)) (fill (type none))))
+    (symbol "R_1_1"
+      (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))
+      (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2"))))
+  (symbol "Amplifier_Operational:LM358" (property "Reference" "U" (at 0 0 0)) (property "Value" "LM358" (at 0 0 0))
+    (symbol "LM358_1_1"
+      (pin input line (at -5 2 0) (length 1.27) (name "IN+") (number "3"))
+      (pin output line (at 5 0 0) (length 1.27) (name "OUT") (number "1"))))
+)"#;
+        let syms = import_sym(text, "Device").unwrap();
+        assert_eq!(syms.len(), 2);
+        assert_eq!(syms[0].name, "R");
+        assert_eq!(syms[0].reference, "R");
+        assert_eq!(syms[0].glyph, Symbol::Resistor);
+        assert_eq!(syms[0].pins.len(), 2);
+        // outer pins are numbered 1/2 but nested inner symbol pins are counted once each
+        assert!(syms[0].warnings.is_empty(), "{:?}", syms[0].warnings);
+        assert_eq!(syms[1].name, "LM358");
+        assert_eq!(syms[1].value, "LM358");
+        assert_eq!(syms[1].glyph, Symbol::Ic);
+        assert_eq!(syms[1].pins.len(), 2);
+        assert!(
+            syms[1].pins.contains(&"3:IN+".to_string()),
+            "{:?}",
+            syms[1].pins
+        );
+        assert!(
+            syms[1].warnings.iter().any(|w| w.contains("pino")),
+            "{:?}",
+            syms[1].warnings
+        );
+        assert!(import_sym("(kicad_pcb)", "x").is_err());
+        assert!(import_sym("(kicad_symbol_lib)", "x").is_err());
     }
 }

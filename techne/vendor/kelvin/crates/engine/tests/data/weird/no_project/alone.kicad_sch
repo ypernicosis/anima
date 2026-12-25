@@ -1,0 +1,26 @@
+(kicad_sch
+	(version 20250114)
+	(generator "eeschema")
+	(generator_version "9.0")
+	(uuid "00000000-0000-4000-8000-000000000001")
+	(paper "A4")
+	(lib_symbols
+		(symbol "w:P"
+			(property "Reference" "J" (at 0 0 0))
+			(property "Value" "P" (at 0 0 0))
+			(symbol "P_1_1"
+				(pin passive line (at 0 0 0) (length 2.54) (name "1") (number "1"))
+			)
+		)
+	)
+	(global_label "VBUS" (shape input) (at 50.8 50.8 180) (uuid "00000000-0000-4000-8000-000000000002"))
+	(symbol
+		(lib_id "w:P")
+		(at 50.8 50.8 0)
+		(unit 1)
+		(uuid "00000000-0000-4000-8000-000000000003")
+		(property "Reference" "J1" (at 50.8 48 0))
+		(property "Value" "P" (at 50.8 53 0))
+		(instances (project "" (path "/00000000-0000-4000-8000-000000000001" (reference "J1") (unit 1))))
+	)
+)

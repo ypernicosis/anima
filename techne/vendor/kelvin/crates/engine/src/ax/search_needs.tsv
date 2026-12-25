@@ -1,0 +1,50 @@
+create a new project from this folder	project.new	project.from_template	project.templates
+place a symbol on the schematic	symbol.place	symbol.place_unit	schematic.annotate
+add a net label to a wire	label.add	wire.add	junction.add
+draw a wire between two pins	wire.add	wire.connect	board.add_track
+assign a footprint to a symbol	symbol.assign_footprints	symbol.auto_assign_footprints	footprint.candidates
+set the board outline with a rectangle	board.add_rectangle	board.add_polygon	board.add_arc
+add a copper zone pour	board.add_zone	zone.fill	board.add_zone_similar
+add a keepout rule area	board.add_rule_area	board_item.convert_to_rule_area	board.generate_rule_areas
+route a track between two pads	board.route	board.add_track	board.route_selected_anchors
+autoroute the whole board	board.autoroute	board.autoroute_selected	board.merge_autorouted
+add a via	board.add_via	route.place_via	board.stitch_vias
+route a differential pair	board.route_diff_pair	board.route	board.add_track
+stitch vias along the zone edge	board.stitch_vias	board.add_via	zone.fill
+refill the zone fills	zone.fill	zone.fill_dirty	zone.fill_selected
+unroute a net	board.unroute_selected	board.unroute_segment	board.route
+delete these tracks and vias	board.delete_items	item.delete	board_item.delete
+move a footprint	item.move	board_item.move_exact	footprint_item.move
+rotate a part ninety degrees	item.rotate	board_item.rotate	footprint_item.rotate
+flip a footprint to the back side	board_item.flip	footprint_item.flip	item.mirror
+duplicate a footprint	board_item.duplicate	item.duplicate	footprint.duplicate
+make an array of copies	board_item.create_array	item.duplicate	board_item.duplicate
+group parts together	board_item.group	board_group.set	board_item.add_to_group
+lock a part in place	board_item.lock	footprint.set_properties
+change a track width	board_item.change_track_width	board_item.set_track_via_properties	board.add_track
+set the minimum clearance rule	constraints.set	board_defaults.set	drc_severities.set
+set the custom design rules text	custom_rules.set	drc_rules.set	custom_rules.check
+merge net classes	net_classes.merge	net_classes.set	netclass.assign
+assign nets to a net class	netclass.assign	board.netclass_assignment	schematic.netclass_assignment
+run DRC and list the violations	drc.report	drc.markers	board.inspect_violation
+run ERC on the schematic	erc.report	erc.markers	schematic.annotate
+exclude a DRC violation	drc.exclude	erc.exclude	drc.include
+search the symbol libraries for a part	library.search	library.list	library.items
+show one library symbol with its pins	library.item	library.items	lib_symbol.pin_table
+list the libraries with their paths	library.list	library.items
+add text to the board silkscreen	board.add_text	board.add_text_box	lib_text.add
+add a mounting hole footprint	board.place_footprint	footprint.new	footprint.import
+place a footprint from a library	board.place_footprint	board.place_footprints
+edit a footprint field value	board.edit_footprint_fields	footprint.edit_fields	field.set
+set a symbol field value	field.set	schematic.update_symbol_fields	board.edit_footprint_fields
+annotate the schematic references	schematic.annotate	schematic_annotation.set	annotation.check
+add a junction where wires cross	junction.add	wire.add	label.add
+mark a pin as no connect	no_connect.add	junction.add	wire.add
+add a bus entry	bus_entry.add	bus.add	bus_aliases.set
+set the sheet page number	sheet.set_page_number	schematic.set_page_settings	board.set_page_settings
+measure the distance between two items	board.measure	board.inspect_clearance	board.inspect_constraints
+inspect the clearance at a pad	board.inspect_clearance	board.inspect_constraints	board.net_inspector
+check the constraints of a net	board.inspect_constraints	board.inspect_clearance	constraints.set
+set the default via size	board_defaults.set	constraints.set	net_classes.merge
+list the filled polygons of a zone	zone.fill	board.add_zone	zone.merge_filled
+convert a shape to a rule area	board_item.convert_to_rule_area	board.add_rule_area	board.generate_rule_areas

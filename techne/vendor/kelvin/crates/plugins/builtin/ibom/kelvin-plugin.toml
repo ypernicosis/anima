@@ -1,0 +1,21 @@
+id = "ibom"
+name = "Interactive Assembly BOM"
+version = "1.0.0"
+description = "One offline HTML page for hand assembly and bring-up: part search, pin-1 marks, front and back views and soldered checkboxes."
+runtime = "js"
+entry = "index.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "files.write"]
+
+[[params]]
+name = "file"
+kind = "string"
+label = "Output file"
+description = "Inside the project. Empty writes <board>-bom.html"
+default = ""
+
+[[params]]
+name = "tracks"
+kind = "bool"
+label = "Draw tracks and zones"
+default = false

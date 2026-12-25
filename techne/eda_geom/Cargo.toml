@@ -1,0 +1,10 @@
+[package]
+name = "techne_eda_geom"
+version = "0.1.0"
+description = "Geometria inteira (nm) e índice espacial para o Techne EDA"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[lints]

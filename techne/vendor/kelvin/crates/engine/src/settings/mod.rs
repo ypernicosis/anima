@@ -1,0 +1,32 @@
+pub mod app_settings;
+pub mod app_settings_params;
+pub mod bom_settings;
+pub mod builtin_color_themes;
+pub mod color4d;
+pub mod color_settings;
+pub mod color_settings_table;
+pub mod common_settings;
+pub mod bitmap2cmp_settings;
+pub mod cvpcb_settings;
+pub mod eda_3d_viewer_settings;
+pub mod eeschema_settings;
+pub mod footprint_editor_settings;
+pub mod gerbview_settings;
+pub mod grid_settings;
+pub mod json_settings;
+pub mod kicad_settings;
+pub mod layer_id;
+pub mod layer_ids;
+pub mod layer_settings_utils;
+pub mod maintenance;
+pub mod params;
+pub mod pcb_calculator_settings;
+pub mod pcbnew_settings;
+pub mod pl_editor_settings;
+pub mod session_values;
+pub mod settings_manager;
+pub mod symbol_editor_settings;
+pub mod toolbar_settings;
+
+#[cfg(test)]
+mod tests;

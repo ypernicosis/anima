@@ -1,0 +1,42 @@
+id = "blender"
+name = "Open in Blender"
+version = "1.0.0"
+description = "Exports the board as glTF or pcb3d and opens Blender with a studio floor, three area lights and a framed camera, or renders a still without a window."
+runtime = "js"
+entry = "index.js"
+mounts = ["palette", "panel", "mcp"]
+permissions = ["board.read", "files.write", "programs.open"]
+
+[[params]]
+name = "format"
+kind = "choice"
+choices = ["glTF", "pcb3d"]
+description = "pcb3d needs the pcb2blender add-on in Blender"
+default = "glTF"
+
+[[params]]
+name = "look"
+kind = "choice"
+choices = ["Porcelain", "Dark", "Warm"]
+default = "Porcelain"
+
+[[params]]
+name = "open"
+kind = "bool"
+label = "Open Blender"
+description = "An MCP run opens Blender only when it passes open: true"
+default = true
+
+[[params]]
+name = "render"
+kind = "bool"
+label = "Render a still"
+description = "Renders a glTF still with Cycles on the processor, without your Blender add-ons or settings"
+default = false
+
+[[params]]
+name = "samples"
+kind = "int"
+default = 32
+min = 1
+max = 4096

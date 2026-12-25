@@ -1,0 +1,12 @@
+order a pizza	none
+frobnicate the widget	none
+make me a sandwich	none
+wash the car	none
+play some jazz	none
+book a flight tomorrow	none
+set drill size	constraints.set net_classes.merge board.set_pad_properties
+change the clearance	constraints.set net_classes.merge board.set_pad_properties
+change the track width	board_item.change_track_width net_classes.merge constraints.set
+change the text	board.edit_footprint_fields board.edit_text_and_graphics schematic.edit_text_and_graphics
+route the nets	board.autoroute board.route
+zone.fil	corrected:zone.fill

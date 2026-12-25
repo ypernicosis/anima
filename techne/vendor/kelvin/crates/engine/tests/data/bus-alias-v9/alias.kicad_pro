@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "filename": "alias.kicad_pro",
+    "version": 3
+  },
+  "schematic": {
+    "legacy_lib_dir": "",
+    "legacy_lib_list": []
+  },
+  "sheets": [
+    [
+      "6c5d1f0e-3b2a-4c1d-9e8f-0a1b2c3d4e5f",
+      "Root"
+    ],
+    [
+      "7d6e2f1a-4c3b-4d2e-8f9a-1b2c3d4e5f60",
+      "Sub"
+    ]
+  ]
+}

@@ -1,0 +1,40 @@
+(kicad_sch
+	(version 20250114)
+	(generator "eeschema")
+	(generator_version "9.0")
+	(uuid "66666666-6666-4666-8666-666666666666")
+	(paper "A4")
+	(lib_symbols
+		(symbol "t:R"
+			(symbol "R_1_1"
+				(pin passive line
+					(at 0 3.81 270)
+					(length 1.27)
+					(name "~")
+					(number "1")
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "t:R")
+		(at 50.8 50.8 0)
+		(unit 1)
+		(uuid "77777777-7777-4777-8777-777777777777")
+		(property "Reference" "R2"
+			(at 50.8 45.72 0)
+		)
+		(property "Value" "1k"
+			(at 50.8 55.88 0)
+		)
+		(instances
+			(project "root"
+				(path "/11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333"
+					(reference "R2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(embedded_fonts no)
+)

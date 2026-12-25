@@ -24,7 +24,7 @@ arquivo pode ser aberto por qualquer versão futura que entenda o `kind`; o
 | `.ttext` | texto | Markdown + metadados |
 | `.tbook` | livro | capítulos, autor, sinopse |
 | `.taudio` | áudio | sessão (faixas, clipes, fades, ganho, BPM, marcadores) ou o antigo corte/beat |
-| `.tcinema` | cinema | pacote `techne.tcinema/2`: `Comp` (camadas motion, keyframes com curva/resposta, efeitos) + `export` (codec/bitrate/resolução), `stages3d` (`Stage3D`: fontes `.tmodel`/`.glb`/`.gltf`/OBJ, trilhas de objeto/câmera/luz, actions), `anim2d` (`Animation2D`: fonte `.storyboard`/`.clip`/PSD/imagem, fps, holds/loop/papéis, onion/light table) e `edit` (`NleTimeline`: faixas, clipes, transições, cor). Campos novos são opcionais: `.tcinema` antigo e `.comp.json` continuam abrindo |
+| `.tcinema` | cinema | pacote `techne.tcinema/2`: `Comp` (camadas motion, keyframes com curva/resposta, efeitos) + `export` (codec/bitrate/resolução), `stages3d` (`Stage3D`: fontes `.tmodel`/`.glb`/`.gltf`/OBJ, trilhas de objeto/câmera/luz, ossos/skinning, shape keys, actions), `anim2d` (`Animation2D`: fonte `.storyboard`/`.clip`/PSD/imagem — convertível em `.storyboard` editável —, fps, holds/loop/papéis, onion/light table) e `edit` (`NleTimeline`: faixas, clipes, transições, cor). Campos novos são opcionais: `.tcinema` antigo e `.comp.json` continuam abrindo |
 | `.tmodel` | 3D | a cena da modelagem: objetos, transforms, pilha de modificadores, materiais, arrays de vértices/faces e chaves de transform (`interp` linear/ease/constant/bezier com `ease` Bézier opcional) (JSON legível) |
 | `.tanima` | projeto 3D | projeto da Engine de jogos (`anima.projeto` v1): nome, cena principal, cenas, `assets_dir`, gravidade e `meta` |
 | `.tcena` | cena 3D | cena da Engine de jogos (`anima.cena` v1): nós, transform, primitivas, câmera, luzes, colisão, corpo e `meta`. Também é a extensão do documento de cidade cinemática (`techne.tcena`); o `format` distingue os dois |
@@ -45,11 +45,12 @@ Implementado e testado neste repositório:
 | **Adobe / PhotoCraft** | `.psd`/`.psb` → storyboard em camadas | PNG/SVG/PDF pelas exportações de imagem; MP4/MOV/WebM pelo cinema |
 | **Clip Studio Paint** | `.clip` → storyboard em camadas | PNG/SVG pelos quadros |
 | **WordCraft / Word** | `.docx`, `.odt` → nota Markdown; `.md`/`.txt`/`.html` | `.docx`/`.epub`/`.pdf` pelo Scriptorium; `.ttext`/`.tbook` |
-| **KiCad** | `.kicad_pcb` KiCad 6–10 (`version` até `20260206`): pegadas, pads (número, rede, forma retângulo/arredondado/oval/círculo, furo THT/NPTH, rotação), trilhas F.Cu/B.Cu, vias passantes, contorno por `gr_rect`/`gr_line`/`gr_poly`/`gr_arc`/`gr_circle` em `Edge.Cuts`, origem; zonas, gráficos, textos, dimensões, grupos, camadas internas, arcos e vias cegas ficam **preservados** (re-emitidos) e listados na cobertura | `.kicad_pcb` KiCad 10 (`version 20260206`, `generator "techne"`), Gerber X2 (F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts), Excellon `furos.drl`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json`, `FABRICACAO.md` em `Dev/fabricacao/<slug>/` |
+| **`.teda`** | **Techne EDA** | projeto nativo Techne EDA v1.0.0: zip determinístico com JSON canônico, coordenadas em nanômetros inteiros (`Nm` = `i64`), ângulos `Angle` (1e-4°), documentos (`project.json`, `board.json`, `schematic.json`, `sheets/*.json`, `libraries/*`, `edits/board.json`, `rules.json`, `assembly.json`, `simulation.json`), manifest com sha256/bytes/kind, `source/` imutável, `preserved/`, `history/` deduplicado por hash, `derived/`; edições tipadas versionadas no histórico; CLI `teda` (`new/info/verify/commit/log/extract/diff/restore`), `teda-kicad` (`import-project`/`export-project` + inspect/normalize), `teda-edit`, `teda-check`, `techne-render`; ver seção abaixo e [PARIDADE_TECHNE_EDA.md](PARIDADE_TECHNE_EDA.md) |
+| **KiCad** | `.kicad_pcb` KiCad 6–10 (`version` até `20260206`): pegadas, pads (número, rede, forma retângulo/arredondado/oval/círculo, furo THT/NPTH, rotação), trilhas F.Cu/B.Cu, vias passantes, contorno por `gr_rect`/`gr_line`/`gr_poly`/`gr_arc`/`gr_circle` em `Edge.Cuts`, origem; zonas, gráficos, textos, dimensões, grupos, camadas internas, arcos e vias cegas ficam **preservados** (re-emitidos) e listados na cobertura; lê `.kicad_mod`/`.kicad_sym` como biblioteca aproximada, Gerber X2/RS-274X e Excellon produzidos pelo app | `.kicad_pcb` KiCad 10 (`version 20260206`, `generator "techne"`), Gerber X2 (F.Cu, B.Cu, F.Mask, B.Mask, F.SilkS, B.SilkS, Edge.Cuts — seda simplificada), Excellon `furos.drl`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json`, `FABRICACAO.md`, `ibom.html` opcional, `Dev/historico/*.json` e (verificação) `Dev/relatorio-verificacao.md`; o visualizador Gerber relê o pacote e confere contra a netlist |
 | **Altium / Proteus** | — (formatos binários proprietários) | Gerber X2 + Excellon + BOM/posição para fabricação, netlist CSV e SPICE; KiCad como ponte |
 | **ngspice / LTspice / Proteus** | — | `.cir` SPICE |
 | **Godot 4 (texto)** | `project.godot`, `.tscn`, `.tres` → `.tanima`/`.tcena`/`.tmat`; `.gd`, `.glb` e demais assets copiados; `.res` binário opaco | `.tscn`, `.tres`, `project.godot` e assets (detalhes e limites em [GODOT.md](GODOT.md)) |
-| **SolidCraft / Blender / CAD** | OBJ na modelagem (e `.clip`/PSD na pintura) | OBJ e STL da cena avaliada; o `.tmodel` guarda a cena inteira |
+| **SolidCraft / Blender / CAD** | OBJ/glTF/GLB (incluindo skins e morph targets no cinema) na modelagem; `.clip`/PSD na pintura | OBJ e STL da cena avaliada; o `.tmodel` guarda a cena inteira; o palco 3D com rig/morph/animação vive no `.tcinema` |
 | **Sistemas de áudio** | WAV/RF64/AIFF (leitura direta), MP3/FLAC/OGG/M4A/AAC/Opus (ffmpeg) | WAV 16/24/float 32 (mix, stems, corte), MP3 |
 | **Vídeo** | MP4/MOV/MKV/WebM/AVI/M4V | MP4 H.264 pelo ffmpeg |
 | **Imagem** | PNG/JPG/JPEG/WebP/GIF/SVG | PNG/SVG |
@@ -58,6 +59,56 @@ O que ainda depende de uma ponte externa está marcado assim de propósito: o
 techne não finge ler formatos binários que não implementa. Para Altium e
 Proteus, Gerber + CSV + SPICE são o caminho universal; para Adobe e Clip
 Studio, o PSD/CLIP entram e os quadros saem em PNG/SVG/PDF.
+
+## `.teda` — projeto nativo do Techne EDA
+
+O `.teda` é um zip determinístico (ordem fixa, `stored`, sem relógio) com JSON
+canônico (chaves ordenadas), coordenadas em nanômetros inteiros e histórico
+endereçado por hash. Ele é a **fonte da verdade**; os formatos KiCad são
+projeções/importações e os originais importados ficam intactos em `source/`.
+
+```
+manifest.json          formato, versão, min_reader, lista de arquivos (bytes/sha256/kind)
+project.json           nome, gerador, origem, cobertura, import (pro/kicad_pcb/schematics/libraries)
+board.json             resumo tipado da placa em nm (camadas, redes, pegadas, pads, trilhas, arcos, vias, zonas, desenhos)
+schematic.json         resumo tipado do esquema (símbolos, fios/buses, rótulos, folhas, junções, no-connect, lib_symbols)
+sheets/*.json          resumos das demais folhas hierárquicas
+libraries/...          resumos de pegadas/símbolos locais (o original fica em source/)
+edits/board.json       edições tipadas sobre a placa preservada: { schema: "techne.teda.board_edits/1", edits: [BoardEdit...] }
+history/index.json     linha do tempo (hash, pai, rótulo, autor, tempo lógico)
+history/<hash>.json    snapshot canônico dos documentos (inclui edits/board.json) — restauração por hash
+source/...             originais imutáveis (projeto, placa, folhas, regras, bibliotecas, fp-lib-table/sym-lib-table, .kicad_prl/.kicad_wks e modelos SPICE/IBIS; caminhos reais, inclusive espaços/acentos)
+derived/...            derivados/caches (por exemplo relatórios DRC/ERC, renders), nunca fonte da verdade
+```
+
+- **`edits/board.json`**: lista ordenada de operações tipadas —
+  `move_footprint { reference, x_nm, y_nm, rotation_deg? }`,
+  `set_footprint_value { reference, value }`, `add_net { name }`,
+  `add_track { layer, start_nm, end_nm, width_nm, net? }` e
+  `add_via { at_nm, diameter_nm, drill_nm, net? }`. O `.teda` guarda a origem
+  imutável + a receita de edição; o texto KiCad atual é sempre regenerado pelo
+  engine Kelvin de forma **determinística** (UUIDs UUIDv5 para itens novos e
+  `Kiid::with_scene_ids` para UUIDs gerados na carga), então render, DRC/ERC,
+  exportação e diff são reprodutíveis. `edits/board.json` entra nos snapshots
+  de `history/`; restaurar uma revisão restaura também as edições.
+- **Edição**: `teda-edit apply <entrada.teda> <ops.json> [--out saida.teda]`
+  valida e aplica de forma transacional (se qualquer operação falhar, nada
+  muda), registra revisão e grava atomicamente; `teda-edit board` materializa
+  o `.kicad_pcb` atual (com edições); `teda-edit show` inspeciona as edições.
+- **Compatibilidade**: `teda-kicad import-project` importa `.kicad_pro` +
+  `.kicad_pcb` + `.kicad_sch` + `.kicad_dru` + bibliotecas locais; a mesma
+  pasta de um `.teda` pode ser exportada de volta. Sem edições, `export-project`
+  reexporta os bytes de `source/` (roundtrip byte a byte); com edições, a placa
+  exportada vem do modelo `source/ + edits/board.json` e os demais arquivos
+  continuam sendo os originais. `--normalize` relê/reescreve pelo engine.
+- **Render/checagem**: `techne-render` gera PNG de placa (GPU wgpu/Kelvin,
+  fallback CPU tiny-skia automático, ou `--backend cpu`) e de folha
+  esquemática; `techne-render teda`/`teda-sch` aplicam as edições antes de
+  desenhar. `teda-check teda` aplica as edições antes do DRC; `teda-check pcb`
+  e `teda-check sch` retornam DRC/ERC estruturado (paridade com o CLI Kelvin).
+- **Camadas/versões**: v1.0.0, leitura compatível via `semver`/`min_reader`;
+  documentos desconhecidos são preservados como blobs; caminhos são
+  neutralizados contra traversal; escrita atômica (`fsync` + rename).
 
 ## Engine de jogos 3D (motor)
 
@@ -110,11 +161,11 @@ resposta, marcadores e o projeto unificado ficam no `.tcinema`. O `.tcinema`
 compatibilidade, um JSON plano antigo. O `.storyboard` do visual guarda os
 desenhos e seus holds (`duration` em quadros) lidos pela animação 2D.
 
-O dev usa a ideia do KiCad (schematic → netlist → PCB, pads/trilhas/vias, DRC,
-Gerber). A modelagem reescreve a arquitetura do Blender (data-blocks, BMesh,
-depsgraph, modificadores, operadores, contexto) em Rust original — nada de
-código GPL do Blender ou do KiCad foi copiado. O estudo completo está em
-[MODELAGEM.md](MODELAGEM.md).
+A área Techne EDA do dev usa a ideia do KiCad (schematic → netlist → PCB,
+pads/trilhas/vias, DRC, Gerber). A modelagem reescreve a arquitetura do
+Blender (data-blocks, BMesh, depsgraph, modificadores, operadores, contexto)
+em Rust original — nada de código GPL do Blender ou do KiCad foi copiado. O
+estudo completo está em [MODELAGEM.md](MODELAGEM.md).
 
 ## Renda
 

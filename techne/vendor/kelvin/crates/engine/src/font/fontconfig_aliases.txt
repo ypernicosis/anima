@@ -1,0 +1,261 @@
+default	Helvetica LT Std	Helvetica
+default	Nimbus Sans L	Helvetica
+default	Nimbus Sans	Helvetica
+default	TeX Gyre Heros	Helvetica
+default	Nimbus Sans Narrow	Helvetica Narrow
+default	TeX Gyre Heros Cn	Helvetica Narrow
+default	Nimbus Roman No9 L	Times
+default	Nimbus Roman	Times
+default	TeX Gyre Termes	Times
+accept	Courier Std	Courier
+default	Nimbus Mono L	Courier
+default	Nimbus Mono	Courier
+default	Nimbus Mono PS	Courier
+default	TeX Gyre Cursor	Courier
+default	Avant Garde	ITC Avant Garde Gothic
+default	URW Gothic L	ITC Avant Garde Gothic
+default	URW Gothic	ITC Avant Garde Gothic
+default	TeX Gyre Adventor	ITC Avant Garde Gothic
+default	Bookman	ITC Bookman
+default	URW Bookman L	ITC Bookman
+default	Bookman URW	ITC Bookman
+default	URW Bookman	ITC Bookman
+default	TeX Gyre Bonum	ITC Bookman
+default	Bookman Old Style	ITC Bookman
+default	Zapf Chancery	ITC Zapf Chancery
+default	URW Chancery L	ITC Zapf Chancery
+default	Chancery URW	ITC Zapf Chancery
+default	Z003	ITC Zapf Chancery
+default	TeX Gyre Chorus	ITC Zapf Chancery
+default	URW Palladio L	Palatino
+default	Palladio URW	Palatino
+default	P052	Palatino
+default	TeX Gyre Pagella	Palatino
+default	Palatino Linotype	Palatino
+default	Century Schoolbook L	New Century Schoolbook
+default	Century SchoolBook URW	New Century Schoolbook
+default	C059	New Century Schoolbook
+default	TeX Gyre Schola	New Century Schoolbook
+default	Century Schoolbook	New Century Schoolbook
+default	Arimo	Arial
+default	Liberation Sans	Arial
+default	Liberation Sans Narrow	Arial Narrow
+default	Albany	Arial
+default	Albany AMT	Arial
+default	Tinos	Times New Roman
+default	Liberation Serif	Times New Roman
+default	Thorndale	Times New Roman
+default	Thorndale AMT	Times New Roman
+default	Cousine	Courier New
+default	Liberation Mono	Courier New
+default	Cumberland	Courier New
+default	Cumberland AMT	Courier New
+default	Gelasio	Georgia
+default	Caladea	Cambria
+default	Carlito	Calibri
+default	SymbolNeu	Symbol
+default	Helvetica	Arial
+default	Helvetica Narrow	Arial Narrow
+default	Times	Times New Roman
+default	Courier	Courier New
+default	Arial	Helvetica
+default	Arial Narrow	Helvetica Narrow
+default	Times New Roman	Times
+default	Courier New	Courier
+accept	Helvetica	Helvetica LT Std
+accept	Helvetica	TeX Gyre Heros
+accept	Helvetica Narrow	TeX Gyre Heros Cn
+accept	Times	TeX Gyre Termes
+accept	Courier	TeX Gyre Cursor
+accept	Courier	Courier Std
+accept	ITC Avant Garde Gothic	TeX Gyre Adventor
+accept	ITC Bookman	Bookman Old Style|TeX Gyre Bonum
+accept	ITC Zapf Chancery	TeX Gyre Chorus
+accept	Palatino	Palatino Linotype|TeX Gyre Pagella
+accept	New Century Schoolbook	Century Schoolbook|TeX Gyre Schola
+accept	Arial	Arimo|Liberation Sans|Albany|Albany AMT
+accept	Arial Narrow	Liberation Sans Narrow
+accept	Times New Roman	Tinos|Liberation Serif|Thorndale|Thorndale AMT
+accept	Courier New	Cousine|Liberation Mono|Cumberland|Cumberland AMT
+accept	Georgia	Gelasio
+accept	Cambria	Caladea
+accept	Calibri	Carlito
+accept	Symbol	SymbolNeu
+default	Nazli	serif
+default	Lotoos	serif
+default	Mitra	serif
+default	Ferdosi	serif
+default	Badr	serif
+default	Zar	serif
+default	Titr	serif
+default	Jadid	serif
+default	Kochi Mincho	serif
+default	AR PL SungtiL GB	serif
+default	AR PL Mingti2L Big5	serif
+default	ＭＳ 明朝	serif
+default	NanumMyeongjo	serif
+default	UnBatang	serif
+default	Baekmuk Batang	serif
+default	MgOpen Canonica	serif
+default	Sazanami Mincho	serif
+default	AR PL ZenKai Uni	serif
+default	ZYSong18030	serif
+default	FreeSerif	serif
+default	SimSun	serif
+default	Arshia	sans-serif
+default	Elham	sans-serif
+default	Farnaz	sans-serif
+default	Nasim	sans-serif
+default	Sina	sans-serif
+default	Roya	sans-serif
+default	Koodak	sans-serif
+default	Terafik	sans-serif
+default	Kochi Gothic	sans-serif
+default	AR PL KaitiM GB	sans-serif
+default	AR PL KaitiM Big5	sans-serif
+default	ＭＳ ゴシック	sans-serif
+default	NanumGothic	sans-serif
+default	UnDotum	sans-serif
+default	Baekmuk Dotum	sans-serif
+default	MgOpen Modata	sans-serif
+default	Sazanami Gothic	sans-serif
+default	AR PL ShanHeiSun Uni	sans-serif
+default	ZYSong18030	sans-serif
+default	FreeSans	sans-serif
+default	NSimSun	monospace
+default	ZYSong18030	monospace
+default	NanumGothicCoding	monospace
+default	FreeMono	monospace
+default	Homa	fantasy
+default	Kamran	fantasy
+default	Fantezi	fantasy
+default	Tabassom	fantasy
+default	IranNastaliq	cursive
+default	Nafees Nastaleeq	cursive
+default	Noto Sans Arabic UI	system-ui
+default	Noto Sans Bengali UI	system-ui
+default	Noto Sans Devanagari UI	system-ui
+default	Noto Sans Gujarati UI	system-ui
+default	Noto Sans Gurmukhi UI	system-ui
+default	Noto Sans Kannada UI	system-ui
+default	Noto Sans Khmer UI	system-ui
+default	Noto Sans Lao UI	system-ui
+default	Noto Sans Malayalam UI	system-ui
+default	Noto Sans Myanmar UI	system-ui
+default	Noto Sans Oriya UI	system-ui
+default	Noto Sans Sinhala UI	system-ui
+default	Noto Sans Tamil UI	system-ui
+default	Noto Sans Telugu UI	system-ui
+default	Noto Sans Thai UI	system-ui
+default	Leelawadee UI	system-ui
+default	Nirmala UI	system-ui
+default	Yu Gothic UI	system-ui
+default	Meiryo UI	system-ui
+default	MS UI Gothic	system-ui
+default	Khmer UI	system-ui
+default	Lao UI	system-ui
+default	Microsoft JhengHei UI	system-ui
+default	Microsoft YaHei UI	system-ui
+default	Noto Color Emoji	emoji
+default	Apple Color Emoji	emoji
+default	Segoe UI Emoji	emoji
+default	Twitter Color Emoji	emoji
+default	EmojiOne Mozilla	emoji
+default	Emoji Two	emoji
+default	JoyPixels	emoji
+default	Emoji One	emoji
+default	Noto Emoji	emoji
+default	Android Emoji	emoji
+default	XITS Math	math
+default	STIX Two Math	math
+default	Cambria Math	math
+default	Latin Modern Math	math
+default	Minion Math	math
+default	Lucida Math	math
+default	Asana Math	math
+default	Bitstream Vera Serif	serif
+default	Cambria	serif
+default	Constantia	serif
+default	DejaVu Serif	serif
+default	Elephant	serif
+default	Garamond	serif
+default	Georgia	serif
+default	Liberation Serif	serif
+default	Luxi Serif	serif
+default	MS Serif	serif
+default	Nimbus Roman No9 L	serif
+default	Nimbus Roman	serif
+default	Palatino Linotype	serif
+default	Thorndale AMT	serif
+default	Thorndale	serif
+default	Times New Roman	serif
+default	Times	serif
+default	Albany AMT	sans-serif
+default	Albany	sans-serif
+default	Arial Unicode MS	sans-serif
+default	Arial	sans-serif
+default	Bitstream Vera Sans	sans-serif
+default	Britannic	sans-serif
+default	Calibri	sans-serif
+default	Candara	sans-serif
+default	Century Gothic	sans-serif
+default	Corbel	sans-serif
+default	DejaVu Sans	sans-serif
+default	Helvetica LT Std	sans-serif
+default	Helvetica	sans-serif
+default	Haettenschweiler	sans-serif
+default	Liberation Sans	sans-serif
+default	MS Sans Serif	sans-serif
+default	Nimbus Sans L	sans-serif
+default	Nimbus Sans	sans-serif
+default	Luxi Sans	sans-serif
+default	Tahoma	sans-serif
+default	Trebuchet MS	sans-serif
+default	Twentieth Century	sans-serif
+default	Verdana	sans-serif
+default	Andale Mono	monospace
+default	Bitstream Vera Sans Mono	monospace
+default	Consolas	monospace
+default	Courier New	monospace
+default	Courier Std	monospace
+default	Courier	monospace
+default	Cumberland AMT	monospace
+default	Cumberland	monospace
+default	DejaVu Sans Mono	monospace
+default	Fixedsys	monospace
+default	Inconsolata	monospace
+default	Liberation Mono	monospace
+default	Luxi Mono	monospace
+default	Nimbus Mono L	monospace
+default	Nimbus Mono	monospace
+default	Nimbus Mono PS	monospace
+default	Terminal	monospace
+default	Bauhaus Std	fantasy
+default	Cooper Std	fantasy
+default	Copperplate Gothic Std	fantasy
+default	Impact	fantasy
+default	Comic Sans MS	cursive
+default	ITC Zapf Chancery Std	cursive
+default	Zapfino	cursive
+default	Adwaita Sans	system-ui
+default	Cantarell	system-ui
+default	Noto Sans UI	system-ui
+default	Segoe UI	system-ui
+default	Segoe UI Historic	system-ui
+default	Segoe UI Symbol	system-ui
+append-sans-serif
+prefer	emoji	Noto Color Emoji|Apple Color Emoji|Segoe UI Emoji|Twitter Color Emoji|EmojiOne Mozilla|Emoji Two|JoyPixels|Emoji One|Noto Emoji|Android Emoji
+prefer	math	XITS Math|STIX Two Math|Cambria Math|Latin Modern Math|Minion Math|Lucida Math|Asana Math
+prefer	serif	Noto Serif|DejaVu Serif|Times New Roman|Thorndale AMT|Luxi Serif|Nimbus Roman No9 L|Nimbus Roman|Times
+prefer	sans-serif	Noto Sans|DejaVu Sans|Verdana|Arial|Albany AMT|Luxi Sans|Nimbus Sans L|Nimbus Sans|Helvetica|Lucida Sans Unicode|BPG Glaho International|Tahoma
+prefer	monospace	Noto Sans Mono|DejaVu Sans Mono|Inconsolata|Andale Mono|Courier New|Cumberland AMT|Luxi Mono|Nimbus Mono L|Nimbus Mono|Nimbus Mono PS|Courier
+prefer	fantasy	Impact|Copperplate Gothic Std|Cooper Std|Bauhaus Std
+prefer	cursive	ITC Zapf Chancery Std|Zapfino|Comic Sans MS
+prefer	system-ui	Adwaita Sans|Cantarell|Noto Sans UI|Segoe UI|Segoe UI Historic|Segoe UI Symbol
+prefer	serif	Artsounk|BPG UTF8 M|Kinnari|Norasi|Frank Ruehl|Dror|JG LaoTimes|Saysettha Unicode|Pigiarniq|B Davat|B Compset|Kacst-Qr|Urdu Nastaliq Unicode|Raghindi|Mukti Narrow|malayalam|Sampige|padmaa|Hapax Berbère|MS Mincho|SimSun|PMingLiu|WenQuanYi Zen Hei|WenQuanYi Bitmap Song|AR PL ShanHeiSun Uni|AR PL New Sung|ZYSong18030|HanyiSong|Hiragino Mincho ProN|Songti SC|Songti TC|SimSong|MgOpen Canonica|Sazanami Mincho|IPAMonaMincho|IPAMincho|Kochi Mincho|AR PL SungtiL GB|AR PL Mingti2L Big5|AR PL Zenkai Uni|ＭＳ 明朝|ZYSong18030|NanumMyeongjo|UnBatang|Baekmuk Batang|AppleMyungjo|KacstQura|Frank Ruehl CLM|Lohit Bengali|Lohit Gujarati|Lohit Hindi|Lohit Marathi|Lohit Maithili|Lohit Kashmiri|Lohit Konkani|Lohit Nepali|Lohit Sindhi|Lohit Punjabi|Lohit Tamil|Rachana|Lohit Malayalam|Lohit Kannada|Lohit Telugu|Lohit Odia|LKLUG
+prefer	sans-serif	Nachlieli|Lucida Sans Unicode|Yudit Unicode|Kerkis|ArmNet Helvetica|Artsounk|BPG UTF8 M|Waree|Loma|Garuda|Umpush|Saysettha Unicode|JG Lao Old Arial|GF Zemen Unicode|Pigiarniq|B Davat|B Compset|Kacst-Qr|Urdu Nastaliq Unicode|Raghindi|Mukti Narrow|malayalam|Sampige|padmaa|Hapax Berbère|MS Gothic|UmePlus P Gothic|Microsoft YaHei|Microsoft JhengHei|WenQuanYi Zen Hei|WenQuanYi Bitmap Song|AR PL ShanHeiSun Uni|AR PL New Sung|Hiragino Sans|PingFang SC|PingFang TC|PingFang HK|Hiragino Sans CNS|Hiragino Sans GB|MgOpen Modata|VL Gothic|IPAMonaGothic|IPAGothic|Sazanami Gothic|Kochi Gothic|AR PL KaitiM GB|AR PL KaitiM Big5|AR PL ShanHeiSun Uni|AR PL SungtiL GB|AR PL Mingti2L Big5|ＭＳ ゴシック|ZYSong18030|TSCu_Paranar|NanumGothic|UnDotum|Baekmuk Dotum|Baekmuk Gulim|Apple SD Gothic Neo|KacstQura|Lohit Bengali|Lohit Gujarati|Lohit Hindi|Lohit Marathi|Lohit Maithili|Lohit Kashmiri|Lohit Konkani|Lohit Nepali|Lohit Sindhi|Lohit Punjabi|Lohit Tamil|Meera|Lohit Malayalam|Lohit Kannada|Lohit Telugu|Lohit Odia|LKLUG
+prefer	monospace	Miriam Mono|VL Gothic|IPAMonaGothic|IPAGothic|Sazanami Gothic|Kochi Gothic|AR PL KaitiM GB|MS Gothic|UmePlus Gothic|NSimSun|MingLiu|AR PL ShanHeiSun Uni|AR PL New Sung Mono|HanyiSong|AR PL SungtiL GB|AR PL Mingti2L Big5|ZYSong18030|NanumGothicCoding|NanumGothic|UnDotum|Baekmuk Dotum|Baekmuk Gulim|TlwgTypo|TlwgTypist|TlwgTypewriter|TlwgMono|Hasida|GF Zemen Unicode|Hapax Berbère|Lohit Bengali|Lohit Gujarati|Lohit Hindi|Lohit Marathi|Lohit Maithili|Lohit Kashmiri|Lohit Konkani|Lohit Nepali|Lohit Sindhi|Lohit Punjabi|Lohit Tamil|Meera|Lohit Malayalam|Lohit Kannada|Lohit Telugu|Lohit Odia|LKLUG
+prefer	system-ui	Noto Sans Arabic UI|Noto Sans Bengali UI|Noto Sans Devanagari UI|Noto Sans Gujarati UI|Noto Sans Gurmukhi UI|Noto Sans Kannada UI|Noto Sans Khmer UI|Noto Sans Lao UI|Noto Sans Malayalam UI|Noto Sans Myanmar UI|Noto Sans Oriya UI|Noto Sans Sinhala UI|Noto Sans Tamil UI|Noto Sans Telugu UI|Noto Sans Thai UI|Leelawadee UI|Nirmala UI|Yu Gothic UI|Meiryo UI|MS UI Gothic|Khmer UI|Lao UI|Microsoft YaHei UI|Microsoft JhengHei UI
+prefer	serif	FreeSerif|Code2000|Code2001
+prefer	sans-serif	FreeSans|Arial Unicode MS|Arial Unicode|Code2000|Code2001
+prefer	monospace	FreeMono

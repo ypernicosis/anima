@@ -1,0 +1,246 @@
+// Port of KiCad 10.0.8 common/api/api_server.cpp (KICAD_API_SERVER::handleApiEvent) and common/api/api_handler.cpp
+// (API_HANDLER::Handle, with registerHandler and tryUnpack of include/api/api_handler.h).
+
+use kelvin_engine::core::{Call, Engine};
+use kelvin_engine::kiid::Kiid;
+use prost::Message;
+
+use crate::common::CommonHandler;
+use crate::kiapi::common::{ApiRequest, ApiResponse, ApiResponseHeader, ApiResponseStatus, ApiStatusCode};
+use crate::pcb::{EditorView, PcbHandler};
+use crate::sch::SchHandler;
+use crate::utils::{pack_any, unpack_any};
+
+pub type ApiResult = Result<ApiResponse, ApiResponseStatus>;
+pub type SaveGate = fn(&mut Engine, Option<serde_json::Value>) -> Result<(), String>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Discards {
+    Document,
+    TextVariables,
+}
+
+pub fn request_bytes<M: prost::Name>(token: &str, client_name: &str, message: &M) -> Vec<u8> {
+    let header = Some(crate::kiapi::common::ApiRequestHeader { kicad_token: token.to_owned(), client_name: client_name.to_owned() });
+    ApiRequest { header, message: Some(pack_any(message)) }.encode_to_vec()
+}
+
+pub fn response_status_code(bytes: &[u8]) -> Option<i32> {
+    ApiResponse::decode(bytes).ok()?.status.map(|status| status.status)
+}
+
+pub fn response_message<M: prost::Name + Default>(bytes: &[u8]) -> Option<M> {
+    unpack_any(&ApiResponse::decode(bytes).ok()?.message?)
+}
+
+pub fn status(code: ApiStatusCode, message: impl Into<String>) -> ApiResponseStatus {
+    ApiResponseStatus { status: code as i32, error_message: message.into() }
+}
+
+pub fn unhandled() -> ApiResponseStatus {
+    status(ApiStatusCode::AsUnhandled, "")
+}
+
+pub fn bad_request(message: impl Into<String>) -> ApiResponseStatus {
+    status(ApiStatusCode::AsBadRequest, message)
+}
+
+pub fn failure_bytes(token: &str, error: ApiResponseStatus) -> Vec<u8> {
+    ApiResponse { header: Some(ApiResponseHeader { kicad_token: token.to_owned() }), status: Some(error), message: None }.encode_to_vec()
+}
+
+pub fn busy_response(token: &str) -> Vec<u8> {
+    failure_bytes(token, status(ApiStatusCode::AsBusy, "Kelvin is busy and did not answer in 30 s; try again"))
+}
+
+pub fn run<Req, Resp>(request: &ApiRequest, handler: impl FnOnce(&str, Req) -> Result<Resp, ApiResponseStatus>) -> ApiResult
+where
+    Req: prost::Name + Default,
+    Resp: prost::Name,
+{
+    let Some(unpacked) = request.message.as_ref().and_then(unpack_any::<Req>) else {
+        let message = format!("could not unpack message of type {} from request", Req::full_name());
+        return Ok(ApiResponse { status: Some(bad_request(message)), ..Default::default() });
+    };
+    let client = request.header.as_ref().map_or("", |header| header.client_name.as_str());
+    let response = handler(client, unpacked)?;
+    Ok(ApiResponse { status: Some(status(ApiStatusCode::AsOk, "")), message: Some(pack_any(&response)), ..Default::default() })
+}
+
+pub struct ApiServer {
+    token: String,
+    pub engine: Engine,
+    common: CommonHandler,
+    pcb: Option<PcbHandler>,
+    sch: Option<SchHandler>,
+}
+
+impl ApiServer {
+    pub fn new(engine: Engine) -> ApiServer {
+        let pcb = engine.design().board.is_some().then(PcbHandler::new);
+        let sch = engine.design().schematic.is_some().then(SchHandler::new);
+        ApiServer { token: Kiid::random().to_string(), engine, common: CommonHandler::new(), pcb, sch }
+    }
+
+    pub fn for_session(engine: &Engine, token: &str) -> ApiServer {
+        let mut pcb = engine.design().board.is_some().then(PcbHandler::new);
+        if let Some(pcb) = &mut pcb {
+            pcb.keep_reverted = true;
+        }
+        let sch = engine.design().schematic.is_some().then(SchHandler::new);
+        ApiServer { token: token.to_owned(), engine: Engine::empty(), common: CommonHandler::new(), pcb, sch }
+    }
+
+    pub fn set_save_gate(&mut self, gate: SaveGate) {
+        if let Some(pcb) = &mut self.pcb {
+            pcb.save_gate = Some(gate);
+        }
+    }
+
+    pub fn stage_call(&mut self, connection: u64, client: &str, call: Call) -> bool {
+        let Some(pcb) = self.pcb.as_mut() else { return false };
+        pcb.stage_call(connection, client, call);
+        true
+    }
+
+    pub fn connection_closed(&mut self, connection: u64) {
+        if let Some(pcb) = &mut self.pcb {
+            pcb.connection_closed(connection);
+        }
+        if let Some(sch) = &mut self.sch {
+            sch.connection_closed(connection);
+        }
+    }
+
+    pub fn set_selection(&mut self, ids: Vec<Kiid>) {
+        if let Some(pcb) = self.pcb.as_mut() {
+            pcb.set_selection(ids);
+        }
+    }
+
+    pub fn selection(&self) -> Vec<Kiid> {
+        self.pcb.as_ref().map(PcbHandler::selection).unwrap_or_default()
+    }
+
+    pub fn set_view(&mut self, view: EditorView) {
+        if let Some(pcb) = self.pcb.as_mut() {
+            pcb.set_view(view);
+        }
+    }
+
+    pub fn view(&self) -> Option<EditorView> {
+        self.pcb.as_ref().and_then(PcbHandler::view)
+    }
+
+    pub fn take_reverted(&mut self) -> Option<Engine> {
+        self.pcb.as_mut().and_then(|pcb| pcb.reverted.take())
+    }
+
+    pub fn discards(&self, bytes: &[u8]) -> Option<Discards> {
+        let request = ApiRequest::decode(bytes).ok()?;
+        let token = request.header.as_ref().map_or("", |header| header.kicad_token.as_str());
+        if !token.is_empty() && token != self.token {
+            return None;
+        }
+        let message = request.message.as_ref()?;
+        match message.type_url.rsplit_once('/')?.1 {
+            "kiapi.common.commands.RevertDocument" => Some(Discards::Document),
+            "kiapi.common.commands.SetTextVariables" => {
+                let request = unpack_any::<crate::kiapi::common::commands::SetTextVariables>(message)?;
+                (request.merge_mode() == crate::kiapi::common::types::MapMergeMode::MmmReplace).then_some(Discards::TextVariables)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn staged_calls(&self) -> usize {
+        self.pcb.as_ref().map_or(0, PcbHandler::staged_calls)
+    }
+
+    pub fn handle_with(&mut self, engine: &mut Engine, connection: u64, bytes: &[u8]) -> Vec<u8> {
+        self.answer_with(engine, |server| server.handle(connection, bytes))
+    }
+
+    pub(crate) fn answer_with(&mut self, engine: &mut Engine, answer: impl FnOnce(&mut ApiServer) -> Vec<u8>) -> Vec<u8> {
+        std::mem::swap(&mut self.engine, engine);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(self)));
+        std::mem::swap(&mut self.engine, engine);
+        match result {
+            Ok(reply) => reply,
+            Err(payload) => {
+                let text = payload
+                    .downcast_ref::<&str>()
+                    .map_or_else(|| payload.downcast_ref::<String>().cloned().unwrap_or_else(|| "unknown".to_owned()), std::string::ToString::to_string);
+                eprintln!("kelvin: the API handler panicked: {text}");
+                failure_bytes(&self.token, bad_request(format!("internal error in the API server: {text}; the request had no effect")))
+            }
+        }
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn board_uuid(&self) -> Option<Kiid> {
+        self.pcb.as_ref().map(|pcb| pcb.board_uuid)
+    }
+
+    pub fn handle(&mut self, connection: u64, bytes: &[u8]) -> Vec<u8> {
+        let header = Some(ApiResponseHeader { kicad_token: self.token.clone() });
+        let Ok(request) = ApiRequest::decode(bytes) else {
+            let response = ApiResponse { header, status: Some(bad_request("request could not be parsed")), message: None };
+            return response.encode_to_vec();
+        };
+        let token = request.header.as_ref().map_or("", |header| header.kicad_token.as_str());
+        if !token.is_empty() && token != self.token {
+            let message = "the provided kicad_token did not match this KiCad instance's token";
+            let response = ApiResponse { header, status: Some(status(ApiStatusCode::AsTokenMismatch, message)), message: None };
+            return response.encode_to_vec();
+        }
+        let result = self.dispatch(connection, &request);
+        let response = match result {
+            Ok(mut response) => {
+                response.header = header;
+                response
+            }
+            Err(mut error) => {
+                if error.status == ApiStatusCode::AsUnhandled as i32 {
+                    let url = request.message.as_ref().map_or("", |message| message.type_url.as_str());
+                    let type_name = url.rsplit_once('/').map_or("<unparseable Any>", |(_, name)| name);
+                    error.error_message = format!("no handler available for request of type {type_name}");
+                }
+                ApiResponse { header, status: Some(error), message: None }
+            }
+        };
+        response.encode_to_vec()
+    }
+
+    fn dispatch(&mut self, connection: u64, request: &ApiRequest) -> ApiResult {
+        let Some(message) = &request.message else {
+            return Err(bad_request("request has no inner message"));
+        };
+        let Some((_, type_name)) = message.type_url.rsplit_once('/') else {
+            return Err(bad_request("could not parse inner message type"));
+        };
+        let mut result = self.common.handle(&type_name, request, &mut self.engine);
+        if is_unhandled(&result)
+            && let Some(pcb) = &mut self.pcb
+        {
+            result = pcb.handle(&type_name, request, &mut self.engine, connection);
+        }
+        if is_unhandled(&result)
+            && let Some(sch) = &mut self.sch
+        {
+            result = sch.handle(&type_name, request, &mut self.engine, connection);
+        }
+        result.unwrap_or_else(|| Err(unhandled()))
+    }
+}
+
+fn is_unhandled(result: &Option<ApiResult>) -> bool {
+    match result {
+        None => true,
+        Some(Err(error)) => error.status == ApiStatusCode::AsUnhandled as i32,
+        Some(Ok(_)) => false,
+    }
+}

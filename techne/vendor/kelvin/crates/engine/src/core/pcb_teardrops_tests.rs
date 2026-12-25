@@ -1,0 +1,372 @@
+use serde_json::json;
+
+use super::pcb_tests::{board, call};
+use super::*;
+
+const PARAMETERS: &str = "(teardrops (best_length_ratio 0.5) (max_length 1) (best_width_ratio 1) (max_width 2) (curved_edges no) (filter_ratio 0.9) (enabled yes) (allow_two_segments yes) (prefer_zone_connections yes))";
+const VIA: &str = "dddddddd-0000-4000-8000-000000000001";
+const TRACK: &str = "dddddddd-0000-4000-8000-000000000002";
+const FAR_VIA: &str = "dddddddd-0000-4000-8000-000000000003";
+const FAR_TRACK: &str = "dddddddd-0000-4000-8000-000000000004";
+const LEFT: &str = "dddddddd-0000-4000-8000-000000000010";
+const RIGHT: &str = "dddddddd-0000-4000-8000-000000000011";
+const UP: &str = "dddddddd-0000-4000-8000-000000000012";
+
+fn via(id: &str, x: f64, y: f64) -> String {
+    format!("(via (at {x} {y}) (size 1) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"N1\") {PARAMETERS} (uuid \"{id}\"))")
+}
+
+fn track(id: &str, x: f64, y: f64) -> String {
+    format!("(segment (start {x} {y}) (end {} {y}) (width 0.2) (layer \"F.Cu\") (net \"N1\") (uuid \"{id}\"))", x + 5.0)
+}
+
+fn add(engine: &mut Engine, text: String) {
+    engine.apply_batch(&[call("item.add", json!({ "document": "b.kicad_pcb", "text": text }))]).unwrap();
+}
+
+fn teardrops(engine: &Engine) -> Vec<crate::pcb::zone::Zone> {
+    engine.design().pcb().zones.iter().filter(|zone| zone.is_teardrop_area()).map(|zone| (**zone).clone()).collect()
+}
+
+fn two_pairs() -> Engine {
+    let mut engine = board("teardrop-edit", "");
+    add(&mut engine, via(VIA, 10.0, 10.0));
+    add(&mut engine, track(TRACK, 10.0, 10.0));
+    add(&mut engine, via(FAR_VIA, 60.0, 60.0));
+    add(&mut engine, track(FAR_TRACK, 60.0, 60.0));
+    engine
+}
+
+fn arm(id: &str, from: (f64, f64), to: (f64, f64)) -> String {
+    format!("(segment (start {} {}) (end {} {}) (width 0.4) (layer \"F.Cu\") (net \"N1\") (uuid \"{id}\"))", from.0, from.1, to.0, to.1)
+}
+
+fn split_t() -> Engine {
+    let mut engine = super::pcb_tests::board_with_project("t-fourth-arm", "");
+    add(&mut engine, arm(LEFT, (5.0, 10.0), (10.0, 10.0)));
+    add(&mut engine, arm(RIGHT, (10.0, 10.0), (15.0, 10.0)));
+    add(&mut engine, arm(UP, (10.0, 6.0), (10.0, 10.0)));
+    engine.apply_batch(&[call("board.edit_teardrops", json!({ "action": "add", "t_junctions": true }))]).unwrap();
+    engine
+}
+
+fn copper_teardrops(engine: &Engine) -> Vec<crate::pcb::zone::Zone> {
+    teardrops(engine).into_iter().filter(|zone| zone.is_on_copper_layer()).collect()
+}
+
+fn bare_t(name: &str) -> Engine {
+    let mut engine = super::pcb_tests::board_with_project(name, "");
+    add(&mut engine, arm(LEFT, (5.0, 10.0), (10.0, 10.0)));
+    add(&mut engine, arm(RIGHT, (10.0, 10.0), (15.0, 10.0)));
+    add(&mut engine, arm(UP, (10.0, 6.0), (10.0, 10.0)));
+    engine
+}
+
+fn enable_t_junctions() -> Call {
+    call("board.edit_teardrops", json!({ "action": "add", "t_junctions": true }))
+}
+
+fn pad_footprint(id: u32, at: (f64, f64), shape: &str, size: f64, net: &str) -> String {
+    let (footprint, first, second, pad) = (format!("eeeeeeee-0000-4000-8000-{id:012x}"), format!("eeeeeeee-0000-4000-8000-{:012x}", id + 1), format!("eeeeeeee-0000-4000-8000-{:012x}", id + 2), format!("eeeeeeee-0000-4000-8000-{:012x}", id + 3));
+    format!(
+        "(footprint \"R\" (layer \"F.Cu\") (uuid \"{footprint}\") (at {} {}) (property \"Reference\" \"R{id}\" (at 0 -2 0) (layer \"F.Fab\") (uuid \"{first}\") (effects (font (size 1 1) (thickness 0.15)))) (property \"Value\" \"1k\" (at 0 2 0) (layer \"F.Fab\") (uuid \"{second}\") (effects (font (size 1 1) (thickness 0.15)))) (pad \"1\" smd {shape} (at 0 0) (size {size} {size}) (layers \"F.Cu\" \"F.Mask\") (net \"{net}\") (uuid \"{pad}\")))",
+        at.0, at.1
+    )
+}
+
+#[test]
+fn moving_a_via_rebuilds_only_its_teardrop_and_undo_restores_it() {
+    let mut engine = two_pairs();
+    let before = teardrops(&engine);
+    let ids = |zones: &[crate::pcb::zone::Zone]| zones.iter().map(|zone| zone.uuid).collect::<Vec<_>>();
+    engine.apply_batch(&[call("item.move", json!({ "ids": [VIA], "dx": 0, "dy": 100_000 }))]).unwrap();
+    let after = teardrops(&engine);
+    assert_eq!(ids(&before), ids(&after));
+    let changed: Vec<_> = before.iter().zip(&after).filter(|(old, new)| old != new).collect();
+    assert_eq!(changed.len(), 1, "only the teardrop of the moved via changes");
+    engine.undo().unwrap();
+    assert_eq!(teardrops(&engine), before);
+}
+
+#[test]
+fn deleting_a_track_removes_its_teardrop_and_keeps_the_other() {
+    let mut engine = two_pairs();
+    let before = teardrops(&engine);
+    engine.apply_batch(&[call("item.delete", json!({ "ids": [TRACK] }))]).unwrap();
+    let after = teardrops(&engine);
+    assert_eq!(after.len(), 1);
+    assert!(before.contains(&after[0]));
+}
+
+#[test]
+fn a_saved_t_junction_option_does_not_block_the_specified_action_but_an_explicit_one_does() {
+    let mut engine = super::pcb_tests::board_with_project("global-t-junction", "");
+    engine.apply_batch(&[call("board.edit_teardrops", json!({ "action": "add", "t_junctions": true }))]).unwrap();
+    engine.apply_batch(&[call("board.edit_teardrops", json!({ "action": "specified", "max_length": 2_500_000 }))]).unwrap();
+    assert!(engine.apply_batch(&[call("board.edit_teardrops", json!({ "action": "specified", "t_junctions": true }))]).is_err());
+    let page = engine.query("setup", &json!({ "page": "teardrops" })).unwrap();
+    assert_eq!(page["t_junction"]["enabled"], json!(true), "the first add switched the target on");
+    engine.apply_batch(&[call("board.edit_teardrops", json!({ "action": "remove" }))]).unwrap();
+    let page = engine.query("setup", &json!({ "page": "teardrops" })).unwrap();
+    assert_eq!(page["t_junction"]["enabled"], json!(false), "the implicit remove switched the target off through the saved option");
+}
+
+#[test]
+fn a_zone_fill_with_rules_that_do_not_compile_is_refused_and_changes_nothing() {
+    let dir = crate::test_ref::scratch("teardrop-broken-rules");
+    let file = dir.join("b.kicad_pcb");
+    std::fs::write(&file, crate::pcb::write_board(&crate::pcb::board::Board::default())).unwrap();
+    std::fs::write(dir.join("b.kicad_dru"), "(version 1)\n(rule \"tight\" (constraint clearance (min 5mm)))\n(rule \"broken\" (constraint clearance (min").unwrap();
+    let mut engine = Engine::open(&file).unwrap();
+    add(&mut engine, "(segment (start 10 10) (end 15 10) (width 0.2) (layer \"F.Cu\") (net 1) (uuid \"dddddddd-0000-4000-8000-0000000000b1\"))".to_string());
+    let before = engine.design().render(DocId::Board);
+    let error = engine.apply_batch(&[call("zone.fill", json!({}))]).unwrap_err().to_string();
+    assert!(error.contains("custom rules do not compile"), "{error}");
+    assert_eq!(engine.design().render(DocId::Board), before);
+    let background = engine.zone_fill_input().unwrap().run(&crate::progress_reporter::ProgressReporter::new(0));
+    assert!(background.unwrap_err().contains("custom rules do not compile"), "the background fill refuses too");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_zone_and_route_commands_that_refill_refuse_rules_that_do_not_compile_and_say_why() {
+    let dir = crate::test_ref::scratch("teardrop-broken-rules-callers");
+    let file = dir.join("b.kicad_pcb");
+    std::fs::write(&file, crate::pcb::write_board(&crate::pcb::board::Board::default())).unwrap();
+    std::fs::write(dir.join("b.kicad_dru"), "(version 1)\n(rule \"broken\" (constraint clearance (min").unwrap();
+    let mut engine = Engine::open(&file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let zone = "eeeeeeee-0000-4000-8000-0000000000a1";
+    add(&mut engine, format!("(zone (net 0) (net_name \"\") (layer \"F.Cu\") (uuid \"{zone}\") (hatch edge 0.5) (connect_pads (clearance 0.5)) (min_thickness 0.25) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5) (xy 0 5))))"));
+    let before = engine.design().render(DocId::Board);
+    let error = engine.apply_batch(&[call("zone.fill_selected", json!({ "zones": [zone] }))]).unwrap_err().to_string();
+    assert!(error.contains("custom rules do not compile"), "{error}");
+    assert_eq!(engine.design().render(DocId::Board), before);
+    let inputs = super::pcb_route::RouterInputs::of(engine.design(), engine.project.as_ref(), None, None);
+    let mut board = engine.design().pcb().clone();
+    let error = super::pcb_route_auto::planes::refill(&mut board, &inputs, &super::job::Job::default(), false).unwrap_err();
+    assert!(error.contains("custom rules do not compile"), "{error}");
+}
+
+#[test]
+fn deleting_a_square_pad_under_the_corner_of_a_diagonal_t_gives_the_fillets_of_a_board_that_never_had_it() {
+    const PAD: &str = "eeeeeeee-0000-4000-8000-000000000200";
+    let diagonal = |name: &str| {
+        let mut engine = super::pcb_tests::board_with_project(name, "");
+        add(&mut engine, arm(LEFT, (7.0, 13.0), (13.0, 7.0)));
+        add(&mut engine, format!("(segment (start 10 10) (end 13 13) (width 0.2) (layer \"F.Cu\") (net \"N1\") (uuid \"{UP}\"))"));
+        engine
+    };
+    let outlines = |engine: &Engine| {
+        let mut all: Vec<_> = copper_teardrops(engine).iter().map(|zone| (zone.uuid, zone.outline.clone())).collect();
+        all.sort_by_key(|(id, _)| *id);
+        all
+    };
+    let mut never = diagonal("t-square-pad-never");
+    never.apply_batch(&[enable_t_junctions()]).unwrap();
+    let mut engine = diagonal("t-square-pad");
+    add(&mut engine, pad_footprint(0x200, (9.05, 9.05), "rect", 2.0, "N1"));
+    engine.apply_batch(&[enable_t_junctions()]).unwrap();
+    engine.apply_batch(&[call("item.delete", json!({ "ids": [PAD] }))]).unwrap();
+    assert!(!copper_teardrops(&never).is_empty());
+    assert_eq!(outlines(&engine), outlines(&never), "with the pad gone the fillets are those of the board that never had it");
+    assert_the_teardrops_of_a_full_rebuild(&engine, None);
+}
+
+fn assert_the_teardrops_of_a_full_rebuild(engine: &Engine, rules: Option<&str>) {
+    let mut rebuilt = engine.design().pcb().clone();
+    let project = engine.project.as_ref().map_or_else(|| crate::project::project_file::ProjectFile::parse("{}").unwrap(), |project| project.file.clone());
+    let other_ids = foreign_ids(engine.design().reader_ids(DocId::Board), engine.design().pcb());
+    crate::pcb::zone_fill::update_board_teardrops(&mut rebuilt, std::path::Path::new("none.kicad_pcb"), &project, rules, "", &other_ids).unwrap();
+    free_teardrop_ids(&mut rebuilt, other_ids);
+    let full: Vec<_> = rebuilt.zones.iter().filter(|zone| zone.is_teardrop_area()).collect();
+    let incremental = teardrops(engine);
+    assert_eq!(full.len(), incremental.len());
+    for zone in full {
+        let found = incremental.iter().find(|other| other.uuid == zone.uuid).expect("the same teardrop ids");
+        assert_eq!(found.outline, zone.outline, "the outline of the incremental teardrop is the one of the full rebuild");
+        assert_eq!(found.priority, zone.priority);
+    }
+}
+
+fn near_the_first_via(engine: &Engine) -> Vec<crate::pcb::zone::Zone> {
+    teardrops(engine).into_iter().filter(|zone| zone.outline[0].points.iter().all(|point| point.x < 30_000_000)).collect()
+}
+
+fn teardrop_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("(zone") {
+        let start = from + at;
+        let mut depth = 0;
+        let mut end = start;
+        for (offset, character) in text[start..].char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + offset + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if text[start..end].contains("(teardrop") {
+            blocks.push(text[start..end].to_string());
+        }
+        from = end;
+    }
+    blocks
+}
+
+fn pair_batch(near: (&str, &str), far: (&str, &str)) -> Vec<Call> {
+    let add = |text: String| call("item.add", json!({ "document": "b.kicad_pcb", "text": text }));
+    vec![add(via(near.0, 10.0, 10.0)), add(track(near.1, 10.0, 10.0)), add(via(far.0, 60.0, 60.0)), add(track(far.1, 60.0, 60.0))]
+}
+
+#[test]
+fn two_translated_pairs_created_together_take_the_priorities_of_kicad_by_their_combined_ids() {
+    const LOW: (&str, &str) = ("dddddddd-0000-4000-8000-000000000001", "dddddddd-0000-4000-8000-000000000002");
+    const HIGH: (&str, &str) = ("dddddddd-0000-4000-8000-00000000000b", "dddddddd-0000-4000-8000-00000000000c");
+    let mut engine = board("teardrop-priorities", "");
+    engine.apply_batch(&pair_batch(LOW, HIGH)).unwrap();
+    let priorities = |engine: &Engine| {
+        let near = near_the_first_via(engine);
+        let far: Vec<_> = teardrops(engine).into_iter().filter(|zone| !near.contains(zone)).collect();
+        (near[0].priority, far[0].priority)
+    };
+    assert_eq!(priorities(&engine), (30000, 30001), "the pair with the lower combined id comes first (0x01 ^ 0x02 = 0x03 against 0x0b ^ 0x0c = 0x07)");
+    let mut swapped = board("teardrop-priorities-swapped", "");
+    swapped.apply_batch(&pair_batch(HIGH, LOW)).unwrap();
+    assert_eq!(priorities(&swapped), (30001, 30000), "the far pair now has the lower combined id");
+    let ids: Vec<Kiid> = near_the_first_via(&engine).iter().map(|zone| zone.uuid).collect();
+    let combined = Kiid::combine(&Kiid::parse(LOW.1).unwrap(), &Kiid::parse(LOW.0).unwrap());
+    assert_eq!(ids, vec![combined], "the id of a teardrop is the combination of the ids of its track and via");
+}
+
+const DWGS_LINE: &str = "(gr_line (start 20 20) (end 25 20) (stroke (width 0.1) (type default)) (layer \"Dwgs.User\") (uuid \"dddddddd-0000-4000-8000-0000000000a5\"))";
+
+#[test]
+fn the_teardrop_of_kicads_issue_24649_board_keeps_its_saved_bytes_when_a_dwgs_user_line_is_added() {
+    let reference = std::env::var("KELVIN_REF").expect("KELVIN_REF names the reference directory");
+    let source = std::path::PathBuf::from(reference).join("kicad/qa/data/pcbnew/issue24649.kicad_pcb");
+    let dir = crate::test_ref::scratch("teardrop-issue24649");
+    let file = dir.join("issue24649.kicad_pcb");
+    std::fs::copy(&source, &file).unwrap();
+    for extension in ["kicad_pro", "kicad_dru"] {
+        let companion = source.with_extension(extension);
+        if companion.exists() {
+            std::fs::copy(&companion, file.with_extension(extension)).unwrap();
+        }
+    }
+    let mut engine = Engine::open(&file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let before = teardrop_blocks(&crate::pcb::write_board(engine.design().pcb()));
+    assert!(!before.is_empty(), "the board holds the teardrop that the issue is about");
+    let line = "(gr_line (start 101 100) (end 105 100) (stroke (width 0.1) (type default)) (layer \"Dwgs.User\") (uuid \"dddddddd-0000-4000-8000-0000000000a6\"))";
+    engine.apply_batch(&[call("item.add", json!({ "document": "issue24649.kicad_pcb", "text": line }))]).unwrap();
+    assert_eq!(teardrop_blocks(&crate::pcb::write_board(engine.design().pcb())), before);
+}
+
+#[test]
+fn teardrops_that_board_delete_items_removed_stay_removed_until_their_owners_change() {
+    let mut engine = two_pairs();
+    assert_eq!(teardrops(&engine).len(), 2);
+    engine.apply_batch(&[call("board.delete_items", json!({ "teardrops": true }))]).unwrap();
+    assert!(teardrops(&engine).is_empty());
+    add(&mut engine, DWGS_LINE.to_string());
+    assert!(teardrops(&engine).is_empty(), "an unrelated edit does not bring them back");
+    engine.apply_batch(&[call("item.move", json!({ "ids": [VIA], "dx": 0, "dy": 100_000 }))]).unwrap();
+    assert_eq!(teardrops(&engine).len(), 1, "moving the via gives its teardrop again, as KiCad's commit does");
+}
+
+#[test]
+fn the_net_that_connectivity_gives_a_via_after_the_edit_is_the_net_of_its_teardrop() {
+    let mut engine = board("teardrop-propagated-net", "");
+    add(&mut engine, via(VIA, 10.0, 10.0));
+    add(&mut engine, track(TRACK, 10.0, 10.0));
+    add(&mut engine, "(segment (start 15 10) (end 60 10) (width 0.2) (layer \"F.Cu\") (net \"N1\") (uuid \"dddddddd-0000-4000-8000-0000000000e1\"))".to_string());
+    assert_eq!(teardrops(&engine).len(), 1);
+    add(&mut engine, pad_footprint(0x300, (60.0, 10.0), "circle", 0.9, "N2"));
+    let board = engine.design().pcb();
+    let via_net = board.tracks.iter().find_map(|track| match track {
+        crate::pcb::track::BoardTrack::Via(via) => Some(via.net),
+        _ => None,
+    });
+    let nets: Vec<i32> = teardrops(&engine).iter().map(|zone| zone.net).collect();
+    assert_eq!(nets, vec![via_net.unwrap()], "the teardrop follows the net of the via");
+    assert_eq!(board.net_name(via_net.unwrap()), "N2", "the pad propagated its net to the tracks and the via");
+}
+
+#[test]
+fn a_move_after_the_global_teardrop_command_in_the_same_batch_is_seen() {
+    let plain = "(via (at 10 10) (size 1) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"N1\") (uuid \"dddddddd-0000-4000-8000-000000000001\"))";
+    let batch = |moves: bool| {
+        let mut engine = super::pcb_tests::board_with_project("teardrop-batch-move", "");
+        add(&mut engine, plain.to_string());
+        add(&mut engine, track(TRACK, 10.0, 10.0));
+        let mut calls = vec![call("board.edit_teardrops", json!({ "action": "add", "vias": true }))];
+        if moves {
+            calls.push(call("item.move", json!({ "ids": [VIA], "dx": 0, "dy": 10_000_000 })));
+        }
+        engine.apply_batch(&calls).unwrap();
+        teardrops(&engine).len()
+    };
+    assert_eq!(batch(false), 1, "the via at the end of the track has a teardrop");
+    assert_eq!(batch(true), 0, "the via moved away from the track has none");
+}
+
+#[test]
+fn a_keepout_for_tracks_changes_the_fillets_of_a_t_and_leaves_an_ordinary_teardrop_as_kicad_does() {
+    let outlines = |engine: &Engine, near: bool| {
+        let mut all: Vec<_> = copper_teardrops(engine).into_iter().filter(|zone| zone.outline[0].points.iter().all(|point| (point.x < 20_000_000) == near)).map(|zone| (zone.uuid, zone.outline)).collect();
+        all.sort_by_key(|(id, _)| *id);
+        all
+    };
+    let keepout = |id: &str, x: f64, y: f64| format!("(zone (net 0) (net_name \"\") (layers \"F.Cu\") (uuid \"{id}\") (hatch edge 0.5) (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (polygon (pts (xy {x} {y}) (xy {} {y}) (xy {} {}) (xy {x} {}))))", x + 2.0, x + 2.0, y + 4.0, y + 4.0);
+    let mut engine = split_t();
+    add(&mut engine, via(VIA, 30.0, 30.0));
+    add(&mut engine, track(TRACK, 30.0, 30.0));
+    let (t_before, via_before) = (outlines(&engine, true), outlines(&engine, false));
+    assert_eq!((t_before.len(), via_before.len()), (2, 1));
+    add(&mut engine, keepout("dddddddd-0000-4000-8000-0000000000a1", 10.3, 8.0));
+    add(&mut engine, keepout("dddddddd-0000-4000-8000-0000000000a7", 30.7, 28.0));
+    assert_ne!(outlines(&engine, true), t_before, "a fillet that reaches the keepout is cut back or gone");
+    assert_eq!(outlines(&engine, false), via_before, "the teardrop of the via keeps its copper in the keepout: KiCad regenerates it only for its own copper");
+}
+
+#[test]
+fn turning_t_junctions_on_and_off_in_board_setup_updates_only_the_fillets_and_undo_restores_them() {
+    let mut engine = bare_t("t-setup-toggle");
+    add(&mut engine, via(VIA, 60.0, 60.0));
+    add(&mut engine, track(TRACK, 60.0, 60.0));
+    let before = crate::pcb::write_board(engine.design().pcb());
+    assert_eq!(teardrop_blocks(&before).len(), 1);
+    let toggle = |enabled: bool| call("teardrops.set", json!({ "t_junction": { "enabled": enabled } }));
+    engine.apply_batch(&[toggle(true)]).unwrap();
+    let enabled = crate::pcb::write_board(engine.design().pcb());
+    assert_eq!(teardrop_blocks(&enabled).len(), 3);
+    engine.apply_batch(&[toggle(false)]).unwrap();
+    assert_eq!(crate::pcb::write_board(engine.design().pcb()), before);
+    engine.undo().unwrap();
+    assert_eq!(crate::pcb::write_board(engine.design().pcb()), enabled);
+}
+
+#[test]
+fn reopening_a_t_and_editing_an_unrelated_drawing_does_not_duplicate_its_fillets() {
+    let made = split_t();
+    let dir = crate::test_ref::scratch("teardrop-loaded-t");
+    let file = dir.join("b.kicad_pcb");
+    let saved = crate::pcb::write_board(made.design().pcb());
+    assert_eq!(teardrop_blocks(&saved).len(), 2);
+    std::fs::write(&file, &saved).unwrap();
+    std::fs::write(dir.join("b.kicad_pro"), made.project.as_ref().unwrap().file.write()).unwrap();
+    let mut engine = Engine::open(&file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    add(&mut engine, DWGS_LINE.to_owned());
+    assert_eq!(teardrop_blocks(&crate::pcb::write_board(engine.design().pcb())), teardrop_blocks(&saved));
+    engine.apply_batch(&[call("teardrops.set", json!({ "t_junction": { "enabled": false } }))]).unwrap();
+    assert_eq!(teardrops(&engine).len(), 0);
+}
