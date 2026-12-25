@@ -308,7 +308,7 @@ fn main() -> eframe::Result {
     if let Some(mode) = open {
         let install = discover(mode);
         let file = file_arg;
-        // `--file` deriva o cofre do próprio arquivo (`.obsidian` acima, ou a
+        // `--file` deriva o cofre do próprio arquivo (`.anima` acima, ou a
         // pasta dele): um arquivo de outro cofre não é lembrado no cofre errado.
         let derived_vault = file.as_deref().and_then(anima_core::vault_of);
         let vault = derived_vault.or_else(|| cfg.last_vault.clone().filter(|p| p.is_dir()));
@@ -604,6 +604,13 @@ fn install_fonts(ctx: &egui::Context) {
         .entry(FontFamily::Proportional)
         .or_default()
         .insert(0, "inter".into());
+    // O log técnico usa a família monoespaçada; símbolos como "✗" não vêm na
+    // fonte padrão de código, então a Inter entra como fallback no fim.
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .push("inter".into());
     fonts.families.insert(
         FontFamily::Name("medium".into()),
         vec!["inter-medium".into(), "inter".into()],
@@ -899,6 +906,9 @@ fn paint_button(
 const UPDATE_LOG_MAX: usize = 2000;
 
 enum UpdateMsg {
+    /// Suíte localizada no disco: aparece no cabeçalho do modal mesmo se a
+    /// assinatura for recusada antes de montar o plano.
+    Suite(Suite),
     /// Suíte encontrada e plano conferido (assinatura + artefato): preenche
     /// `suite`, `total` e `version` no estado antes das linhas dos passos.
     Plano {
@@ -1425,6 +1435,7 @@ impl Anima {
                 fail(&tx, "suíte não encontrada no disco".into());
                 return;
             };
+            let _ = tx.send(UpdateMsg::Suite(suite.clone()));
             let _ = tx.send(UpdateMsg::Linha(format!(
                 "suíte em {} ({})",
                 suite.root.display(),
@@ -1480,12 +1491,14 @@ impl Anima {
 
     /// Consome o canal sem bloquear. Cada linha nova pede um repaint à thread.
     fn poll_update(&mut self, ctx: &egui::Context) {
+        let mut suite_encontrada: Option<Suite> = None;
         let mut plano: Option<(Suite, usize, Option<String>)> = None;
         let mut linhas = Vec::new();
         let mut fim: Option<Report> = None;
         if let Some(rx) = &self.update.rx {
             loop {
                 match rx.try_recv() {
+                    Ok(UpdateMsg::Suite(suite)) => suite_encontrada = Some(suite),
                     Ok(UpdateMsg::Plano {
                         suite,
                         total,
@@ -1512,6 +1525,9 @@ impl Anima {
             }
         }
 
+        if let Some(suite) = suite_encontrada {
+            self.update.suite = Some(suite);
+        }
         if let Some((suite, total, version)) = plano {
             self.update.suite = Some(suite);
             self.update.total = total;
@@ -2705,5 +2721,36 @@ mod tests {
         assert!(app.update.rx.is_none());
         assert!(matches!(&app.update.status, Some(Err(e)) if e.contains("recusada")));
         assert!(app.update.last.is_some());
+    }
+
+    #[test]
+    fn poll_update_mostra_suite_encontrada_mesmo_sem_plano() {
+        let ctx = egui::Context::default();
+        let mut app = anima_de_teste();
+        let (tx, rx) = mpsc::channel();
+        app.update.rx = Some(rx);
+        app.update.running = true;
+        app.update.open = true;
+
+        let suite = Suite {
+            layout: anima_core::update::Layout::Monorepo,
+            root: PathBuf::from("/tmp/suite-sem-assinatura"),
+        };
+        tx.send(UpdateMsg::Suite(suite.clone())).unwrap();
+        tx.send(UpdateMsg::Fim(Report {
+            ok: false,
+            steps: Vec::new(),
+            output: Vec::new(),
+            error: Some("atualização recusada: manifesto assinado ausente".into()),
+        }))
+        .unwrap();
+
+        app.poll_update(&ctx);
+        assert_eq!(app.update.suite.as_ref(), Some(&suite));
+        assert_eq!(app.update.total, 0);
+        assert!(!app.update.running);
+        assert!(
+            matches!(&app.update.status, Some(Err(e)) if e.contains("manifesto assinado ausente"))
+        );
     }
 }
