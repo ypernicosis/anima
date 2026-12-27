@@ -363,7 +363,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080.0, 700.0])
             .with_min_inner_size([900.0, 660.0])
-            .with_title("anima"),
+            .with_title("anima")
+            .with_app_id("anima"),
         ..Default::default()
     };
     eframe::run_native(

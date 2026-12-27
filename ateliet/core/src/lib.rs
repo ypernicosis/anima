@@ -17,6 +17,7 @@
 //! - `tracker`  — habits as notes, cadences, streaks and the vault's tasks
 
 pub mod canvas;
+pub mod webcanvas;
 pub mod capture;
 pub mod css_theme;
 pub mod mermaid;

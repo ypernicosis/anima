@@ -35,6 +35,16 @@ fn age_tree(path: &Path, days: u64) {
     age(path, days);
 }
 
+/// Layout da plataforma: macOS usa Library/, Linux usa XDG.
+#[cfg(target_os = "linux")]
+const CACHE_REL: &str = ".cache";
+#[cfg(not(target_os = "linux"))]
+const CACHE_REL: &str = "Library/Caches";
+#[cfg(target_os = "linux")]
+const LOG_REL: &str = ".local/state/anima";
+#[cfg(not(target_os = "linux"))]
+const LOG_REL: &str = "Library/Logs";
+
 struct Tree {
     _tmp: TempDir,
     root: PathBuf,
@@ -46,14 +56,14 @@ fn tree() -> Tree {
     let root = tmp.path().join("home");
     fs::create_dir_all(&root).unwrap();
 
-    write(&root.join("Library/Caches/velho/dados.bin"), 4096);
-    age(&root.join("Library/Caches/velho/dados.bin"), 21);
-    age(&root.join("Library/Caches/velho"), 21);
-    write(&root.join("Library/Caches/novo/dados.bin"), 1024);
+    write(&root.join(format!("{CACHE_REL}/velho/dados.bin")), 4096);
+    age(&root.join(format!("{CACHE_REL}/velho/dados.bin")), 21);
+    age(&root.join(format!("{CACHE_REL}/velho")), 21);
+    write(&root.join(format!("{CACHE_REL}/novo/dados.bin")), 1024);
 
-    write(&root.join("Library/Logs/antigo.log"), 512);
-    age(&root.join("Library/Logs/antigo.log"), 45);
-    write(&root.join("Library/Logs/recente.log"), 128);
+    write(&root.join(format!("{LOG_REL}/antigo.log")), 512);
+    age(&root.join(format!("{LOG_REL}/antigo.log")), 45);
+    write(&root.join(format!("{LOG_REL}/recente.log")), 128);
 
     Tree {
         log: tmp.path().join("clean.log"),
@@ -82,9 +92,15 @@ fn dry_run_then_now_on_a_temp_tree() {
     let stdout = String::from_utf8_lossy(&dry.stdout);
     assert!(stdout.contains("dry-run"), "{stdout}");
     assert!(stdout.contains("nada foi apagado"), "{stdout}");
-    assert!(stdout.contains("Library/Caches/velho") || stdout.contains("Library/Logs/antigo.log"));
-    assert!(tree.root.join("Library/Caches/velho/dados.bin").exists());
-    assert!(tree.root.join("Library/Logs/antigo.log").exists());
+    assert!(
+        stdout.contains(&format!("{CACHE_REL}/velho"))
+            || stdout.contains(&format!("{LOG_REL}/antigo.log"))
+    );
+    assert!(tree
+        .root
+        .join(format!("{CACHE_REL}/velho/dados.bin"))
+        .exists());
+    assert!(tree.root.join(format!("{LOG_REL}/antigo.log")).exists());
     let log = fs::read_to_string(&tree.log).unwrap();
     assert!(log.contains("mode=dry-run"), "{log}");
 
@@ -92,10 +108,10 @@ fn dry_run_then_now_on_a_temp_tree() {
     assert!(now.status.success(), "now falhou: {now:?}");
     let stdout = String::from_utf8_lossy(&now.stdout);
     assert!(stdout.contains("apagados: 2 itens"), "{stdout}");
-    assert!(!tree.root.join("Library/Caches/velho").exists());
-    assert!(!tree.root.join("Library/Logs/antigo.log").exists());
-    assert!(tree.root.join("Library/Caches/novo").exists());
-    assert!(tree.root.join("Library/Logs/recente.log").exists());
+    assert!(!tree.root.join(format!("{CACHE_REL}/velho")).exists());
+    assert!(!tree.root.join(format!("{LOG_REL}/antigo.log")).exists());
+    assert!(tree.root.join(format!("{CACHE_REL}/novo")).exists());
+    assert!(tree.root.join(format!("{LOG_REL}/recente.log")).exists());
 }
 
 #[test]
@@ -105,8 +121,8 @@ fn above_threshold_says_nothing_to_do() {
     assert!(blocked.status.success(), "{blocked:?}");
     let stdout = String::from_utf8_lossy(&blocked.stdout);
     assert!(stdout.contains("nada a fazer"), "{stdout}");
-    assert!(tree.root.join("Library/Caches/velho").exists());
-    assert!(tree.root.join("Library/Logs/antigo.log").exists());
+    assert!(tree.root.join(format!("{CACHE_REL}/velho")).exists());
+    assert!(tree.root.join(format!("{LOG_REL}/antigo.log")).exists());
 }
 
 #[test]
@@ -116,8 +132,8 @@ fn unknown_argument_is_rejected_before_touching_the_tree() {
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("argumento desconhecido"), "{stderr}");
-    assert!(tree.root.join("Library/Caches/velho").exists());
-    assert!(tree.root.join("Library/Logs/antigo.log").exists());
+    assert!(tree.root.join(format!("{CACHE_REL}/velho")).exists());
+    assert!(tree.root.join(format!("{LOG_REL}/antigo.log")).exists());
 }
 
 #[test]
@@ -127,8 +143,8 @@ fn dry_run_and_now_are_exclusive() {
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("não podem ser usados juntos"), "{stderr}");
-    assert!(tree.root.join("Library/Caches/velho").exists());
-    assert!(tree.root.join("Library/Logs/antigo.log").exists());
+    assert!(tree.root.join(format!("{CACHE_REL}/velho")).exists());
+    assert!(tree.root.join(format!("{LOG_REL}/antigo.log")).exists());
 }
 
 fn dev_tree() -> Tree {

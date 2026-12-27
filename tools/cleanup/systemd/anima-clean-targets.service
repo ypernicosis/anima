@@ -1,0 +1,12 @@
+[Unit]
+Description=anima-clean (anima-clean-targets)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/anima-clean --targets --now --log %h/.local/state/anima/anima-clean-targets.log
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+Nice=10
+IOSchedulingClass=idle

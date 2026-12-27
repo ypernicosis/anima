@@ -258,6 +258,12 @@ mod tests {
         fs::write(legacy.join("app.json"), r#"{"a":1}"#).unwrap();
         let old = fs::metadata(d.path()).unwrap().permissions();
         fs::set_permissions(d.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignora o bit de escrita: sem negação real, o teste não prova nada.
+        if fs::write(d.path().join(".probe"), b"x").is_ok() {
+            let _ = fs::remove_file(d.path().join(".probe"));
+            fs::set_permissions(d.path(), old).unwrap();
+            return;
+        }
         let dir = config_dir(d.path());
         fs::set_permissions(d.path(), old).unwrap();
         assert_eq!(dir, legacy);

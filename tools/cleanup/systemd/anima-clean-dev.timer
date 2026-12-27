@@ -1,0 +1,11 @@
+[Unit]
+Description=anima-clean (anima-clean-dev) a cada 15min
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+Unit=anima-clean-dev.service
+
+[Install]
+WantedBy=timers.target

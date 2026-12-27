@@ -37,6 +37,11 @@ pub enum Cmd {
     SendToJournal,
     NewQuadro,
     NewDrawing,
+    WebCanvas,
+    WebCanvasTidy,
+    WebCanvasSearch,
+    WebCanvasCopyTrail,
+    WebCanvasReopen,
     Align(crate::align::TextAlign),
     Video,
     ShowVideo,
@@ -93,6 +98,11 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::ReaderBesideNotes, "leitor:ler-ao-lado-das-notas", "Leitor: Ler ao lado das notas (ou fechar o leitor ao lado)"),
     (Cmd::NewQuadro, "quadro:new", "Novo quadro"),
     (Cmd::NewDrawing, "quadro:new-drawing", "Quadro: Novo desenho (Excalidraw)"),
+    (Cmd::WebCanvas, "webcanvas:open", "webcanvas: abrir ou criar…"),
+    (Cmd::WebCanvasTidy, "webcanvas:tidy", "webcanvas: arrumar as trilhas"),
+    (Cmd::WebCanvasSearch, "webcanvas:search", "webcanvas: buscar no canvas"),
+    (Cmd::WebCanvasCopyTrail, "webcanvas:copy-trail", "webcanvas: copiar trilha como markdown"),
+    (Cmd::WebCanvasReopen, "webcanvas:reopen-closed", "webcanvas: reabrir quadro fechado"),
     (Cmd::Align(crate::align::TextAlign::Left), "editor:align-left", "Texto: Alinhar à esquerda"),
     (Cmd::Align(crate::align::TextAlign::Justify), "editor:align-justify", "Texto: Justificar"),
     (Cmd::Align(crate::align::TextAlign::Center), "editor:align-center", "Texto: Centralizar"),
@@ -201,7 +211,7 @@ impl Group {
 pub fn group(c: Cmd) -> Group {
     match c {
         Cmd::ToggleMode | Cmd::Find | Cmd::Replace | Cmd::InsertTemplate | Cmd::NewFromTemplate | Cmd::Outline | Cmd::Backlinks | Cmd::ReplaceTemplates | Cmd::Align(_) => Group::Note,
-        Cmd::NewNote | Cmd::Save | Cmd::CloseTab | Cmd::Search | Cmd::Switcher | Cmd::Rename | Cmd::Delete | Cmd::NewQuadro | Cmd::NewDrawing | Cmd::Back | Cmd::Forward | Cmd::NextTab | Cmd::PrevTab => Group::File,
+        Cmd::NewNote | Cmd::Save | Cmd::CloseTab | Cmd::Search | Cmd::Switcher | Cmd::Rename | Cmd::Delete | Cmd::NewQuadro | Cmd::NewDrawing | Cmd::WebCanvas | Cmd::WebCanvasTidy | Cmd::WebCanvasSearch | Cmd::WebCanvasCopyTrail | Cmd::WebCanvasReopen | Cmd::Back | Cmd::Forward | Cmd::NextTab | Cmd::PrevTab => Group::File,
         Cmd::OpenDaily | Cmd::Calendar | Cmd::JournalMode | Cmd::TrackerMode | Cmd::SendToJournal => Group::Journal,
         Cmd::ReaderShelf | Cmd::ReaderBeside | Cmd::ReaderBesideNotes => Group::Reader,
         Cmd::Techne(_) => Group::Techne,
@@ -294,6 +304,26 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             let folder = app.active_path().map(|p| vault::parent(&p).to_string()).unwrap_or_default();
             app.new_quadro(&folder, matches!(c, Cmd::NewDrawing));
         }
+        Cmd::WebCanvas => {
+            app.ask = Some(crate::app::Ask {
+                title: "webcanvas".into(),
+                value: app.webcanvas_names().first().cloned().unwrap_or_else(|| "pesquisa".into()),
+                kind: crate::app::AskKind::WebCanvas,
+            });
+        }
+        Cmd::WebCanvasTidy | Cmd::WebCanvasSearch | Cmd::WebCanvasCopyTrail | Cmd::WebCanvasReopen => {
+            if app.active_webcanvas().is_none() {
+                app.open_webcanvas("pesquisa", true);
+            }
+            if let Some(w) = app.active_webcanvas() {
+                match c {
+                    Cmd::WebCanvasTidy => w.tidy(),
+                    Cmd::WebCanvasSearch => w.open_search(),
+                    Cmd::WebCanvasCopyTrail => w.copy_trail(ctx),
+                    _ => w.reopen_closed(),
+                }
+            }
+        }
         Cmd::Video => {
             #[cfg(target_os = "macos")]
             app.video.choose_source();
@@ -346,7 +376,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         }
         Cmd::OpenDaily => app.open_daily(ateliet_core::datefmt::today().date()),
         Cmd::Align(a) => {
-            if let Some(t) = app.tabs.get_mut(app.active).filter(|t| t.quadro.is_none()) {
+            if let Some(t) = app.tabs.get_mut(app.active).filter(|t| t.is_note()) {
                 crate::align::apply(ctx, t, a);
             }
         }
@@ -365,7 +395,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         }
         Cmd::Find | Cmd::Replace => {
             if !app.journal_mode {
-                if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.quadro.is_none() && t.reader.is_none()) {
+                if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.is_note()) {
                     if c == Cmd::Replace { tab.find.open_replace(); } else { tab.find.open(); }
                 }
             }

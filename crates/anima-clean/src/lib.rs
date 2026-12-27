@@ -1,4 +1,4 @@
-//! anima-clean — limpeza segura de disco no macOS.
+//! anima-clean — limpeza segura de disco no macOS e no Linux.
 //!
 //! O contrato: só age quando o volume livre cai ao limiar (2 GB por padrão),
 //! lista tudo antes de apagar, nunca sai do HOME do usuário e registra cada
@@ -51,8 +51,61 @@ pub const WORK_AGE_DAYS: u64 = 5;
 /// Quietude mínima de uma pasta `target/` do Cargo antes de virar candidata
 /// no modo `--targets`: 120 s sem atividade (mtime mais novo da árvore).
 pub const TARGET_QUIET_SECS: u64 = 120;
-/// Arquivo de pausa manual do modo `--targets`, relativo à raiz.
+/// Arquivo de pausa manual do modo `--targets`, relativo à raiz (macOS).
 pub const TARGETS_HOLD_REL: &str = "Library/Application Support/anima/clean-targets.hold";
+/// O mesmo, no Linux (XDG config sob a raiz).
+pub const TARGETS_HOLD_REL_LINUX: &str = ".config/anima/clean-targets.hold";
+
+/// Layout de diretórios da plataforma: onde moram caches, logs, lock e pausa.
+/// No Linux segue o XDG (relativo à raiz/HOME): `.cache`, `.config/anima`,
+/// `.local/state/anima`. Testes fixam a plataforma para não depender do host.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Platform {
+    Macos,
+    Linux,
+}
+
+impl Platform {
+    pub fn current() -> Platform {
+        if cfg!(target_os = "linux") {
+            Platform::Linux
+        } else {
+            Platform::Macos
+        }
+    }
+
+    fn cache_dir(self, root: &Path) -> PathBuf {
+        match self {
+            Platform::Macos => root.join("Library").join("Caches"),
+            Platform::Linux => root.join(".cache"),
+        }
+    }
+
+    fn state_dir(self, root: &Path) -> PathBuf {
+        match self {
+            Platform::Macos => root
+                .join("Library")
+                .join("Application Support")
+                .join("anima"),
+            Platform::Linux => root.join(".local").join("state").join("anima"),
+        }
+    }
+
+    fn hold_path(self, root: &Path) -> PathBuf {
+        match self {
+            Platform::Macos => root.join(TARGETS_HOLD_REL),
+            Platform::Linux => root.join(TARGETS_HOLD_REL_LINUX),
+        }
+    }
+
+    /// Pastas onde projetos (e seus `target/`) costumam morar.
+    fn project_bases(self) -> &'static [&'static str] {
+        match self {
+            Platform::Macos => &["Documents", "Developer"],
+            Platform::Linux => &["Documents", "Developer", "Projects", "projects", "dev"],
+        }
+    }
+}
 /// Nomes de processos que indicam build Rust em andamento.
 const BUILD_PROCESSES: [&str; 4] = ["cargo", "rustc", "clippy-driver", "rust-analyzer"];
 
@@ -139,6 +192,8 @@ pub struct Options {
     /// Só para teste: força o resultado de `build_process_active()` no modo
     /// `--targets` (o mesmo que `ScanConfig::force_build_active`).
     pub force_build_active: Option<bool>,
+    /// Layout de diretórios (macOS ou Linux/XDG).
+    pub platform: Platform,
 }
 
 /// De onde veio o candidato. O rótulo é o que aparece no relatório.
@@ -189,6 +244,7 @@ pub struct ScanConfig {
     /// Só para teste: força o resultado da checagem de build ativo.
     pub force_build_active: Option<bool>,
     pub protected: Vec<PathBuf>,
+    pub platform: Platform,
 }
 
 impl Default for ScanConfig {
@@ -201,6 +257,7 @@ impl Default for ScanConfig {
             target_quiet_secs: TARGET_QUIET_SECS,
             force_build_active: None,
             protected: Vec::new(),
+            platform: Platform::current(),
         }
     }
 }
@@ -301,19 +358,21 @@ pub fn free_bytes(path: &Path) -> Result<u64, Error> {
 /// Lista candidatos sob `root`. Não apaga nada.
 pub fn scan(root: &Path, config: &ScanConfig) -> Scan {
     let mut scan = Scan::default();
-    scan_caches(root, &mut scan);
-    scan_derived_data(root, &mut scan);
-    scan_logs(root, &mut scan, &config.protected);
-    scan_crash_reporter(root, &mut scan);
-    scan_incrementals(root, &mut scan);
+    scan_caches(root, config.platform, &mut scan);
+    if config.platform == Platform::Macos {
+        scan_derived_data(root, &mut scan);
+        scan_crash_reporter(root, &mut scan);
+    }
+    scan_logs(root, config.platform, &mut scan, &config.protected);
+    scan_incrementals(root, config.platform, &mut scan);
     if config.downloads {
         scan_downloads(root, &mut scan);
     }
     if config.dev {
-        scan_dev(root, &mut scan, config.work_age_days);
+        scan_dev(root, config.platform, &mut scan, config.work_age_days);
     }
     if config.targets {
-        scan_targets(root, &mut scan, config.target_quiet_secs);
+        scan_targets(root, config.platform, &mut scan, config.target_quiet_secs);
     }
     scan.candidates
         .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
@@ -341,11 +400,7 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
     if let Some(parent) = log.parent() {
         fs::create_dir_all(parent)?;
     }
-    let lock_path = root
-        .join("Library")
-        .join("Application Support")
-        .join("anima")
-        .join("clean.lock");
+    let lock_path = opts.platform.state_dir(&root).join("clean.lock");
     let _lock = Lock::acquire(&lock_path)?;
 
     let free = match opts.free_override {
@@ -379,6 +434,7 @@ pub fn run(opts: &Options, out: &mut impl Write) -> Result<Outcome, Error> {
         target_quiet_secs: TARGET_QUIET_SECS,
         force_build_active: opts.force_build_active,
         protected: vec![log.clone()],
+        platform: opts.platform,
     };
 
     // Pausa manual ou build ativo: antes de qualquer scan do modo targets,
@@ -606,8 +662,8 @@ enum Removed {
     Gone,
 }
 
-fn scan_caches(root: &Path, scan: &mut Scan) {
-    let dir = root.join("Library").join("Caches");
+fn scan_caches(root: &Path, platform: Platform, scan: &mut Scan) {
+    let dir = platform.cache_dir(root);
     for entry in sorted_entries(&dir) {
         let path = entry.path();
         let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -732,8 +788,13 @@ fn scan_derived_data(root: &Path, scan: &mut Scan) {
     }
 }
 
-fn scan_logs(root: &Path, scan: &mut Scan, protected: &[PathBuf]) {
-    let dir = root.join("Library").join("Logs");
+fn scan_logs(root: &Path, platform: Platform, scan: &mut Scan, protected: &[PathBuf]) {
+    // macOS: ~/Library/Logs inteiro. Linux: só os logs da própria suíte em
+    // ~/.local/state/anima — o estado de outros apps não é nosso para apagar.
+    let dir = match platform {
+        Platform::Macos => root.join("Library").join("Logs"),
+        Platform::Linux => platform.state_dir(root),
+    };
     let mut files = Vec::new();
     collect_files(&dir, &mut files, 0);
     for path in files {
@@ -804,8 +865,8 @@ fn scan_crash_reporter(root: &Path, scan: &mut Scan) {
     }
 }
 
-fn scan_incrementals(root: &Path, scan: &mut Scan) {
-    for base in ["Documents", "Developer"] {
+fn scan_incrementals(root: &Path, platform: Platform, scan: &mut Scan) {
+    for base in platform.project_bases() {
         let dir = root.join(base);
         if dir.is_dir() {
             walk_for_targets(&dir, scan, 0);
@@ -893,8 +954,17 @@ fn consider_incremental(path: &Path, scan: &mut Scan) {
 }
 
 /// Caminho do arquivo de pausa manual do modo `--targets`.
-fn targets_hold_path(root: &Path) -> PathBuf {
-    root.join(TARGETS_HOLD_REL)
+fn targets_hold_path(root: &Path, platform: Platform) -> PathBuf {
+    platform.hold_path(root)
+}
+
+/// Log padrão sob a raiz: `~/Library/Logs` no macOS,
+/// `~/.local/state/anima` no Linux.
+pub fn default_log_path(root: &Path, platform: Platform) -> PathBuf {
+    match platform {
+        Platform::Macos => root.join("Library").join("Logs").join("anima-clean.log"),
+        Platform::Linux => platform.state_dir(root).join("anima-clean.log"),
+    }
 }
 
 /// `true` se há processo de build Rust do usuário em andamento.
@@ -928,7 +998,7 @@ fn comm_is_build_process(line: &str) -> bool {
 /// Motivo para adiar o modo `--targets` (pausa manual ou build ativo), ou
 /// `None` quando pode seguir.
 fn targets_deferred_reason(root: &Path, config: &ScanConfig) -> Option<String> {
-    let hold = targets_hold_path(root);
+    let hold = targets_hold_path(root, config.platform);
     if fs::symlink_metadata(&hold).is_ok() {
         return Some(format!("pausa manual ativa ({})", hold.display()));
     }
@@ -940,8 +1010,8 @@ fn targets_deferred_reason(root: &Path, config: &ScanConfig) -> Option<String> {
 
 /// Pastas `target/` do Cargo em `Documents` e `Developer`. Só roda com
 /// `--targets`.
-fn scan_targets(root: &Path, scan: &mut Scan, quiet_secs: u64) {
-    for base in ["Documents", "Developer"] {
+fn scan_targets(root: &Path, platform: Platform, scan: &mut Scan, quiet_secs: u64) {
+    for base in platform.project_bases() {
         let dir = root.join(base);
         if dir.is_dir() {
             walk_target_dirs(&dir, scan, quiet_secs, 0);
@@ -1035,8 +1105,8 @@ fn consider_cargo_target(path: &Path, scan: &mut Scan, quiet_secs: u64) {
 
 /// Lixo do workspace de desenvolvimento: `dist/` gerado, temporários de
 /// build, `.DS_Store` e entradas antigas de `.work`. Só roda com `--dev`.
-fn scan_dev(root: &Path, scan: &mut Scan, work_age_days: u64) {
-    for base in ["Documents", "Developer"] {
+fn scan_dev(root: &Path, platform: Platform, scan: &mut Scan, work_age_days: u64) {
+    for base in platform.project_bases() {
         let dir = root.join(base);
         if dir.is_dir() {
             walk_dev(&dir, scan, work_age_days, 0);
@@ -1814,6 +1884,15 @@ mod tests {
             work_age_days: WORK_AGE_DAYS,
             free_override: Some(free),
             force_build_active: None,
+            platform: Platform::Macos,
+        }
+    }
+
+    /// Fixtures usam o layout do macOS; o layout Linux tem teste próprio.
+    fn macos_config() -> ScanConfig {
+        ScanConfig {
+            platform: Platform::Macos,
+            ..ScanConfig::default()
         }
     }
 
@@ -1824,7 +1903,13 @@ mod tests {
     #[test]
     fn scan_respects_ages_whitelist_and_symlinks() {
         let fx = fixture();
-        let scan = scan(&fx.root, &ScanConfig::default());
+        let scan = scan(
+            &fx.root,
+            &ScanConfig {
+                platform: Platform::Macos,
+                ..macos_config()
+            },
+        );
         let found: Vec<&Path> = scan
             .candidates
             .iter()
@@ -2072,7 +2157,7 @@ mod tests {
         fs::create_dir_all(&empty).unwrap();
         age_tree(&empty, 60);
 
-        let scan = scan(&root, &ScanConfig::default());
+        let scan = scan(&root, &macos_config());
         assert!(
             scan.candidates.is_empty(),
             "cache vazio não deveria ser candidato: {:?}",
@@ -2096,7 +2181,7 @@ mod tests {
         age(&root.join("Library/Caches/anima/solto.bin"), 90);
         age(&root.join("Library/Caches/anima"), 90);
 
-        let scan = scan(&root, &ScanConfig::default());
+        let scan = scan(&root, &macos_config());
         let found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
         assert_eq!(found, vec![Path::new("Library/Caches/anima/target-velho")]);
         assert!(scan.candidates[0].kind == Kind::AnimaCache);
@@ -2133,7 +2218,7 @@ mod tests {
         );
         write(&root.join("Documents/proj/target/deps/velho.bin"), 512);
 
-        let scan = scan(&root, &ScanConfig::default());
+        let scan = scan(&root, &macos_config());
         let found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
         assert_eq!(
             found,
@@ -2205,7 +2290,7 @@ mod tests {
         .unwrap();
 
         // Sem --dev, nada disso é candidato.
-        let base = scan(&root, &ScanConfig::default());
+        let base = scan(&root, &macos_config());
         assert!(
             base.candidates.is_empty(),
             "scan base achou lixo dev: {:?}",
@@ -2214,7 +2299,7 @@ mod tests {
 
         let dev_config = ScanConfig {
             dev: true,
-            ..ScanConfig::default()
+            ..macos_config()
         };
         let dev = scan(&root, &dev_config);
         let found: Vec<&Path> = dev.candidates.iter().map(|c| relative(&root, c)).collect();
@@ -2362,7 +2447,7 @@ mod tests {
 
         let dev_config = ScanConfig {
             dev: true,
-            ..ScanConfig::default()
+            ..macos_config()
         };
         let scan = scan(&root, &dev_config);
         let found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
@@ -2405,7 +2490,7 @@ mod tests {
             &ScanConfig {
                 dev: true,
                 work_age_days: 10,
-                ..ScanConfig::default()
+                ..macos_config()
             },
         );
         assert!(strict.candidates.is_empty());
@@ -2414,7 +2499,7 @@ mod tests {
             &ScanConfig {
                 dev: true,
                 work_age_days: 3,
-                ..ScanConfig::default()
+                ..macos_config()
             },
         );
         assert_eq!(loose.candidates.len(), 1);
@@ -2482,7 +2567,7 @@ mod tests {
         }
 
         // Sem --targets nada disso é candidato.
-        let base = scan(&root, &ScanConfig::default());
+        let base = scan(&root, &macos_config());
         assert!(
             base.candidates.is_empty(),
             "scan base achou targets: {:?}",
@@ -2491,7 +2576,7 @@ mod tests {
 
         let config = ScanConfig {
             targets: true,
-            ..ScanConfig::default()
+            ..macos_config()
         };
         let scan = scan(&root, &config);
         let mut found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
@@ -2678,7 +2763,7 @@ mod tests {
         age_tree_secs(&root.join("Documents/proj/target"), 60);
         let config = ScanConfig {
             targets: true,
-            ..ScanConfig::default()
+            ..macos_config()
         };
         let fresh = scan(&root, &config);
         assert!(
@@ -2693,7 +2778,7 @@ mod tests {
             &ScanConfig {
                 targets: true,
                 target_quiet_secs: 30,
-                ..ScanConfig::default()
+                ..macos_config()
             },
         );
         assert_eq!(loose.candidates.len(), 1);
@@ -2739,7 +2824,7 @@ mod tests {
 
         let config = ScanConfig {
             targets: true,
-            ..ScanConfig::default()
+            ..macos_config()
         };
         let scan = scan(&root, &config);
         assert!(
@@ -2763,5 +2848,55 @@ mod tests {
         assert!(root.join("Documents/target").is_symlink());
         assert!(root.join("Documents/local/target").is_symlink());
         assert!(root.join("Documents/local/src/main.rs").exists());
+    }
+
+    #[test]
+    fn linux_layout_uses_xdg_and_skips_macos_only_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("home");
+        // Cache XDG antigo vira candidato; Library/ do macOS é ignorada.
+        write(&root.join(".cache/velho/dados.bin"), 2048);
+        age_tree(&root.join(".cache/velho"), 40);
+        write(&root.join("Library/Caches/velho/dados.bin"), 2048);
+        age_tree(&root.join("Library/Caches/velho"), 40);
+        write(
+            &root.join("Library/Developer/Xcode/DerivedData/app/x.o"),
+            2048,
+        );
+        age_tree(&root.join("Library/Developer/Xcode/DerivedData/app"), 40);
+        // Log antigo da própria suíte; estado de outro app fica.
+        write(&root.join(".local/state/anima/antigo.log"), 1024);
+        age(&root.join(".local/state/anima/antigo.log"), 40);
+        write(&root.join(".local/state/outro-app/antigo.log"), 1024);
+        age(&root.join(".local/state/outro-app/antigo.log"), 40);
+        // Target em ~/Projects (base só do Linux).
+        write(&root.join("Projects/proj/target/debug/app.o"), 1024);
+        write_text(&root.join("Projects/proj/target/CACHEDIR.TAG"), CARGO_TAG);
+        age_tree(&root.join("Projects/proj/target"), 1);
+
+        let config = ScanConfig {
+            targets: true,
+            platform: Platform::Linux,
+            ..macos_config()
+        };
+        let scan = scan(&root, &config);
+        let mut found: Vec<&Path> = scan.candidates.iter().map(|c| relative(&root, c)).collect();
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                Path::new(".cache/velho"),
+                Path::new(".local/state/anima/antigo.log"),
+                Path::new("Projects/proj/target"),
+            ]
+        );
+        assert_eq!(
+            default_log_path(&root, Platform::Linux),
+            root.join(".local/state/anima/anima-clean.log")
+        );
+        assert_eq!(
+            targets_hold_path(&root, Platform::Linux),
+            root.join(".config/anima/clean-targets.hold")
+        );
     }
 }
