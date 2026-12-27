@@ -275,6 +275,7 @@ impl LaunchSpec {
 
 /// The folders an app may live in, most specific first.
 pub fn install_roots() -> Vec<PathBuf> {
+    #[allow(unused_mut)]
     let mut roots = Vec::new();
     #[cfg(target_os = "macos")]
     {
