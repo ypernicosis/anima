@@ -349,6 +349,10 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                 if kit::icon_button_sized(ui, icons::SQUARE_KANBAN, "Novo quadro", false, p, 24.0, 14.0).clicked() {
                     app.new_quadro("", false);
                 }
+                if kit::icon_button_sized(ui, icons::GLOBE, "webcanvas", false, p, 24.0, 14.0).clicked() {
+                    let name = app.webcanvas_names().first().cloned().unwrap_or_else(|| "pesquisa".into());
+                    app.open_webcanvas(&name, true);
+                }
                 if kit::icon_button_sized(ui, icons::FOLDER_PLUS, "Nova pasta", false, p, 24.0, 14.0).clicked() {
                     app.ask = Some(Ask { title: "Nova pasta".into(), value: String::new(), kind: AskKind::NewFolder(String::new()) });
                 }
@@ -1750,6 +1754,7 @@ pub fn ask_dialog(app: &mut App, ctx: &egui::Context) {
                     app.vault.as_mut().unwrap().rescan();
                 }
             }
+            AskKind::WebCanvas if !value.is_empty() => app.open_webcanvas(&value, true),
             AskKind::ConfirmDelete(path) => app.delete(&path),
             AskKind::ConfirmDeleteMany(items) => {
                 // a folder's contents go with it

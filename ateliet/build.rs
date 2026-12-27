@@ -71,7 +71,7 @@ fn windows_resources() {
 fn build_work_video() {
     // The work-session player, the players embedded in notes and the video
     // wallpapers.
-    const SOURCES: [&str; 3] = ["native/work_video.m", "native/inline_video.m", "native/wallpaper_video.m"];
+    const SOURCES: [&str; 4] = ["native/work_video.m", "native/inline_video.m", "native/wallpaper_video.m", "native/webcanvas.m"];
     for source in SOURCES {
         println!("cargo:rerun-if-changed={source}");
     }
@@ -93,7 +93,7 @@ fn build_work_video() {
     assert!(status.success(), "could not archive the macOS video player");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=ateliet_work_video");
-    for framework in ["AppKit", "AVKit", "AVFoundation", "WebKit", "CoreMedia", "CoreVideo", "Accelerate", "QuartzCore"] {
+    for framework in ["AppKit", "AVKit", "AVFoundation", "WebKit", "CoreMedia", "CoreVideo", "Accelerate", "QuartzCore", "ImageIO", "UniformTypeIdentifiers"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

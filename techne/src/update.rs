@@ -134,10 +134,15 @@ fn source_dir() -> Result<PathBuf, String> {
         push_ancestors(cwd, &mut candidates);
     }
     for dir in candidates {
-        if !dir.join(".git").exists() {
+        let Some(root) = dir.ancestors().find(|a| a.join(".git").exists()) else {
             continue;
-        }
-        let dir = dunce::canonicalize(&dir).unwrap_or(dir);
+        };
+        let package = match std::path::Path::new(SOURCE_DIR).file_name() {
+            Some(name) if root.join(name).join("Cargo.toml").is_file() => root.join(name),
+            _ if root.join("Cargo.toml").is_file() => root.to_path_buf(),
+            _ => continue,
+        };
+        let dir = dunce::canonicalize(&package).unwrap_or(package);
         if saved_source().as_ref() != Some(&dir) {
             save_source(&dir);
         }

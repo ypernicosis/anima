@@ -5,10 +5,12 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anima_clean::{run, Error, Options, RunMode, DEFAULT_THRESHOLD_MB, WORK_AGE_DAYS};
+use anima_clean::{
+    default_log_path, run, Error, Options, Platform, RunMode, DEFAULT_THRESHOLD_MB, WORK_AGE_DAYS,
+};
 
 const USAGE: &str = "\
-anima-clean — libera espaço com segurança no macOS
+anima-clean — libera espaço com segurança no macOS e no Linux
 
 uso:
   anima-clean [--dry-run | --now] [opções]
@@ -23,20 +25,24 @@ opções:
   --dev                inclui lixo de desenvolvimento (dist antigo, temporários
                        de build, .DS_Store, .work antigo com worktree limpo) e
                        ignora o limiar de espaço livre
-  --targets            apaga as pastas target/ do Cargo em Documents e Developer
-                       (só targets Cargo com >= 120 s de quietude; adia se houver
-                       build ativo ou Library/Application Support/anima/
-                       clean-targets.hold; ignora o limiar de espaço livre)
+  --targets            apaga as pastas target/ do Cargo nos projetos
+                       (Documents/Developer; no Linux também Projects, projects
+                       e dev; só targets Cargo com >= 120 s de quietude; adia
+                       se houver build ativo ou pausa manual — macOS:
+                       Library/Application Support/anima/clean-targets.hold,
+                       Linux: .config/anima/clean-targets.hold; ignora o
+                       limiar de espaço livre)
   --work-age-days <n>  idade mínima em dias para entradas de .work (padrão: 5)
   --threshold-mb <n>   limiar de espaço livre em MiB (padrão: 2048 = 2 GB)
   --root <dir>         raiz alternativa (testes); padrão: $HOME
   --log <path>         arquivo de log; padrão: <root>/Library/Logs/anima-clean.log
+                       (macOS) ou <root>/.local/state/anima/anima-clean.log (Linux)
   --downloads          inclui Downloads com mais de 90 dias (opt-in)
   -h, --help           esta ajuda
   -V, --version        versão
 
 segurança:
-  nunca toca em /System, /Library, /Applications ou fora do HOME;
+  nunca toca fora do HOME (nem em /System, /Library, /Applications no macOS);
   nunca segue symlinks; nunca apaga dotfiles da raiz;
   só age quando o volume livre está no limiar ou abaixo (exceto --dev e --targets);
   em --dev, worktree git com alterações não commitadas é poupado;
@@ -147,7 +153,8 @@ fn real_main() -> Result<(), CliError> {
             .map(PathBuf::from)
             .ok_or_else(|| CliError::Message("HOME não definido; use --root".into()))?,
     };
-    let log = log_arg.unwrap_or_else(|| root.join("Library").join("Logs").join("anima-clean.log"));
+    let platform = Platform::current();
+    let log = log_arg.unwrap_or_else(|| default_log_path(&root, platform));
     let threshold_bytes = threshold_mb
         .checked_mul(1024 * 1024)
         .ok_or_else(|| CliError::Message("--threshold-mb grande demais".into()))?;
@@ -163,6 +170,7 @@ fn real_main() -> Result<(), CliError> {
         work_age_days,
         free_override: None,
         force_build_active: None,
+        platform,
     };
 
     let stdout = io::stdout();

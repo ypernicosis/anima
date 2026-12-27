@@ -1,4 +1,4 @@
-.PHONY: run test check shot bundle install clean
+.PHONY: run test check shot bundle install bundle-linux install-linux smoke clean
 
 run:
 	cargo run -p anima
@@ -18,6 +18,12 @@ bundle:
 
 install:
 	sh scripts/bundle-macos.sh --install
+
+bundle-linux:
+	sh scripts/bundle-linux.sh
+
+install-linux:
+	sh scripts/bundle-linux.sh --install
 
 smoke:
 	sh scripts/smoke.sh

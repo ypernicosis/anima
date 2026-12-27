@@ -28,7 +28,15 @@ make test     # cargo test --workspace
 make check    # fmt + clippy -D warnings
 make bundle   # gera dist/anima.app com anima + ateliet + techne
 make install  # instala /Applications/anima.app (aposenta os apps separados)
+make bundle-linux   # gera dist/anima-<versão>-linux-<arch>.tar.gz
+make install-linux  # instala a suíte em ~/.local (bin + menu + ícones)
 ```
+
+No Linux a suíte inteira roda (X11/Wayland): veja [docs/LINUX.md](docs/LINUX.md)
+para dependências, caminhos XDG, anima-clean com timers systemd e os limites
+de paridade (vídeo embutido/webcanvas vivo são macOS-only). Para
+desenvolver/buildar a versão macOS a partir do Linux, o método suportado é o
+workflow GitHub Actions com runner macOS: [docs/MACOS.md](docs/MACOS.md).
 
 `make bundle` compila o lançador e os dois modos e junta os três executáveis
 em `anima.app/Contents/MacOS/` (`anima`, `ateliet`, `techne`). O instalador
@@ -64,8 +72,8 @@ contra a chave pública fixada em `anima-core` (`PINNED_UPDATE_KEY`; builds
 locais podem fixar outra em `update_key` na config). O manifesto também traz o
 sha256 do artefato, conferido antes de aplicar. Sem assinatura válida, o botão
 "atualizar" recusa com mensagem clara e nenhum passo roda. A pasta procurada é
-`~/Library/Application Support/anima/update` (sobrescrevível por
-`ANIMA_UPDATE_DIR`). Para assinar:
+`~/Library/Application Support/anima/update` no macOS e
+`~/.config/anima/update` no Linux (sobrescrevível por `ANIMA_UPDATE_DIR`). Para assinar:
 
 ```sh
 scripts/sign-update.sh keygen /caminho/fora/do/repo/release
@@ -95,8 +103,9 @@ docs/               plano, pesquisa, agentes, qa, limpeza
 
 A anima não reimplementa os motores. Ela é o contrato entre o vault e os dois
 modos, e o pacote único que leva os três juntos. A configuração fica em
-`~/Library/Application Support/anima/config.json` (macOS) e guarda o último
-modo, o último vault, os recentes e o tema.
+`~/Library/Application Support/anima/config.json` (macOS) ou
+`~/.config/anima/config.json` (Linux) e guarda o último modo, o último vault,
+os recentes e o tema.
 
 ## os modos
 
@@ -116,6 +125,9 @@ desenvolvimento acontece só neste repositório.
 - [x] screenshot de evidência reproduzível (`ANIMA_SCREENSHOT=…`)
 - [x] app único: `anima.app` com o lançador e os modos ateliet e techne
 - [x] instalador `.app` e ícone (script em `scripts/bundle-macos.sh`)
+- [x] Linux inteiro: bundle tarball + instalação em `~/.local`, entradas de
+  menu/ícones, XDG, anima-clean com timers systemd (`docs/LINUX.md`)
+- [x] build macOS a partir do Linux via GitHub Actions (`docs/MACOS.md`)
 - [x] atualizações assinadas (Ed25519 via `ssh-keygen`, chave fixada, sha256 do artefato)
 - [x] migração de config v1 → v2 com backup (`config.json.v1.bak`)
 - [x] "continuar" com o último arquivo por modo/vault (UI e `--file`/`--continue`)

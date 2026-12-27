@@ -184,12 +184,21 @@ pub fn plan(root: &Path) -> Vec<Step> {
         }
     }
     // The single app: rebuild anima.app with the freshly built mode binaries
-    // beside the launcher and install it in /Applications.
-    if cfg!(target_os = "macos") {
+    // beside the launcher and install it in /Applications. On Linux the same
+    // idea installs the suite into ~/.local (PREFIX overrides) so the three
+    // binaries stay side by side.
+    let bundle_script = if cfg!(target_os = "macos") {
+        Some("bundle-macos.sh")
+    } else if cfg!(target_os = "linux") {
+        Some("bundle-linux.sh")
+    } else {
+        None
+    };
+    if let Some(name) = bundle_script {
         let script = if monorepo {
-            root.join("scripts").join("bundle-macos.sh")
+            root.join("scripts").join(name)
         } else {
-            anima.join("scripts").join("bundle-macos.sh")
+            anima.join("scripts").join(name)
         };
         if script.is_file() {
             steps.push(Step {
@@ -537,10 +546,18 @@ mod tests {
     }
 
     fn com_bundle(mut rotulos: Vec<&'static str>) -> Vec<&'static str> {
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
             rotulos.push("bundle anima");
         }
         rotulos
+    }
+
+    fn bundle_script() -> &'static str {
+        if cfg!(target_os = "linux") {
+            "bundle-linux.sh"
+        } else {
+            "bundle-macos.sh"
+        }
     }
 
     #[test]
@@ -548,7 +565,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         pastas(root, &["anima/src", "anima/scripts", "ateliet", "techne"]);
-        std::fs::write(root.join("anima/scripts/bundle-macos.sh"), "").unwrap();
+        std::fs::write(root.join("anima/scripts").join(bundle_script()), "").unwrap();
         for app in ["anima", "ateliet", "techne"] {
             std::fs::create_dir_all(root.join(app).join(".git")).unwrap();
         }
@@ -576,14 +593,15 @@ mod tests {
         assert_eq!(build.args, ["build", "--release"]);
         assert_eq!(build.dir, root.join("anima"));
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let bundle = &passos[6];
             assert_eq!(bundle.program, "sh");
             assert_eq!(
                 bundle.args,
                 [
-                    root.join("anima/scripts/bundle-macos.sh")
+                    root.join("anima/scripts")
+                        .join(bundle_script())
                         .to_string_lossy()
                         .into_owned(),
                     "--install".into()
@@ -600,7 +618,7 @@ mod tests {
             root,
             &[".git", "scripts", "ateliet", "techne", "crates/anima/src"],
         );
-        std::fs::write(root.join("scripts/bundle-macos.sh"), "").unwrap();
+        std::fs::write(root.join("scripts").join(bundle_script()), "").unwrap();
 
         let passos = plan(root);
         let rotulos: Vec<&str> = passos.iter().map(|p| p.label.as_str()).collect();
@@ -617,12 +635,12 @@ mod tests {
         assert_eq!(passos[1].dir, root.join("crates/anima"));
         assert_eq!(passos[2].dir, root.join("ateliet"));
         assert_eq!(passos[3].dir, root.join("techne"));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let bundle = &passos[4];
             assert_eq!(
                 bundle.args[0],
-                root.join("scripts/bundle-macos.sh").to_string_lossy()
+                root.join("scripts").join(bundle_script()).to_string_lossy()
             );
             assert_eq!(bundle.args[1], "--install");
         }
@@ -775,7 +793,7 @@ mod tests {
             &root,
             &[".git", "scripts", "ateliet", "techne", "crates/anima/src"],
         );
-        std::fs::write(root.join("scripts/bundle-macos.sh"), "").unwrap();
+        std::fs::write(root.join("scripts").join(bundle_script()), "").unwrap();
         root
     }
 

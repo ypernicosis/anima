@@ -276,10 +276,14 @@ impl LaunchSpec {
 /// The folders an app may live in, most specific first.
 pub fn install_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        roots.push(home.join("Applications"));
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            roots.push(home.join("Applications"));
+        }
+        roots.push(PathBuf::from("/Applications"));
     }
-    roots.push(PathBuf::from("/Applications"));
+    #[cfg(target_os = "windows")]
     if let Some(local) = dirs::data_local_dir() {
         roots.push(local.join("Programs"));
     }
@@ -358,7 +362,8 @@ pub fn discover(mode: Mode) -> Install {
             };
         }
     }
-    if let Some(path) = find_in_path(mode.executable()) {
+    let local = dirs::home_dir().and_then(|h| sibling_in(&h.join(".local/bin"), mode));
+    if let Some(path) = find_in_path(mode.executable()).or(local) {
         return Install {
             bundle: None,
             binary: Some(path),
@@ -905,7 +910,8 @@ pub fn vault_name(path: &Path) -> String {
 }
 
 /// A native folder chooser without a GUI toolkit dependency: AppleScript asks
-/// Finder. Returns None when the user cancels or the platform has no chooser.
+/// Finder on macOS; on Linux, zenity (GNOME) or kdialog (KDE) when present.
+/// Returns None when the user cancels or the platform has no chooser.
 pub fn choose_folder() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -927,7 +933,48 @@ pub fn choose_folder() -> Option<PathBuf> {
             Some(PathBuf::from(text))
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let start = dirs::home_dir()
+            .map(|h| h.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".into());
+        let attempts: [(&str, Vec<String>); 2] = [
+            (
+                "zenity",
+                vec![
+                    "--file-selection".into(),
+                    "--directory".into(),
+                    "--title=escolha o vault da anima".into(),
+                    format!("--filename={start}/"),
+                ],
+            ),
+            (
+                "kdialog",
+                vec![
+                    "--getexistingdirectory".into(),
+                    start,
+                    "--title".into(),
+                    "escolha o vault da anima".into(),
+                ],
+            ),
+        ];
+        for (program, args) in attempts {
+            let Ok(out) = Command::new(program).args(&args).output() else {
+                continue;
+            };
+            if !out.status.success() {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return if text.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(text))
+            };
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         None
     }
@@ -942,11 +989,61 @@ pub fn reveal(path: &Path) -> Result<(), String> {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        // FileManager1 (GNOME Files, Dolphin, Thunar…) selects the item;
+        // xdg-open on the parent folder is the honest fallback.
+        let uri = file_uri(path);
+        let shown = Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.FileManager1",
+                "--object-path",
+                "/org/freedesktop/FileManager1",
+                "--method",
+                "org.freedesktop.FileManager1.ShowItems",
+                &format!("['{uri}']"),
+                "",
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if shown {
+            return Ok(());
+        }
+        let dir = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("xdg-open: {e}"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = path;
         Err("abrir no gerenciador de arquivos não é suportado aqui".into())
     }
+}
+
+/// `file://` URI with percent-encoding, for the FileManager1 D-Bus call.
+#[cfg(target_os = "linux")]
+fn file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                uri.push(byte as char)
+            }
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri
 }
 
 #[cfg(test)]
@@ -1596,6 +1693,13 @@ mod tests {
         let before = std::fs::read_to_string(&target).unwrap();
 
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root (e alguns filesystems) ignoram o bit de escrita: sem um
+        // ambiente que negue a escrita, o teste não prova nada.
+        if std::fs::write(ro.join(".probe"), b"x").is_ok() {
+            let _ = std::fs::remove_file(ro.join(".probe"));
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
         let novo = Config {
             stay_open: true,
             theme: Theme::Light,

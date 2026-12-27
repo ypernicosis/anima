@@ -41,6 +41,7 @@ mod tracker_ui;
 mod typo;
 mod update;
 mod vault;
+mod webcanvas_ui;
 mod video_tools;
 mod wallpaper;
 mod windows;

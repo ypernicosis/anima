@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=anima
+GenericName=Vault launcher
+Comment=Escolha entre ateliet e techne no mesmo vault
+Exec=anima
+Icon=anima
+Terminal=false
+Categories=Office;Utility;
+Keywords=anima;vault;ateliet;techne;notes;
+StartupNotify=true
+StartupWMClass=anima

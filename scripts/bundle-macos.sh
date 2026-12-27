@@ -28,9 +28,9 @@ fi
 TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
 APP="$ROOT/dist/anima.app"
 
-cargo build --release -p anima
-(cd "$ATELIET_DIR" && cargo build --release)
-(cd "$TECHNE_DIR" && cargo build --release)
+cargo build --release --locked -p anima
+(cd "$ATELIET_DIR" && cargo build --release --locked)
+(cd "$TECHNE_DIR" && cargo build --release --locked)
 
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   ATELIET_BIN="$CARGO_TARGET_DIR/release/ateliet"
@@ -63,7 +63,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>anima</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.4</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 </dict>
@@ -89,7 +89,8 @@ PY
   iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/icon.icns"
 fi
 
-codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
+codesign --force --deep -s - "$APP" >/dev/null 2>&1 || exit 1
+codesign --verify --deep --strict "$APP" || exit 1
 
 if [ "${1:-}" = "--install" ]; then
   rm -rf "/Applications/anima.app"

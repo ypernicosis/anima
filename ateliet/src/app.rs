@@ -49,6 +49,8 @@ pub struct Tab {
     pub quadro: Option<Box<crate::quadro_ui::QuadroEditor>>,
     /// A book (EPUB, PDF, comic) open in the reader, or the shelf.
     pub reader: Option<Box<crate::reader_ui::Reader>>,
+    /// A webcanvas (`webcanvas:<nome>`): páginas web como quadros vivos.
+    pub webcanvas: Option<Box<crate::webcanvas_ui::WebCanvasEditor>>,
     /// Paths this tab showed before (back) and after going back (forward).
     pub back: Vec<String>,
     pub fwd: Vec<String>,
@@ -59,6 +61,9 @@ impl Tab {
         if let Some(q) = &self.quadro {
             return q.dirty;
         }
+        if let Some(w) = &self.webcanvas {
+            return w.dirty;
+        }
         self.text != self.saved
     }
 
@@ -68,6 +73,9 @@ impl Tab {
         }
         if let Some(r) = &self.reader {
             return r.title();
+        }
+        if let Some(w) = &self.webcanvas {
+            return w.title();
         }
         vault::basename(&self.path).to_string()
     }
@@ -117,7 +125,7 @@ impl Tab {
 
     /// A plain note (not a drawing or a book).
     pub fn is_note(&self) -> bool {
-        self.quadro.is_none() && self.reader.is_none()
+        self.quadro.is_none() && self.reader.is_none() && self.webcanvas.is_none()
     }
 
     fn text_hash(&self) -> u64 {
@@ -201,6 +209,8 @@ pub enum AskKind {
     /// Several explorer items: to the trash, or into a folder (typed).
     ConfirmDeleteMany(Vec<String>),
     MoveMany(Vec<String>),
+    /// Nome do webcanvas a abrir ou criar.
+    WebCanvas,
 }
 
 pub struct App {
@@ -441,7 +451,8 @@ impl App {
                 let mut uid = None;
                 if !t.is_empty()
                     && (self.vault.as_ref().unwrap().abs(t).is_file()
-                        || t == crate::reader_ui::SHELF)
+                        || t == crate::reader_ui::SHELF
+                        || ateliet_core::webcanvas::tab_name(t).is_some())
                 {
                     if let Some(j) = self.tabs.iter().position(|x| x.path == t && x.is_note()) {
                         uid = self.clone_tab(j).map(|k| self.tabs[k].uid);
@@ -465,7 +476,8 @@ impl App {
             for p in win_paths {
                 if !p.is_empty()
                     && (self.vault.as_ref().unwrap().abs(&p).is_file()
-                        || p == crate::reader_ui::SHELF)
+                        || p == crate::reader_ui::SHELF
+                        || ateliet_core::webcanvas::tab_name(&p).is_some())
                 {
                     self.open_in_window(&p);
                 }
@@ -649,6 +661,11 @@ impl App {
     pub fn open(&mut self, path: &str, new_tab: bool) {
         let Some(v) = &self.vault else { return };
         self.tracker_mode = false;
+        if let Some(name) = ateliet_core::webcanvas::tab_name(path) {
+            let name = name.to_string();
+            self.open_webcanvas(&name, new_tab);
+            return;
+        }
         if path == crate::reader_ui::SHELF || ateliet_core::reader::format_of(path).is_some() {
             self.open_book(path, None, new_tab);
             return;
@@ -727,6 +744,7 @@ impl App {
             live: Default::default(),
             quadro: None,
             reader: None,
+            webcanvas: None,
             back: Vec::new(),
             fwd: Vec::new(),
         };
@@ -741,6 +759,81 @@ impl App {
         self.recent.insert(0, path.to_string());
         self.recent.truncate(30);
         self.save_session();
+    }
+
+    /// Abre (ou cria) um webcanvas nomeado; o arquivo fica em
+    /// `.anima/ateliet/webcanvas/<nome>.json`.
+    pub fn open_webcanvas(&mut self, name: &str, new_tab: bool) {
+        let path = ateliet_core::webcanvas::tab_path(name);
+        if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
+            self.focus_tab(i);
+            return;
+        }
+        let Some(cfg) = &self.cfg else { return };
+        let dir = cfg.dir.join("ateliet").join("webcanvas");
+        let editor = match crate::webcanvas_ui::WebCanvasEditor::open(name, dir) {
+            Ok(e) => e,
+            Err(e) => {
+                self.toast(e);
+                return;
+            }
+        };
+        let mut tab = Tab {
+            uid: next_uid(),
+            sync: 0,
+            path,
+            text: String::new(),
+            saved: String::new(),
+            mode: Mode::Read,
+            doc: None,
+            last_edit: None,
+            cursor: 0,
+            highlight: Default::default(),
+            find: Default::default(),
+            scroll_to: None,
+            focus_pending: false,
+            live: Default::default(),
+            quadro: None,
+            reader: None,
+            webcanvas: None,
+            back: Vec::new(),
+            fwd: Vec::new(),
+        };
+        tab.webcanvas = Some(Box::new(editor));
+        if new_tab || self.tabs.is_empty() {
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+        } else {
+            self.replace_active(tab);
+        }
+        self.save_session();
+    }
+
+    /// Os webcanvases salvos, para a paleta/explorador oferecerem abrir.
+    pub fn webcanvas_names(&self) -> Vec<String> {
+        let Some(cfg) = &self.cfg else { return Vec::new() };
+        let dir = cfg.dir.join("ateliet").join("webcanvas");
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter_map(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .strip_suffix(".json")
+                            .map(str::to_string)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// O editor de webcanvas da aba ativa, se houver.
+    pub fn active_webcanvas(&mut self) -> Option<&mut crate::webcanvas_ui::WebCanvasEditor> {
+        self.tabs
+            .get_mut(self.active)
+            .and_then(|t| t.webcanvas.as_deref_mut())
     }
 
     /// Open the vault in a studio of the techne. The palette, the ribbon and
@@ -779,6 +872,9 @@ impl App {
             }
         }
         back.truncate(100);
+        if let Some(w) = old.webcanvas.as_mut() {
+            w.shutdown();
+        }
         tab.back = back;
         tab.fwd = fwd;
         // the same tab for the panes, showing something else
@@ -900,6 +996,9 @@ impl App {
                 let k = l.iter().position(|u| *u == uid)?;
                 l.get(k.wrapping_sub(1)).or(l.get(k + 1)).copied()
             });
+        if let Some(w) = self.tabs[i].webcanvas.as_mut() {
+            w.shutdown();
+        }
         self.tabs.remove(i);
         if let Some(n) = self.panes.take() {
             self.panes = n.remove(uid);
@@ -1076,6 +1175,7 @@ impl App {
             live: Default::default(),
             quadro: None,
             reader: None,
+            webcanvas: None,
             back: Vec::new(),
             fwd: Vec::new(),
         };
@@ -1424,6 +1524,10 @@ impl App {
         let Some(t) = self.tabs.get_mut(i) else {
             return Ok(());
         };
+        if let Some(w) = t.webcanvas.as_mut() {
+            w.save_now();
+            return Ok(());
+        }
         if let Some(q) = t.quadro.as_mut() {
             q.save();
             let err = q.error.take();
@@ -2456,6 +2560,22 @@ impl eframe::App for App {
         panels::toasts(self, ctx);
         self.video.sync(ctx, frame);
         crate::media_ui::sync(ctx, frame);
+        // As views vivas do webcanvas (WKWebView no macOS) só aparecem na aba
+        // ativa e sem diálogo/paleta por cima; nas outras abas ficam ocultas.
+        let covered = self.palette_ui.is_some()
+            || self.ask.is_some()
+            || self.settings_open
+            || self.journal_mode
+            || self.tracker_mode;
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if let Some(w) = t.webcanvas.as_mut() {
+                if i == self.active && !covered {
+                    w.sync_native(ctx, frame, false);
+                } else {
+                    w.hide_all(ctx, frame);
+                }
+            }
+        }
     }
 
     fn on_exit(&mut self) {
@@ -2464,6 +2584,11 @@ impl eframe::App for App {
         }
         self.video.shutdown();
         crate::media_ui::shutdown();
+        for t in &mut self.tabs {
+            if let Some(w) = t.webcanvas.as_mut() {
+                w.shutdown();
+            }
+        }
         self.save_all();
         self.save_session();
         self.save_readers();
@@ -2570,7 +2695,7 @@ impl App {
             && self
                 .tabs
                 .get(self.active)
-                .is_some_and(|t| t.quadro.is_none() && t.path.to_lowercase().ends_with(".md"));
+                .is_some_and(|t| t.is_note() && t.path.to_lowercase().ends_with(".md"));
         if !dropped.is_empty() && !self.journal_mode && !self.tracker_mode {
             if note || self.tabs.is_empty() {
                 let keys: Vec<String> = dropped
@@ -2617,7 +2742,7 @@ impl App {
         if self
             .tabs
             .get(self.active)
-            .is_none_or(|t| t.quadro.is_some() || t.reader.is_some())
+            .is_none_or(|t| !t.is_note())
         {
             self.toast("Abra uma nota para pôr a imagem nela");
             return;
@@ -2655,7 +2780,7 @@ impl App {
         let t = self
             .tabs
             .get_mut(self.active)
-            .filter(|t| t.quadro.is_none() && t.reader.is_none())?;
+            .filter(|t| t.is_note())?;
         let mut b = match line {
             Some(l) => {
                 let mut at = 0;
@@ -2747,6 +2872,44 @@ impl App {
             }
             return;
         }
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.webcanvas.is_some())
+        {
+            let outs = {
+                let cx = crate::webcanvas_ui::Cx { palette: p };
+                self.tabs[self.active]
+                    .webcanvas
+                    .as_mut()
+                    .unwrap()
+                    .show(ui, &cx)
+            };
+            for o in outs {
+                match o {
+                    crate::webcanvas_ui::Out::Toast(t) => self.toast(t),
+                    crate::webcanvas_ui::Out::SaveNote { name, markdown } => {
+                        if let Some(v) = &self.vault {
+                            let stem = ateliet_core::webcanvas::file_stem(&name)
+                                .unwrap_or_else(|| "webcanvas".into());
+                            let path = v.available_path(&format!("Web/{stem}"), "md");
+                            match v.write(&path, &markdown) {
+                                Ok(()) => {
+                                    self.toast(format!("trilha salva em {path}"));
+                                    if let Some(v) = self.vault.as_mut() {
+                                        v.rescan();
+                                    }
+                                }
+                                Err(e) => {
+                                    self.toast(format!("não foi possível salvar a nota: {e}"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
         self.note_ui(ui, actions, centered);
     }
 
@@ -2768,7 +2931,7 @@ impl App {
         let pos = ctx.pointer_latest_pos()?;
         let &(rect, i) = panes.iter().find(|(r, _)| r.contains(pos))?;
         let t = self.tabs.get(i)?;
-        let note = t.quadro.is_none() && t.reader.is_none();
+        let note = t.is_note();
         if !note {
             return None;
         }
@@ -2814,7 +2977,7 @@ impl App {
             && self
                 .tabs
                 .get(self.active)
-                .is_some_and(|t| t.quadro.is_none() && t.reader.is_none());
+                .is_some_and(|t| t.is_note());
         let mut actions: Vec<Action> = Vec::new();
         let mut dropped = None;
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {

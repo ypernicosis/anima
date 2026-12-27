@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Techne
+GenericName=Creative studios
+Comment=Os estúdios do anima: letter, visual, cinema, audio e dev
+Exec=techne %F
+Icon=techne
+Terminal=false
+Categories=Office;Graphics;AudioVideo;Development;
+Keywords=techne;anima;vault;cinema;audio;dev;
+StartupNotify=true
+StartupWMClass=techne
