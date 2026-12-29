@@ -341,7 +341,8 @@ pub fn verify_manifest_text(
 }
 
 /// Verifica um diretório de atualização: manifesto + assinatura + artefato
-/// (quando o manifesto lista um).
+/// (quando o manifesto lista um e o arquivo já está na pasta; com `url`, o
+/// download é conferido contra o sha256 assinado antes de aplicar).
 pub fn verify_update_dir(
     dir: &Path,
     key_text: &str,

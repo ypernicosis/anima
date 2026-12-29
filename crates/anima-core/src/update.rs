@@ -363,6 +363,7 @@ pub fn default_install_target() -> PathBuf {
 }
 
 /// Ancestral `*.app` que contém `exe` (ex.: `/Applications/anima.app`).
+#[cfg(any(target_os = "macos", test))]
 fn app_bundle_of(exe: &Path) -> Option<PathBuf> {
     for anc in exe.ancestors() {
         if anc.extension().and_then(|e| e.to_str()) == Some("app")
@@ -749,6 +750,7 @@ fn extraction_step(artifact: &Path, stage: &Path) -> Result<Step, String> {
 }
 
 /// Acha o bundle `.app` extraído (no topo ou dentro de uma pasta do arquivo).
+#[cfg(any(target_os = "macos", test))]
 fn find_app_bundle(staging: &Path) -> Option<PathBuf> {
     if staging.join("Contents").join("Info.plist").is_file() {
         return Some(staging.to_path_buf());
