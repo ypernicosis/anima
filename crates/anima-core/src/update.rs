@@ -388,7 +388,7 @@ pub fn default_install_target() -> PathBuf {
 }
 
 /// Ancestral `*.app` que contém `exe` (ex.: `/Applications/anima.app`).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn app_bundle_of(exe: &Path) -> Option<PathBuf> {
     for anc in exe.ancestors() {
         if anc.extension().and_then(|e| e.to_str()) == Some("app")
