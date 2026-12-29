@@ -369,6 +369,15 @@ enum AskChoice {
     Cancel,
 }
 
+/// Aba ativa do painel inferior do IDE.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum IdePanel {
+    #[default]
+    Terminal,
+    Output,
+    Problems,
+}
+
 /// Bytes first, rename last: a save that dies halfway leaves the old file.
 fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -495,6 +504,8 @@ pub struct Dev {
     pub palette_open: bool,
     pub palette_query: String,
     pub palette_sel: usize,
+    /// Pede foco no campo de busca da paleta no próximo frame.
+    palette_focus: bool,
     pub find_open: bool,
     pub find_query: String,
     pub find_at: usize,
@@ -507,6 +518,11 @@ pub struct Dev {
     /// Code mode: global search panel, integrated terminal and optional LSP.
     code_search: code_search::SearchPanel,
     terminal: code_terminal::Terminal,
+    /// Painel inferior do IDE: aba ativa e visibilidade.
+    ide_panel: IdePanel,
+    ide_panel_open: bool,
+    /// Pede foco no campo «novo arquivo» do explorador.
+    ide_focus_new_file: bool,
     lsp: code_lsp::LspPanel,
     /// Lines (0-based fold heads) collapsed in the active editor.
     folded: BTreeSet<usize>,
@@ -762,6 +778,7 @@ impl Default for Dev {
             palette_open: false,
             palette_query: String::new(),
             palette_sel: 0,
+            palette_focus: false,
             find_open: false,
             find_query: String::new(),
             find_at: 0,
@@ -771,6 +788,9 @@ impl Default for Dev {
             buffer_poll: None,
             code_search: code_search::SearchPanel::new(),
             terminal: code_terminal::Terminal::new(),
+            ide_panel: IdePanel::Terminal,
+            ide_panel_open: false,
+            ide_focus_new_file: false,
             lsp: code_lsp::LspPanel::default(),
             folded: BTreeSet::new(),
             drag_comp: None,
@@ -2358,6 +2378,62 @@ impl Dev {
         self.folder.as_deref().unwrap_or(root)
     }
 
+    fn ide_project_name(&self, root: &Path) -> String {
+        self.folder
+            .as_deref()
+            .unwrap_or(root)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "projeto".into())
+    }
+
+    fn open_palette(&mut self) {
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.palette_sel = 0;
+        self.palette_focus = true;
+    }
+
+    fn toggle_ide_panel(&mut self, panel: IdePanel) {
+        if self.ide_panel_open && self.ide_panel == panel {
+            self.ide_panel_open = false;
+        } else {
+            self.ide_panel = panel;
+            self.ide_panel_open = true;
+        }
+        self.terminal.open = self.ide_panel_open && self.ide_panel == IdePanel::Terminal;
+    }
+
+    fn close_ide_panel(&mut self) {
+        self.ide_panel_open = false;
+        self.terminal.open = false;
+    }
+
+    /// Escolhe outra pasta de projeto; preserva abas sujas até o usuário salvar.
+    fn pick_project_folder(&mut self, root: &Path) {
+        if self.unsaved_buffers() > 0 {
+            self.status =
+                Some("salve ou feche as abas modificadas antes de trocar de pasta.".into());
+            return;
+        }
+        let Some(dir) = rfd::FileDialog::new()
+            .set_title("Abrir pasta do projeto")
+            .pick_folder()
+        else {
+            return;
+        };
+        self.folder = Some(dir);
+        self.folder_from_env = false;
+        self.buffers.clear();
+        self.close_ask = None;
+        self.active = 0;
+        self.files.clear();
+        self.list_files();
+        self.listed_root = true;
+        self.save(root);
+        self.status = Some("pasta do projeto aberta.".into());
+    }
+
     fn list_files(&mut self) {
         self.files.clear();
         let Some(folder) = &self.folder else { return };
@@ -2890,6 +2966,9 @@ impl Dev {
         }
         if !self.buffers.is_empty() {
             ui.ctx().request_repaint_after(Duration::from_millis(900));
+            if self.active >= self.buffers.len() {
+                self.active = self.buffers.len() - 1;
+            }
         }
         let editor_focused = self
             .editor_id
@@ -2901,11 +2980,7 @@ impl Dev {
                 keymap::IdeCommand::Save => {
                     self.save_active(root);
                 }
-                keymap::IdeCommand::Palette => {
-                    self.palette_open = true;
-                    self.palette_query.clear();
-                    self.palette_sel = 0;
-                }
+                keymap::IdeCommand::Palette => self.open_palette(),
                 keymap::IdeCommand::FindInFile => {
                     self.find_open = true;
                 }
@@ -2913,7 +2988,7 @@ impl Dev {
                     self.code_search.open = true;
                 }
                 keymap::IdeCommand::ToggleTerminal => {
-                    self.terminal.open = !self.terminal.open;
+                    self.toggle_ide_panel(IdePanel::Terminal);
                 }
                 keymap::IdeCommand::Undo | keymap::IdeCommand::Redo => {
                     let redo = command == keymap::IdeCommand::Redo;
@@ -2942,467 +3017,1098 @@ impl Dev {
                 }
             }
         }
+        // O terminal continua drenando a saída mesmo com o painel fechado.
+        let _ = self.terminal.poll();
+        // O LSP fica sincronizado mesmo quando a aba «Problemas» está fechada.
+        if !self.buffers.is_empty() {
+            let rel = self.buffers[self.active].rel.clone();
+            let text = &self.buffers[self.active].text;
+            self.lsp.tick(root, Some(&rel), text);
+        } else {
+            self.lsp.tick(root, None, "");
+        }
+
+        let full = ui.available_rect_before_wrap();
+        if full.width() < 220.0 || full.height() < 100.0 {
+            return;
+        }
+        let _ = ui.allocate_rect(full, egui::Sense::hover());
+
+        let top_h = 40.0;
+        let status_h = 24.0;
+        let top_rect = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), top_h));
+        let status_rect = egui::Rect::from_min_max(
+            egui::pos2(full.min.x, full.max.y - status_h),
+            full.max,
+        );
+        let mid = egui::Rect::from_min_max(
+            egui::pos2(full.min.x, top_rect.max.y),
+            egui::pos2(full.max.x, status_rect.min.y),
+        );
+        let rail_w = 42.0;
+        let side_w = (mid.width() * 0.23).clamp(216.0, 244.0);
+        let rail_rect = egui::Rect::from_min_max(mid.min, egui::pos2(mid.min.x + rail_w, mid.max.y));
+        let side_rect = egui::Rect::from_min_max(
+            egui::pos2(rail_rect.max.x, mid.min.y),
+            egui::pos2(rail_rect.max.x + side_w, mid.max.y),
+        );
+        let main_rect = egui::Rect::from_min_max(
+            egui::pos2(side_rect.max.x + 1.0, mid.min.y),
+            mid.max,
+        );
+        {
+            let painter = ui.painter();
+            painter.rect_filled(full, 0.0, p.bg);
+            painter.rect_filled(top_rect, 0.0, p.bg_secondary);
+            painter.hline(
+                top_rect.x_range(),
+                top_rect.bottom() - 0.5,
+                egui::Stroke::new(1.0_f32, p.border),
+            );
+            let rail_fill = crate::theme::mix(p.bg_secondary, p.text, 0.03);
+            painter.rect_filled(rail_rect, 0.0, rail_fill);
+            painter.rect_filled(side_rect, 0.0, p.bg_secondary);
+            painter.rect_filled(main_rect, 0.0, p.bg);
+            painter.vline(
+                rail_rect.max.x,
+                mid.y_range(),
+                egui::Stroke::new(1.0_f32, p.border),
+            );
+            painter.vline(
+                side_rect.max.x,
+                mid.y_range(),
+                egui::Stroke::new(1.0_f32, p.border),
+            );
+        }
 
         let mut pick_folder = false;
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            if crate::kit::icon_button(
-                ui,
-                crate::icons::FOLDER_OPEN,
-                "abrir pasta do projeto",
-                false,
-                p,
-            )
-            .clicked()
-            {
-                pick_folder = true;
-            }
-            let name = self
-                .folder
-                .as_ref()
-                .and_then(|f| f.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "cofre".into());
-            ui.label(
-                egui::RichText::new(name)
-                    .font(crate::kit::medium(12.0))
-                    .color(p.text),
+        let project = self.ide_project_name(root);
+        let project_path = self
+            .folder
+            .clone()
+            .unwrap_or_else(|| root.to_path_buf())
+            .display()
+            .to_string();
+
+        // ── barra superior do IDE ───────────────────────────────────────
+        let mut do_save = false;
+        let mut do_run = false;
+        let mut do_stop = false;
+        let mut open_palette = false;
+        {
+            let bar = top_rect.shrink2(egui::vec2(10.0, 6.0));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(bar)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(bar);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(crate::kit::icon(crate::icons::FOLDER_OPEN, 13.0).color(p.muted));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(short_label(&project, 28))
+                                .font(crate::kit::medium(12.5))
+                                .color(p.text),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&project_path);
+                    if crate::kit::icon_button_sized(
+                        ui,
+                        crate::icons::FOLDER_OPEN,
+                        "abrir outra pasta do projeto",
+                        false,
+                        p,
+                        28.0,
+                        13.0,
+                    )
+                    .clicked()
+                    {
+                        pick_folder = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let running = self.running.is_some();
+                        if ide_button(
+                            ui,
+                            crate::icons::SQUARE,
+                            "parar",
+                            IdeBtnStyle::Action,
+                            false,
+                            running,
+                            p,
+                        )
+                        .on_hover_text("parar a execução do projeto")
+                        .clicked()
+                        {
+                            do_stop = true;
+                        }
+                        if ide_button(
+                            ui,
+                            crate::icons::PLAY,
+                            "rodar",
+                            IdeBtnStyle::Action,
+                            false,
+                            true,
+                            p,
+                        )
+                        .on_hover_text("rodar o comando do projeto e abrir a saída")
+                        .clicked()
+                        {
+                            do_run = true;
+                        }
+                        let has_buffer = self.buffers.get(self.active).is_some();
+                        let dirty_active = self
+                            .buffers
+                            .get(self.active)
+                            .is_some_and(|b| b.dirty() || b.external_changed);
+                        if ide_button(
+                            ui,
+                            crate::icons::SAVE,
+                            "salvar",
+                            IdeBtnStyle::Action,
+                            dirty_active,
+                            has_buffer,
+                            p,
+                        )
+                        .on_hover_text("salvar arquivo ativo (⌘S)")
+                        .clicked()
+                        {
+                            do_save = true;
+                        }
+                        let palette_w = (ui.available_width() - 4.0).clamp(120.0, 268.0);
+                        if ide_palette_button(ui, palette_w, p)
+                            .on_hover_text("paleta de comandos, arquivos e modos (⌘P)")
+                            .clicked()
+                        {
+                            open_palette = true;
+                        }
+                    });
+                },
             );
-            ui.label(egui::RichText::new("projeto").size(9.5).color(p.faint));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                if crate::kit::quiet(ui, Some(crate::icons::PLAY), "rodar", p).clicked() {
-                    self.run_game(root);
-                }
-                if crate::kit::quiet(ui, Some(crate::icons::SAVE), "salvar", p).clicked() {
-                    self.save_active(root);
-                }
-                if crate::kit::quiet(ui, Some(crate::icons::COMMAND), "comandos", p).clicked() {
-                    self.palette_open = true;
-                    self.palette_query.clear();
-                    self.palette_sel = 0;
-                }
-                if crate::kit::quiet(ui, None, "busca", p)
-                    .on_hover_text("busca global no projeto (⌘⇧F)")
-                    .clicked()
-                {
-                    self.code_search.open = true;
-                }
-                if crate::kit::quiet(ui, None, "terminal", p)
-                    .on_hover_text("terminal integrado (⌘`)")
-                    .clicked()
-                {
-                    self.terminal.open = !self.terminal.open;
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.command)
-                        .desired_width(140.0)
-                        .font(egui::TextStyle::Monospace),
-                );
-            });
-        });
-        crate::kit::hairline(ui, p);
+        }
+        if open_palette {
+            self.open_palette();
+        }
+        if do_save {
+            self.save_active(root);
+        }
+        if do_stop {
+            self.stop();
+        }
+        if do_run {
+            self.ide_panel = IdePanel::Output;
+            self.ide_panel_open = true;
+            self.terminal.open = false;
+            self.run_game(root);
+        }
 
-        let full = fill_rect(ui);
-        let left_w = 248.0;
-        let left = egui::Rect::from_min_max(full.min, egui::pos2(full.min.x + left_w, full.max.y));
-        let right = egui::Rect::from_min_max(egui::pos2(left.max.x + 1.0, full.min.y), full.max);
-        ui.painter().vline(
-            left.max.x,
-            full.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
+        // ── rail de atividades ──────────────────────────────────────────
+        let mut show_search: Option<bool> = None;
+        let mut rail_panel: Option<IdePanel> = None;
+        {
+            let inner = rail_rect.shrink2(egui::vec2(7.0, 8.0));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(inner)
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(rail_rect);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    if crate::kit::icon_button_sized(
+                        ui,
+                        crate::icons::FILES,
+                        "explorador de arquivos",
+                        !self.code_search.open,
+                        p,
+                        28.0,
+                        14.0,
+                    )
+                    .clicked()
+                    {
+                        show_search = Some(false);
+                    }
+                    if crate::kit::icon_button_sized(
+                        ui,
+                        crate::icons::SEARCH,
+                        "busca global no projeto (⌘⇧F)",
+                        self.code_search.open,
+                        p,
+                        28.0,
+                        14.0,
+                    )
+                    .clicked()
+                    {
+                        show_search = Some(true);
+                    }
+                    if crate::kit::icon_button_sized(
+                        ui,
+                        crate::icons::COMMAND,
+                        "terminal integrado (⌘`)",
+                        self.ide_panel_open && self.ide_panel == IdePanel::Terminal,
+                        p,
+                        28.0,
+                        14.0,
+                    )
+                    .clicked()
+                    {
+                        rail_panel = Some(IdePanel::Terminal);
+                    }
+                },
+            );
+        }
+        if let Some(open) = show_search {
+            self.code_search.open = open;
+        }
+        if let Some(panel) = rail_panel {
+            self.toggle_ide_panel(panel);
+        }
 
-        // file tree (or the project-wide search panel when it is open)
+        // ── sidebar: explorador ou busca global ─────────────────────────
         let mut search_hit: Option<code_search::Hit> = None;
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(left.shrink2(egui::vec2(6.0, 4.0))),
-            |ui| {
-                if self.code_search.open {
+        let mut open_path: Option<String> = None;
+        let mut toggle_dir: Option<String> = None;
+        let mut create_file = false;
+        let focus_new_file = self.ide_focus_new_file;
+        self.ide_focus_new_file = false;
+        let selected_rel = self.buffers.get(self.active).map(|b| b.rel.clone());
+        let dirty_rels: BTreeSet<String> = self
+            .buffers
+            .iter()
+            .filter(|b| b.dirty())
+            .map(|b| b.rel.clone())
+            .collect();
+        let file_count = self.files.len();
+        let side_inner = side_rect.shrink2(egui::vec2(9.0, 8.0));
+        if self.code_search.open {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(side_inner)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(side_rect);
                     search_hit = self.code_search.ui(ui, root, p);
-                    return;
-                }
-                ui.horizontal(|ui| {
+                },
+            );
+        } else {
+            let rows = text::tree_rows(&self.files, &self.expanded);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(side_inner)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(side_rect);
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     crate::studios::chrome::panel_head(
                         ui,
                         Some(crate::icons::FILES),
-                        "arquivos",
+                        "Explorador",
                         p,
                     );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.label(crate::kit::icon(crate::icons::FOLDER_OPEN, 11.0).color(p.faint));
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(short_label(&project, 24))
+                                    .font(crate::kit::medium(11.5))
+                                    .color(p.text),
+                            )
+                            .truncate(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(file_count.to_string())
+                                    .monospace()
+                                    .size(9.5)
+                                    .color(p.faint),
+                            );
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let w = (ui.available_width() - 32.0).max(60.0);
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.new_file)
+                                .hint_text("novo arquivo…")
+                                .desired_width(w),
+                        );
+                        if focus_new_file {
+                            resp.request_focus();
+                        }
+                        if resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            && !self.new_file.trim().is_empty()
+                        {
+                            create_file = true;
+                        }
+                        if crate::kit::icon_button_sized(
+                            ui,
+                            crate::icons::FILE_PLUS,
+                            "criar arquivo",
+                            false,
+                            p,
+                            28.0,
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            create_file = true;
+                        }
+                    });
+                    ui.add_space(2.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("dev-code-tree")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for row in &rows {
+                                let selected = !row.dir
+                                    && selected_rel.as_deref() == Some(row.path.as_str());
+                                let dirty = dirty_rels.contains(&row.path);
+                                let resp = ide_tree_row(ui, row, selected, dirty, p);
+                                if resp.clicked() {
+                                    if row.dir {
+                                        toggle_dir = Some(row.path.clone());
+                                    } else {
+                                        open_path = Some(row.path.clone());
+                                    }
+                                }
+                            }
+                            if rows.is_empty() {
+                                ui.add_space(18.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        crate::kit::icon(crate::icons::FOLDER_OPEN, 22.0)
+                                            .color(p.faint),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new("nenhum arquivo")
+                                            .font(crate::kit::medium(11.5))
+                                            .color(p.muted),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        egui::RichText::new("abra uma pasta do projeto para explorar")
+                                            .size(10.0)
+                                            .color(p.faint),
+                                    );
+                                    ui.add_space(8.0);
+                                    if ide_button(
+                                        ui,
+                                        crate::icons::FOLDER_OPEN,
+                                        "abrir pasta",
+                                        IdeBtnStyle::Secondary,
+                                        false,
+                                        true,
+                                        p,
+                                    )
+                                    .clicked()
+                                    {
+                                        pick_folder = true;
+                                    }
+                                });
+                            }
+                        });
+                },
+            );
+        }
+        if create_file && !self.new_file.trim().is_empty() {
+            self.new_file(root);
+        }
+        if let Some(path) = toggle_dir {
+            if !self.expanded.remove(&path) {
+                self.expanded.insert(path);
+            }
+        }
+        if let Some(path) = open_path {
+            self.folded.clear();
+            self.open_file(root, &path);
+        }
+        if let Some(hit) = search_hit {
+            self.folded.clear();
+            self.open_file(root, &hit.file);
+            if let Some(buf) = self.buffers.get(self.active) {
+                self.find_jump = Some(code_search::jump_range(&buf.text, &hit));
+            }
+            self.status = Some(format!("{}:{}", hit.file, hit.line));
+        }
+
+        // ── área principal: abas, breadcrumb, editor e painel inferior ──
+        let col = main_rect;
+        let panel_h = if self.ide_panel_open {
+            let h = (col.height() * 0.30).clamp(120.0, 200.0);
+            h.min((col.height() - 170.0).max(90.0))
+        } else {
+            0.0
+        };
+        let panel_top = (col.max.y - panel_h)
+            .max(col.min.y + 60.0)
+            .min(col.max.y);
+        let mut y = col.min.y;
+
+        // abas
+        let tabs_rect = egui::Rect::from_min_max(col.min, egui::pos2(col.max.x, y + 34.0));
+        {
+            let painter = ui.painter();
+            painter.rect_filled(tabs_rect, 0.0, p.bg_secondary);
+            painter.hline(
+                tabs_rect.x_range(),
+                tabs_rect.bottom() - 0.5,
+                egui::Stroke::new(1.0_f32, p.border),
+            );
+        }
+        let mut select_tab: Option<usize> = None;
+        let mut close_tab: Option<usize> = None;
+        let plus_w = 32.0;
+        let plus_rect = egui::Rect::from_min_max(
+            egui::pos2(tabs_rect.max.x - plus_w, tabs_rect.min.y),
+            tabs_rect.max,
+        );
+        {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(plus_rect.shrink2(egui::vec2(2.0, 3.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(tabs_rect);
+                    if crate::kit::icon_button_sized(
+                        ui,
+                        crate::icons::PLUS,
+                        "novo arquivo",
+                        false,
+                        p,
+                        28.0,
+                        13.0,
+                    )
+                    .clicked()
+                    {
+                        self.ide_focus_new_file = true;
+                        self.code_search.open = false;
+                    }
+                },
+            );
+        }
+        if !self.buffers.is_empty() {
+            let tabs_area = egui::Rect::from_min_max(
+                egui::pos2(tabs_rect.min.x + 4.0, tabs_rect.min.y),
+                egui::pos2(tabs_rect.max.x - plus_w, tabs_rect.max.y),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(tabs_area)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(tabs_area);
+                    let tabs_h = tabs_area.height();
+                    egui::ScrollArea::horizontal()
+                        .id_salt("dev-tabs")
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                        )
+                        .auto_shrink([false, true])
+                        .max_height(tabs_h)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 1.0;
+                                for i in 0..self.buffers.len() {
+                                    let name = self.buffers[i]
+                                        .rel
+                                        .rsplit('/')
+                                        .next()
+                                        .unwrap_or(&self.buffers[i].rel)
+                                        .to_string();
+                                    let rel = self.buffers[i].rel.clone();
+                                    let dirty = self.buffers[i].dirty();
+                                    let active = i == self.active;
+                                    let (tab_resp, close_resp) = ide_tab(
+                                        ui,
+                                        i,
+                                        &name,
+                                        &rel,
+                                        dirty,
+                                        active,
+                                        editor_focused,
+                                        tabs_h,
+                                        p,
+                                    );
+                                    if close_resp.clicked() {
+                                        close_tab = Some(i);
+                                    } else if tab_resp.clicked() {
+                                        select_tab = Some(i);
+                                    }
+                                    if active
+                                        && !ui.clip_rect().contains(tab_resp.rect.center())
+                                    {
+                                        tab_resp.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                }
+                            });
+                        });
+                },
+            );
+        }
+        if let Some(i) = select_tab {
+            if i != self.active {
+                self.folded.clear();
+                self.close_ask = None;
+            }
+            self.active = i;
+        }
+        if let Some(i) = close_tab {
+            self.active = i;
+            self.folded.clear();
+            self.close_ask = None;
+            self.request_close_active();
+        }
+        y = tabs_rect.max.y;
+
+        // banner de fechamento sujo
+        if let Some(rel) = self.close_ask.clone() {
+            if self.buffers.iter().any(|b| safe_path::same_rel(&b.rel, &rel)) {
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(col.min.x, y),
+                    egui::pos2(col.max.x, y + 40.0),
+                );
+                y += 40.0;
+                {
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, 0.0, p.bg_secondary);
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(rect.left_top(), egui::vec2(2.0, rect.height())),
+                        0.0,
+                        p.accent_strong,
+                    );
+                    painter.hline(
+                        rect.x_range(),
+                        rect.bottom() - 0.5,
+                        egui::Stroke::new(1.0_f32, p.border),
+                    );
+                }
+                let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+                let mut save_close = false;
+                let mut discard = false;
+                let mut cancel = false;
+                let inner = egui::Rect::from_min_max(
+                    egui::pos2(rect.min.x + 10.0, rect.min.y + 4.0),
+                    egui::pos2(rect.max.x - 10.0, rect.max.y - 4.0),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.set_clip_rect(rect);
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let reserve = (inner.width() * 0.68).clamp(190.0, 350.0);
+                        let msg_w = (inner.width() - reserve - 8.0).max(60.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(msg_w, inner.height()),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!(
+                                            "«{name}» tem alterações não salvas."
+                                        ))
+                                        .size(11.5)
+                                        .color(p.text),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
+                                    cancel = true;
+                                }
+                                if crate::kit::quiet(
+                                    ui,
+                                    Some(crate::icons::TRASH_2),
+                                    "descartar",
+                                    p,
+                                )
+                                .clicked()
+                                {
+                                    discard = true;
+                                }
+                                if crate::kit::primary(ui, "salvar e fechar", p).clicked() {
+                                    save_close = true;
+                                }
+                            },
+                        );
+                    },
+                );
+                if cancel {
+                    self.close_ask = None;
+                } else if discard {
+                    if let Some(idx) = self
+                        .buffers
+                        .iter()
+                        .position(|b| safe_path::same_rel(&b.rel, &rel))
+                    {
+                        self.close_buffer_at(idx);
+                    }
+                    self.close_ask = None;
+                } else if save_close {
+                    if let Some(idx) = self
+                        .buffers
+                        .iter()
+                        .position(|b| safe_path::same_rel(&b.rel, &rel))
+                    {
+                        if self.save_buffer_at(root, idx) {
+                            self.close_buffer_at(idx);
+                            self.close_ask = None;
+                        }
+                    } else {
+                        self.close_ask = None;
+                    }
+                }
+            } else {
+                self.close_ask = None;
+            }
+        }
+
+        // banner de conflito externo
+        if let Some(rel) = self
+            .buffers
+            .get(self.active)
+            .filter(|b| b.external_changed)
+            .map(|b| b.rel.clone())
+        {
+            let idx = self.active;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(col.min.x, y),
+                egui::pos2(col.max.x, y + 40.0),
+            );
+            y += 40.0;
+            {
+                let painter = ui.painter();
+                painter.rect_filled(rect, 0.0, p.bg_secondary);
+                painter.rect_filled(
+                    egui::Rect::from_min_size(rect.left_top(), egui::vec2(2.0, rect.height())),
+                    0.0,
+                    p.error,
+                );
+                painter.hline(
+                    rect.x_range(),
+                    rect.bottom() - 0.5,
+                    egui::Stroke::new(1.0_f32, p.border),
+                );
+            }
+            let mut reload = false;
+            let mut keep = false;
+            let inner = egui::Rect::from_min_max(
+                egui::pos2(rect.min.x + 10.0, rect.min.y + 4.0),
+                egui::pos2(rect.max.x - 10.0, rect.max.y - 4.0),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(inner)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(rect);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let reserve = (inner.width() * 0.68).clamp(230.0, 390.0);
+                    let msg_w = (inner.width() - reserve - 8.0).max(60.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(msg_w, inner.height()),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!(
+                                        "{rel} mudou no disco fora do Techne."
+                                    ))
+                                    .size(11.5)
+                                    .color(p.text),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::kit::quiet(
+                            ui,
+                            Some(crate::icons::SAVE),
+                            "manter minhas edições",
+                            p,
+                        )
+                        .clicked()
+                        {
+                            keep = true;
+                        }
+                        if crate::kit::quiet(
+                            ui,
+                            Some(crate::icons::REFRESH_CW),
+                            "recarregar do disco",
+                            p,
+                        )
+                        .clicked()
+                        {
+                            reload = true;
+                        }
+                    });
+                },
+            );
+            if reload {
+                self.reload_buffer_from_disk(root, idx);
+            } else if keep {
+                self.accept_external_buffer(root, idx);
+            }
+        }
+
+        let mut pending_lsp: Option<code_lsp::Insertion> = None;
+        if let Some(rel) = self.buffers.get(self.active).map(|b| b.rel.clone()) {
+            let lang = Lang::from_path(&rel);
+            let parsed = code_parse::parse(lang, &self.buffers[self.active].text);
+
+            // breadcrumb + ações do arquivo
+            let bc_rect = egui::Rect::from_min_max(
+                egui::pos2(col.min.x, y),
+                egui::pos2(col.max.x, y + 28.0),
+            );
+            y = bc_rect.max.y;
+            let right_w = (bc_rect.width() * 0.45).clamp(150.0, 230.0);
+            let mut symbol_jump: Option<(usize, usize)> = None;
+            let mut expand_all = false;
+            let mut toggle_find = false;
+            {
+                let painter = ui.painter();
+                painter.rect_filled(bc_rect, 0.0, p.bg);
+                painter.hline(
+                    bc_rect.x_range(),
+                    bc_rect.bottom() - 0.5,
+                    egui::Stroke::new(1.0_f32, p.border),
+                );
+                let cy = bc_rect.center().y;
+                let max_x = bc_rect.max.x - right_w - 18.0;
+                let mut x = bc_rect.left() + 10.0;
+                let icon = file_icon(&rel);
+                let ig = ui
+                    .fonts_mut(|f| {
+                        f.layout_no_wrap(
+                            icon.to_string(),
+                            crate::kit::icon_font(12.0),
+                            p.muted,
+                        )
+                    });
+                if x + ig.size().x <= max_x {
+                    ui.painter()
+                        .galley(egui::pos2(x, cy - ig.size().y * 0.5), ig, p.muted);
+                    x += 17.0;
+                }
+                let parts: Vec<&str> = rel.split('/').collect();
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        if x + 14.0 > max_x {
+                            break;
+                        }
+                        let sep = ui.fonts_mut(|f| {
+                            f.layout_no_wrap(
+                                crate::icons::CHEVRON_RIGHT.to_string(),
+                                crate::kit::icon_font(9.0),
+                                p.faint,
+                            )
+                        });
+                        ui.painter()
+                            .galley(egui::pos2(x, cy - sep.size().y * 0.5), sep, p.faint);
+                        x += 12.0;
+                    }
+                    let last = i + 1 == parts.len();
+                    let color = if last { p.text } else { p.muted };
+                    let font = if last {
+                        crate::kit::medium(11.0)
+                    } else {
+                        egui::FontId::proportional(11.0)
+                    };
+                    let avail = (max_x - x).max(10.0);
+                    let mut job = egui::text::LayoutJob::single_section(
+                        (*part).to_string(),
+                        egui::text::TextFormat {
+                            font_id: font,
+                            color,
+                            ..Default::default()
+                        },
+                    );
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(avail);
+                    let g = ui.fonts_mut(|f| f.layout_job(job));
+                    let gw = g.size().x;
+                    ui.painter()
+                        .galley(egui::pos2(x, cy - g.size().y * 0.5), g, color);
+                    x += gw + 2.0;
+                    if x >= max_x {
+                        break;
+                    }
+                }
+            }
+            {
+                let right_rect = egui::Rect::from_min_max(
+                    egui::pos2(bc_rect.max.x - right_w - 6.0, bc_rect.min.y),
+                    egui::pos2(bc_rect.max.x - 4.0, bc_rect.max.y),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(right_rect)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    |ui| {
+                        ui.set_clip_rect(bc_rect);
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        if crate::kit::icon_button_sized(
+                            ui,
+                            crate::icons::SEARCH,
+                            "buscar no arquivo (⌘F)",
+                            self.find_open,
+                            p,
+                            28.0,
+                            12.0,
+                        )
+                        .clicked()
+                        {
+                            toggle_find = true;
+                        }
+                        ui.scope(|ui| {
+                            ui.spacing_mut().interact_size.y = 24.0;
+                            let w = &mut ui.style_mut().visuals.widgets;
+                            for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open]
+                            {
+                                s.bg_stroke = egui::Stroke::NONE;
+                            }
+                            w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                            w.hovered.weak_bg_fill = p.bg_hover;
+                            w.active.weak_bg_fill = p.bg_active;
+                            w.open.weak_bg_fill = p.bg_hover;
+                            ui.menu_button(
+                                egui::RichText::new(format!("símbolos · {}", parsed.symbols.len()))
+                                    .size(10.0)
+                                    .color(p.faint),
+                                |ui| {
+                                    ui.set_min_width(190.0);
+                                    if parsed.symbols.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new("nenhum símbolo")
+                                                .size(10.0)
+                                                .color(p.faint),
+                                        );
+                                    }
+                                    for s in parsed.symbols.iter().take(80) {
+                                        let label = format!(
+                                            "{} · {}  {}",
+                                            s.kind,
+                                            s.name,
+                                            s.line + 1
+                                        );
+                                        if ui.add(egui::Button::new(label).frame(false)).clicked()
+                                        {
+                                            let start = code_search::line_start_char(
+                                                &self.buffers[self.active].text,
+                                                s.line + 1,
+                                            );
+                                            symbol_jump = Some((start, start));
+                                            ui.close();
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                        if !self.folded.is_empty()
+                            && crate::kit::icon_button_sized(
+                                ui,
+                                crate::icons::CHEVRONS_DOWN,
+                                "expandir tudo",
+                                false,
+                                p,
+                                28.0,
+                                12.0,
+                            )
+                            .clicked()
+                        {
+                            expand_all = true;
+                        }
+                        if parsed.has_error {
+                            ui.label(
+                                egui::RichText::new("erro de sintaxe")
+                                    .size(9.5)
+                                    .color(p.error),
+                            )
+                            .on_hover_text("o parser encontrou um bloco ou token incompleto");
+                        }
+                    },
+                );
+            }
+            if toggle_find {
+                self.find_open = !self.find_open;
+                if !self.find_open {
+                    self.find_query.clear();
+                }
+            }
+            if expand_all {
+                self.folded.clear();
+            }
+            if let Some(j) = symbol_jump {
+                self.find_jump = Some(j);
+            }
+
+            // buscar no arquivo
+            if self.find_open {
+                let find_rect = egui::Rect::from_min_max(
+                    egui::pos2(col.min.x, y),
+                    egui::pos2(col.max.x, y + 34.0),
+                );
+                y = find_rect.max.y;
+                {
+                    let painter = ui.painter();
+                    painter.rect_filled(find_rect, 0.0, p.bg_secondary);
+                    painter.hline(
+                        find_rect.x_range(),
+                        find_rect.bottom() - 0.5,
+                        egui::Stroke::new(1.0_f32, p.border),
+                    );
+                }
+                let mut next = false;
+                let mut prev = false;
+                let mut close_find = false;
+                let inner = egui::Rect::from_min_max(
+                    egui::pos2(find_rect.min.x + 10.0, find_rect.min.y + 3.0),
+                    egui::pos2(find_rect.max.x - 10.0, find_rect.max.y - 3.0),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.set_clip_rect(find_rect);
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let field_w = (ui.available_width() - 176.0).max(100.0);
+                        let r = ui
+                            .allocate_ui_with_layout(
+                                egui::vec2(field_w, 28.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    crate::kit::search_field(
+                                        ui,
+                                        &mut self.find_query,
+                                        "buscar no arquivo",
+                                        p,
+                                    )
+                                },
+                            )
+                            .inner;
+                        if r.changed() {
+                            self.find_at = 0;
+                            self.find_jump = text::find_all(
+                                &self.buffers[self.active].text,
+                                &self.find_query,
+                            )
+                            .first()
+                            .copied();
+                        }
+                        if crate::kit::icon_button_sized(
+                            ui,
+                            crate::icons::CHEVRON_UP,
+                            "anterior",
+                            false,
+                            p,
+                            28.0,
+                            12.0,
+                        )
+                        .clicked()
+                        {
+                            prev = true;
+                        }
+                        if crate::kit::icon_button_sized(
+                            ui,
+                            crate::icons::CHEVRON_DOWN,
+                            "próxima",
+                            false,
+                            p,
+                            28.0,
+                            12.0,
+                        )
+                        .clicked()
+                        {
+                            next = true;
+                        }
+                        let matches =
+                            text::find_all(&self.buffers[self.active].text, &self.find_query);
+                        let count = matches.len();
+                        let label = if self.find_query.is_empty() {
+                            "0".to_string()
+                        } else {
+                            format!(
+                                "{}/{}",
+                                if count == 0 { 0 } else { self.find_at + 1 },
+                                count
+                            )
+                        };
                         ui.label(
-                            egui::RichText::new(format!("{}", self.files.len()))
+                            egui::RichText::new(label)
                                 .monospace()
                                 .size(9.5)
                                 .color(p.faint),
                         );
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_file)
-                            .hint_text("novo arquivo")
-                            .desired_width(130.0),
-                    );
-                    if crate::kit::quiet(ui, Some(crate::icons::FILE_PLUS), "criar", p).clicked() {
-                        self.new_file(root);
-                    }
-                });
-                let rows = text::tree_rows(&self.files, &self.expanded);
-                let mut open = None;
-                let mut toggle = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("dev-code-tree")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for row in rows {
-                            let selected = self
-                                .buffers
-                                .get(self.active)
-                                .map(|b| b.rel == row.path)
-                                .unwrap_or(false);
-                            let r = if row.dir {
-                                crate::kit::Row::new(&row.name)
-                                    .depth(row.depth)
-                                    .chevron(row.open)
-                                    .selected(false)
-                                    .show(ui, p)
+                        if crate::kit::icon_button_sized(
+                            ui,
+                            crate::icons::X,
+                            "fechar busca",
+                            false,
+                            p,
+                            28.0,
+                            12.0,
+                        )
+                        .clicked()
+                        {
+                            close_find = true;
+                        }
+                        if (next || prev) && count > 0 {
+                            if next {
+                                self.find_at = (self.find_at + 1) % count;
                             } else {
-                                crate::kit::Row::new(&row.name)
-                                    .depth(row.depth)
-                                    .icon(file_icon(&row.path))
-                                    .selected(selected)
-                                    .show(ui, p)
-                            };
-                            if r.clicked() {
-                                if row.dir {
-                                    toggle = Some(row.path.clone());
-                                } else {
-                                    open = Some(row.path.clone());
-                                }
+                                self.find_at = (self.find_at + count - 1) % count;
                             }
+                            self.find_jump = matches.get(self.find_at).copied();
                         }
-                        if self.files.is_empty() {
-                            ui.add_space(10.0);
-                            ui.label(
-                                egui::RichText::new("nenhum arquivo. abra uma pasta.")
-                                    .size(10.5)
-                                    .color(p.faint),
-                            );
-                            ui.add_space(4.0);
-                            if crate::kit::button(
-                                ui,
-                                Some(crate::icons::FOLDER_OPEN),
-                                "abrir pasta",
-                                p,
-                            )
-                            .clicked()
-                            {
-                                pick_folder = true;
-                            }
-                        }
-                    });
-                if let Some(path) = toggle {
-                    if !self.expanded.remove(&path) {
-                        self.expanded.insert(path);
-                    }
-                }
-                if let Some(path) = open {
-                    self.folded.clear();
-                    self.open_file(root, &path);
-                }
-            },
-        );
-        if pick_folder {
-            if self.unsaved_buffers() > 0 {
-                self.status = Some(
-                    "salve ou feche as abas modificadas antes de trocar de pasta.".into(),
+                    },
                 );
-            } else if let Some(dir) = rfd::FileDialog::new()
-                .set_title("Abrir pasta do projeto")
-                .pick_folder()
-            {
-                self.folder = Some(dir);
-                self.folder_from_env = false;
-                self.buffers.clear();
-                self.close_ask = None;
-                self.active = 0;
-                self.files.clear();
-                self.list_files();
-                self.save(root);
-                self.status = Some("pasta do projeto aberta.".into());
-            }
-        }
-        if let Some(hit) = search_hit {
-            self.open_file(root, &hit.file);
-            if let Some(buf) = self.buffers.get(self.active) {
-                self.folded.clear();
-                self.find_jump = Some(code_search::jump_range(&buf.text, &hit));
-                self.status = Some(format!("{}:{}", hit.file, hit.line));
-            }
-        }
-
-        // tabs, breadcrumbs, find and editor
-        ui.scope_builder(egui::UiBuilder::new().max_rect(right.shrink2(egui::vec2(4.0, 4.0))), |ui| {
-            let tabs: Vec<(String, bool)> = self.buffers.iter().map(|b| (b.rel.rsplit('/').next().unwrap_or(&b.rel).to_string(), b.dirty())).collect();
-            let mut select = None;
-            let mut close = None;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                for (i, (name, dirty)) in tabs.iter().enumerate() {
-                    let on = i == self.active;
-                    let label = if *dirty { format!("{name} ·") } else { name.clone() };
-                    if crate::kit::chip(ui, None, &label, on, p).clicked() {
-                        select = Some(i);
-                    }
-                    if crate::kit::icon_button_sized(ui, crate::icons::X, "fechar", false, p, 24.0, 12.0).clicked() {
-                        close = Some(i);
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(b) = self.buffers.get(self.active) {
-                        ui.label(egui::RichText::new(Lang::from_path(&b.rel).label()).monospace().size(9.0).color(p.faint));
-                    }
-                });
-            });
-            if let Some(i) = select {
-                if i != self.active {
-                    self.folded.clear();
-                    self.close_ask = None;
-                }
-                self.active = i;
-            }
-            if let Some(i) = close {
-                self.active = i;
-                self.folded.clear();
-                self.close_ask = None;
-                self.request_close_active();
-            }
-            if let Some(rel) = self.close_ask.clone() {
-                if self.buffers.iter().any(|b| safe_path::same_rel(&b.rel, &rel)) {
-                    let name = rel.rsplit('/').next().unwrap_or(&rel);
-                    let mut save_close = false;
-                    let mut discard = false;
-                    let mut cancel = false;
-                    ui.add_space(4.0);
-                    egui::Frame::new()
-                        .fill(p.bg_secondary)
-                        .stroke(egui::Stroke::new(1.0_f32, p.accent_strong))
-                        .corner_radius(7.0)
-                        .inner_margin(egui::Margin::symmetric(8, 5))
-                        .show(ui, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("«{name}» tem alterações não salvas."))
-                                        .size(11.0)
-                                        .color(p.text),
-                                );
-                                if crate::kit::primary(ui, "salvar e fechar", p).clicked() {
-                                    save_close = true;
-                                }
-                                if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "descartar", p).clicked() {
-                                    discard = true;
-                                }
-                                if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
-                                    cancel = true;
-                                }
-                            });
-                        });
-                    if cancel {
-                        self.close_ask = None;
-                    } else if discard {
-                        if let Some(idx) =
-                            self.buffers.iter().position(|b| safe_path::same_rel(&b.rel, &rel))
-                        {
-                            self.close_buffer_at(idx);
-                        }
-                        self.close_ask = None;
-                    } else if save_close {
-                        if let Some(idx) =
-                            self.buffers.iter().position(|b| safe_path::same_rel(&b.rel, &rel))
-                        {
-                            if self.save_buffer_at(root, idx) {
-                                self.close_buffer_at(idx);
-                                self.close_ask = None;
-                            }
-                        } else {
-                            self.close_ask = None;
-                        }
-                    }
-                } else {
-                    self.close_ask = None;
-                }
-            }
-            if let Some(rel) = self
-                .buffers
-                .get(self.active)
-                .filter(|b| b.external_changed)
-                .map(|b| b.rel.clone())
-            {
-                let mut reload = false;
-                let mut keep = false;
-                let idx = self.active;
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(p.bg_secondary)
-                    .stroke(egui::Stroke::new(1.0_f32, p.accent_strong))
-                    .corner_radius(7.0)
-                    .inner_margin(egui::Margin::symmetric(8, 5))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{rel} mudou no disco fora do Techne."))
-                                    .size(11.0)
-                                    .color(p.text),
-                            );
-                            if crate::kit::quiet(ui, Some(crate::icons::REFRESH_CW), "recarregar do disco", p).clicked() {
-                                reload = true;
-                            }
-                            if crate::kit::quiet(ui, Some(crate::icons::SAVE), "manter minhas edições", p).clicked() {
-                                keep = true;
-                            }
-                        });
-                    });
-                if reload {
-                    self.reload_buffer_from_disk(root, idx);
-                } else if keep {
-                    self.accept_external_buffer(root, idx);
-                }
-            }
-            let Some(buf) = self.buffers.get(self.active) else {
-                ui.add_space(ui.available_height() * 0.22);
-                ui.vertical_centered(|ui| {
-                    ui.label(crate::kit::icon(crate::icons::CODE, 34.0).color(p.faint));
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("abra um arquivo à esquerda").font(crate::kit::medium(16.0)).color(p.text));
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new("abra um arquivo na árvore, pela paleta (⌘P) ou pelo terminal; o editor guarda o desfazer por arquivo.").size(11.0).color(p.muted));
-                });
-                return;
-            };
-            let rel = buf.rel.clone();
-            let parts: Vec<&str> = rel.split('/').collect();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for (i, part) in parts.iter().enumerate() {
-                    if i > 0 {
-                        ui.label(crate::kit::icon(crate::icons::CHEVRON_RIGHT, 9.0).color(p.faint));
-                    }
-                    ui.label(egui::RichText::new(*part).size(10.5).color(if i + 1 == parts.len() { p.text } else { p.faint }));
-                }
-                if buf.dirty() {
-                    ui.label(egui::RichText::new("· modificado").size(9.5).color(p.accent_strong));
-                }
-            });
-            // find bar
-            if self.find_open {
-                let mut next = false;
-                let mut prev = false;
-                let mut close_find = false;
-                ui.horizontal(|ui| {
-                    let r = crate::kit::search_field(ui, &mut self.find_query, "buscar no arquivo", p);
-                    if r.changed() {
-                        self.find_at = 0;
-                        self.find_jump = text::find_all(&buf.text, &self.find_query).first().copied();
-                    }
-                    if crate::kit::icon_button_sized(ui, crate::icons::CHEVRON_UP, "anterior", false, p, 22.0, 12.0).clicked() {
-                        prev = true;
-                    }
-                    if crate::kit::icon_button_sized(ui, crate::icons::CHEVRON_DOWN, "próxima", false, p, 22.0, 12.0).clicked() {
-                        next = true;
-                    }
-                    let count = text::find_all(&buf.text, &self.find_query).len();
-                    ui.label(egui::RichText::new(if self.find_query.is_empty() { "0".into() } else { format!("{}/{}", if count == 0 { 0 } else { self.find_at + 1 }, count) }).monospace().size(9.5).color(p.faint));
-                    if crate::kit::icon_button_sized(ui, crate::icons::X, "fechar busca", false, p, 22.0, 12.0).clicked() {
-                        close_find = true;
-                    }
-                });
-                let matches = text::find_all(&buf.text, &self.find_query);
-                if (next || prev) && !matches.is_empty() {
-                    let n = matches.len();
-                    self.find_at = if next { (self.find_at + 1) % n } else { (self.find_at + n - 1) % n };
-                    self.find_jump = Some(matches[self.find_at]);
-                }
                 if close_find {
                     self.find_open = false;
                     self.find_query.clear();
                 }
             }
-            ui.add_space(2.0);
-            // real syntax tree: highlight, symbols, folds and syntax errors
-            let lang = Lang::from_path(&buf.rel);
-            let parsed = code_parse::parse(lang, &buf.text);
-            let mut sym_jump: Option<(usize, usize)> = None;
-            let mut expand_all = false;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.menu_button(
-                    egui::RichText::new(format!("símbolos · {}", parsed.symbols.len()))
-                        .size(9.5)
-                        .color(p.faint),
-                    |ui| {
-                        if parsed.symbols.is_empty() {
-                            ui.label(
-                                egui::RichText::new("nenhum símbolo").size(10.0).color(p.faint),
-                            );
-                        }
-                        for s in parsed.symbols.iter().take(80) {
-                            let label = format!("{} · {}  {}", s.kind, s.name, s.line + 1);
-                            if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                                let start =
-                                    code_search::line_start_char(&buf.text, s.line + 1);
-                                sym_jump = Some((start, start));
-                                ui.close();
-                            }
-                        }
-                    },
-                );
-                if parsed.has_error {
-                    ui.label(
-                        egui::RichText::new("· erro de sintaxe")
-                            .size(9.5)
-                            .color(p.error),
-                    );
-                }
-                if !self.folded.is_empty() && crate::kit::quiet(ui, None, "expandir tudo", p).clicked() {
-                    expand_all = true;
-                }
-            });
-            if expand_all {
-                self.folded.clear();
-            }
-            if let Some((s, e)) = sym_jump {
-                self.find_jump = Some((s, e));
-            }
-            let pending_insert = self.lsp.ui(ui, root, Some(&rel), &buf.text, self.editor_id, p);
 
+            // editor
             let folded_now = self
                 .folded
                 .iter()
                 .any(|l| parsed.folds.iter().any(|f| f.start_line == *l && f.end_line > *l));
-            let orig_lines = buf.text.split('\n').count().max(1);
+            let orig_lines = self.buffers[self.active].text.split('\n').count().max(1);
             let (view_text, line_map): (String, Vec<usize>) = if folded_now {
-                code_parse::fold_text(&buf.text, &parsed.folds, &self.folded)
+                code_parse::fold_text(&self.buffers[self.active].text, &parsed.folds, &self.folded)
             } else {
-                (buf.text.clone(), (0..orig_lines).collect())
+                (String::new(), (0..orig_lines).collect())
             };
-            let changed_orig = text::changed_lines(&buf.text, &buf.saved);
+            let changed_orig = text::changed_lines(
+                &self.buffers[self.active].text,
+                &self.buffers[self.active].saved,
+            );
             let parsed_view = if folded_now {
-                code_parse::parse(lang, &view_text)
-            } else {
-                parsed.clone()
-            };
-            let parsed_ref = if matches!(lang, Lang::Rust | Lang::Gd) && parsed_view.has_spans() {
-                Some(&parsed_view)
+                Some(code_parse::parse(lang, &view_text))
             } else {
                 None
             };
+            let parsed_ref = {
+                let view = parsed_view.as_ref().unwrap_or(&parsed);
+                if matches!(lang, Lang::Rust | Lang::Gd) && view.has_spans() {
+                    Some(view)
+                } else {
+                    None
+                }
+            };
             let line_count = line_map.len().max(1);
             let digits = line_count.to_string().len().max(2);
-            let numbers: String = (1..=line_count)
-                .map(|i| format!("{i:>digits$}", digits = digits))
-                .collect::<Vec<_>>()
-                .join("\n");
             let changed: Vec<bool> = line_map
                 .iter()
                 .map(|&i| changed_orig.get(i).copied().unwrap_or(false))
@@ -3428,81 +4134,202 @@ impl Dev {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            let max_chars = view_text.split('\n').map(|l| l.chars().count()).max().unwrap_or(0).clamp(40, 400);
-            let char_w = ui.fonts_mut(|f| f.layout_no_wrap("m".repeat(max_chars), egui::FontId::monospace(12.0), egui::Color32::WHITE).size().x);
-            let editor_w = (char_w + 30.0).max(ui.available_width());
-            let mut jump = self.find_jump.take();
-            let mut new_id = None;
-            let mut diff_job = egui::text::LayoutJob::default();
+            let chars_source = if folded_now {
+                view_text.as_str()
+            } else {
+                self.buffers[self.active].text.as_str()
+            };
+            let max_chars = chars_source
+                .split('\n')
+                .map(|l| l.chars().count())
+                .max()
+                .unwrap_or(0)
+                .clamp(40, 400);
             let mono = egui::FontId::monospace(12.0);
-            for (i, c) in changed.iter().enumerate() {
-                diff_job.append(if *c { "▎" } else { " " }, 0.0, egui::TextFormat { font_id: mono.clone(), color: if *c { p.accent_strong } else { egui::Color32::TRANSPARENT }, ..Default::default() });
-                if i + 1 < changed.len() {
-                    diff_job.append("\n", 0.0, egui::TextFormat { font_id: mono.clone(), color: egui::Color32::TRANSPARENT, ..Default::default() });
-                }
-            }
-            let editor_h = (ui.available_height() - if self.output.is_empty() { 0.0 } else { 112.0 } - if self.terminal.open { 176.0 } else { 0.0 }).max(100.0);
-            let mut fold_toggle: Option<usize> = None;
-            egui::ScrollArea::both().id_salt(("dev-code-scroll", self.active)).auto_shrink([false, false]).max_height(editor_h).show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.add(egui::Label::new(diff_job).selectable(false));
-                    ui.add(egui::Label::new(egui::RichText::new(numbers).font(egui::FontId::monospace(12.0)).color(p.faint)).selectable(false));
-                    if !parsed.folds.is_empty() {
-                        let fr = ui.add(
-                            egui::Label::new(egui::RichText::new(&fold_col).font(egui::FontId::monospace(12.0)).color(p.faint))
-                                .selectable(false)
-                                .sense(egui::Sense::click()),
-                        );
-                        if fr.clicked() {
-                            if let Some(pos) = fr.interact_pointer_pos() {
-                                let row_h = ui.fonts_mut(|f| f.row_height(&mono)).max(1.0);
-                                let li = (((pos.y - fr.rect.top()) / row_h).floor() as usize)
-                                    .min(line_map.len().saturating_sub(1));
-                                fold_toggle = Some(line_map[li]);
-                            }
-                        }
-                    }
-                    let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
-                        let mut job = match parsed_ref {
-                            Some(pp) => code_parse::highlight(pp, buf.as_str(), lang, p),
-                            None => text::highlight(buf.as_str(), lang, p),
-                        };
-                        job.wrap.max_width = f32::INFINITY;
-                        ui.fonts_mut(|f| f.layout_job(job))
-                    };
-                    if folded_now {
-                        let mut view_mut = view_text.clone();
-                        let resp = ui.add(
-                            egui::TextEdit::multiline(&mut view_mut)
-                                .code_editor()
-                                .interactive(false)
-                                .frame(egui::Frame::NONE)
-                                .id_salt("dev-code-editor")
-                                .desired_width(editor_w)
-                                .desired_rows(line_count)
-                                .layouter(&mut layouter),
-                        );
-                        new_id = Some(resp.id);
-                    } else {
-                        let resp = ui.add(
-                            egui::TextEdit::multiline(&mut self.buffers[self.active].text)
-                                .code_editor()
-                                .frame(egui::Frame::NONE)
-                                .id_salt("dev-code-editor")
-                                .desired_width(editor_w)
-                                .desired_rows(line_count)
-                                .layouter(&mut layouter),
-                        );
-                        if resp.changed() {
-                            self.buffers[self.active].observe();
-                        }
-                        new_id = Some(resp.id);
-                    }
-                });
+            let char_w = ui.fonts_mut(|f| {
+                f.layout_no_wrap("m".repeat(max_chars), mono.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x
             });
+            let cursor_char = self
+                .editor_id
+                .and_then(|id| {
+                    egui::text_edit::TextEditState::load(ui.ctx(), id)
+                        .and_then(|s| s.cursor.char_range())
+                        .map(|r| r.primary.index.0)
+                });
+            let active_orig_line = cursor_char.map(|idx| {
+                let text = &self.buffers[self.active].text;
+                let idx = idx.min(text.chars().count());
+                code_lsp::line_col_at_char(text, idx).0
+            });
+            let mut jump = self.find_jump.take();
+            let mut new_id: Option<egui::Id> = None;
+            let mut fold_toggle: Option<usize> = None;
+            let body_rect = egui::Rect::from_min_max(
+                egui::pos2(col.min.x, y),
+                egui::pos2(col.max.x, panel_top.max(y + 24.0).min(col.max.y)),
+            );
+            let body_inner = body_rect.shrink2(egui::vec2(0.0, 2.0));
+            let editor_h = body_inner.height().max(24.0);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(body_inner)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(body_rect);
+                    egui::ScrollArea::both()
+                        .id_salt(("dev-code-scroll", self.active))
+                        .auto_shrink([false, false])
+                        .max_height(editor_h)
+                        .show(ui, |ui| {
+                            let mut diff_job = egui::text::LayoutJob::default();
+                            for (i, c) in changed.iter().enumerate() {
+                                diff_job.append(
+                                    if *c { "▎" } else { " " },
+                                    0.0,
+                                    egui::text::TextFormat {
+                                        font_id: mono.clone(),
+                                        color: if *c {
+                                            p.accent_strong
+                                        } else {
+                                            egui::Color32::TRANSPARENT
+                                        },
+                                        ..Default::default()
+                                    },
+                                );
+                                if i + 1 < changed.len() {
+                                    diff_job.append(
+                                        "\n",
+                                        0.0,
+                                        egui::text::TextFormat {
+                                            font_id: mono.clone(),
+                                            color: egui::Color32::TRANSPARENT,
+                                            ..Default::default()
+                                        },
+                                    );
+                                }
+                            }
+                            let mut numbers_job = egui::text::LayoutJob::default();
+                            for i in 0..line_count {
+                                let orig = line_map.get(i).copied().unwrap_or(i);
+                                let is_changed = changed.get(i).copied().unwrap_or(false);
+                                let color = if is_changed {
+                                    p.accent_strong
+                                } else if !folded_now && active_orig_line == Some(orig) {
+                                    p.muted
+                                } else {
+                                    p.faint
+                                };
+                                numbers_job.append(
+                                    &format!("{:>width$}", i + 1, width = digits),
+                                    0.0,
+                                    egui::text::TextFormat {
+                                        font_id: mono.clone(),
+                                        color,
+                                        ..Default::default()
+                                    },
+                                );
+                                if i + 1 < line_count {
+                                    numbers_job.append(
+                                        "\n",
+                                        0.0,
+                                        egui::text::TextFormat {
+                                            font_id: mono.clone(),
+                                            color: egui::Color32::TRANSPARENT,
+                                            ..Default::default()
+                                        },
+                                    );
+                                }
+                            }
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.add_space(8.0);
+                                ui.add(egui::Label::new(diff_job).selectable(false));
+                                ui.add_space(4.0);
+                                ui.add(egui::Label::new(numbers_job).selectable(false));
+                                if !parsed.folds.is_empty() {
+                                    ui.add_space(6.0);
+                                    let fr = ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&fold_col)
+                                                .font(mono.clone())
+                                                .color(p.faint),
+                                        )
+                                        .selectable(false)
+                                        .sense(egui::Sense::click()),
+                                    );
+                                    if fr.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if fr.clicked() {
+                                        if let Some(pos) = fr.interact_pointer_pos() {
+                                            let row_h = ui
+                                                .fonts_mut(|f| f.row_height(&mono))
+                                                .max(1.0);
+                                            let li = ((pos.y - fr.rect.top()) / row_h).floor();
+                                            if li >= 0.0 {
+                                                let li = (li as usize)
+                                                    .min(line_map.len().saturating_sub(1));
+                                                fold_toggle = Some(line_map[li]);
+                                            }
+                                        }
+                                    }
+                                }
+                                ui.add_space(10.0);
+                                let editor_w = (char_w + 30.0).max(ui.available_width());
+                                let mut layouter =
+                                    |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
+                                        let mut job = match parsed_ref {
+                                            Some(pp) => {
+                                                code_parse::highlight(pp, buf.as_str(), lang, p)
+                                            }
+                                            None => text::highlight(buf.as_str(), lang, p),
+                                        };
+                                        job.wrap.max_width = f32::INFINITY;
+                                        ui.fonts_mut(|f| f.layout_job(job))
+                                    };
+                                if folded_now {
+                                    let mut view_mut = view_text.clone();
+                                    let resp = ui.add(
+                                        egui::TextEdit::multiline(&mut view_mut)
+                                            .code_editor()
+                                            .interactive(false)
+                                            .frame(egui::Frame::NONE)
+                                            .id_salt("dev-code-editor")
+                                            .desired_width(editor_w)
+                                            .desired_rows(line_count)
+                                            .layouter(&mut layouter),
+                                    );
+                                    new_id = Some(resp.id);
+                                } else {
+                                    let resp = ui.add(
+                                        egui::TextEdit::multiline(
+                                            &mut self.buffers[self.active].text,
+                                        )
+                                        .code_editor()
+                                        .frame(egui::Frame::NONE)
+                                        .id_salt("dev-code-editor")
+                                        .desired_width(editor_w)
+                                        .desired_rows(line_count)
+                                        .layouter(&mut layouter),
+                                    );
+                                    if resp.changed() {
+                                        self.buffers[self.active].observe();
+                                    }
+                                    new_id = Some(resp.id);
+                                }
+                            });
+                        });
+                },
+            );
             if let Some(src) = fold_toggle {
-                if parsed.folds.iter().any(|f| f.start_line == src && f.end_line > src) && !self.folded.remove(&src) {
+                if parsed
+                    .folds
+                    .iter()
+                    .any(|f| f.start_line == src && f.end_line > src)
+                    && !self.folded.remove(&src)
+                {
                     self.folded.insert(src);
                 }
             }
@@ -3511,38 +4338,589 @@ impl Dev {
             }
             if let Some((s, e)) = jump.take() {
                 if let Some(id) = new_id.or(self.editor_id) {
-                    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(s), egui::text::CCursor::new(e))));
+                    let mut state =
+                        egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(s),
+                        egui::text::CCursor::new(e),
+                    )));
                     state.store(ui.ctx(), id);
                     ui.ctx().memory_mut(|m| m.request_focus(id));
                 }
             }
-            if !self.output.is_empty() {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("saída").font(crate::kit::medium(10.5)).color(p.text));
-                    if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "limpar", p).clicked() {
-                        self.output.clear();
+        } else {
+            // estado vazio bem composto, com ações
+            let area = egui::Rect::from_min_max(
+                egui::pos2(col.min.x, y),
+                egui::pos2(col.max.x, panel_top),
+            );
+            let col_w = (area.width() - 32.0).clamp(260.0, 460.0);
+            let col_h = area.height().max(1.0);
+            let center_rect = egui::Rect::from_min_size(
+                egui::pos2(area.center().x - col_w * 0.5, area.min.y),
+                egui::vec2(col_w, col_h),
+            );
+            let mut empty_action: Option<u8> = None;
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(center_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(col);
+                    let tight = col_h < 330.0;
+                    let icon_side = if tight { 38.0 } else { 52.0 };
+                    ui.add_space(if tight {
+                        6.0
+                    } else {
+                        (col_h * 0.18).clamp(12.0, 90.0)
+                    });
+                    let (r, _) = ui.allocate_exact_size(
+                        egui::vec2(icon_side, icon_side),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter()
+                        .circle_filled(r.center(), icon_side * 0.5, p.bg_secondary);
+                    ui.painter().circle_stroke(
+                        r.center(),
+                        icon_side * 0.5,
+                        egui::Stroke::new(1.0_f32, p.border),
+                    );
+                    ui.painter().text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        crate::icons::CODE,
+                        crate::kit::icon_font(if tight { 17.0 } else { 22.0 }),
+                        p.faint,
+                    );
+                    ui.add_space(if tight { 6.0 } else { 12.0 });
+                    ui.label(
+                        egui::RichText::new("Nenhum arquivo aberto")
+                            .font(crate::kit::medium(if tight { 13.5 } else { 15.0 }))
+                            .color(p.text),
+                    );
+                    if !tight {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    "Escolha um arquivo no explorador à esquerda, abra pela paleta ou crie um novo arquivo.",
+                                )
+                                .size(11.5)
+                                .color(p.muted),
+                            )
+                            .wrap(),
+                        );
                     }
-                });
-                egui::ScrollArea::vertical().id_salt("dev-code-out").stick_to_bottom(true).max_height(96.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(&self.output).monospace().size(10.0).color(p.muted)).wrap());
-                });
-            }
-            if let Some(ins) = pending_insert {
-                if let Some(b) = self.buffers.get_mut(self.active) {
-                    let byte = b.text.char_indices().nth(ins.at).map(|(i, _)| i).unwrap_or(b.text.len());
-                    b.text.insert_str(byte, &ins.text);
-                    b.observe();
-                    let end = ins.at + ins.text.chars().count();
-                    self.find_jump = Some((ins.at, end));
+                    ui.add_space(if tight { 8.0 } else { 16.0 });
+                    let row = |ui: &mut egui::Ui,
+                               specs: &[(&str, &str, IdeBtnStyle)],
+                               base: u8,
+                               out: &mut Option<u8>| {
+                        let widths: Vec<f32> = specs
+                            .iter()
+                            .map(|(g, l, _)| ide_button_width(ui, *g, *l))
+                            .collect();
+                        let gap = 8.0;
+                        let total = widths.iter().sum::<f32>()
+                            + gap * specs.len().saturating_sub(1) as f32;
+                        ui.horizontal(|ui| {
+                            ui.add_space(((ui.available_width() - total) * 0.5).max(0.0));
+                            for (i, (glyph, label, style)) in specs.iter().enumerate() {
+                                if ide_button(ui, *glyph, *label, *style, false, true, p).clicked() {
+                                    *out = Some(base + i as u8);
+                                }
+                            }
+                        });
+                    };
+                    row(
+                        ui,
+                        &[
+                            (crate::icons::SEARCH, "paleta de comandos", IdeBtnStyle::Primary),
+                            (crate::icons::FILE_PLUS, "novo arquivo", IdeBtnStyle::Secondary),
+                        ],
+                        0,
+                        &mut empty_action,
+                    );
+                    ui.add_space(6.0);
+                    row(
+                        ui,
+                        &[
+                            (crate::icons::FOLDER_OPEN, "abrir pasta", IdeBtnStyle::Secondary),
+                            (crate::icons::SEARCH, "busca global", IdeBtnStyle::Secondary),
+                        ],
+                        2,
+                        &mut empty_action,
+                    );
+                },
+            );
+            if let Some(action) = empty_action {
+                match action {
+                    0 => self.open_palette(),
+                    1 => {
+                        self.ide_focus_new_file = true;
+                        self.code_search.open = false;
+                    }
+                    2 => pick_folder = true,
+                    3 => self.code_search.open = true,
+                    _ => {}
                 }
             }
-            let dir = self.base(root).to_path_buf();
-            if self.terminal.open {
-                self.terminal.ui(ui, &dir, p);
+        }
+
+        // painel inferior (Terminal / Saída / Problemas)
+        if self.ide_panel_open && panel_top < col.max.y - 20.0 {
+            let panel_rect = egui::Rect::from_min_max(egui::pos2(col.min.x, panel_top), col.max);
+            {
+                let painter = ui.painter();
+                painter.rect_filled(panel_rect, 0.0, p.bg_secondary);
+                painter.hline(
+                    panel_rect.x_range(),
+                    panel_rect.top() + 0.5,
+                    egui::Stroke::new(1.0_f32, p.border),
+                );
             }
-        });
+            let header_h = 30.0;
+            let header_rect = egui::Rect::from_min_max(
+                panel_rect.min,
+                egui::pos2(panel_rect.max.x, panel_rect.min.y + header_h),
+            );
+            let body_rect = egui::Rect::from_min_max(
+                egui::pos2(panel_rect.min.x, header_rect.max.y),
+                panel_rect.max,
+            );
+            {
+                let head_inner = header_rect.shrink2(egui::vec2(8.0, 1.0));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(head_inner)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.set_clip_rect(panel_rect);
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let prob_count = self
+                            .buffers
+                            .get(self.active)
+                            .map(|b| self.lsp.client.diagnostics_for(root, &b.rel).len())
+                            .unwrap_or(0);
+                        if ide_panel_tab(
+                            ui,
+                            "Terminal",
+                            self.ide_panel == IdePanel::Terminal,
+                            p,
+                        )
+                        .clicked()
+                        {
+                            self.ide_panel = IdePanel::Terminal;
+                            self.terminal.open = true;
+                        }
+                        if ide_panel_tab(ui, "Saída", self.ide_panel == IdePanel::Output, p)
+                            .clicked()
+                        {
+                            self.ide_panel = IdePanel::Output;
+                            self.terminal.open = false;
+                        }
+                        let prob_label = if prob_count > 0 {
+                            format!("Problemas · {prob_count}")
+                        } else {
+                            "Problemas".to_string()
+                        };
+                        if ide_panel_tab(
+                            ui,
+                            &prob_label,
+                            self.ide_panel == IdePanel::Problems,
+                            p,
+                        )
+                        .clicked()
+                        {
+                            self.ide_panel = IdePanel::Problems;
+                            self.terminal.open = false;
+                        }
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if crate::kit::icon_button_sized(
+                                    ui,
+                                    crate::icons::X,
+                                    "fechar painel",
+                                    false,
+                                    p,
+                                    28.0,
+                                    12.0,
+                                )
+                                .clicked()
+                                {
+                                    self.close_ide_panel();
+                                }
+                                match self.ide_panel {
+                                    IdePanel::Terminal => {
+                                        if self.terminal.is_running()
+                                            && crate::kit::icon_button_sized(
+                                                ui,
+                                                crate::icons::SQUARE,
+                                                "parar terminal",
+                                                false,
+                                                p,
+                                                28.0,
+                                                12.0,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.terminal.stop();
+                                        }
+                                        if crate::kit::icon_button_sized(
+                                            ui,
+                                            crate::icons::TRASH_2,
+                                            "limpar terminal",
+                                            false,
+                                            p,
+                                            28.0,
+                                            12.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.terminal.clear();
+                                        }
+                                    }
+                                    IdePanel::Output => {
+                                        if crate::kit::icon_button_sized(
+                                            ui,
+                                            crate::icons::TRASH_2,
+                                            "limpar saída",
+                                            false,
+                                            p,
+                                            28.0,
+                                            12.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.output.clear();
+                                        }
+                                    }
+                                    IdePanel::Problems => {}
+                                }
+                            },
+                        );
+                    },
+                );
+            }
+            match self.ide_panel {
+                IdePanel::Terminal => {
+                    let dir = self.base(root).to_path_buf();
+                    let body_inner = body_rect.shrink2(egui::vec2(10.0, 4.0));
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(body_inner)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            ui.set_clip_rect(body_rect);
+                            self.terminal.body(ui, &dir, p);
+                        },
+                    );
+                }
+                IdePanel::Output => {
+                    let row_rect = egui::Rect::from_min_size(
+                        body_rect.min,
+                        egui::vec2(body_rect.width(), 32.0),
+                    );
+                    let out_rect = egui::Rect::from_min_max(
+                        egui::pos2(body_rect.min.x, row_rect.max.y),
+                        body_rect.max,
+                    );
+                    let mut run_now = false;
+                    {
+                        let inner = row_rect.shrink2(egui::vec2(10.0, 2.0));
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(inner)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            |ui| {
+                                ui.set_clip_rect(row_rect);
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(
+                                    egui::RichText::new("comando").size(10.0).color(p.faint),
+                                );
+                                let edit_w = (ui.available_width() - 74.0).max(70.0);
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.command)
+                                        .hint_text("ex.: cargo run")
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_width(edit_w),
+                                );
+                                if resp.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
+                                    run_now = true;
+                                }
+                                if ide_button(
+                                    ui,
+                                    crate::icons::PLAY,
+                                    "rodar",
+                                    IdeBtnStyle::Action,
+                                    false,
+                                    true,
+                                    p,
+                                )
+                                .on_hover_text("rodar comando do projeto")
+                                .clicked()
+                                {
+                                    run_now = true;
+                                }
+                            },
+                        );
+                    }
+                    if run_now {
+                        self.ide_panel = IdePanel::Output;
+                        self.ide_panel_open = true;
+                        self.terminal.open = false;
+                        self.run_game(root);
+                    }
+                    {
+                        let inner = egui::Rect::from_min_max(
+                            egui::pos2(out_rect.min.x + 10.0, out_rect.min.y + 2.0),
+                            egui::pos2(out_rect.max.x - 10.0, out_rect.max.y - 4.0),
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(inner)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                ui.set_clip_rect(out_rect);
+                                if self.output.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "sem saída ainda — rode o comando acima para ver o resultado aqui",
+                                        )
+                                        .size(10.0)
+                                        .color(p.faint),
+                                    );
+                                } else {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("dev-code-out")
+                                        .stick_to_bottom(true)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&self.output)
+                                                        .monospace()
+                                                        .size(10.5)
+                                                        .color(p.muted),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
+                                }
+                            },
+                        );
+                    }
+                }
+                IdePanel::Problems => {
+                    let mut ins: Option<code_lsp::Insertion> = None;
+                    {
+                        let body_inner = body_rect.shrink2(egui::vec2(10.0, 4.0));
+                        let active_rel = self.buffers.get(self.active).map(|b| b.rel.clone());
+                        let active_text = self
+                            .buffers
+                            .get(self.active)
+                            .map(|b| b.text.clone())
+                            .unwrap_or_default();
+                        let editor_id = self.editor_id;
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(body_inner)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                ui.set_clip_rect(body_rect);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("dev-ide-problems")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ins = self.lsp.ui(
+                                            ui,
+                                            root,
+                                            active_rel.as_deref(),
+                                            &active_text,
+                                            editor_id,
+                                            p,
+                                        );
+                                    });
+                            },
+                        );
+                    }
+                    pending_lsp = ins;
+                }
+            }
+        }
+
+        if let Some(ins) = pending_lsp {
+            if let Some(b) = self.buffers.get_mut(self.active) {
+                let byte = b
+                    .text
+                    .char_indices()
+                    .nth(ins.at)
+                    .map(|(i, _)| i)
+                    .unwrap_or(b.text.len());
+                b.text.insert_str(byte, &ins.text);
+                b.observe();
+                let end = ins.at + ins.text.chars().count();
+                self.find_jump = Some((ins.at, end));
+            }
+        }
+        if pick_folder {
+            self.pick_project_folder(root);
+        }
+
+        // ── barra de status do IDE ──────────────────────────────────────
+        {
+            let active_info = self
+                .buffers
+                .get(self.active)
+                .map(|b| (Lang::from_path(&b.rel).label(), b.dirty(), b.external_changed));
+            let (ln, coln) = if let Some(buf) = self.buffers.get(self.active) {
+                let idx = self.editor_id.and_then(|id| {
+                    egui::text_edit::TextEditState::load(ui.ctx(), id)
+                        .and_then(|s| s.cursor.char_range())
+                        .map(|r| r.primary.index.0)
+                });
+                match idx {
+                    Some(i) => {
+                        let i = i.min(buf.text.chars().count());
+                        let (l, c) = code_lsp::line_col_at_char(&buf.text, i);
+                        (l + 1, c + 1)
+                    }
+                    None => (1, 1),
+                }
+            } else {
+                (1, 1)
+            };
+            let (lsp_text, lsp_color, lsp_tip) = match &self.lsp.client.state {
+                code_lsp::LspState::Stopped => (
+                    "lsp desligado".to_string(),
+                    p.faint,
+                    "servidor de linguagem opcional — abra Problemas para configurar".to_string(),
+                ),
+                code_lsp::LspState::Running => (
+                    "lsp ligado".to_string(),
+                    p.accent_strong,
+                    "servidor de linguagem ativo".to_string(),
+                ),
+                code_lsp::LspState::Missing(e) => ("lsp ausente".to_string(), p.error, e.clone()),
+                code_lsp::LspState::Failed(e) => ("lsp falhou".to_string(), p.error, e.clone()),
+            };
+            let mut open_problems = false;
+            ui.painter().rect_filled(status_rect, 0.0, p.bg_secondary);
+            ui.painter().hline(
+                status_rect.x_range(),
+                status_rect.top() + 0.5,
+                egui::Stroke::new(1.0_f32, p.border),
+            );
+            let status_inner = status_rect.shrink2(egui::vec2(10.0, 0.0));
+            let mono_status = egui::FontId::monospace(10.0);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(status_inner)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(status_rect);
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if let Some((lang, dirty, ext)) = active_info {
+                        ui.label(
+                            egui::RichText::new(lang)
+                                .font(mono_status.clone())
+                                .color(p.muted),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("Ln {ln}, Col {coln}"))
+                                .font(mono_status.clone())
+                                .color(p.muted),
+                        );
+                        ui.label(
+                            egui::RichText::new("UTF-8")
+                                .font(mono_status.clone())
+                                .color(p.faint),
+                        );
+                        ui.label(
+                            egui::RichText::new("LF")
+                                .font(mono_status.clone())
+                                .color(p.faint),
+                        );
+                        ui.label(
+                            egui::RichText::new("espaços: 4")
+                                .font(mono_status.clone())
+                                .color(p.faint),
+                        );
+                        if ext {
+                            ui.label(
+                                egui::RichText::new("conflito externo")
+                                    .font(mono_status.clone())
+                                    .color(p.error),
+                            );
+                        } else if dirty {
+                            ui.label(
+                                egui::RichText::new("modificado")
+                                    .font(mono_status.clone())
+                                    .color(p.accent_strong),
+                            );
+                        } else {
+                            ui.label(
+                                egui::RichText::new("salvo")
+                                    .font(mono_status.clone())
+                                    .color(p.faint),
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new("nenhum arquivo aberto")
+                                .font(mono_status.clone())
+                                .color(p.faint),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.label(
+                            egui::RichText::new("⌘P comandos")
+                                .font(mono_status.clone())
+                                .color(p.faint),
+                        );
+                        let lr = ui
+                            .add(
+                                egui::Label::new(
+                                    egui::RichText::new(&lsp_text)
+                                        .font(mono_status.clone())
+                                        .color(lsp_color),
+                                )
+                                .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(lsp_tip)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if lr.clicked() {
+                            open_problems = true;
+                        }
+                        if self.running.is_some() {
+                            ui.label(
+                                egui::RichText::new("executando")
+                                    .font(mono_status.clone())
+                                    .color(p.accent_strong),
+                            );
+                        }
+                        if self.terminal.is_running() {
+                            ui.label(
+                                egui::RichText::new("terminal ativo")
+                                    .font(mono_status.clone())
+                                    .color(p.accent_strong),
+                            );
+                        }
+                    });
+                },
+            );
+            if open_problems && !(self.ide_panel_open && self.ide_panel == IdePanel::Problems) {
+                self.ide_panel = IdePanel::Problems;
+                self.ide_panel_open = true;
+                self.terminal.open = false;
+            }
+        }
 
         if self.palette_open {
             self.palette_ui(ui.ctx(), root, p);
@@ -3563,91 +4941,252 @@ impl Dev {
             Search,
             Terminal,
         }
-        let mut entries: Vec<(String, Act)> = vec![
-            ("salvar arquivo".into(), Act::Save),
-            ("abrir pasta do projeto…".into(), Act::OpenFolder),
-            ("rodar comando do projeto".into(), Act::Run),
-            ("parar a execução".into(), Act::Stop),
-            ("fechar a aba".into(), Act::CloseTab),
-            ("busca global no projeto".into(), Act::Search),
-            ("terminal integrado".into(), Act::Terminal),
-            ("ir para techne engine".into(), Act::Mode(Mode::Engine)),
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Group {
+            Files,
+            Commands,
+            Modes,
+        }
+        impl Group {
+            fn title(self) -> &'static str {
+                match self {
+                    Group::Files => "Arquivos",
+                    Group::Commands => "Comandos",
+                    Group::Modes => "Modos",
+                }
+            }
+            fn singular(self) -> &'static str {
+                match self {
+                    Group::Files => "arquivo",
+                    Group::Commands => "comando",
+                    Group::Modes => "modo",
+                }
+            }
+        }
+        #[derive(Clone)]
+        struct Entry {
+            group: Group,
+            glyph: &'static str,
+            label: String,
+            keys: &'static str,
+            search: String,
+            act: Act,
+        }
+        let push_entry = |entries: &mut Vec<Entry>,
+                          group: Group,
+                          glyph: &'static str,
+                          label: String,
+                          keys: &'static str,
+                          act: Act| {
+            let search = format!("{} {} {}", label, group.title(), keys).to_lowercase();
+            entries.push(Entry {
+                group,
+                glyph,
+                label,
+                keys,
+                search,
+                act,
+            });
+        };
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut files: Vec<String> = Vec::new();
+        for b in &self.buffers {
+            if !files.iter().any(|f| f == &b.rel) {
+                files.push(b.rel.clone());
+            }
+        }
+        for f in self.files.iter().take(120) {
+            if !files.iter().any(|x| x == f) {
+                files.push(f.clone());
+            }
+        }
+        for f in files.into_iter().take(120) {
+            let glyph = file_icon(&f);
+            push_entry(&mut entries, Group::Files, glyph, f.clone(), "", Act::Open(f));
+        }
+        for (glyph, label, keys, act) in [
+            (crate::icons::SAVE, "salvar arquivo", "⌘S", Act::Save),
             (
-                "abrir construtor de cidade".into(),
+                crate::icons::FOLDER_OPEN,
+                "abrir pasta do projeto…",
+                "",
+                Act::OpenFolder,
+            ),
+            (
+                crate::icons::PLAY,
+                "rodar comando do projeto",
+                "",
+                Act::Run,
+            ),
+            (crate::icons::SQUARE, "parar a execução", "", Act::Stop),
+            (crate::icons::X, "fechar a aba", "⌘W", Act::CloseTab),
+            (
+                crate::icons::SEARCH,
+                "busca global no projeto",
+                "⌘⇧F",
+                Act::Search,
+            ),
+            (
+                crate::icons::COMMAND,
+                "terminal integrado",
+                "⌘`",
+                Act::Terminal,
+            ),
+        ] {
+            push_entry(
+                &mut entries,
+                Group::Commands,
+                glyph,
+                label.to_string(),
+                keys,
+                act,
+            );
+        }
+        for (glyph, label, act) in [
+            (
+                crate::icons::PUZZLE,
+                "ir para techne engine",
+                Act::Mode(Mode::Engine),
+            ),
+            (
+                crate::icons::MAP,
+                "abrir construtor de cidade",
                 Act::Workspace(EngineWorkspace::Cidade),
             ),
-            ("ir para a ide".into(), Act::Mode(Mode::Ide)),
-            ("ir para techne eda".into(), Act::Mode(Mode::Pcb)),
-        ];
-        for f in self.files.iter().take(120) {
-            entries.push((format!("abrir · {f}"), Act::Open(f.clone())));
+            (crate::icons::CODE, "ir para a IDE", Act::Mode(Mode::Ide)),
+            (
+                crate::icons::COMPONENT,
+                "ir para techne EDA",
+                Act::Mode(Mode::Pcb),
+            ),
+        ] {
+            push_entry(
+                &mut entries,
+                Group::Modes,
+                glyph,
+                label.to_string(),
+                "",
+                act,
+            );
         }
-        let mut chosen: Option<Act> = None;
+
+        let screen = ctx.content_rect();
+        let w = 620.0_f32.min((screen.width() - 32.0).max(320.0));
+        let h = 420.0_f32.min((screen.height() - 90.0).max(260.0));
         let mut close = false;
+        let mut chosen: Option<Act> = None;
+        const IDLE_FILES: usize = 5;
+        crate::kit::scrim(ctx, p);
         egui::Window::new("comandos")
             .id(egui::Id::unique("dev-palette"))
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
-            .fixed_size([540.0, 380.0])
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 46.0])
+            .fixed_size([w, h])
             .title_bar(false)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(p.bg)
                     .stroke(egui::Stroke::new(1.0_f32, p.border_strong))
-                    .corner_radius(10.0)
-                    .inner_margin(10.0),
+                    .corner_radius(12.0)
+                    .inner_margin(0.0)
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 14],
+                        blur: 36,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha(if p.dark { 130 } else { 44 }),
+                    }),
             )
             .show(ctx, |ui| {
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.palette_query)
-                        .hint_text("comando ou arquivo…")
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace),
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let head_rect = ui
+                    .allocate_exact_size(
+                        egui::vec2(ui.available_width(), 46.0),
+                        egui::Sense::hover(),
+                    )
+                    .0;
+                ui.painter().hline(
+                    head_rect.x_range(),
+                    head_rect.bottom() - 0.5,
+                    egui::Stroke::new(1.0_f32, p.border),
                 );
-                if ui.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
-                }
-                if r.changed() {
-                    self.palette_sel = 0;
-                }
-                const IDLE_MAX: usize = 7;
+                let head_inner = head_rect.shrink2(egui::vec2(12.0, 8.0));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(head_inner)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(crate::kit::icon(crate::icons::SEARCH, 14.0).color(p.muted));
+                        let edit_w = (ui.available_width() - 38.0).max(100.0);
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.palette_query)
+                                .hint_text(
+                                    egui::RichText::new("buscar comandos, arquivos e modos…")
+                                        .size(12.5)
+                                        .color(p.faint),
+                                )
+                                .frame(egui::Frame::NONE)
+                                .desired_width(edit_w)
+                                .font(egui::FontId::proportional(12.5)),
+                        );
+                        if self.palette_focus || ui.memory(|m| m.focused().is_none()) {
+                            r.request_focus();
+                            self.palette_focus = false;
+                        }
+                        if r.changed() {
+                            self.palette_sel = 0;
+                        }
+                    },
+                );
+                let _ = ui.advance_cursor_after_rect(head_rect);
+                let esc = ui.fonts_mut(|f| {
+                    f.layout_no_wrap("esc".to_string(), egui::FontId::monospace(9.0), p.faint)
+                });
+                let kw = (esc.size().x + 10.0).max(28.0);
+                let kr = egui::Rect::from_center_size(
+                    egui::pos2(head_rect.right() - 14.0 - kw * 0.5, head_rect.center().y),
+                    egui::vec2(kw, 18.0),
+                );
+                ui.painter().rect(
+                    kr,
+                    4.0,
+                    p.bg_secondary,
+                    egui::Stroke::new(1.0_f32, p.border),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().galley(
+                    egui::pos2(
+                        kr.center().x - esc.size().x * 0.5,
+                        kr.center().y - esc.size().y * 0.5,
+                    ),
+                    esc,
+                    p.faint,
+                );
+
                 let q = self.palette_query.trim().to_lowercase();
-                let (filtered, total): (Vec<(String, Act)>, usize) = if q.is_empty() {
-                    let mut idle: Vec<(String, Act)> = vec![
-                        ("salvar arquivo".into(), Act::Save),
-                        ("rodar comando do projeto".into(), Act::Run),
-                        ("busca global no projeto".into(), Act::Search),
-                        ("terminal integrado".into(), Act::Terminal),
-                        ("abrir pasta do projeto…".into(), Act::OpenFolder),
-                    ];
-                    for (label, act) in &entries {
-                        if idle.len() >= IDLE_MAX {
-                            break;
-                        }
-                        if label.starts_with("abrir · ") {
-                            idle.push((label.clone(), act.clone()));
+                let mut filtered: Vec<Entry> = Vec::new();
+                if q.is_empty() {
+                    let mut files_taken = 0usize;
+                    for e in &entries {
+                        match e.group {
+                            Group::Files => {
+                                if files_taken < IDLE_FILES {
+                                    filtered.push(e.clone());
+                                    files_taken += 1;
+                                }
+                            }
+                            _ => filtered.push(e.clone()),
                         }
                     }
-                    for (label, act) in &entries {
-                        if idle.len() >= IDLE_MAX {
-                            break;
-                        }
-                        if idle.iter().any(|(l, _)| l == label) {
-                            continue;
-                        }
-                        idle.push((label.clone(), act.clone()));
-                    }
-                    (idle, entries.len())
                 } else {
-                    let list: Vec<(String, Act)> = entries
-                        .iter()
-                        .filter(|(label, _)| label.to_lowercase().contains(&q))
-                        .map(|(label, act)| (label.clone(), act.clone()))
-                        .collect();
-                    let n = list.len();
-                    (list, n)
-                };
-                let len = filtered.len().min(60);
+                    for e in &entries {
+                        if e.search.contains(&q) {
+                            filtered.push(e.clone());
+                        }
+                    }
+                }
+                let all_count = entries.len();
+                let len = filtered.len().min(80);
                 if len == 0 {
                     self.palette_sel = 0;
                 } else if self.palette_sel >= len {
@@ -3666,10 +5205,10 @@ impl Dev {
                             delta -= 1;
                         }
                         if i.key_pressed(egui::Key::PageDown) {
-                            delta += 5;
+                            delta += 6;
                         }
                         if i.key_pressed(egui::Key::PageUp) {
-                            delta -= 5;
+                            delta -= 6;
                         }
                     });
                     if delta != 0 {
@@ -3678,80 +5217,177 @@ impl Dev {
                             (((self.palette_sel as i64 + delta) % n + n) % n) as usize;
                     }
                     if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        chosen = filtered.get(self.palette_sel).map(|(_, act)| act.clone());
+                        chosen = filtered.get(self.palette_sel).map(|e| e.act.clone());
                     }
                 }
-                ui.add_space(6.0);
-                crate::kit::hairline(ui, p);
-                let scroll_h = (ui.available_height() - 22.0).max(60.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("dev-palette-list")
-                    .max_height(scroll_h)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (i, (label, act)) in filtered.iter().take(len).enumerate() {
-                            let selected = i == self.palette_sel;
-                            let row = crate::kit::Row::new(label).selected(selected).show(ui, p);
-                            if selected && !ui.clip_rect().contains(row.rect.center()) {
-                                row.scroll_to_me(Some(egui::Align::Center));
-                            }
-                            if row.clicked() {
-                                chosen = Some(act.clone());
-                            }
-                        }
-                        if filtered.is_empty() {
-                            ui.label(
-                                egui::RichText::new("nada com esse nome")
-                                    .size(11.0)
-                                    .color(p.faint),
-                            );
-                        }
-                        if total > filtered.len() {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "mais {} — digite para filtrar",
-                                    total - filtered.len()
-                                ))
-                                .size(10.5)
-                                .color(p.faint),
-                            );
-                        }
-                    });
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new("↑↓ navegar · ↵ executar · esc fechar")
-                        .size(10.0)
-                        .color(p.faint),
+                let footer_h = 24.0;
+                let list_h = (ui.available_height() - footer_h).max(48.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), list_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("dev-palette-list")
+                            .max_height(list_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let mut last_group: Option<Group> = None;
+                                for (i, entry) in filtered.iter().take(len).enumerate() {
+                                    if last_group != Some(entry.group) {
+                                        if last_group.is_some() {
+                                            ui.add_space(4.0);
+                                        }
+                                        let (hrect, _) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), 22.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        let mut job = egui::text::LayoutJob::single_section(
+                                            entry.group.title().to_uppercase(),
+                                            egui::text::TextFormat {
+                                                font_id: crate::kit::medium(9.0),
+                                                color: p.faint,
+                                                extra_letter_spacing: 1.2,
+                                                ..Default::default()
+                                            },
+                                        );
+                                        job.wrap = egui::text::TextWrapping::truncate_at_width(
+                                            (hrect.width() - 24.0).max(20.0),
+                                        );
+                                        let g = ui.fonts_mut(|f| f.layout_job(job));
+                                        ui.painter().galley(
+                                            egui::pos2(
+                                                hrect.left() + 14.0,
+                                                hrect.center().y - g.size().y * 0.5,
+                                            ),
+                                            g,
+                                            p.faint,
+                                        );
+                                        last_group = Some(entry.group);
+                                    }
+                                    let right = if entry.keys.is_empty() {
+                                        entry.group.singular()
+                                    } else {
+                                        entry.keys
+                                    };
+                                    let resp = ide_palette_row(
+                                        ui,
+                                        entry.glyph,
+                                        &entry.label,
+                                        right,
+                                        i == self.palette_sel,
+                                        p,
+                                    );
+                                    if i == self.palette_sel
+                                        && !ui.clip_rect().contains(resp.rect.center())
+                                    {
+                                        resp.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if resp.clicked() {
+                                        chosen = Some(entry.act.clone());
+                                    }
+                                }
+                                if filtered.is_empty() {
+                                    ui.add_space(26.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            crate::kit::icon(crate::icons::SEARCH, 20.0)
+                                                .color(p.faint),
+                                        );
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            egui::RichText::new("nada encontrado")
+                                                .font(crate::kit::medium(12.0))
+                                                .color(p.muted),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "tente outro nome de comando, arquivo ou modo",
+                                            )
+                                            .size(10.5)
+                                            .color(p.faint),
+                                        );
+                                    });
+                                } else if q.is_empty() && all_count > filtered.len() {
+                                    ui.add_space(4.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "mais {} — digite para filtrar",
+                                                all_count - filtered.len()
+                                            ))
+                                            .size(10.0)
+                                            .color(p.faint),
+                                        );
+                                    });
+                                } else if filtered.len() > len {
+                                    ui.add_space(4.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "mostrando {} de {} — refine a busca",
+                                                len,
+                                                filtered.len()
+                                            ))
+                                            .size(10.0)
+                                            .color(p.faint),
+                                        );
+                                    });
+                                }
+                                ui.add_space(4.0);
+                            });
+                    },
+                );
+                let (frect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), footer_h),
+                    egui::Sense::hover(),
+                );
+                ui.painter().hline(
+                    frect.x_range(),
+                    frect.top() + 0.5,
+                    egui::Stroke::new(1.0_f32, p.border),
+                );
+                ui.painter().text(
+                    egui::pos2(frect.left() + 14.0, frect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "↑↓ navegar   ↵ abrir   esc fechar",
+                    egui::FontId::monospace(9.0),
+                    p.faint,
+                );
+                let count = if q.is_empty() {
+                    format!("{} de {} itens", filtered.len(), all_count)
+                } else {
+                    format!(
+                        "{} resultado{}",
+                        filtered.len(),
+                        if filtered.len() == 1 { "" } else { "s" }
+                    )
+                };
+                ui.painter().text(
+                    egui::pos2(frect.right() - 14.0, frect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    count,
+                    egui::FontId::monospace(9.0),
+                    p.faint,
                 );
             });
         if close {
             self.palette_open = false;
+            self.palette_focus = false;
         }
         let Some(act) = chosen else { return };
         self.palette_open = false;
+        self.palette_focus = false;
         match act {
             Act::Save => {
                 self.save_active(root);
             }
-            Act::Open(rel) => self.open_file(root, &rel),
+            Act::Open(rel) => {
+                self.folded.clear();
+                self.open_file(root, &rel);
+            }
             Act::OpenFolder => {
-                if self.unsaved_buffers() > 0 {
-                    self.status = Some(
-                        "salve ou feche as abas modificadas antes de trocar de pasta.".into(),
-                    );
-                } else if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Abrir pasta do projeto")
-                    .pick_folder()
-                {
-                    self.folder = Some(dir);
-                    self.folder_from_env = false;
-                    self.files.clear();
-                    self.buffers.clear();
-                    self.close_ask = None;
-                    self.active = 0;
-                    self.list_files();
-                    self.save(root);
-                }
+                self.pick_project_folder(root);
             }
             Act::Mode(m) => {
                 self.mode = m;
@@ -3762,14 +5398,19 @@ impl Dev {
                 self.engine_ws = ws;
                 self.save(root);
             }
-            Act::Run => self.run_game(root),
+            Act::Run => {
+                self.ide_panel = IdePanel::Output;
+                self.ide_panel_open = true;
+                self.terminal.open = false;
+                self.run_game(root);
+            }
             Act::Stop => self.stop(),
             Act::CloseTab => self.request_close_active(),
             Act::Search => {
                 self.code_search.open = true;
             }
             Act::Terminal => {
-                self.terminal.open = !self.terminal.open;
+                self.toggle_ide_panel(IdePanel::Terminal);
             }
         }
     }
@@ -3851,15 +5492,16 @@ impl App {
         }
         st.dev.poll_run(ui.ctx());
         st.dev.pcb_poll(ui.ctx(), &root);
-        ui.add_space(6.0);
+        let compact = st.dev.mode == Mode::Ide;
+        ui.add_space(if compact { 2.0 } else { 6.0 });
         let before = st.dev.mode;
         let before_ws = st.dev.engine_ws;
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             let items = [
-                (crate::icons::PUZZLE, "techne engine"),
-                (crate::icons::CODE, "techne IDE"),
-                (crate::icons::COMPONENT, "techne eda"),
+                (crate::icons::PUZZLE, "engine"),
+                (crate::icons::CODE, "IDE"),
+                (crate::icons::COMPONENT, "EDA"),
             ];
             if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
                 st.dev.mode = Mode::from_index(i);
@@ -3882,11 +5524,14 @@ impl App {
                     }
                     ui.add_space(6.0);
                 }
-                if let Some(s) = &st.dev.status {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(s).size(10.5).color(p.faint))
-                            .truncate(),
-                    );
+                // No IDE o status vive na barra própria do editor; aqui fica só o aviso de pasta antiga.
+                if !(st.dev.mode == Mode::Ide) {
+                    if let Some(s) = &st.dev.status {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(s).size(10.5).color(p.faint))
+                                .truncate(),
+                        );
+                    }
                 }
                 if let Some(notice) = &st.dev.legacy_notice {
                     if st.dev.mode != Mode::Engine {
@@ -3900,7 +5545,7 @@ impl App {
             st.dev.save(&root);
         }
         crate::kit::hairline(ui, p);
-        ui.add_space(4.0);
+        ui.add_space(if compact { 2.0 } else { 4.0 });
         match st.dev.mode {
             Mode::Engine => match st.dev.engine(ui, &root, p) {
                 Some(cine::CineAct::OpenInModel(path)) => {
@@ -3980,10 +5625,576 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy)]
+enum IdeBtnStyle {
+    Primary,
+    Secondary,
+    Action,
+}
+
+fn short_label(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn ide_button_width(ui: &egui::Ui, glyph: &str, label: &str) -> f32 {
+    let iw = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            glyph.to_string(),
+            crate::kit::icon_font(12.0),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x
+    });
+    let lw = if label.is_empty() {
+        0.0
+    } else {
+        ui.fonts_mut(|f| {
+            f.layout_no_wrap(
+                label.to_string(),
+                crate::kit::medium(11.5),
+                egui::Color32::WHITE,
+            )
+            .size()
+            .x
+        })
+    };
+    18.0 + iw + if label.is_empty() { 0.0 } else { 5.0 + lw }
+}
+
+fn ide_button(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    label: &str,
+    style: IdeBtnStyle,
+    emphasize: bool,
+    enabled: bool,
+    p: Palette,
+) -> egui::Response {
+    let w = ide_button_width(ui, glyph, label);
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(w, 28.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let hovered = enabled && (resp.hovered() || resp.is_pointer_button_down_on());
+    let (fill, stroke, fg, icon_color) = match style {
+        IdeBtnStyle::Primary => {
+            let fill = if hovered {
+                crate::theme::mix(p.accent_strong, p.on_accent, 0.08)
+            } else {
+                p.accent_strong
+            };
+            (fill, egui::Stroke::NONE, p.on_accent, p.on_accent)
+        }
+        IdeBtnStyle::Secondary => (
+            if hovered { p.bg_hover } else { p.bg },
+            egui::Stroke::new(
+                1.0_f32,
+                if hovered { p.border_strong } else { p.border },
+            ),
+            if enabled { p.text } else { p.faint },
+            if enabled { p.muted } else { p.faint },
+        ),
+        IdeBtnStyle::Action => {
+            if !enabled {
+                (
+                    egui::Color32::TRANSPARENT,
+                    egui::Stroke::NONE,
+                    p.faint,
+                    p.faint,
+                )
+            } else if emphasize {
+                (
+                    p.accent_soft,
+                    egui::Stroke::NONE,
+                    p.accent_strong,
+                    p.accent_strong,
+                )
+            } else if hovered {
+                (p.bg_hover, egui::Stroke::NONE, p.text, p.muted)
+            } else {
+                (
+                    egui::Color32::TRANSPARENT,
+                    egui::Stroke::NONE,
+                    p.muted,
+                    p.muted,
+                )
+            }
+        }
+    };
+    ui.painter()
+        .rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
+    let icon_g = ui.fonts_mut(|f| {
+        f.layout_no_wrap(glyph.to_string(), crate::kit::icon_font(12.0), icon_color)
+    });
+    let label_g = if label.is_empty() {
+        None
+    } else {
+        Some(ui.fonts_mut(|f| {
+            f.layout_no_wrap(label.to_string(), crate::kit::medium(11.5), fg)
+        }))
+    };
+    let iw = icon_g.size().x;
+    let lw = label_g.as_ref().map(|g| g.size().x).unwrap_or(0.0);
+    let total = iw + if label.is_empty() { 0.0 } else { 5.0 + lw };
+    let mut x = rect.center().x - total * 0.5;
+    let cy = rect.center().y;
+    ui.painter()
+        .galley(egui::pos2(x, cy - icon_g.size().y * 0.5), icon_g, icon_color);
+    x += iw;
+    if let Some(g) = label_g {
+        x += 5.0;
+        ui.painter()
+            .galley(egui::pos2(x, cy - g.size().y * 0.5), g, fg);
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn ide_palette_button(ui: &mut egui::Ui, width: f32, p: Palette) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(width.max(80.0), 28.0),
+        egui::Sense::click(),
+    );
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let hovered = resp.hovered();
+    ui.painter().rect(
+        rect,
+        6.0,
+        if hovered { p.bg_hover } else { p.bg },
+        egui::Stroke::new(
+            1.0_f32,
+            if hovered { p.border_strong } else { p.border },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let cy = rect.center().y;
+    let icon_g = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            crate::icons::SEARCH.to_string(),
+            crate::kit::icon_font(12.0),
+            p.muted,
+        )
+    });
+    let icon_w = icon_g.size().x;
+    let x = rect.left() + 9.0;
+    ui.painter()
+        .galley(egui::pos2(x, cy - icon_g.size().y * 0.5), icon_g, p.muted);
+    let key_g = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            "⌘P".to_string(),
+            egui::FontId::monospace(9.0),
+            p.muted,
+        )
+    });
+    let kw = key_g.size().x + 10.0;
+    let kr = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 7.0 - kw * 0.5, cy),
+        egui::vec2(kw, 17.0),
+    );
+    ui.painter().rect(
+        kr,
+        4.0,
+        p.bg_secondary,
+        egui::Stroke::new(1.0_f32, p.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        egui::pos2(
+            kr.center().x - key_g.size().x * 0.5,
+            cy - key_g.size().y * 0.5,
+        ),
+        key_g,
+        p.muted,
+    );
+    let text = if width >= 170.0 {
+        "buscar comandos"
+    } else {
+        "comandos"
+    };
+    let label_x = x + icon_w + 7.0;
+    let max_w = (kr.left() - 6.0 - label_x).max(10.0);
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_string(),
+        egui::text::TextFormat {
+            font_id: egui::FontId::proportional(11.5),
+            color: if hovered { p.text } else { p.muted },
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(
+        egui::pos2(label_x, cy - g.size().y * 0.5),
+        g,
+        if hovered { p.text } else { p.muted },
+    );
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn ide_tree_row(
+    ui: &mut egui::Ui,
+    row: &text::TreeRow,
+    selected: bool,
+    dirty: bool,
+    p: Palette,
+) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter_at(rect);
+    let fill = if selected {
+        p.bg_active
+    } else if resp.is_pointer_button_down_on() {
+        p.bg_active
+    } else if resp.hovered() {
+        p.bg_hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 5.0, fill);
+    if selected {
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top() + 4.0),
+                egui::vec2(2.0, rect.height() - 8.0),
+            ),
+            1.0,
+            p.accent_strong,
+        );
+    }
+    let cy = rect.center().y;
+    let mut x = rect.left() + 8.0 + row.depth as f32 * 12.0;
+    if row.dir {
+        painter.text(
+            egui::pos2(x + 5.0, cy),
+            egui::Align2::CENTER_CENTER,
+            if row.open {
+                crate::icons::CHEVRON_DOWN
+            } else {
+                crate::icons::CHEVRON_RIGHT
+            },
+            crate::kit::icon_font(10.0),
+            p.faint,
+        );
+        x += 15.0;
+        painter.text(
+            egui::pos2(x + 6.0, cy),
+            egui::Align2::CENTER_CENTER,
+            if row.open {
+                crate::icons::FOLDER_OPEN
+            } else {
+                crate::icons::FOLDER
+            },
+            crate::kit::icon_font(12.5),
+            p.muted,
+        );
+        x += 19.0;
+    } else {
+        painter.text(
+            egui::pos2(x + 6.0, cy),
+            egui::Align2::CENTER_CENTER,
+            file_icon(&row.path),
+            crate::kit::icon_font(12.5),
+            if selected { p.accent_strong } else { p.muted },
+        );
+        x += 19.0;
+    }
+    let mut right = rect.right() - 8.0;
+    if dirty {
+        painter.circle_filled(egui::pos2(right - 3.0, cy), 2.5, p.accent_strong);
+        right -= 12.0;
+    }
+    let max = (right - x).max(10.0);
+    let color = if selected {
+        p.text
+    } else {
+        p.text.gamma_multiply(0.88)
+    };
+    let font = if selected {
+        crate::kit::medium(11.5)
+    } else {
+        egui::FontId::proportional(11.5)
+    };
+    let mut job = egui::text::LayoutJob::single_section(
+        row.name.clone(),
+        egui::text::TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max);
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    painter.galley(egui::pos2(x, cy - g.size().y * 0.5), g, color);
+    resp
+}
+
+fn ide_tab(
+    ui: &mut egui::Ui,
+    index: usize,
+    name: &str,
+    rel: &str,
+    dirty: bool,
+    active: bool,
+    focused: bool,
+    height: f32,
+    p: Palette,
+) -> (egui::Response, egui::Response) {
+    let name_font = if active {
+        crate::kit::medium(11.5)
+    } else {
+        egui::FontId::proportional(11.5)
+    };
+    let name_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(name.to_string(), name_font.clone(), p.text)
+            .size()
+            .x
+    });
+    let reserve_right = if dirty { 40.0 } else { 24.0 };
+    let tab_w = (10.0 + 18.0 + name_w + reserve_right + 6.0).clamp(96.0, 200.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(tab_w, height), egui::Sense::click());
+    let close_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 15.0, rect.center().y),
+        egui::vec2(18.0, 18.0),
+    );
+    let close_resp = ui.interact(
+        close_rect,
+        ui.id().with(("dev-tab-close", index, rel)),
+        egui::Sense::click(),
+    );
+    if !ui.is_rect_visible(rect) {
+        return (resp, close_resp);
+    }
+    let hovered = resp.hovered() || close_resp.hovered();
+    let painter = ui.painter_at(rect);
+    let fill = if active {
+        p.bg
+    } else if resp.is_pointer_button_down_on() {
+        p.bg_active
+    } else if hovered {
+        p.bg_hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let cr = egui::CornerRadius {
+        nw: 7,
+        ne: 7,
+        sw: 0,
+        se: 0,
+    };
+    painter.rect_filled(
+        egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), rect.max),
+        cr,
+        fill,
+    );
+    if active {
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 4.0, rect.top() + 3.0),
+                egui::vec2(rect.width() - 8.0, 2.0),
+            ),
+            1.0,
+            if focused { p.accent_strong } else { p.border_strong },
+        );
+    }
+    let cy = rect.center().y;
+    painter.text(
+        egui::pos2(rect.left() + 17.0, cy),
+        egui::Align2::CENTER_CENTER,
+        file_icon(rel),
+        crate::kit::icon_font(12.5),
+        if active { p.accent_strong } else { p.faint },
+    );
+    let max_name_w = (rect.width() - 30.0 - reserve_right).max(18.0);
+    let color = if active { p.text } else { p.muted };
+    let font = if active {
+        crate::kit::medium(11.5)
+    } else {
+        egui::FontId::proportional(11.5)
+    };
+    let mut job = egui::text::LayoutJob::single_section(
+        name.to_string(),
+        egui::text::TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_name_w);
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    painter.galley(egui::pos2(rect.left() + 27.0, cy - g.size().y * 0.5), g, color);
+    if dirty {
+        painter.circle_filled(egui::pos2(rect.right() - 30.0, cy), 2.5, p.accent_strong);
+    }
+    if active || hovered {
+        if close_resp.hovered() {
+            painter.rect_filled(close_rect, 4.0, p.bg_hover);
+        }
+        painter.text(
+            close_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            crate::icons::X,
+            crate::kit::icon_font(10.5),
+            if close_resp.hovered() { p.text } else { p.muted },
+        );
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let resp = resp.on_hover_text(rel);
+    let close_resp = close_resp.on_hover_text("fechar aba (⌘W)");
+    (resp, close_resp)
+}
+
+fn ide_panel_tab(ui: &mut egui::Ui, label: &str, active: bool, p: Palette) -> egui::Response {
+    let font = if active {
+        crate::kit::medium(11.0)
+    } else {
+        egui::FontId::proportional(11.0)
+    };
+    let tw = ui.fonts_mut(|f| {
+        f.layout_no_wrap(label.to_string(), font.clone(), p.text)
+            .size()
+            .x
+    });
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(tw + 18.0, 28.0), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 5.0, p.bg_hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let color = if active || resp.hovered() {
+        p.text
+    } else {
+        p.muted
+    };
+    ui.painter()
+        .text(rect.center(), egui::Align2::CENTER_CENTER, label, font, color);
+    if active {
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.center().x - tw * 0.5, rect.bottom() - 2.0),
+            egui::vec2(tw, 2.0),
+        );
+        ui.painter().rect_filled(bar, 1.0, p.accent_strong);
+    }
+    resp
+}
+
+fn ide_palette_row(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    label: &str,
+    right_text: &str,
+    selected: bool,
+    p: Palette,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let fill_rect = rect.shrink2(egui::vec2(8.0, 1.0));
+    let fill = if selected {
+        p.accent_soft
+    } else if resp.hovered() {
+        p.bg_hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(fill_rect, 6.0, fill);
+    if selected {
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 8.0, rect.center().y - 8.0),
+            egui::vec2(2.0, 16.0),
+        );
+        ui.painter().rect_filled(bar, 1.0, p.accent_strong);
+    }
+    let cy = rect.center().y;
+    ui.painter().text(
+        egui::pos2(rect.left() + 23.0, cy),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        crate::kit::icon_font(13.0),
+        if selected { p.accent_strong } else { p.muted },
+    );
+    let rg = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            right_text.to_string(),
+            egui::FontId::monospace(9.5),
+            p.faint,
+        )
+    });
+    let right_w = rg.size().x;
+    ui.painter().galley(
+        egui::pos2(rect.right() - 16.0 - right_w, cy - rg.size().y * 0.5),
+        rg,
+        p.faint,
+    );
+    let label_left = rect.left() + 40.0;
+    let label_max = (rect.right() - 16.0 - right_w - 14.0 - label_left).max(20.0);
+    let color = if selected {
+        p.text
+    } else {
+        p.text.gamma_multiply(0.9)
+    };
+    let font = if selected {
+        crate::kit::medium(12.0)
+    } else {
+        egui::FontId::proportional(12.0)
+    };
+    let mut job = egui::text::LayoutJob::single_section(
+        label.to_string(),
+        egui::text::TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(label_max);
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter()
+        .galley(egui::pos2(label_left, cy - g.size().y * 0.5), g, color);
+    resp
+}
+
 fn file_icon(path: &str) -> &'static str {
     match text::Lang::from_path(path) {
+        Lang::Rust => crate::icons::CODE,
+        Lang::Gd => crate::icons::PUZZLE,
+        Lang::Json => crate::icons::LAYERS,
+        Lang::Toml => crate::icons::SETTINGS,
+        Lang::Markdown => crate::icons::BOOK_OPEN,
         Lang::Plain => crate::icons::FILE,
-        _ => crate::icons::FILE_TEXT,
     }
 }
 
@@ -4078,6 +6289,7 @@ fn snap(v: f32, step: f32) -> f32 {
 
 /// The page is taller than the content of some workspaces; a studio should
 /// fill the sheet, not stop at its last widget.
+#[allow(dead_code)]
 fn fill_rect(ui: &egui::Ui) -> egui::Rect {
     let mut r = ui.available_rect_before_wrap();
     let bottom = ui.ctx().content_rect().bottom() - 14.0;
@@ -4784,7 +6996,7 @@ mod tests {
         dev.buffers[0].text = "mexido".into();
         dev.buffers[0].observe();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(d.path().join("nota.txt"), "local").unwrap();
+        std::fs::write(d.path().join("nota.txt"), "v2").unwrap();
         dev.poll_external_buffers(d.path());
         assert!(!dev.buffers[0].external_changed);
         dev.buffers[0].discard_changes();

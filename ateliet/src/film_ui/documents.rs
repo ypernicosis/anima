@@ -423,59 +423,91 @@ impl FilmMode {
             });
         });
         ui.add_space(6.0);
-        let gap = 8.0;
-        let cols = if ui.available_width() >= 620.0 { 2 } else { 1 };
-        let cell_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(220.0);
+        let gap = 12.0;
+        let avail = ui.available_width();
+        let cols = w::binder_cols(avail);
+        let cell_w = w::grid_cell_width(avail, cols, gap);
+        let inner_w = w::card_inner_width(cell_w, 12.0);
         let mut jump: Option<Section> = None;
-        for row in DocKind::ALL.chunks(cols) {
+        for (row_idx, row) in DocKind::ALL.chunks(cols).enumerate() {
+            if row_idx > 0 {
+                ui.add_space(gap);
+            }
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for kind in row {
                     let prog = proj.doc_progress(*kind);
                     let sec = Section::from_doc(*kind);
-                    let card = egui::Frame::new()
-                        .fill(if sec == self.section { p.accent_soft } else { p.bg_secondary })
-                        .stroke(Stroke::new(
-                            1.0_f32,
-                            if sec == self.section { p.accent_strong } else { p.border },
-                        ))
-                        .corner_radius(9)
-                        .inner_margin(egui::Margin::symmetric(12, 9))
-                        .show(ui, |ui| {
-                            ui.set_width(cell_w - 24.0);
-                            ui.horizontal(|ui| {
-                                let (glyph, col) = if prog.ready {
-                                    (icons::CHECK, p.accent_strong)
-                                } else if prog.filled > 0 {
-                                    (icons::CIRCLE_DOT, w::FERRUGEM)
+                    let card = ui.allocate_ui_with_layout(
+                        egui::vec2(cell_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(cell_w);
+                            egui::Frame::new()
+                                .fill(if sec == self.section {
+                                    p.accent_soft
                                 } else {
-                                    (icons::CIRCLE, p.faint)
-                                };
-                                ui.label(kit::icon(glyph, 12.0).color(col));
-                                ui.label(
-                                    RichText::new(format!("{}  {}", kind.phase(), kind.label()))
-                                        .font(kit::medium(11.0))
-                                        .color(p.text),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(kit::icon(icons::CHEVRON_RIGHT, 11.0).color(p.faint));
+                                    p.bg_secondary
+                                })
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    if sec == self.section {
+                                        p.accent_strong
+                                    } else {
+                                        p.border
                                     },
-                                );
-                            });
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&prog.detail)
-                                        .font(FontId::proportional(11.0))
-                                        .color(p.muted),
-                                )
-                                .wrap(),
-                            );
-                        });
+                                ))
+                                .corner_radius(9)
+                                .inner_margin(egui::Margin::symmetric(12, 9))
+                                .show(ui, |ui| {
+                                    ui.set_width(inner_w);
+                                    ui.set_min_height(50.0);
+                                    ui.horizontal(|ui| {
+                                        let (glyph, col) = if prog.ready {
+                                            (icons::CHECK, p.accent_strong)
+                                        } else if prog.filled > 0 {
+                                            (icons::CIRCLE_DOT, w::FERRUGEM)
+                                        } else {
+                                            (icons::CIRCLE, p.faint)
+                                        };
+                                        ui.label(kit::icon(glyph, 12.0).color(col));
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(format!(
+                                                    "{}  {}",
+                                                    kind.phase(),
+                                                    kind.label()
+                                                ))
+                                                .font(kit::medium(11.0))
+                                                .color(p.text),
+                                            )
+                                            .wrap(),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    kit::icon(icons::CHEVRON_RIGHT, 11.0)
+                                                        .color(p.faint),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(3.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&prog.detail)
+                                                .font(FontId::proportional(11.0))
+                                                .color(p.muted),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                        },
+                    );
                     let hit = ui.interact(
                         card.response.rect,
-                        ui.scope_id().with(("doc-card", kind.label())),
+                        ui.make_persistent_id(("doc-card", kind.label())),
                         Sense::click(),
                     );
                     if hit.hovered() {
@@ -486,7 +518,6 @@ impl FilmMode {
                     }
                 }
             });
-            ui.add_space(gap);
         }
         if let Some(sec) = jump {
             self.section = sec;
@@ -1712,7 +1743,8 @@ impl FilmMode {
                                 );
                                 ui.add_space(12.0);
                                 ui.vertical(|ui| {
-                                    ui.set_width((ui.available_width()).max(260.0));
+                                    let field_w = ui.available_width().max(120.0);
+                                    ui.set_width(field_w);
                                     frame_fields_ui(
                                         ui,
                                         frame,

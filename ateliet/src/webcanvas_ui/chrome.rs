@@ -280,7 +280,11 @@ pub fn label_button(
         p.muted
     };
     let font = kit::medium(12.5);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, fg));
+    // Se o botão encolher (painel estreito), o rótulo trunca em vez de
+    // vazar para fora do retângulo e invadir o botão vizinho.
+    let glyph_extra = if glyph.is_some() { 19.0 } else { 0.0 };
+    let max_text = (rect.width() - glyph_extra - 4.0).max(8.0);
+    let galley = ellipsis(ui, label, font, fg, max_text);
     let mut width = galley.size().x;
     let text_left;
     if let Some(glyph) = glyph {
@@ -349,7 +353,21 @@ pub fn text_left(
     painter.galley(Pos2::new(left, cy - g.size().y / 2.0), g, color);
 }
 
-/// Uma tecla desenhada como cápsula discreta.
+fn keycap_font() -> FontId {
+    FontId::proportional(10.5)
+}
+
+/// Largura (com o respiro interno) que uma cápsula de tecla vai ocupar.
+pub fn keycap_width(ui: &Ui, label: &str) -> f32 {
+    ui.fonts_mut(|f| {
+        f.layout_no_wrap(label.to_string(), keycap_font(), Color32::WHITE)
+            .size()
+            .x
+    }) + 12.0
+}
+
+/// Uma tecla desenhada como cápsula discreta. `right` é a borda direita;
+/// devolve a borda esquerda do retângulo desenhado.
 pub fn keycap(
     ui: &Ui,
     painter: &egui::Painter,
@@ -358,7 +376,7 @@ pub fn keycap(
     label: &str,
     p: Palette,
 ) -> f32 {
-    let font = FontId::proportional(10.5);
+    let font = keycap_font();
     let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, p.muted));
     let w = g.size().x + 12.0;
     let rect = Rect::from_min_size(Pos2::new(right - w, cy - 9.0), Vec2::new(w, 18.0));

@@ -3416,10 +3416,9 @@ mod tests {
         let mut st = ImagesState::default();
         st.references = true;
         st.open(root, ctx);
-        st.show_vault = true;
         for _ in 0..200 {
             st.poll(ctx);
-            if !st.entries.is_empty() {
+            if !st.entries.is_empty() && st.scanning.is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -3446,18 +3445,27 @@ mod tests {
     #[test]
     fn moodboard_creates_draws_saves_reopens_and_exports_inside_references() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let root = dir.path().join("vault");
         std::fs::create_dir_all(root.join("img")).unwrap();
+        // a vault picture must never be indexed in references
         image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 30, 30, 255]))
             .save(root.join("img/1.png"))
             .unwrap();
+        // the chosen library folder is scanned instead
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([30, 120, 200, 255]))
+            .save(lib.join("1.png"))
+            .unwrap();
         super::super::ImagesState::save_settings(
-            root,
-            serde_json::json!({ "shared": "", "show_vault": true }),
+            &root,
+            serde_json::json!({ "shared": lib.to_string_lossy() }),
         );
         let ctx = egui::Context::default();
-        let mut st = scanned(root, &ctx);
+        let mut st = scanned(&root, &ctx);
         assert_eq!(st.entries.len(), 1);
+        assert_eq!(st.entries[0].origin, techne_core::images::Origin::Shared);
+        assert!(Path::new(&st.entries[0].abs).starts_with(&lib));
         st.new_moodboard();
         assert!(st.mb.board_open(), "new moodboard opens right away");
         render_board(&mut st, &ctx, egui::vec2(1280.0, 800.0));
@@ -3488,7 +3496,7 @@ mod tests {
         let svg = std::fs::read_to_string(exported[0].path()).unwrap();
         assert!(svg.contains("<svg") && svg.contains("data:image/png;base64,"), "svg embeds the picture");
         // reopen from the store in a fresh library state (roundtrip).
-        let mut st2 = scanned(root, &ctx);
+        let mut st2 = scanned(&root, &ctx);
         st2.show_moodboards(Some(&id));
         assert!(st2.mb.board_open(), "board reopens by id");
         assert_eq!(st2.mb.items().len(), items);

@@ -28,20 +28,37 @@ pub fn menu(ui: &mut Ui, label: &str, p: Palette, content: impl FnOnce(&mut Ui))
 }
 
 /// The breadcrumb of a studio: `techne / cinema`. Returns true when the
-/// `techne` root is clicked, so the caller can go back to the hub.
+/// `techne` root is clicked, so the caller can go back to the hub. Long
+/// titles are truncated to the available width (with the full path in the
+/// tooltip) so the header's actions never get pushed off the sheet.
 pub fn breadcrumb(ui: &mut Ui, root: &str, current: &str, p: Palette) -> bool {
     let mut back = false;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().item_spacing.x = 6.0;
         if kit::quiet(ui, Some(icons::CHEVRON_LEFT), root, p).clicked() {
             back = true;
         }
         ui.label(egui::RichText::new("/").size(11.0).color(p.faint));
-        ui.label(
-            egui::RichText::new(current)
-                .font(kit::medium(14.0))
-                .color(p.text),
+        let avail = ui.available_width().max(24.0);
+        let font = kit::medium(13.5);
+        let full_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap(current.to_string(), font.clone(), p.text)
+                .size()
+                .x
+        });
+        let mut job = egui::text::LayoutJob::single_section(
+            current.to_string(),
+            egui::TextFormat {
+                font_id: font,
+                color: p.text,
+                ..Default::default()
+            },
         );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(avail);
+        let r = ui.add(egui::Label::new(job).selectable(false));
+        if full_w > avail {
+            let _ = r.on_hover_text(current);
+        }
     });
     back
 }
@@ -88,9 +105,9 @@ pub fn panel_head(ui: &mut Ui, glyph: Option<&str>, title: &str, p: Palette) -> 
         let mut job = egui::text::LayoutJob::single_section(
             title.to_uppercase(),
             egui::TextFormat {
-                font_id: kit::medium(9.5),
-                color: p.faint,
-                extra_letter_spacing: 1.3,
+                font_id: kit::medium(kit::EYEBROW),
+                color: p.muted,
+                extra_letter_spacing: kit::EYEBROW_TRACK,
                 ..Default::default()
             },
         );
@@ -120,9 +137,9 @@ pub fn eye(ui: &mut Ui, on: bool, p: Palette) -> Response {
     )
 }
 
-/// The one-line footer of a studio: counters and hints, in faint monospace.
+/// The one-line footer of a studio: counters and hints, in quiet monospace.
 pub fn status_bar(ui: &mut Ui, left: &str, right: &str, p: Palette) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::hover());
     ui.painter().hline(
         rect.x_range(),
         rect.top(),
@@ -134,7 +151,7 @@ pub fn status_bar(ui: &mut Ui, left: &str, right: &str, p: Palette) {
             egui::Align2::LEFT_CENTER,
             left,
             egui::FontId::monospace(9.5),
-            p.faint,
+            p.muted,
         );
     }
     if !right.is_empty() {
@@ -143,7 +160,7 @@ pub fn status_bar(ui: &mut Ui, left: &str, right: &str, p: Palette) {
             egui::Align2::RIGHT_CENTER,
             right,
             egui::FontId::monospace(9.5),
-            p.faint,
+            p.muted,
         );
     }
 }
@@ -164,7 +181,7 @@ pub fn status_bar_hints(ui: &mut Ui, left: &str, hints: &[(&str, &str)], p: Pale
             egui::Align2::LEFT_CENTER,
             left,
             egui::FontId::monospace(9.5),
-            p.faint,
+            p.muted,
         );
     }
     let cy = rect.center().y;
@@ -173,24 +190,25 @@ pub fn status_bar_hints(ui: &mut Ui, left: &str, hints: &[(&str, &str)], p: Pale
         let lg = painter.layout_no_wrap(
             (*label).to_string(),
             egui::FontId::proportional(9.5),
-            p.faint,
+            p.muted,
         );
         x -= lg.size().x;
-        painter.galley(egui::pos2(x, cy - lg.size().y / 2.0), lg, p.faint);
+        painter.galley(egui::pos2(x, cy - lg.size().y / 2.0), lg, p.muted);
         x -= 5.0;
-        let kg = painter.layout_no_wrap((*key).to_string(), egui::FontId::monospace(9.0), p.muted);
+        let kg = painter.layout_no_wrap((*key).to_string(), egui::FontId::monospace(9.0), p.text);
         let kw = (kg.size().x + 8.0).max(16.0);
         let kr = egui::Rect::from_min_size(egui::pos2(x - kw, cy - 7.0), egui::vec2(kw, 14.0));
+        painter.rect_filled(kr, 4.0, p.bg_secondary);
         painter.rect_stroke(
             kr,
-            3.0,
+            4.0,
             egui::Stroke::new(1.0_f32, p.border_strong),
             egui::StrokeKind::Inside,
         );
         painter.galley(
             egui::pos2(kr.center().x - kg.size().x / 2.0, cy - kg.size().y / 2.0),
             kg,
-            p.muted,
+            p.text,
         );
         x = kr.left() - 10.0;
     }

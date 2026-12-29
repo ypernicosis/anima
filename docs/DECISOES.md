@@ -124,9 +124,11 @@ injetado; a chave pública é fixada em `PINNED_UPDATE_KEY` (override local só
 via `update_key` na config) e o sha256 do artefato é calculado em Rust.
 `update::prepare_verified` recusa com `atualização recusada: ...` antes de
 montar o plano. **Quando há artefato, `update::execute` o aplica direto**
-(baixa se preciso, confere o sha256, extrai e troca o `anima.app` com
-rollback) — sem git pull nem cargo; o build por código-fonte é só fallback
-para `artifact: null` (desenvolvimento). A config vira v2 (v1 é migrada com
+(baixa se preciso, confere o sha256, extrai e troca o `anima.app` inteiro com
+rollback, validando `anima`, `ateliet` e `techne`) — sem git pull nem cargo;
+atualizar por qualquer um dos três apps atualiza a suíte inteira em sequência,
+e pacote parcial é recusado. O build por código-fonte é só fallback para
+`artifact: null` (desenvolvimento). A config vira v2 (v1 é migrada com
 backup `config.json.v1.bak`) e guarda `last_file`/`recent_files` por modo e
 vault — o cartão do modo mostra `continuar: <arquivo>` e
 `--file`/`--continue` passam o arquivo como argumento posicional do modo.

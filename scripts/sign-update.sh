@@ -13,10 +13,15 @@
 # conferido antes de extrair/instalar. A chave privada nunca entra no
 # repositório; a pública vai para Config::update_key ou para
 # PINNED_UPDATE_KEY em crates/anima-core/src/signed.rs.
+#
+# O artefato precisa conter a suíte inteira (anima, ateliet e techne); o
+# updater recusa pacotes parciais. No macOS:
+#   sh scripts/bundle-macos.sh --zip dist/anima-0.2.0.zip
+# No Linux, use o .tar.gz gerado por scripts/bundle-linux.sh.
 set -eu
 
 usage() {
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -89,6 +94,7 @@ escape() {
 
 if [ -n "$ARTIFACT" ]; then
   [ -f "$ARTIFACT" ] || die "artefato não encontrado: $ARTIFACT"
+  [ -s "$ARTIFACT" ] || die "artefato vazio: $ARTIFACT"
   NAME=$(basename "$ARTIFACT")
   DEST="$OUT/$NAME"
   if [ "$(cd "$(dirname "$ARTIFACT")" && pwd)/$NAME" != "$(cd "$OUT" && pwd)/$NAME" ]; then

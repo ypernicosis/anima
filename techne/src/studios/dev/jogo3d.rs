@@ -1700,7 +1700,7 @@ impl Jogo3D {
         let panel_top = top_clear.max(full.top() + 96.0);
         let panel_max_h = (full.bottom() - panel_top - 58.0).max(150.0);
         if self.show_tree {
-            egui::Area::new(egui::Id::new("jogo3d-tree-widget"))
+            egui::Area::new(egui::Id::unique("jogo3d-tree-widget"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(full.left() + 12.0, panel_top))
                 .show(&ctx, |ui| {
@@ -1718,7 +1718,7 @@ impl Jogo3D {
         }
         if self.show_inspector {
             let x = (full.right() - 12.0 - 326.0).max(full.left() + 12.0);
-            egui::Area::new(egui::Id::new("jogo3d-inspector-widget"))
+            egui::Area::new(egui::Id::unique("jogo3d-inspector-widget"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(x, panel_top))
                 .show(&ctx, |ui| {
@@ -4038,7 +4038,7 @@ fn floating_area<R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let width = width.max(120.0);
-    egui::Area::new(egui::Id::new(id))
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {

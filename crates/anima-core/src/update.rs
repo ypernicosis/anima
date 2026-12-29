@@ -12,6 +12,11 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 
+/// Os três executáveis que formam a suíte. Nenhuma atualização pode instalar
+/// um pacote que não traga todos eles: o Anima, o Ateliet e o Techne andam
+/// juntos.
+pub const SUITE_BINS: [&str; 3] = ["anima", "ateliet", "techne"];
+
 /// Como a suíte está arrumada no disco.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -87,6 +92,12 @@ fn layout_em(dir: &Path) -> Option<Suite> {
         });
     }
     None
+}
+
+/// Procura a suíte a partir de vários pontos (o override, o cwd, o
+/// executável, o checkout lembrado). O primeiro que achar vence.
+pub fn find_suite_in(start_points: &[PathBuf]) -> Option<Suite> {
+    start_points.iter().find_map(|p| suite_root(p))
 }
 
 /// Um passo da atualização: um programa, seus argumentos e onde rodá-lo.
@@ -347,6 +358,20 @@ pub fn default_install_target() -> PathBuf {
                 return PathBuf::from(p);
             }
         }
+        // Um binário em `<prefixo>/bin/{anima,ateliet,techne}` (o layout do
+        // bundle-linux.sh) instala no próprio prefixo; ~/.local é o padrão
+        // quando veio de target/ ou de um lugar desconhecido.
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                if dir.file_name().and_then(|n| n.to_str()) == Some("bin") {
+                    if let Some(prefix) = dir.parent() {
+                        if !prefix.as_os_str().is_empty() {
+                            return prefix.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
         dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".local")
@@ -373,6 +398,161 @@ fn app_bundle_of(exe: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Escolhe a chave pública efetiva: o override local (quando existir e não
+/// for vazio) ou a chave fixada da suíte. A mesma regra vale para o Anima,
+/// o Ateliet e o Techne.
+pub fn resolve_update_key(configured: Option<&str>) -> String {
+    configured
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::signed::PINNED_UPDATE_KEY.to_string())
+}
+
+/// Lê só `update_key` do `config.json` da anima (sem migrar nem tocar no
+/// arquivo). Config ausente, corrompida ou sem chave devolve `None`.
+pub fn update_key_from_config_file(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let key = value.get("update_key")?.as_str()?.trim();
+    if key.is_empty() {
+        None
+    } else {
+        Some(key.to_string())
+    }
+}
+
+/// A chave de atualização que todos os apps da suíte devem usar: o
+/// `update_key` da config do Anima, se houver; senão a chave fixada.
+pub fn default_update_key() -> String {
+    resolve_update_key(update_key_from_config_file(&crate::Config::path()).as_deref())
+}
+
+/// Porta de entrada da atualização da suíte inteira, com o destino padrão da
+/// máquina atual (`anima.app` no macOS, prefixo de instalação no Linux), a
+/// pasta `signed::manifest_dir()` e a chave efetiva (`default_update_key`).
+///
+/// Com artefato no manifesto, instala o pacote assinado inteiro (os três
+/// executáveis); sem artefato, o fallback é `plan(root)` da suíte inteira.
+pub fn prepare_suite_update(
+    root: Option<&Path>,
+    verifier: &dyn crate::signed::Verifier,
+) -> Result<VerifiedPlan, String> {
+    prepare_verified(
+        root,
+        &crate::signed::manifest_dir(),
+        &default_update_key(),
+        verifier,
+    )
+}
+
+/// Resultado de conferir o manifesto assinado contra a versão em uso, para
+/// os apps da suíte mostrarem "há atualização" sem rodar git fetch.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UpdateCheck {
+    pub available: bool,
+    pub current: String,
+    pub latest: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub artifact: Option<String>,
+    /// "pacote assinado" ou "código-fonte".
+    pub source: String,
+    pub key_id: String,
+}
+
+/// Confere assinatura (e o sha256 do artefato local, se houver) e compara a
+/// versão do manifesto com `current_version`. Não exige repositório nem rede.
+pub fn check_signed_update(
+    manifest_dir: &Path,
+    trusted_key: &str,
+    verifier: &dyn crate::signed::Verifier,
+    current_version: &str,
+) -> Result<UpdateCheck, String> {
+    let update = crate::signed::verify_update_dir(manifest_dir, trusted_key, verifier)
+        .map_err(|e| format!("atualização recusada: {e}"))?;
+    let latest = update.manifest.version.clone();
+    let artifact = update.manifest.artifact.as_ref();
+    Ok(UpdateCheck {
+        available: version_newer(&latest, current_version),
+        current: current_version.to_string(),
+        latest,
+        notes: update.manifest.notes.clone(),
+        artifact: artifact.map(|a| a.name.clone()),
+        source: if artifact.is_some() {
+            "pacote assinado".to_string()
+        } else {
+            "código-fonte".to_string()
+        },
+        key_id: update.key_id,
+    })
+}
+
+/// `true` quando `latest` é uma versão semver mais nova que `current`
+/// (`x.y.z` com sufixo `-pre` opcional; pré-release é anterior à final).
+pub fn version_newer(latest: &str, current: &str) -> bool {
+    match (parse_version(latest), parse_version(current)) {
+        (Some(a), Some(b)) => compare_parsed(&a, &b) == std::cmp::Ordering::Greater,
+        _ => !latest.trim().is_empty() && latest != current,
+    }
+}
+
+type ParsedVersion = (u64, u64, u64, Option<Vec<String>>);
+
+fn parse_version(text: &str) -> Option<ParsedVersion> {
+    let text = text.trim();
+    let (core, pre) = match text.split_once('-') {
+        Some((a, b)) => (a, Some(b)),
+        None => (text, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = match pre {
+        None => None,
+        Some("") => return None,
+        Some(p) => Some(p.split('.').map(str::to_string).collect()),
+    };
+    Some((major, minor, patch, pre))
+}
+
+fn compare_parsed(a: &ParsedVersion, b: &ParsedVersion) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+        .then(a.1.cmp(&b.1))
+        .then(a.2.cmp(&b.2))
+        .then_with(|| compare_prerelease(a.3.as_deref(), b.3.as_deref()))
+}
+
+fn compare_prerelease(a: Option<&[String]>, b: Option<&[String]>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(xs), Some(ys)) => {
+            for (x, y) in xs.iter().zip(ys.iter()) {
+                let nx = x.parse::<u64>();
+                let ny = y.parse::<u64>();
+                let ord = match (nx, ny) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => x.cmp(y),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            xs.len().cmp(&ys.len())
+        }
+    }
 }
 
 /// Porta de entrada da atualização: só monta o plano se a pasta
@@ -646,8 +826,10 @@ fn run_artifact_inner<F: FnMut(&str)>(
     // 3. Validar e trocar a instalação.
     #[cfg(target_os = "macos")]
     {
-        let bundle = find_app_bundle(&stage)
-            .ok_or_else(|| "pacote inválido: não encontrei anima.app no arquivo".to_string())?;
+        let bundle = find_app_bundle(&stage).ok_or_else(|| {
+            "pacote inválido: não encontrei anima.app com Contents/Info.plist no arquivo"
+                .to_string()
+        })?;
         validate_app_bundle(&bundle)?;
         let cmd = format!(
             "$ instalar {} em {}",
@@ -663,10 +845,14 @@ fn run_artifact_inner<F: FnMut(&str)>(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let script = find_linux_installer(&stage)?;
+        let package = find_linux_package(&stage)?;
+        // Nunca instalar um pacote parcial: os três binários precisam estar
+        // no pacote antes de rodar o install.sh.
+        validate_linux_package(&package)?;
+        let script = package.join("install.sh");
         let prefix = install.target.to_string_lossy().into_owned();
         let script_s = script.to_string_lossy().into_owned();
-        let dir = script.parent().unwrap_or(&stage).to_path_buf();
+        let dir = package.clone();
         let cmd = format!("$ PREFIX={prefix} sh {script_s}");
         log.start_step("instalar suíte", &cmd);
         let step = Step::com_args(
@@ -682,6 +868,19 @@ fn run_artifact_inner<F: FnMut(&str)>(
             &dir,
         );
         log.run_tool(&step)?;
+        for bin in SUITE_BINS {
+            let installed = install.target.join("bin").join(bin);
+            if !is_executable(&installed) {
+                return Err(format!(
+                    "instalação incompleta: {} não foi instalado (a suíte precisa de anima, ateliet e techne)",
+                    installed.display()
+                ));
+            }
+        }
+        log.emit(&format!(
+            "suíte instalada em {} (anima, ateliet e techne)",
+            install.target.display()
+        ));
     }
     Ok(())
 }
@@ -784,11 +983,11 @@ pub fn validate_app_bundle(app: &Path) -> Result<(), String> {
         ));
     }
     let macos = app.join("Contents").join("MacOS");
-    for bin in ["anima", "ateliet", "techne"] {
+    for bin in SUITE_BINS {
         let path = macos.join(bin);
         if !is_executable(&path) {
             return Err(format!(
-                "pacote inválido: {} ausente ou sem permissão de execução",
+                "pacote inválido: {} ausente ou sem permissão de execução (o anima.app da suíte precisa de anima, ateliet e techne)",
                 path.display()
             ));
         }
@@ -858,20 +1057,40 @@ fn remove_any(path: &Path) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn find_linux_installer(stage: &Path) -> Result<PathBuf, String> {
-    let direct = stage.join("install.sh");
-    if direct.is_file() {
-        return Ok(direct);
+fn find_linux_package(stage: &Path) -> Result<PathBuf, String> {
+    if stage.join("install.sh").is_file() {
+        return Ok(stage.to_path_buf());
     }
     if let Ok(rd) = fs::read_dir(stage) {
         for entry in rd.flatten() {
-            let candidate = entry.path().join("install.sh");
-            if candidate.is_file() {
+            let candidate = entry.path();
+            if candidate.is_dir() && candidate.join("install.sh").is_file() {
                 return Ok(candidate);
             }
         }
     }
     Err("pacote inválido: não encontrei install.sh no arquivo".into())
+}
+
+/// Confere o layout do pacote Linux (`bundle-linux.sh`): `install.sh` na
+/// raiz e `bin/{anima,ateliet,techne}` executáveis. Recusa pacotes parciais.
+pub fn validate_linux_package(root: &Path) -> Result<(), String> {
+    if !root.join("install.sh").is_file() {
+        return Err(format!(
+            "pacote inválido: {} não tem install.sh",
+            root.display()
+        ));
+    }
+    for bin in SUITE_BINS {
+        let path = root.join("bin").join(bin);
+        if !is_executable(&path) {
+            return Err(format!(
+                "pacote inválido: {} ausente ou sem permissão de execução (a suíte precisa de anima, ateliet e techne)",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Roda um processo, lê stdout e stderr ao mesmo tempo e espera terminar.
@@ -1464,6 +1683,14 @@ mod tests {
                 "build techne"
             ])
         );
+        // O fallback compila os três uma vez e o bundle reusa os binários.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let bundle = prepared.source_steps().last().unwrap();
+            assert_eq!(bundle.program, "sh");
+            assert_eq!(bundle.args[1], "--install");
+            assert_eq!(bundle.args[2], "--skip-build");
+        }
     }
 
     fn manifesto_com_artefato(update_dir: &Path, artifact: &str, body: &[u8], url: Option<&str>) {
@@ -1509,6 +1736,10 @@ mod tests {
         assert!(prepared.is_artifact());
         assert!(prepared.update.artifact_verified);
         assert_eq!(prepared.step_count(), 2);
+        assert!(
+            prepared.source_steps().is_empty(),
+            "artefato não pode montar passos de git/cargo"
+        );
         match &prepared.method {
             UpdateMethod::Artifact(install) => {
                 assert_eq!(install.path, update_dir.join("anima-0.2.0.zip"));
@@ -1517,6 +1748,30 @@ mod tests {
             }
             other => panic!("esperava artefato, veio {other:?}"),
         }
+    }
+
+    #[test]
+    fn manifesto_com_artefato_nunca_cai_em_git_ou_cargo_mesmo_com_suite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = raiz_de_monorepo(tmp.path());
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        let body = b"zip com a suite inteira";
+        std::fs::write(update_dir.join("anima-0.2.0.zip"), body).unwrap();
+        manifesto_com_artefato(&update_dir, "anima-0.2.0.zip", body, None);
+
+        let target = tmp.path().join("Applications").join("anima.app");
+        let prepared = prepare_verified_at(
+            Some(&root),
+            &update_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            target.clone(),
+        )
+        .unwrap();
+        assert!(prepared.is_artifact());
+        assert_eq!(prepared.source_steps().len(), 0);
+        assert_eq!(prepared.step_count(), 2);
     }
 
     #[test]
@@ -1630,6 +1885,77 @@ mod tests {
         assert!(err.contains("pacote inválido"), "{err}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn bundle_parcial_so_com_o_launcher_e_recusado() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("anima.app");
+        let macos = app.join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(app.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+        let anima = macos.join("anima");
+        std::fs::write(&anima, "anima").unwrap();
+        std::fs::set_permissions(&anima, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // só o launcher: falta ateliet (e techne)
+        let err = validate_app_bundle(&app).unwrap_err();
+        assert!(err.contains("pacote inválido"), "{err}");
+        assert!(err.contains("ateliet"), "{err}");
+
+        // launcher + ateliet, sem techne
+        let ateliet = macos.join("ateliet");
+        std::fs::write(&ateliet, "ateliet").unwrap();
+        std::fs::set_permissions(&ateliet, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let err = validate_app_bundle(&app).unwrap_err();
+        assert!(err.contains("techne"), "{err}");
+
+        // os três: aceito
+        let techne = macos.join("techne");
+        std::fs::write(&techne, "techne").unwrap();
+        std::fs::set_permissions(&techne, std::fs::Permissions::from_mode(0o755)).unwrap();
+        validate_app_bundle(&app).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pacote_linux_parcial_e_recusado_e_completo_e_aceito() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = tmp.path().join("anima-0.2.0-linux-x86_64");
+        let bin = pkg.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(pkg.join("install.sh"), "#!/bin/sh\n").unwrap();
+        let make = |name: &str| {
+            let p = bin.join(name);
+            std::fs::write(&p, name).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        make("anima");
+
+        // só anima: recusa nomeando ateliet
+        let err = validate_linux_package(&pkg).unwrap_err();
+        assert!(err.contains("pacote inválido"), "{err}");
+        assert!(err.contains("ateliet"), "{err}");
+
+        // anima + ateliet, sem techne: recusa nomeando techne
+        make("ateliet");
+        let err = validate_linux_package(&pkg).unwrap_err();
+        assert!(err.contains("techne"), "{err}");
+
+        // sem install.sh: recusa
+        make("techne");
+        std::fs::remove_file(pkg.join("install.sh")).unwrap();
+        let err = validate_linux_package(&pkg).unwrap_err();
+        assert!(err.contains("install.sh"), "{err}");
+
+        // pacote completo: aceito
+        std::fs::write(pkg.join("install.sh"), "#!/bin/sh\n").unwrap();
+        validate_linux_package(&pkg).unwrap();
+    }
+
     #[test]
     fn artefato_local_adulterado_e_recusado_ao_executar() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1694,10 +2020,19 @@ mod tests {
         assert!(linhas.iter().any(|l| l.starts_with("$ ditto -x -k")));
         assert!(target.join("Contents").join("Info.plist").is_file());
         assert!(!target.join("Contents").join("antigo").exists());
-        assert_eq!(
-            std::fs::read_to_string(target.join("Contents/MacOS/anima")).unwrap(),
-            "novo anima"
-        );
+        // os três executáveis da suíte foram trocados juntos
+        for bin in SUITE_BINS {
+            let installed = target.join("Contents/MacOS").join(bin);
+            assert_eq!(
+                std::fs::read_to_string(&installed).unwrap(),
+                format!("novo {bin}"),
+                "{bin} não foi instalado"
+            );
+            assert!(
+                std::fs::metadata(&installed).unwrap().permissions().mode() & 0o111 != 0,
+                "{bin} sem permissão de execução"
+            );
+        }
         // não sobrou staging nem backup ao lado do app instalado
         let leftovers: Vec<_> = std::fs::read_dir(&applications)
             .unwrap()
@@ -1706,5 +2041,153 @@ mod tests {
             .filter(|n| n != "anima.app")
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn execute_artifact_recusa_bundle_parcial_sem_tocar_no_alvo() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("build").join("anima.app");
+        let macos = app.join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(app.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+        // só o launcher, sem ateliet nem techne
+        let anima = macos.join("anima");
+        std::fs::write(&anima, "parcial").unwrap();
+        std::fs::set_permissions(&anima, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let zip = tmp.path().join("parcial.zip");
+        let status = Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&app)
+            .arg(&zip)
+            .status()
+            .unwrap();
+        assert!(status.success(), "ditto não gerou o zip");
+        let digest = crate::signed::sha256_hex(&std::fs::read(&zip).unwrap());
+
+        let target = tmp.path().join("Applications").join("anima.app");
+        std::fs::create_dir_all(target.join("Contents").join("MacOS")).unwrap();
+        std::fs::write(target.join("Contents").join("antigo"), "velho").unwrap();
+
+        let install = ArtifactInstall {
+            path: zip,
+            url: None,
+            sha256: digest,
+            target: target.clone(),
+        };
+        let report = execute_artifact(&install, |_| {});
+        assert!(!report.ok);
+        let err = report.error.unwrap_or_default();
+        assert!(err.contains("pacote inválido"), "{err}");
+        assert!(err.contains("ateliet") || err.contains("techne"), "{err}");
+        // o app antigo ficou intacto
+        assert_eq!(
+            std::fs::read_to_string(target.join("Contents").join("antigo")).unwrap(),
+            "velho"
+        );
+        assert!(!target.join("Contents/MacOS/anima").exists());
+    }
+
+    #[test]
+    fn chave_efetiva_prefere_override_nao_vazio_e_senao_usa_a_fixada() {
+        assert_eq!(resolve_update_key(None), crate::signed::PINNED_UPDATE_KEY);
+        assert_eq!(
+            resolve_update_key(Some("   ")),
+            crate::signed::PINNED_UPDATE_KEY
+        );
+        let custom = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINOO5jsnsRg8FT0s38nierw4wD6oIKbVP25dHNMyO44N teste";
+        assert_eq!(resolve_update_key(Some(custom)), custom);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        assert_eq!(update_key_from_config_file(&path), None);
+        std::fs::write(&path, r#"{"version":2,"update_key":null}"#).unwrap();
+        assert_eq!(update_key_from_config_file(&path), None);
+        std::fs::write(&path, r#"{"version":2,"update_key":"  "}"#).unwrap();
+        assert_eq!(update_key_from_config_file(&path), None);
+        std::fs::write(&path, "não é json").unwrap();
+        assert_eq!(update_key_from_config_file(&path), None);
+        std::fs::write(&path, format!(r#"{{"version":2,"update_key":"{custom}"}}"#)).unwrap();
+        assert_eq!(update_key_from_config_file(&path).as_deref(), Some(custom));
+    }
+
+    #[test]
+    fn comparacao_de_versoes_semver() {
+        assert!(version_newer("0.2.0", "0.1.0"));
+        assert!(version_newer("0.10.0", "0.9.9"));
+        assert!(version_newer("1.0.0", "0.99.99"));
+        assert!(version_newer("0.2.0", "0.2.0-rc1"));
+        assert!(version_newer("0.2.0-rc2", "0.2.0-rc1"));
+        assert!(version_newer("0.2.0-rc.10", "0.2.0-rc.2"));
+        assert!(!version_newer("0.2.0", "0.2.0"));
+        assert!(!version_newer("0.2.0-rc1", "0.2.0"));
+        assert!(!version_newer("0.1.0", "0.2.0"));
+    }
+
+    #[test]
+    fn check_signed_update_compara_versao_e_descreve_metodo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        let body = b"zip";
+        std::fs::write(update_dir.join("anima-0.2.0.zip"), body).unwrap();
+        manifesto_com_artefato(&update_dir, "anima-0.2.0.zip", body, None);
+
+        let check = check_signed_update(
+            &update_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            "0.1.0",
+        )
+        .unwrap();
+        assert!(check.available);
+        assert_eq!(check.current, "0.1.0");
+        assert_eq!(check.latest, "0.2.0");
+        assert_eq!(check.artifact.as_deref(), Some("anima-0.2.0.zip"));
+        assert_eq!(check.source, "pacote assinado");
+
+        // já na versão do manifesto: não anuncia atualização
+        let same = check_signed_update(
+            &update_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            "0.2.0",
+        )
+        .unwrap();
+        assert!(!same.available);
+
+        // manifesto sem artefato: fonte
+        let src_dir = tmp.path().join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join(crate::signed::MANIFEST_FILE),
+            r#"{"schema":1,"version":"0.3.0","artifact":null,"notes":"notas"}"#,
+        )
+        .unwrap();
+        std::fs::write(src_dir.join(crate::signed::SIGNATURE_FILE), "boa").unwrap();
+        let src = check_signed_update(
+            &src_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            "0.2.0",
+        )
+        .unwrap();
+        assert!(src.available);
+        assert_eq!(src.artifact, None);
+        assert_eq!(src.source, "código-fonte");
+        assert_eq!(src.notes.as_deref(), Some("notas"));
+
+        // assinatura inválida: recusa
+        std::fs::write(src_dir.join(crate::signed::SIGNATURE_FILE), "má").unwrap();
+        let err = check_signed_update(
+            &src_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            "0.2.0",
+        )
+        .unwrap_err();
+        assert!(err.starts_with("atualização recusada:"), "{err}");
     }
 }

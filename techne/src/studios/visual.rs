@@ -337,8 +337,12 @@ impl App {
         crate::kit::rule(ui, p);
         ui.add_space(4.0);
         if st.visual.tab != Tab::References {
+            let was_references = self.images.references;
             self.images.flush_moodboards();
             self.images.references = false;
+            if was_references {
+                self.images.rescan();
+            }
         }
         match st.visual.tab {
             Tab::Paint => self.visual_paint(st, ui),
@@ -550,8 +554,8 @@ impl App {
             return;
         };
         self.images.references = true;
+        self.images.show_vault = false;
         self.images.open(&root, &ctx);
-        self.images.show_vault = true;
         self.images.poll(&ctx);
 
         let mut go_paint = false;
@@ -576,7 +580,12 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(rel) = st.visual.path.as_deref() {
                     let title = st.visual.title();
-                    let chip = kit::button(ui, Some(icons::CLAPPERBOARD), &title, p).on_hover_text(
+                    let short = if title.chars().count() > 22 {
+                        format!("{}…", title.chars().take(21).collect::<String>())
+                    } else {
+                        title
+                    };
+                    let chip = kit::button(ui, Some(icons::CLAPPERBOARD), &short, p).on_hover_text(
                         format!("Storyboard aberto: {rel}\nClique para ir à pintura"),
                     );
                     if chip.clicked() {
@@ -585,7 +594,7 @@ impl App {
                 } else if kit::quiet(
                     ui,
                     Some(icons::CLAPPERBOARD),
-                    "abrir um storyboard na pintura",
+                    "abrir storyboard na pintura",
                     p,
                 )
                 .on_hover_text("A biblioteca envia imagens para o storyboard aberto na pintura")
@@ -599,7 +608,7 @@ impl App {
             st.visual.tab = Tab::Paint;
             return;
         }
-        ui.add_space(2.0);
+        ui.add_space(10.0);
 
         let mut action: Option<crate::images_ui::ImageAction> = None;
         let rest = ui.available_rect_before_wrap();
@@ -611,22 +620,22 @@ impl App {
                     self.images.moodboard_ui(ui, p);
                 });
             } else if self.images.mb.open {
-                let inner = rest.shrink2(egui::vec2(16.0, 10.0));
+                let inner = rest.shrink2(egui::vec2(16.0, 12.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                     self.images.moodboard_ui(ui, p);
                 });
             } else {
                 let show_side = self.images.panels[0] && rest.width() >= 700.0;
-                let side_w = (rest.width() * 0.26).clamp(190.0, 232.0);
+                let side_w = (rest.width() * 0.24).clamp(220.0, 236.0);
                 let side_rect =
                     egui::Rect::from_min_max(rest.min, egui::pos2(rest.min.x + side_w, rest.max.y));
                 let center_rect = if show_side {
                     egui::Rect::from_min_max(
-                        egui::pos2(side_rect.max.x + 12.0, rest.min.y + 10.0),
-                        egui::pos2(rest.max.x - 12.0, rest.max.y - 8.0),
+                        egui::pos2(side_rect.max.x + 16.0, rest.min.y + 8.0),
+                        egui::pos2(rest.max.x - 16.0, rest.max.y - 16.0),
                     )
                 } else {
-                    rest.shrink2(egui::vec2(14.0, 10.0))
+                    rest.shrink2(egui::vec2(16.0, 12.0))
                 };
                 if show_side {
                     ui.painter().rect_filled(side_rect, 0.0, p.bg_secondary);
@@ -635,15 +644,17 @@ impl App {
                         side_rect.y_range(),
                         egui::Stroke::new(1.0_f32, p.border),
                     );
-                    let inner = side_rect.shrink2(egui::vec2(10.0, 8.0));
+                    let inner = side_rect.shrink2(egui::vec2(12.0, 10.0));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("references-side")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 if let Some(a) = self.images.collections_ui(ui, p) {
                                     action = Some(a);
                                 }
+                                ui.add_space(12.0);
                             });
                     });
                 }
@@ -926,13 +937,33 @@ mod tests {
         crate::fonts::install(&ctx);
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
+        // vault, Pinterest and external pictures must never enter references
         std::fs::create_dir_all(root.join("img")).unwrap();
         image::RgbaImage::from_pixel(64, 48, image::Rgba([30, 120, 200, 255]))
             .save(root.join("img/a.png"))
             .unwrap();
+        std::fs::create_dir_all(root.join("Pinterest")).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 120, 30, 255]))
+            .save(root.join("Pinterest/pin.png"))
+            .unwrap();
+        let external = dir.path().join("fora");
+        std::fs::create_dir_all(&external).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([120, 30, 200, 255]))
+            .save(external.join("x.png"))
+            .unwrap();
+        // the chosen library folder
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([30, 200, 120, 255]))
+            .save(lib.join("b.png"))
+            .unwrap();
         ImagesState::save_settings(
             &root,
-            serde_json::json!({ "shared": "", "show_vault": true }),
+            serde_json::json!({
+                "shared": lib.to_string_lossy(),
+                "show_vault": true,
+                "external": [external.to_string_lossy()]
+            }),
         );
         let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
         app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
@@ -955,7 +986,22 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(seen, "the vault picture is indexed in references");
+        assert!(seen, "the chosen library picture is indexed in references");
+        assert_eq!(app.images.entries.len(), 1);
+        let lib_entry = app.images.entries[0].clone();
+        assert_eq!(lib_entry.origin, techne_core::images::Origin::Shared);
+        assert!(std::path::Path::new(&lib_entry.abs).starts_with(&lib));
+        assert!(lib_entry.abs.ends_with("b.png"));
+        assert!(
+            app.images.entries.iter().all(|e| e.origin == techne_core::images::Origin::Shared),
+            "references only shows the chosen library, never the vault/external"
+        );
+        assert!(app.images.entries.iter().all(|e| !e.abs.contains("a.png") && !e.abs.contains("pin.png") && !e.abs.contains("x.png")));
+        assert!(app
+            .images
+            .folders()
+            .iter()
+            .all(|(f, _, _)| !f.contains("img") && !f.contains("Pinterest")));
         assert!(
             !app.images_mode,
             "references lives inside the Visual Studio"
@@ -974,7 +1020,7 @@ mod tests {
         pass(&mut app, &ctx, egui::vec2(900.0, 600.0), &mut t);
         // sending from the library/moodboard to the storyboard keeps the
         // board open, adds the reference and switches to paint.
-        app.send_keys_to_storyboard(vec!["img/a.png".into()], BoardUse::Reference);
+        app.send_keys_to_storyboard(vec![lib_entry.key.clone()], BoardUse::Reference);
         let st = app.studio.as_ref().expect("studio still open");
         assert_eq!(st.visual.tab, Tab::Paint);
         assert_eq!(st.visual.board.as_ref().unwrap().refs_count(), 1);
@@ -989,6 +1035,12 @@ mod tests {
         crate::fonts::install(&ctx);
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
+        // even with vault pictures and show_vault on, no library means an
+        // empty references state (never a fallback to the vault).
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([30, 120, 200, 255]))
+            .save(root.join("img/a.png"))
+            .unwrap();
         ImagesState::save_settings(
             &root,
             serde_json::json!({ "shared": "", "show_vault": true }),
@@ -1001,6 +1053,11 @@ mod tests {
         for _ in 0..4 {
             pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
         }
+        for _ in 0..20 {
+            pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(app.images.entries.is_empty(), "references never falls back to the vault");
         assert!(app
             .studio
             .as_ref()

@@ -686,31 +686,55 @@ impl App {
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if crate::kit::quiet(ui, Some(crate::icons::ARROW_LEFT), "estante", p).clicked() {
+            if crate::kit::quiet(ui, Some(crate::icons::ARROW_LEFT), "estante", p)
+                .on_hover_text("Voltar à estante · Esc")
+                .clicked()
+            {
                 back = true;
             }
             ui.label(egui::RichText::new("·").size(12.0).color(p.faint));
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&title)
-                        .font(crate::kit::serif(19.0))
-                        .color(p.text),
-                )
-                .truncate(),
-            );
-            if !author.is_empty() {
-                ui.add(
-                    egui::Label::new(egui::RichText::new(&author).size(11.5).color(p.faint))
-                        .truncate(),
-                );
-            }
-            ui.label(
-                egui::RichText::new(format!("/ {}", tool.label()))
-                    .size(11.0)
-                    .color(p.faint),
+            let left_w = (ui.available_width() - 240.0).max(140.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_w, 24.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let title_w = (left_w * 0.68).max(70.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(title_w, 24.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&title)
+                                        .font(crate::kit::serif(18.0))
+                                        .color(p.text),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                    if !author.is_empty() {
+                        let author_w = (left_w - title_w - 8.0).max(30.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(author_w, 20.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&author)
+                                            .font(crate::kit::medium(11.5))
+                                            .color(p.faint),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+                    }
+                },
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 style::save_state(ui, dirty, p);
                 ui.label(
                     egui::RichText::new(format!(
@@ -723,11 +747,13 @@ impl App {
                 );
             });
         });
-        ui.add_space(2.0);
+        ui.add_space(4.0);
 
-        // The internal tool rail: always in the studio, one active line.
+        // The internal tool rail: compact 32 px controls that wrap in
+        // controlled rows instead of clipping when the window is narrow.
+        let full_w = ui.available_width();
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 4.0);
             for (i, (t, glyph, label)) in BookTool::ALL.iter().enumerate() {
                 let on = *t == tool;
                 let mut job = egui::text::LayoutJob::default();
@@ -756,8 +782,8 @@ impl App {
                     },
                 );
                 let g = ui.fonts_mut(|f| f.layout_job(job));
-                let w = (g.size().x + 20.0).min(ui.available_width().max(60.0));
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+                let w = (g.size().x + 20.0).clamp(44.0, full_w.max(44.0));
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::click());
                 if on {
                     ui.painter().rect_filled(rect, 4.0, p.bg_active);
                     let line = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0));
@@ -785,7 +811,7 @@ impl App {
             }
         });
         crate::kit::hairline(ui, p);
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         // Keyboard: Cmd/Ctrl+S salva mesmo com o cursor num campo de texto;
         // os demais atalhos só quando nenhum campo, diálogo ou popup tem o foco.
@@ -946,11 +972,11 @@ impl App {
                 .request_repaint_after(std::time::Duration::from_millis(300));
         }
 
-        let Some((book, current, chapter_words)) = st
+        let Some((book, current)) = st
             .literature
             .manuscript
             .as_ref()
-            .map(|m| (m.book.clone(), m.chapter.clone(), m.words))
+            .map(|m| (m.book.clone(), m.chapter.clone()))
         else {
             return;
         };
@@ -960,9 +986,9 @@ impl App {
             .as_ref()
             .map(|m| m.text.clone())
             .unwrap_or_default();
-        let (book_title, chapters) = match self.letter_chapters(&book) {
-            Some((b, chs)) => (b.title, chs),
-            None => (book::title_from_name(&book), Vec::new()),
+        let chapters = match self.letter_chapters(&book) {
+            Some((_, chs)) => chs,
+            None => Vec::new(),
         };
         let show_index = st
             .literature
@@ -989,62 +1015,78 @@ impl App {
         let mut new_chapter = false;
         let mut changed = false;
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let active = show_index;
-            if crate::kit::button(
-                ui,
-                Some(crate::icons::PANEL_LEFT),
-                if active { "índice" } else { "capítulos" },
-                p,
-            )
-            .on_hover_text("Mostrar ou esconder os capítulos")
-            .clicked()
-            {
-                toggle_index = true;
-            }
-            if !show_index {
-                ui.label(
-                    egui::RichText::new(&chap_title)
-                        .font(crate::kit::serif(16.0))
-                        .color(p.text),
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} palavras neste capítulo",
-                        techne_core::scriptorium::fmt_n(chapter_words as i64)
-                    ))
-                    .size(11.0)
-                    .color(p.faint),
-                );
+        let chap_pos = current
+            .as_ref()
+            .and_then(|p| chapters.iter().position(|c| &c.path == p));
+        if !show_index {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if crate::kit::button(
+                    ui,
+                    Some(crate::icons::PANEL_LEFT),
+                    "capítulos",
+                    p,
+                )
+                .on_hover_text("Mostrar os capítulos")
+                .clicked()
+                {
+                    toggle_index = true;
+                }
+                if let Some(pos) = chap_pos {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "capítulo {} de {}",
+                                pos + 1,
+                                chapters.len()
+                            ))
+                            .size(11.0)
+                            .color(p.faint),
+                        );
+                    });
+                }
             });
-        });
-        ui.add_space(4.0);
+            ui.add_space(8.0);
+        }
 
-        let avail_h = ui.available_height().max(180.0);
+        let avail_h = ui.available_height().max(140.0);
         ui.horizontal_top(|ui| {
             if show_index {
-                let side_w = 228.0f32.min(ui.available_width() * 0.32);
+                let side_w = 228.0f32.min((ui.available_width() * 0.34).max(160.0));
                 ui.allocate_ui_with_layout(
                     egui::vec2(side_w, avail_h),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.set_width(side_w);
+                        ui.set_height(avail_h);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            crate::kit::eyebrow(ui, "capítulos", p);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if crate::kit::icon_button_sized(
+                                        ui,
+                                        crate::icons::PANEL_LEFT,
+                                        "Esconder capítulos",
+                                        false,
+                                        p,
+                                        28.0,
+                                        13.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        toggle_index = true;
+                                    }
+                                },
+                            );
+                        });
                         ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(&book_title)
-                                .font(crate::kit::serif(16.0))
-                                .color(p.text),
-                        );
-                        ui.add_space(8.0);
-                        crate::kit::eyebrow(ui, "capítulos", p);
-                        ui.add_space(4.0);
+                        let scroll_h = (ui.available_height() - 36.0).max(60.0);
                         egui::ScrollArea::vertical()
                             .id_salt("letter-chapters")
                             .auto_shrink([false, false])
-                            .max_height(avail_h - 62.0)
+                            .max_height(scroll_h)
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 for c in &chapters {
@@ -1089,68 +1131,83 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            ui.vertical(|ui| {
-                if current.is_none() {
-                    style::empty_state(
-                        ui,
-                        crate::icons::FEATHER,
-                        "Nenhum capítulo ainda",
-                        "Crie o primeiro capítulo para começar a escrever.",
-                        p,
-                        |ui| {
-                            if crate::kit::primary_icon(ui, crate::icons::PLUS, "Criar capítulo", p)
-                                .clicked()
-                            {
-                                new_chapter = true;
-                            }
-                        },
-                    );
-                    return;
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("letter-editor")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let max = 720.0f32;
-                        let w = ui.available_width().min(max);
-                        let pad = ((ui.available_width() - w) / 2.0).max(0.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(pad);
-                            ui.vertical(|ui| {
-                                ui.set_width(w);
-                                if let Some(c) = &cur_info {
-                                    if !c.part.is_empty() {
-                                        crate::kit::eyebrow(ui, &c.part, p);
-                                        ui.add_space(2.0);
+            let editor_w = ui.available_width().max(200.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(editor_w, avail_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_height(avail_h);
+                    if current.is_none() {
+                        style::empty_state(
+                            ui,
+                            crate::icons::FEATHER,
+                            "Nenhum capítulo ainda",
+                            "Crie o primeiro capítulo para começar a escrever.",
+                            p,
+                            |ui| {
+                                if crate::kit::primary_icon(ui, crate::icons::PLUS, "Criar capítulo", p)
+                                    .clicked()
+                                {
+                                    new_chapter = true;
+                                }
+                            },
+                        );
+                        return;
+                    }
+                    let body_h = ui.available_height().max(80.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("letter-editor")
+                        .auto_shrink([false, false])
+                        .max_height(body_h)
+                        .show(ui, |ui| {
+                            let avail_w = ui.available_width();
+                            let w = avail_w.min(640.0);
+                            let pad = ((avail_w - w) / 2.0).max(0.0);
+                            ui.add_space(8.0);
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(pad);
+                                ui.vertical(|ui| {
+                                    ui.set_width(w);
+                                    if let Some(c) = &cur_info {
+                                        if !c.part.is_empty() {
+                                            crate::kit::eyebrow(ui, &c.part, p);
+                                            ui.add_space(4.0);
+                                        }
                                     }
-                                }
-                                ui.label(
-                                    egui::RichText::new(&chap_title)
-                                        .font(crate::kit::serif(27.0))
-                                        .color(p.text),
-                                );
-                                ui.add_space(12.0);
-                                let resp = ui.add(
-                                    egui::TextEdit::multiline(&mut text)
-                                        .font(crate::kit::serif(18.0))
-                                        .text_color(p.text)
-                                        .desired_width(w)
-                                        .desired_rows(24)
-                                        .frame(egui::Frame::NONE)
-                                        .hint_text(
-                                            egui::RichText::new("Comece a escrever…")
-                                                .font(crate::kit::serif(18.0))
-                                                .color(p.faint),
-                                        ),
-                                );
-                                if resp.changed() {
-                                    changed = true;
-                                }
-                                ui.add_space(48.0);
+                                    ui.label(
+                                        egui::RichText::new(&chap_title)
+                                            .font(crate::kit::serif(27.0))
+                                            .color(p.text),
+                                    );
+                                    ui.add_space(8.0);
+                                    let (rule, _) = ui.allocate_exact_size(
+                                        egui::vec2(36.0, 2.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(rule, 1.0, p.accent_strong);
+                                    ui.add_space(16.0);
+                                    let resp = ui.add(
+                                        egui::TextEdit::multiline(&mut text)
+                                            .font(crate::kit::serif(18.0))
+                                            .text_color(p.text)
+                                            .desired_width(w)
+                                            .desired_rows(24)
+                                            .frame(egui::Frame::NONE)
+                                            .hint_text(
+                                                egui::RichText::new("Comece a escrever…")
+                                                    .font(crate::kit::serif(18.0))
+                                                    .color(p.faint),
+                                            ),
+                                    );
+                                    if resp.changed() {
+                                        changed = true;
+                                    }
+                                    ui.add_space(64.0);
+                                });
                             });
                         });
-                    });
-            });
+                },
+            );
         });
 
         if changed {

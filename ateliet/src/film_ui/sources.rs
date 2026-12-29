@@ -249,13 +249,31 @@ impl FilmMode {
             for step in &checks {
                 ui.horizontal(|ui| {
                     ui.label(kit::icon(if step.done { icons::CHECK } else { icons::CIRCLE }, 13.0).color(if step.done { p.accent_strong } else { p.faint }));
-                    ui.label(RichText::new(step.title).font(kit::medium(12.5)).color(p.text));
-                    ui.label(RichText::new(&step.detail).font(FontId::proportional(11.5)).color(p.muted));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(step.title)
+                                .font(kit::medium(12.5))
+                                .color(p.text),
+                        )
+                        .wrap(),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{}%", (step.progress * 100.0).round() as u32)).font(FontId::monospace(10.5)).size(10.5).color(p.faint));
+                        ui.label(RichText::new(format!("{}%", (step.progress * 100.0).round() as u32)).font(FontId::monospace(10.5)).size(10.5).color(p.muted));
                     });
                 });
-                ui.add_space(4.0);
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(21.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&step.detail)
+                                .font(FontId::proportional(11.5))
+                                .color(p.muted),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.add_space(6.0);
             }
         });
         ui.add_space(6.0);

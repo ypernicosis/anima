@@ -69,10 +69,34 @@ desenvolvimento (`artifact: null`) e ganhou incremental no launcher,
   `ANIMA_INSTALL_APP`; no Linux é `~/.local`, com override
   `ANIMA_INSTALL_PREFIX`.
 - O artefato é um zip com `anima.app` na raiz
-  (`ditto -c -k --keepParent dist/anima.app dist/anima-0.2.0.zip`) ou zip/tar
-  com o layout do `bundle-linux.sh`. `--skip-build` reutiliza os binários do
-  release; o updater por código usa `--install --skip-build` depois de
-  compilar os três de uma vez.
+  (`sh scripts/bundle-macos.sh --skip-build --zip dist/anima-0.2.0.zip`) ou
+  zip/tar com o layout do `bundle-linux.sh`. `--skip-build` reutiliza os
+  binários do release; o updater por código usa `--install --skip-build`
+  depois de compilar os três de uma vez.
+
+### atualização única da suíte (`anima`, `ateliet`, `techne`)
+
+- A suíte é um produto só: qualquer ponto de atualização (launcher Anima,
+  janela de atualização do Ateliet ou do Techne) atualiza **os três apps
+  juntos**, trocando o `anima.app` completo (macOS) ou o prefixo `~/.local`
+  (Linux). Não existe atualizar só um deles quando estão dentro da suíte.
+- `anima-core::update::SUITE_BINS = ["anima", "ateliet", "techne"]`;
+  `validate_app_bundle` e `validate_linux_package` recusam artefato parcial
+  (ex.: zip só com o launcher) sem tocar na instalação atual.
+- `anima --update` aplica o plano verificado (usado pelo Ateliet, que chama o
+  `anima` irmão) e `anima --update-status` devolve um JSON de uma linha com o
+  estado do manifesto assinado (usado pelo Ateliet e pelo Techne).
+- O Techne chama o mesmo motor diretamente (`prepare_suite_update` +
+  `execute`) quando está dentro da suíte; fora dela, mantém o self-update
+  antigo. A chave efetiva é `update_key` de
+  `<config_dir>/anima/config.json` ou `PINNED_UPDATE_KEY`.
+- `check_signed_update` compara a versão do manifesto com
+  `anima_core::VERSION`; o release precisa subir juntos a versão do workspace
+  e a do manifesto.
+- `scripts/bundle-macos.sh --zip <arquivo>` empacota o `anima.app` inteiro
+  depois de assinar com `codesign`. No Linux o `install.sh` do tarball faz
+  staging em `<prefixo>/bin/.anima-install.$$` e renomeia os quatro binários
+  em sequência, sem `Text file busy` e sem suíte parcial.
 
 ### chave fixada (pinned)
 

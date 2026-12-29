@@ -231,15 +231,20 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     let mut v = if a.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.panel_fill = p.bg_secondary;
     v.window_fill = p.bg;
-    v.window_stroke = Stroke::new(1.0_f32, p.border);
-    v.window_shadow = Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if a.dark { 90 } else { 28 }) };
-    v.popup_shadow = Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if a.dark { 80 } else { 22 }) };
-    v.window_corner_radius = CornerRadius::same(12);
+    v.window_stroke = Stroke::new(1.0_f32, p.border_strong);
+    // Paper-like chrome: a soft edge instead of a heavy drop shadow.
+    v.window_shadow = Shadow { offset: [0, 3], blur: 16, spread: 0, color: Color32::from_black_alpha(if a.dark { 60 } else { 16 }) };
+    v.popup_shadow = Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(if a.dark { 54 } else { 14 }) };
+    v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(8);
-    v.extreme_bg_color = if a.dark { Color32::from_rgb(0x15, 0x15, 0x15) } else { p.bg };
+    v.window_highlight_topmost = false;
+    v.extreme_bg_color = mix(p.bg, Color32::BLACK, if a.dark { 0.15 } else { 0.02 });
+    v.text_edit_bg_color = Some(p.bg_secondary);
     v.faint_bg_color = p.bg_secondary;
     v.code.bg_color = p.code_bg;
     v.hyperlink_color = p.link();
+    v.weak_text_color = Some(p.muted);
+    v.error_fg_color = p.error;
     v.selection.bg_fill = p.accent_soft;
     v.selection.stroke = Stroke::new(1.0_f32, p.accent_strong);
     v.override_text_color = Some(p.text);
@@ -263,6 +268,7 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     // secondary buttons and fields: a hairline, no fill
     w.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
+    w.inactive.expansion = 0.0;
     w.hovered.weak_bg_fill = p.bg_hover;
     w.hovered.bg_fill = p.bg_hover;
     w.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
@@ -270,18 +276,22 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     w.hovered.expansion = 0.0;
     w.active.weak_bg_fill = p.bg_active;
     w.active.bg_fill = p.bg_active;
-    w.active.bg_stroke = Stroke::NONE;
+    // Active is also egui's keyboard-focused state: keep a quiet accent ring.
+    w.active.bg_stroke = Stroke::new(1.0_f32, p.accent_strong);
     w.active.fg_stroke = Stroke::new(1.0_f32, p.text);
     w.active.expansion = 0.0;
     w.open.weak_bg_fill = p.bg_hover;
     w.open.bg_fill = p.bg_hover;
-    w.open.bg_stroke = Stroke::NONE;
+    w.open.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
+    w.open.fg_stroke = Stroke::new(1.0_f32, p.text);
+    w.open.expansion = 0.0;
     for s in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-        s.corner_radius = CornerRadius::same(6);
+        s.corner_radius = CornerRadius::same(7);
     }
-    ctx.set_visuals(v);
+    ctx.set_visuals(v.clone());
 
     let mut style = (*ctx.global_style()).clone();
+    style.visuals = v;
     style.text_styles = [
         (TextStyle::Small, FontId::new(UI_SMALL, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(UI, FontFamily::Proportional)),
@@ -292,8 +302,9 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     .into();
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(8.0, 6.0);
-    s.button_padding = egui::vec2(10.0, 5.0);
-    s.interact_size = egui::vec2(32.0, 30.0);
+    s.button_padding = egui::vec2(12.0, 6.0);
+    // One control height across buttons, fields and combo boxes.
+    s.interact_size = egui::vec2(32.0, 32.0);
     s.menu_margin = Margin::same(6);
     s.window_margin = Margin::same(18);
     s.indent = 16.0;
@@ -304,22 +315,23 @@ pub fn apply(ctx: &egui::Context, a: &Appearance) -> Palette {
     s.text_edit_width = 240.0;
     s.slider_width = 120.0;
     s.slider_rail_height = 4.0;
+    // Scrollbars stay out of the way when idle, then read clearly on hover.
     s.scroll = egui::style::ScrollStyle::floating();
-    s.scroll.bar_width = 4.0;
-    s.scroll.floating_width = 2.0;
-    s.scroll.handle_min_length = 24.0;
+    s.scroll.bar_width = 9.0;
+    s.scroll.floating_width = 3.0;
+    s.scroll.handle_min_length = 28.0;
+    s.scroll.bar_inner_margin = 3.0;
     s.scroll.floating_allocated_width = 0.0;
     s.scroll.foreground_color = true;
     s.scroll.dormant_background_opacity = 0.0;
     s.scroll.active_background_opacity = 0.0;
-    s.scroll.interact_background_opacity = 0.06;
+    s.scroll.interact_background_opacity = 0.10;
     s.scroll.dormant_handle_opacity = 0.0;
-    s.scroll.active_handle_opacity = 0.12;
-    s.scroll.interact_handle_opacity = 0.38;
+    s.scroll.active_handle_opacity = 0.26;
+    s.scroll.interact_handle_opacity = 0.62;
     s.menu_spacing = 2.0;
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.35;
-    style.visuals.menu_corner_radius = CornerRadius::same(8);
     ctx.set_style_of(if a.dark { egui::Theme::Dark } else { egui::Theme::Light }, style);
     p
 }

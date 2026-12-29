@@ -2341,7 +2341,7 @@ impl App {
             crate::studios::history::handle_shortcuts(&mut st, history_root.as_deref(), ui.ctx());
         // The studios are sheets of paper laid on the desk: a margin of the
         // desk shows around them, and every screen happens inside the sheet.
-        // O modo imersivo da pintura é a exceção: sem folha, dock nem header.
+        // O modo imersivo da pintura é a exceção: sem folha nem header.
         let mut keep = true;
         let paint_immersive = st.paint_immersive();
         if paint_immersive {
@@ -2355,17 +2355,24 @@ impl App {
             let page = egui::Frame::new()
                 .fill(p.bg)
                 .stroke(egui::Stroke::new(1.0_f32, p.border))
-                .corner_radius(egui::CornerRadius::same(14))
-                .shadow(egui::epaint::Shadow { offset: [0, 1], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 80 } else { 18 }) })
-                .inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 0 });
+                .corner_radius(egui::CornerRadius::same(12))
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 2],
+                    blur: 14,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(if p.dark { 64 } else { 16 }),
+                })
+                .inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 12 });
             ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
-                ui.set_clip_rect(card.expand(20.0));
+                // The outer clip keeps the sheet's soft shadow visible; the
+                // studio inside is clipped to the sheet's content rect so
+                // nothing bleeds past the border or the bottom edge.
+                ui.set_clip_rect(card.expand(24.0));
                 page.show(ui, |ui| {
-                    // The sheet is the window's paper: never let a child's size
-                    // (or an open dialog) shrink it to the content.
-                    ui.set_min_height((card.height() - 2.0).max(0.0));
-                    // The shared dock sits at the foot of every studio sheet.
-                    self.dock_shell(&mut st, ui);
+                    let avail = ui.available_size();
+                    ui.set_min_width(avail.x.max(0.0));
+                    ui.set_min_height(avail.y.max(0.0));
+                    ui.set_clip_rect(ui.max_rect());
                     keep = match st.kind {
                         crate::studios::Kind::Home => self.techne_ui(&mut st, ui),
                         crate::studios::Kind::Literature => self.literature_ui(&mut st, ui),

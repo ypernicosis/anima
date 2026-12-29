@@ -2121,21 +2121,50 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
             State::Building => {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(12.0));
-                    ui.label(RichText::new("Preparando a nova versão…").color(p.muted));
+                    let texto = if u.step.is_empty() {
+                        "Preparando a nova versão…".to_string()
+                    } else {
+                        format!("Atualizando: {}…", u.step)
+                    };
+                    ui.label(RichText::new(texto).color(p.muted));
                 });
             }
             State::Ready => {
-                ui.label(RichText::new("Atualização pronta. Reinicie quando terminar seu trabalho.").color(p.text));
+                let texto = if u.updates_suite() {
+                    "A suíte foi atualizada (anima, ateliet e techne). Reinicie quando terminar seu trabalho."
+                } else {
+                    "Atualização pronta. Reinicie quando terminar seu trabalho."
+                };
+                ui.label(RichText::new(texto).color(p.text));
                 if u.cleaned.bytes > 0 {
                     ui.label(RichText::new(format!("{} de artefatos de build antigos removidos.", crate::update::human_size(u.cleaned.bytes))).size(11.0).color(p.muted));
                 }
             }
             State::Failed => {
-                ui.label(RichText::new("Não foi possível preparar a atualização. Tente novamente.").color(p.error));
+                let texto = if u.updates_suite() {
+                    "Não foi possível atualizar a suíte. Tente novamente."
+                } else {
+                    "Não foi possível preparar a atualização. Tente novamente."
+                };
+                ui.label(RichText::new(texto).color(p.error));
             }
             State::Idle => match &u.status {
-                Some(s) if s.available => { ui.label(RichText::new("Uma nova versão está disponível.").color(p.text)); }
-                Some(_) => { ui.label(RichText::new("O Ateliet está atualizado.").color(p.muted)); }
+                Some(s) if s.available => {
+                    let texto = if u.updates_suite() {
+                        "Uma nova versão da suíte (anima, ateliet e techne) está disponível."
+                    } else {
+                        "Uma nova versão está disponível."
+                    };
+                    ui.label(RichText::new(texto).color(p.text));
+                }
+                Some(_) => {
+                    let texto = if u.updates_suite() {
+                        "A suíte está atualizada."
+                    } else {
+                        "O Ateliet está atualizado."
+                    };
+                    ui.label(RichText::new(texto).color(p.muted));
+                }
                 None => {}
             },
         }
@@ -2144,7 +2173,7 @@ pub fn update_window(app: &mut App, ctx: &egui::Context) {
             egui::CollapsingHeader::new("Detalhes da atualização").default_open(false).show(ui, |ui| {
                 egui::ScrollArea::vertical().max_height(170.0).id_salt("update-details").show(ui, |ui| {
                     if let Ok(dir) = u.source() {
-                        ui.label(RichText::new(format!("Checkout: {}", dir.display())).size(10.5).color(p.faint));
+                        ui.label(RichText::new(format!("Pasta: {}", dir.display())).size(10.5).color(p.faint));
                     }
                     if let Some(s) = &u.status {
                         ui.label(RichText::new(format!("{} · {} → {}", s.upstream, &s.current[..s.current.len().min(8)], &s.latest[..s.latest.len().min(8)])).size(11.0).monospace().color(p.faint));

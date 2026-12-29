@@ -96,6 +96,8 @@ fn main() -> eframe::Result {
     let mut file_arg: Option<PathBuf> = None;
     let mut continue_flag = false;
     let mut verify_update: Option<PathBuf> = None;
+    let mut do_update = false;
+    let mut update_status = false;
     let cwd = cwd_or_dot();
     let home = dirs::home_dir();
     let home = home.as_deref();
@@ -212,6 +214,14 @@ fn main() -> eframe::Result {
                 verify_update = Some(input::split_input(v, &cwd, home));
                 i += 2;
             }
+            "--update" => {
+                do_update = true;
+                i += 1;
+            }
+            "--update-status" => {
+                update_status = true;
+                i += 1;
+            }
             other => {
                 eprintln!("anima: argumento desconhecido: {other} (use --help)");
                 std::process::exit(2);
@@ -221,6 +231,8 @@ fn main() -> eframe::Result {
 
     // Caminhos CLI avisam no stderr; a janela mostra o aviso como toast.
     let cli_path = verify_update.is_some()
+        || do_update
+        || update_status
         || file_arg.is_some()
         || continue_flag
         || open.is_some()
@@ -232,10 +244,7 @@ fn main() -> eframe::Result {
     }
 
     if let Some(dir) = verify_update {
-        let key = cfg
-            .update_key
-            .clone()
-            .unwrap_or_else(|| signed::PINNED_UPDATE_KEY.to_string());
+        let key = update::resolve_update_key(cfg.update_key.as_deref());
         return match signed::verify_update_dir(&dir, &key, &signed::SshKeygenVerifier) {
             Ok(verified) => {
                 println!(
@@ -256,6 +265,13 @@ fn main() -> eframe::Result {
                 std::process::exit(1);
             }
         };
+    }
+
+    if update_status {
+        return update_status_cli(&cfg);
+    }
+    if do_update {
+        return update_cli(&cfg);
     }
 
     if file_arg.is_some() && continue_flag {
@@ -374,6 +390,104 @@ fn main() -> eframe::Result {
     )
 }
 
+/// `anima --update`: aplica a atualização verificada da suíte inteira (o que o
+/// botão do lançador, o Ateliet e o Techne usam). Os mesmos passos do modal,
+/// linha a linha em stdout para quem chamou acompanhar.
+fn update_cli(cfg: &Config) -> eframe::Result {
+    use std::io::Write;
+    let key = update::resolve_update_key(cfg.update_key.as_deref());
+    let manifest_dir = signed::manifest_dir();
+    let suite = find_suite();
+    let prepared = match update::prepare_verified(
+        suite.as_ref().map(|s| s.root.as_path()),
+        &manifest_dir,
+        &key,
+        &signed::SshKeygenVerifier,
+    ) {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            eprintln!("anima: {e}");
+            std::process::exit(1);
+        }
+    };
+    let versao = prepared.update.manifest.version.clone();
+    let metodo = match &prepared.method {
+        update::UpdateMethod::Artifact(install) => {
+            let pacote = install
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("artefato");
+            format!(
+                "pacote assinado {pacote} · anima, ateliet e techne · destino {}",
+                install.target.display()
+            )
+        }
+        update::UpdateMethod::Source(steps) => format!(
+            "código-fonte · {} passos · anima, ateliet e techne · bundle --skip-build",
+            steps.len()
+        ),
+    };
+    println!("anima: atualização {versao} · {metodo}");
+    let _ = std::io::stdout().flush();
+    let report = update::execute(&prepared, |line| {
+        println!("{line}");
+        let _ = std::io::stdout().flush();
+    });
+    if report.ok {
+        println!("✓ suíte atualizada · versão {versao} · anima, ateliet e techne");
+        let _ = std::io::stdout().flush();
+        Ok(())
+    } else {
+        let erro = report
+            .error
+            .unwrap_or_else(|| "a atualização da suíte falhou".into());
+        eprintln!("anima: {erro}");
+        std::process::exit(1);
+    }
+}
+
+/// `anima --update-status`: diz se o manifesto assinado em
+/// `signed::manifest_dir()` é mais novo que esta versão, em JSON de uma linha.
+/// Sem manifesto, responde `available: false` (não é erro); assinatura
+/// inválida é recusada com exit 1.
+fn update_status_cli(cfg: &Config) -> eframe::Result {
+    let key = update::resolve_update_key(cfg.update_key.as_deref());
+    let dir = signed::manifest_dir();
+    let check = if dir.join(signed::MANIFEST_FILE).is_file() {
+        match update::check_signed_update(
+            &dir,
+            &key,
+            &signed::SshKeygenVerifier,
+            anima_core::VERSION,
+        ) {
+            Ok(check) => check,
+            Err(e) => {
+                eprintln!("anima: {e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        update::UpdateCheck {
+            available: false,
+            current: anima_core::VERSION.to_string(),
+            latest: anima_core::VERSION.to_string(),
+            notes: None,
+            artifact: None,
+            source: "sem manifesto assinado".into(),
+            key_id: String::new(),
+        }
+    };
+    match serde_json::to_string(&check) {
+        Ok(json) => println!("{json}"),
+        Err(e) => {
+            eprintln!("anima: não consegui serializar o estado da atualização: {e}");
+            std::process::exit(1);
+        }
+    }
+    Ok(())
+}
+
 fn print_help() {
     println!(
         "anima {}\n\
@@ -387,6 +501,8 @@ fn print_help() {
          anima --file <caminho>         abre um arquivo no último modo (ou --open)\n  \
          anima --continue               retoma o último arquivo do modo/vault\n  \
          anima --verify-update <pasta>  confere manifesto, assinatura e artefato\n  \
+         anima --update                 atualiza a suíte inteira (anima, ateliet e techne)\n  \
+         anima --update-status          estado do manifesto assinado em JSON\n  \
          anima --open techne --studio cinema --vault ~/notas\n  \
          anima --studio cinema --vault ~/notas\n  \
          anima --open ateliet --file ~/notas/nota.md\n  \
@@ -1187,9 +1303,7 @@ fn suite_start_points() -> Vec<PathBuf> {
 }
 
 fn find_suite() -> Option<Suite> {
-    suite_start_points()
-        .into_iter()
-        .find_map(|p| update::suite_root(&p))
+    update::find_suite_in(&suite_start_points())
 }
 
 // ── app ─────────────────────────────────────────────────────────────────────
@@ -1409,11 +1523,7 @@ impl Anima {
 
         // A atualização só começa depois de a assinatura do manifesto e o
         // hash do artefato (quando houver) conferirem com a chave fixada.
-        let key_text = self
-            .config
-            .update_key
-            .clone()
-            .unwrap_or_else(|| signed::PINNED_UPDATE_KEY.to_string());
+        let key_text = update::resolve_update_key(self.config.update_key.as_deref());
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let fail = |tx: &mpsc::Sender<UpdateMsg>, e: String| {
@@ -1468,16 +1578,16 @@ impl Anima {
             let detalhe = match &prepared.method {
                 update::UpdateMethod::Artifact(install) if prepared.update.artifact_verified => {
                     format!(
-                        " · artefato confere (sha256) · instalação direta em {}",
+                        " · artefato confere (sha256) · suíte inteira (anima, ateliet e techne) em {}",
                         install.target.display()
                     )
                 }
                 update::UpdateMethod::Artifact(install) => format!(
-                    " · artefato será baixado (https) e conferido · instalação em {}",
+                    " · artefato será baixado (https) e conferido · suíte inteira (anima, ateliet e techne) em {}",
                     install.target.display()
                 ),
                 update::UpdateMethod::Source(_) => {
-                    " · sem artefato no manifesto: fallback por código (git pull + cargo build)"
+                    " · sem artefato no manifesto: fallback por código (git pull + build de anima, ateliet e techne + bundle --skip-build)"
                         .into()
                 }
             };
@@ -1626,6 +1736,13 @@ impl Anima {
                         .font(semibold(18.0))
                         .color(skin.text),
                 );
+                ui.label(
+                    egui::RichText::new(
+                        "anima · ateliet · techne — os três são atualizados juntos",
+                    )
+                    .font(FontId::new(11.5, FontFamily::Proportional))
+                    .color(skin.muted),
+                );
                 ui.add_space(2.0);
                 match &self.update.suite {
                     Some(suite) => {
@@ -1700,9 +1817,11 @@ impl Anima {
                                     );
                                     ui.add_space(2.0);
                                     ui.label(
-                                        egui::RichText::new("reinstalados: anima, ateliet, techne")
-                                            .font(FontId::new(11.5, FontFamily::Proportional))
-                                            .color(skin.muted),
+                                        egui::RichText::new(
+                                            "reinstalados: anima, ateliet e techne (suíte inteira)",
+                                        )
+                                        .font(FontId::new(11.5, FontFamily::Proportional))
+                                        .color(skin.muted),
                                     );
                                 });
                             });

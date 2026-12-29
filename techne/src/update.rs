@@ -1,10 +1,14 @@
-//! Self-update from the git checkout this binary was built from: `git fetch`
-//! tells whether the upstream branch moved past the built commit; updating
-//! pulls, rebuilds the app with the same
-//! features and swaps the running executable. Checked every half hour; with
-//! automatic updates on (the default), the new build is made in the
-//! background and starts with the app, or right away on a restart.
+//! Atualização da suíte quando este Techne está dentro do `anima.app` (ou do
+//! prefixo Linux): usa `anima_core::update`, o mesmo motor do lançador, que
+//! instala anima, ateliet e techne juntos pelo pacote assinado (ou compila os
+//! três no fallback por código). Só builds standalone, fora da suíte, ainda
+//! fazem o self-update antigo a partir do checkout git.
+//!
+//! Checked every half hour; with automatic updates on (the default), the new
+//! build is made in the background and starts with the app, or right away on
+//! a restart.
 
+use anima_core::{signed, update as core_update};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -16,6 +20,165 @@ const BUILT_COMMIT: &str = env!("ATELIET_GIT_COMMIT");
 const SOURCE_DIR: &str = env!("ATELIET_SOURCE_DIR");
 const FEATURES: &str = env!("ATELIET_FEATURES");
 const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
+
+fn candidate_starts() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("ANIMA_SUITE") {
+        if !p.is_empty() {
+            candidates.push(PathBuf::from(p));
+        }
+    }
+    if let Ok(p) = std::env::var("ATELIET_SOURCE") {
+        if !p.is_empty() {
+            candidates.push(PathBuf::from(p));
+        }
+    }
+    if let Some(p) = saved_source() {
+        candidates.push(p);
+    }
+    candidates.push(PathBuf::from(SOURCE_DIR));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            for a in parent.ancestors().take(10) {
+                candidates.push(a.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for a in cwd.ancestors().take(10) {
+            candidates.push(a.to_path_buf());
+        }
+    }
+    candidates
+}
+
+fn suite_root_here() -> Option<PathBuf> {
+    candidate_starts()
+        .into_iter()
+        .find_map(|p| core_update::suite_root(&p).map(|s| s.root))
+}
+
+fn bin_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// `true` quando o executável está ao lado de `anima` e `ateliet`/`techne`
+/// (o `anima.app/Contents/MacOS` ou o `~/.local/bin` do bundle).
+fn suite_bundle_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    for name in core_update::SUITE_BINS {
+        if !dir.join(bin_name(name)).is_file() {
+            return None;
+        }
+    }
+    Some(dir.to_path_buf())
+}
+
+fn suite_mode() -> bool {
+    suite_bundle_dir().is_some() || suite_root_here().is_some()
+}
+
+/// Traduz a linha `$ comando` do motor de atualização no passo curto da UI.
+fn suite_step(line: &str) -> Option<String> {
+    let line = line.strip_prefix("$ ")?;
+    let cmd = line.split("  ·  ").next().unwrap_or(line);
+    let step = if cmd.starts_with("curl ") {
+        "Baixando o pacote da suíte".to_string()
+    } else if cmd.starts_with("ditto ")
+        || cmd.starts_with("tar ")
+        || cmd.starts_with("unzip ")
+    {
+        "Extraindo o pacote da suíte".to_string()
+    } else if cmd.contains("install.sh") || cmd.contains("instalar ") {
+        "Instalando anima, ateliet e techne".to_string()
+    } else if cmd.starts_with("git ") {
+        "Baixando as mudanças".to_string()
+    } else if cmd.starts_with("cargo build") {
+        "Compilando a suíte (anima, ateliet e techne)".to_string()
+    } else if cmd.contains("bundle-") {
+        "Empacotando a suíte".to_string()
+    } else {
+        format!("Executando: {}", cmd.chars().take(60).collect::<String>())
+    };
+    Some(step)
+}
+
+fn check_suite_status() -> Result<Status, String> {
+    let dir = signed::manifest_dir();
+    let current = anima_core::VERSION.to_string();
+    if !dir.join(signed::MANIFEST_FILE).is_file() {
+        return Ok(Status {
+            available: false,
+            behind: 0,
+            current: current.clone(),
+            latest: current,
+            upstream: "anima · sem manifesto assinado".into(),
+            commits: Vec::new(),
+        });
+    }
+    let key = core_update::default_update_key();
+    let check =
+        core_update::check_signed_update(&dir, &key, &signed::SshKeygenVerifier, &current)?;
+    let mut commits: Vec<String> = Vec::new();
+    if let Some(notes) = &check.notes {
+        for line in notes.lines().map(str::trim).filter(|l| !l.is_empty()).take(30) {
+            commits.push(line.to_string());
+        }
+    }
+    Ok(Status {
+        available: check.available,
+        behind: if check.available { 1 } else { 0 },
+        current: check.current,
+        latest: check.latest,
+        upstream: format!(
+            "anima · {} · {}",
+            check.source,
+            check.artifact.as_deref().unwrap_or("suíte")
+        ),
+        commits,
+    })
+}
+
+/// Aplica a atualização da suíte inteira: pacote assinado (rápido, sem
+/// compilar) quando o manifesto tem artefato; senão `plan(root)` dos três.
+fn apply_suite(tx: &Sender<Msg>) -> Result<Cleaned, String> {
+    let _ = tx.send(Msg::Step("Conferindo atualização assinada".into()));
+    let root = suite_root_here();
+    let prepared = core_update::prepare_suite_update(root.as_deref(), &signed::SshKeygenVerifier)?;
+    let version = prepared.update.manifest.version.clone();
+    let metodo = match &prepared.method {
+        core_update::UpdateMethod::Artifact(install) => format!(
+            "artefato assinado · anima, ateliet e techne · destino {}",
+            install.target.display()
+        ),
+        core_update::UpdateMethod::Source(steps) => format!(
+            "código-fonte · {} passos · anima, ateliet e techne · bundle --skip-build",
+            steps.len()
+        ),
+    };
+    let _ = tx.send(Msg::Log(format!("atualização {version} · {metodo}")));
+    let report = core_update::execute(&prepared, |line| {
+        if let Some(step) = suite_step(line) {
+            let _ = tx.send(Msg::Step(step));
+        }
+        let _ = tx.send(Msg::Log(line.to_string()));
+    });
+    if report.ok {
+        let _ = tx.send(Msg::Step(
+            "Suíte atualizada (anima, ateliet e techne)".into(),
+        ));
+        Ok(Cleaned::default())
+    } else {
+        Err(report
+            .error
+            .unwrap_or_else(|| "a atualização da suíte falhou".into()))
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Status {
@@ -90,6 +253,9 @@ pub struct Updater {
     pub notice: Option<String>,
     /// What the last finished update removed from the build cache.
     pub cleaned: Cleaned,
+    /// Quando rodando dentro da suíte, atualiza Anima, Ateliet e Techne
+    /// juntos pelo motor de `anima_core::update`. `false` = build standalone.
+    suite: bool,
 }
 
 fn saved_source() -> Option<PathBuf> {
@@ -156,8 +322,11 @@ fn source_dir() -> Result<PathBuf, String> {
 
 /// Remembers a folder chosen by hand and checks it at once.
 pub fn set_source(dir: PathBuf) -> Result<PathBuf, String> {
-    if !dir.join(".git").exists() {
-        return Err(format!("{} não é um checkout git do Techne.", dir.display()));
+    if !dir.join(".git").exists() && core_update::suite_root(&dir).is_none() {
+        return Err(format!(
+            "{} não é um checkout git do Techne nem da suíte anima.",
+            dir.display()
+        ));
     }
     let dir = dunce::canonicalize(&dir).unwrap_or(dir);
     save_source(&dir);
@@ -536,7 +705,14 @@ impl Updater {
         }
         let (tx, rx) = mpsc::channel();
         let auto = crate::config::load_app_config()["autoUpdate"].as_bool().unwrap_or(true);
-        Updater { status: None, error: None, state: State::Idle, step: String::new(), log: Vec::new(), auto, open: false, last_check: None, tried: String::new(), tx, rx, notice: None, cleaned: Cleaned::default() }
+        let suite = suite_mode();
+        Updater { status: None, error: None, state: State::Idle, step: String::new(), log: Vec::new(), auto, open: false, last_check: None, tried: String::new(), tx, rx, notice: None, cleaned: Cleaned::default(), suite }
+    }
+
+    /// `true` quando este Techne está dentro da suíte e atualiza o Anima, o
+    /// Ateliet e o Techne juntos.
+    pub fn updates_suite(&self) -> bool {
+        self.suite
     }
 
     pub fn set_auto(&mut self, on: bool) {
@@ -550,14 +726,18 @@ impl Updater {
         let _ = fs::write(file, serde_json::to_string_pretty(&cfg).unwrap_or_default());
     }
 
-    /// Where the checkout is now, for the dialog to show.
+    /// Where the checkout/manifest is now, for the dialog to show.
     pub fn source(&self) -> Result<PathBuf, String> {
+        if self.suite {
+            return Ok(suite_root_here().unwrap_or_else(signed::manifest_dir));
+        }
         source_dir()
     }
 
     /// Uses a folder chosen by hand and checks it at once.
     pub fn set_source(&mut self, dir: PathBuf) -> Result<(), String> {
         set_source(dir)?;
+        self.suite = suite_mode();
         self.error = None;
         self.status = None;
         self.state = State::Idle;
@@ -573,14 +753,34 @@ impl Updater {
         self.state = State::Checking;
         self.last_check = Some(Instant::now());
         let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let r = source_dir().and_then(|d| check_in(&d, BUILT_COMMIT));
-            let _ = tx.send(Msg::Checked(r));
-        });
+        if self.suite {
+            // Suíte: confere o manifesto assinado (sem git fetch).
+            std::thread::spawn(move || {
+                let r = check_suite_status();
+                let _ = tx.send(Msg::Checked(r));
+            });
+        } else {
+            std::thread::spawn(move || {
+                let r = source_dir().and_then(|d| check_in(&d, BUILT_COMMIT));
+                let _ = tx.send(Msg::Checked(r));
+            });
+        }
     }
 
     pub fn update(&mut self) {
         if matches!(self.state, State::Building | State::Ready) {
+            return;
+        }
+        if self.suite {
+            self.state = State::Building;
+            self.log.clear();
+            self.error = None;
+            self.cleaned = Cleaned::default();
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let r = apply_suite(&tx);
+                let _ = tx.send(Msg::Done(r));
+            });
             return;
         }
         let dir = match source_dir() {
@@ -637,13 +837,21 @@ impl Updater {
                     self.error = None;
                     if s.available && self.auto && self.tried != s.latest && !self.open {
                         self.tried = s.latest.clone();
-                        self.notice = Some("Preparando uma atualização em segundo plano.".into());
+                        self.notice = Some(if self.suite {
+                            "Preparando a atualização da suíte em segundo plano.".into()
+                        } else {
+                            "Preparando uma atualização em segundo plano.".into()
+                        });
                         self.status = Some(s);
                         self.update();
                     } else {
                         if s.available && !self.auto && self.tried != s.latest {
                             self.tried = s.latest.clone();
-                            self.notice = Some("O Techne tem uma atualização: clique na seta no pé da barra lateral.".into());
+                            self.notice = Some(if self.suite {
+                                "A suíte tem uma atualização: clique na seta no pé da barra lateral.".into()
+                            } else {
+                                "O Techne tem uma atualização: clique na seta no pé da barra lateral.".into()
+                            });
                         }
                         self.status = Some(s);
                     }
@@ -662,7 +870,11 @@ impl Updater {
                 Msg::Done(Ok(cleaned)) => {
                     self.state = State::Ready;
                     self.cleaned = cleaned;
-                    let mut notice = "O Techne foi atualizado: reinicie para usar a versão nova.".to_string();
+                    let mut notice = if self.suite {
+                        "A suíte (anima, ateliet e techne) foi atualizada: reinicie para usar a versão nova.".to_string()
+                    } else {
+                        "O Techne foi atualizado: reinicie para usar a versão nova.".to_string()
+                    };
                     if cleaned.bytes > 0 {
                         notice.push_str(&format!(" {} de build antigo foram removidos.", human_size(cleaned.bytes)));
                     }
@@ -794,5 +1006,21 @@ mod tests {
         assert_eq!(human_size(512), "512 B");
         assert_eq!(human_size(1536), "1,5 KB");
         assert_eq!(human_size(3 * 1024 * 1024 * 1024), "3,0 GB");
+    }
+
+    #[test]
+    fn suite_step_traduz_comandos_do_motor() {
+        assert_eq!(
+            suite_step("$ curl -fL --proto =https -o /tmp/a https://x/a  ·  /tmp").as_deref(),
+            Some("Baixando o pacote da suíte")
+        );
+        assert_eq!(
+            suite_step("$ cargo build --release --locked  ·  /repo").as_deref(),
+            Some("Compilando a suíte (anima, ateliet e techne)")
+        );
+        assert!(suite_step("$ ditto -x -k a.zip b  ·  /tmp")
+            .unwrap()
+            .contains("Extraindo"));
+        assert!(suite_step("saída normal de um comando").is_none());
     }
 }

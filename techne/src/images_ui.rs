@@ -171,10 +171,15 @@ pub struct ImagesState {
     pub side_view: Option<String>,
     pub selection: HashSet<usize>,
     scanning: Option<std::sync::mpsc::Receiver<(Vec<ImageEntry>, images::Index)>>,
+    /// Modo (`references`) usado no último scan, para reescanear ao alternar.
+    scan_references: Option<bool>,
     root: PathBuf,
     pub cell: f32,
     /// The shared picture library (Pictogrep's folder) in use, if any.
     pub shared: Option<techne_core::pictogrep::Home>,
+    /// Pastas da biblioteca lidas no modo references (a pasta escolhida e
+    /// subpastas, nunca o cofre).
+    shared_roots: Vec<PathBuf>,
     /// Caminho configurado em `shared` que não existe mais no disco.
     pub shared_missing: Option<String>,
     /// A shared collection shown ("" is the whole shared library).
@@ -240,6 +245,16 @@ fn new_seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) | 1
 }
 
+/// Adds a library folder, dropping nested duplicates (the parent covers it).
+fn push_root(roots: &mut Vec<PathBuf>, p: &Path) {
+    let p = techne_core::pictogrep::clean(p);
+    if !p.is_dir() || roots.iter().any(|r| p.starts_with(r)) {
+        return;
+    }
+    roots.retain(|r| !r.starts_with(&p));
+    roots.push(p);
+}
+
 impl Default for ImagesState {
     fn default() -> Self {
         ImagesState {
@@ -263,9 +278,11 @@ impl Default for ImagesState {
             side_view: None,
             selection: HashSet::new(),
             scanning: None,
+            scan_references: None,
             root: PathBuf::new(),
             cell: 170.0,
             shared: None,
+            shared_roots: Vec::new(),
             shared_missing: None,
             collection: None,
             collections: Vec::new(),
@@ -303,7 +320,11 @@ pub enum ImageAction {
 impl ImagesState {
     pub fn open(&mut self, root: &Path, ctx: &egui::Context) {
         if self.root == root {
-            // Already opened: an empty vault must not scan again every frame.
+            // Already opened: an empty vault must not scan again every frame,
+            // unless the references mode changed since the last scan.
+            if self.scan_references != Some(self.references) && !self.root.as_os_str().is_empty() {
+                self.rescan();
+            }
             if self.loader.is_none() {
                 self.loader = Some(Loader::start(ctx.clone()));
             }
@@ -343,9 +364,81 @@ impl ImagesState {
         let _ = std::fs::write(p, serde_json::to_string_pretty(&s).unwrap_or_default());
     }
 
+    /// As pastas lidas no modo references: só a pasta escolhida como
+    /// biblioteca (e as subpastas dela), nunca o cofre nem `external`.
+    fn library_roots(shared: &techne_core::pictogrep::Home, setting: &str, vault_root: &Path) -> Vec<PathBuf> {
+        let setting = setting.trim();
+        let explicit = !setting.is_empty() && setting != "auto";
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if explicit {
+            let p = techne_core::pictogrep::clean(Path::new(setting));
+            if p.is_dir() {
+                let lib = p.join("library");
+                let state_here = shared.state_path().is_file() && shared.root == p;
+                // Um lar do Pictogrep guarda as imagens em `library/`; não
+                // entramos em `collections/` (links), `data/` ou `plugins/`.
+                let looks_home = state_here
+                    || (lib.is_dir() && (p.join("data").is_dir() || p.join("collections").is_dir() || p.join("plugins").is_dir()));
+                if looks_home {
+                    push_root(&mut roots, &lib);
+                    for r in techne_core::pictogrep::source_roots(shared) {
+                        let r = techne_core::pictogrep::clean(&r);
+                        if r.is_dir()
+                            && r.starts_with(&p)
+                            && !r.starts_with(p.join("collections"))
+                            && !r.starts_with(p.join("data"))
+                            && !r.starts_with(p.join("plugins"))
+                        {
+                            push_root(&mut roots, &r);
+                        }
+                    }
+                } else {
+                    push_root(&mut roots, &p);
+                }
+                return roots;
+            }
+        }
+        // "auto" ou um caminho legado migrado: as raízes do lar resolvido,
+        // sem nunca incluir uma pasta do cofre.
+        for r in techne_core::pictogrep::source_roots(shared) {
+            let r = techne_core::pictogrep::clean(&r);
+            if r.is_dir()
+                && !r.starts_with(vault_root)
+                && !r.starts_with(shared.collections())
+                && !r.starts_with(shared.data())
+            {
+                push_root(&mut roots, &r);
+            }
+        }
+        if roots.is_empty() && !shared.library().is_dir() {
+            let root = techne_core::pictogrep::clean(&shared.root);
+            if root != techne_core::pictogrep::clean(vault_root)
+                && !root.starts_with(shared.collections())
+                && !root.starts_with(shared.data())
+            {
+                push_root(&mut roots, &root);
+            }
+        }
+        roots
+    }
+
     /// The folders scanned: the vault, the shared library's, the external ones.
-    fn sources(root: &Path, shared: Option<&techne_core::pictogrep::Home>, external: &[String]) -> Vec<Source> {
+    /// In references only the chosen library folder is scanned.
+    fn sources(
+        root: &Path,
+        shared: Option<&techne_core::pictogrep::Home>,
+        shared_roots: &[PathBuf],
+        external: &[String],
+        references: bool,
+    ) -> Vec<Source> {
         use techne_core::images::Origin;
+        if references {
+            return shared_roots
+                .iter()
+                .filter(|p| p.is_dir())
+                .map(|p| Source::outside(p.clone(), Origin::Shared))
+                .collect();
+        }
         let mut s = vec![Source::vault(root.to_path_buf())];
         let mut add = |p: PathBuf, origin: Origin| {
             if p.is_dir() && !p.starts_with(root) && !s.iter().any(|x| x.root == p) {
@@ -369,6 +462,8 @@ impl ImagesState {
             return;
         }
         let root = self.root.clone();
+        let references = self.references;
+        self.scan_references = Some(references);
         let st = Self::settings(&root);
         let shared_setting = st["shared"].as_str().unwrap_or("auto").trim().to_string();
         let shared = techne_core::pictogrep::resolve_setting(&shared_setting);
@@ -377,8 +472,7 @@ impl ImagesState {
         } else {
             None
         };
-        // The references studio is always the vault's own library.
-        self.show_vault = self.references || st["show_vault"].as_bool().unwrap_or(false);
+        self.show_vault = !references && st["show_vault"].as_bool().unwrap_or(false);
         if self.order.setting() != st["order"].as_str().unwrap_or("newest") {
             self.order = Order::from_setting(&st["order"]);
         }
@@ -388,12 +482,37 @@ impl ImagesState {
             let members = techne_core::pictogrep::collection_images(h, &n).into_iter().map(|p| p.to_string_lossy().to_string()).collect();
             (n, members)
         }).collect()).unwrap_or_default();
+        let shared_roots = if references {
+            shared.as_ref().map(|h| Self::library_roots(h, &shared_setting, &root)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let clear_folder = if references {
+            self.folder.as_deref().is_some_and(|f| !Path::new(f).is_absolute() || !shared_roots.iter().any(|r| Path::new(f).starts_with(r)))
+        } else {
+            self.folder.as_deref().is_some_and(|f| Path::new(f).is_absolute())
+        };
+        if clear_folder {
+            self.folder = None;
+        }
+        if shared.is_none() && self.collection.as_deref() == Some("") {
+            self.collection = None;
+        }
+        if let Some(c) = self.collection.clone().filter(|c| !c.is_empty()) {
+            if !self.collections.iter().any(|(n, _)| n == &c) {
+                self.collection = None;
+            }
+        }
         self.shared = shared.clone();
+        self.shared_roots = shared_roots.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let index_path = techne_core::vault::config_dir(&root).join("ateliet/images/index.bin");
             let mut index = images::Index::load(&index_path, MODEL_KEY, 512);
-            let found = images::scan(&Self::sources(&root, shared.as_ref(), &external));
+            let mut found = images::scan(&Self::sources(&root, shared.as_ref(), &shared_roots, &external, references));
+            if references {
+                found.retain(|f| f.origin == techne_core::images::Origin::Shared);
+            }
             let entries = index.update_from_scan(&found);
             let _ = tx.send((entries, index));
         });
@@ -411,6 +530,11 @@ impl ImagesState {
         if let Some(rx) = &self.scanning {
             if let Ok((entries, index)) = rx.try_recv() {
                 self.entries = entries;
+                if let Some(s) = self.similar_to {
+                    if s >= self.entries.len() || !self.visible(&self.entries[s]) {
+                        self.similar_to = None;
+                    }
+                }
                 self.entries_gen += 1;
                 *self.index.lock().unwrap() = index;
                 #[cfg(any(feature = "vision", feature = "vision-dynamic"))]
@@ -565,10 +689,14 @@ impl ImagesState {
         }
     }
 
-    /// Whether a picture shows in image mode: the vault's own only when
-    /// asked for (its Pinterest folder always, where downloads go without
-    /// a shared library).
+    /// Whether a picture shows: in references only the chosen library
+    /// (`Origin::Shared`); in image mode the vault's own only when asked for
+    /// (its Pinterest folder always, where downloads go without a shared
+    /// library).
     pub fn visible(&self, e: &ImageEntry) -> bool {
+        if self.references {
+            return e.origin == techne_core::images::Origin::Shared;
+        }
         self.show_vault || e.origin != techne_core::images::Origin::Vault || e.key.starts_with("Pinterest/")
     }
 
@@ -579,15 +707,31 @@ impl ImagesState {
     }
 
     /// Folders with pictures: (folder, count, cover index).
+    /// In references these are only subfolders of the chosen library, never
+    /// the vault's folders.
     pub fn folders(&self) -> Vec<(String, usize, usize)> {
         let mut m: HashMap<&str, (usize, usize, i64)> = HashMap::new();
-        // the shared library has its own rows (its collections)
-        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| e.origin != techne_core::images::Origin::Shared && self.visible(e)) {
-            let f = m.entry(e.folder.as_str()).or_insert((0, i, i64::MIN));
-            f.0 += 1;
-            if e.mtime > f.2 {
-                f.1 = i;
-                f.2 = e.mtime;
+        if self.references {
+            for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| self.visible(e)) {
+                if self.shared_roots.iter().any(|r| Path::new(&e.folder) == r.as_path()) {
+                    continue;
+                }
+                let f = m.entry(e.folder.as_str()).or_insert((0, i, i64::MIN));
+                f.0 += 1;
+                if e.mtime > f.2 {
+                    f.1 = i;
+                    f.2 = e.mtime;
+                }
+            }
+        } else {
+            // the shared library has its own rows (its collections)
+            for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| e.origin != techne_core::images::Origin::Shared && self.visible(e)) {
+                let f = m.entry(e.folder.as_str()).or_insert((0, i, i64::MIN));
+                f.0 += 1;
+                if e.mtime > f.2 {
+                    f.1 = i;
+                    f.2 = e.mtime;
+                }
             }
         }
         let mut v: Vec<(String, usize, usize)> = m.into_iter().map(|(k, (n, c, _))| (k.to_string(), n, c)).collect();
@@ -629,6 +773,81 @@ impl ImagesState {
         if self.selection.contains(&i) { self.selection.iter().copied().collect() } else { vec![i] }
     }
 
+    fn apply_shared_setting(&mut self, v: String) {
+        Self::save_settings(&self.root, serde_json::json!({ "shared": v }));
+        self.rescan();
+        self.notice = Some(if v.is_empty() {
+            if self.references { "Biblioteca desligada.".into() } else { "Biblioteca compartilhada desligada.".into() }
+        } else if self.references {
+            format!("Biblioteca: {v}")
+        } else {
+            format!("Biblioteca compartilhada: {v}")
+        });
+    }
+
+    /// Asks for the folder used as the references library and rescans.
+    fn pick_library_folder(&mut self) {
+        if let Some(d) = rfd::FileDialog::new()
+            .set_title("Escolher pasta da biblioteca")
+            .pick_folder()
+        {
+            self.apply_shared_setting(d.to_string_lossy().to_string());
+        }
+    }
+
+    fn folder_rows_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: crate::theme::Palette,
+        folders: Vec<(String, usize, usize)>,
+        allow_move: bool,
+    ) -> Option<ImageAction> {
+        let mut action = None;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (folder, n, cover) in folders {
+            let name = if folder.is_empty() { "Raiz do cofre".to_string() } else { folder.rsplit('/').next().unwrap_or(&folder).to_string() };
+            let sel = self.folder.as_deref() == Some(folder.as_str());
+            let w = ui.available_width();
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 44.0), Sense::click());
+            ui.painter().rect_filled(rect, 8.0, if sel { p.bg_active } else if r.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
+            let thumb = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 6.0), egui::vec2(32.0, 32.0));
+            match self.thumb(cover) {
+                Some(t) => {
+                    let e = &self.entries[cover];
+                    let (iw, ih) = (e.width.max(1) as f32, e.height.max(1) as f32);
+                    let k = (iw / ih).max(1e-3);
+                    let uv = if k > 1.0 { egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(1.0 / k, 1.0)) } else { egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(1.0, k)) };
+                    ui.painter().add(egui::epaint::RectShape::filled(thumb, 6.0, Color32::WHITE).with_texture(t, uv));
+                }
+                None => {
+                    ui.painter().rect_filled(thumb, 6.0, p.bg_active);
+                }
+            }
+            ui.painter().text(egui::pos2(thumb.right() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, &name, if sel { kit::medium(13.0) } else { egui::FontId::proportional(13.0) }, p.text);
+            ui.painter().text(egui::pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(11.5), p.faint);
+            if allow_move {
+                // pictures of the vault dropped on a folder move there (links follow)
+                if let Some(idx) = r.dnd_release_payload::<Vec<usize>>() {
+                    let keys: Vec<String> = idx.iter().filter(|&&i| self.entries[i].origin == techne_core::images::Origin::Vault && self.entries[i].folder != folder).map(|&i| self.entries[i].key.clone()).collect();
+                    if !keys.is_empty() {
+                        action = Some(ImageAction::MoveTo(keys, folder.clone()));
+                    }
+                }
+                if r.dnd_hover_payload::<Vec<usize>>().is_some() {
+                    ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(2.0_f32, p.accent_strong), egui::StrokeKind::Inside);
+                }
+            }
+            if r.on_hover_text(&folder).clicked() {
+                self.close_moodboards();
+                self.collection = None;
+                self.folder = Some(folder.clone());
+                self.similar_to = None;
+                self.viewer = None;
+            }
+        }
+        action
+    }
+
     pub fn collections_ui(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) -> Option<ImageAction> {
         let mut action = None;
         let mut shared_new: Option<String> = None;
@@ -636,9 +855,11 @@ impl ImagesState {
         ui.horizontal(|ui| {
             ui.label(RichText::new("biblioteca").font(kit::medium(13.5)).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let running = self.pin.downloads.snapshot().state == "running";
-                if kit::icon_button_sized(ui, icons::DOWNLOAD, if running { "Baixando do Pinterest…" } else { "Trazer do Pinterest" }, running, p, 24.0, 13.0).clicked() {
-                    self.pin.open = true;
+                if !self.references || self.shared.is_some() {
+                    let running = self.pin.downloads.snapshot().state == "running";
+                    if kit::icon_button_sized(ui, icons::DOWNLOAD, if running { "Baixando do Pinterest…" } else { "Trazer do Pinterest" }, running, p, 24.0, 13.0).clicked() {
+                        self.pin.open = true;
+                    }
                 }
             });
         });
@@ -661,12 +882,12 @@ impl ImagesState {
                 .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Biblioteca compartilhada não encontrada").size(11.5).color(p.text));
+                    ui.label(RichText::new(if self.references { "Biblioteca não encontrada" } else { "Biblioteca compartilhada não encontrada" }).size(11.5).color(p.text));
                     ui.label(RichText::new(path).size(9.5).color(p.faint));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if kit::quiet(ui, Some(icons::FOLDER_OPEN), "Escolher pasta…", p).clicked() {
                             if let Some(d) = rfd::FileDialog::new()
-                                .set_title("Biblioteca compartilhada (Pictogrep)")
+                                .set_title(if self.references { "Escolher pasta da biblioteca" } else { "Biblioteca compartilhada (Pictogrep)" })
                                 .pick_folder()
                             {
                                 shared_new = Some(d.to_string_lossy().to_string());
@@ -679,9 +900,37 @@ impl ImagesState {
                 });
             ui.add_space(4.0);
         }
+        if self.references && self.shared.is_none() && self.shared_missing.is_none() {
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(p.bg_secondary)
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Escolha a pasta da biblioteca").font(kit::medium(12.0)).color(p.text));
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(RichText::new("No references aparecem só as imagens dessa pasta — o cofre não entra.").size(11.0).color(p.muted)).wrap());
+                    ui.add_space(6.0);
+                    if kit::button(ui, Some(icons::FOLDER_OPEN), "Escolher pasta…", p)
+                        .on_hover_text("Escolher pasta da biblioteca")
+                        .clicked()
+                    {
+                        if let Some(d) = rfd::FileDialog::new()
+                            .set_title("Escolher pasta da biblioteca")
+                            .pick_folder()
+                        {
+                            shared_new = Some(d.to_string_lossy().to_string());
+                        }
+                    }
+                });
+        }
         if self.shared.is_some() {
             let n = self.entries.iter().filter(|e| e.origin == techne_core::images::Origin::Shared).count();
-            if kit::Row::new("Biblioteca compartilhada").icon(icons::LIBRARY_BIG).trailing(n.to_string()).selected(self.collection.as_deref() == Some("") && !self.mb.open).show(ui, p).on_hover_text("A pasta do Pictogrep: as mesmas imagens e coleções nos dois apps").clicked() {
+            let lib_label = if self.references { "Biblioteca" } else { "Biblioteca compartilhada" };
+            let lib_tip = if self.references { "A pasta escolhida como biblioteca do references" } else { "A pasta do Pictogrep: as mesmas imagens e coleções nos dois apps" };
+            if kit::Row::new(lib_label).icon(icons::LIBRARY_BIG).trailing(n.to_string()).selected(self.collection.as_deref() == Some("") && !self.mb.open).show(ui, p).on_hover_text(lib_tip).clicked() {
                 self.close_moodboards();
                 self.folder = None;
                 self.collection = Some(String::new());
@@ -801,58 +1050,27 @@ impl ImagesState {
                 }
             }
         }
-        ui.add_space(10.0);
-        kit::section(ui, "Pastas do cofre", p);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for (folder, n, cover) in self.folders() {
-                let name = if folder.is_empty() { "Raiz do cofre".to_string() } else { folder.rsplit('/').next().unwrap_or(&folder).to_string() };
-                let sel = self.folder.as_deref() == Some(folder.as_str());
-                let w = ui.available_width();
-                let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 44.0), Sense::click());
-                ui.painter().rect_filled(rect, 8.0, if sel { p.bg_active } else if r.hovered() { p.bg_hover } else { Color32::TRANSPARENT });
-                let thumb = egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 6.0), egui::vec2(32.0, 32.0));
-                match self.thumb(cover) {
-                    Some(t) => {
-                        let e = &self.entries[cover];
-                        let (iw, ih) = (e.width.max(1) as f32, e.height.max(1) as f32);
-                        let k = (iw / ih).max(1e-3);
-                        let uv = if k > 1.0 { egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(1.0 / k, 1.0)) } else { egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(1.0, k)) };
-                        ui.painter().add(egui::epaint::RectShape::filled(thumb, 6.0, Color32::WHITE).with_texture(t, uv));
-                    }
-                    None => {
-                        ui.painter().rect_filled(thumb, 6.0, p.bg_active);
-                    }
-                }
-                ui.painter().text(egui::pos2(thumb.right() + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, &name, if sel { kit::medium(13.0) } else { egui::FontId::proportional(13.0) }, p.text);
-                ui.painter().text(egui::pos2(rect.right() - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, n.to_string(), egui::FontId::proportional(11.5), p.faint);
-                // pictures of the vault dropped on a folder move there (links follow)
-                if let Some(idx) = r.dnd_release_payload::<Vec<usize>>() {
-                    let keys: Vec<String> = idx.iter().filter(|&&i| self.entries[i].origin == techne_core::images::Origin::Vault && self.entries[i].folder != folder).map(|&i| self.entries[i].key.clone()).collect();
-                    if !keys.is_empty() {
-                        action = Some(ImageAction::MoveTo(keys, folder.clone()));
-                    }
-                }
-                if r.dnd_hover_payload::<Vec<usize>>().is_some() {
-                    ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(2.0_f32, p.accent_strong), egui::StrokeKind::Inside);
-                }
-                if r.on_hover_text(&folder).clicked() {
-                    self.close_moodboards();
-                    self.collection = None;
-                    self.folder = Some(folder.clone());
-                    self.similar_to = None;
-                    self.viewer = None;
+        if self.references {
+            let folders = self.folders();
+            if self.shared.is_some() && !folders.is_empty() {
+                ui.add_space(10.0);
+                kit::section(ui, "Pastas da biblioteca", p);
+                if let Some(a) = self.folder_rows_ui(ui, p, folders, false) {
+                    action = Some(a);
                 }
             }
-        });
-        if let Some(v) = shared_new {
-            Self::save_settings(&self.root, serde_json::json!({ "shared": v }));
-            self.rescan();
-            self.notice = Some(if v.is_empty() {
-                "Biblioteca compartilhada desligada.".into()
-            } else {
-                format!("Biblioteca compartilhada: {v}")
+        } else {
+            ui.add_space(10.0);
+            kit::section(ui, "Pastas do cofre", p);
+            let folders = self.folders();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if let Some(a) = self.folder_rows_ui(ui, p, folders, true) {
+                    action = Some(a);
+                }
             });
+        }
+        if let Some(v) = shared_new {
+            self.apply_shared_setting(v);
         }
         action
     }
@@ -888,7 +1106,7 @@ impl ImagesState {
         // A single, deliberate row: both panel buttons on the left, a
         // flexible search field, the thumbnail size and the order. The notes
         // toggle is reserved at the right edge, outside the row's flow.
-        let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
+        let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 32.0));
         // The references library has no note column: the right corner stays
         // free instead of offering an action that would do nothing.
         if !self.references {
@@ -910,10 +1128,10 @@ impl ImagesState {
                 let hint = if self.vision.ready() { "Descreva uma imagem" } else { "Buscar imagens pelo nome" };
                 #[cfg(not(any(feature = "vision", feature = "vision-dynamic")))]
                 let hint = "Buscar imagens pelo nome";
-                // The fixed controls need about 170 px; everything else goes
+                // The fixed controls take about 180 px; everything else goes
                 // to the search field, which never forces the row to wrap.
-                let search_w = (ui.available_width() - 210.0).clamp(120.0, 330.0);
-                ui.allocate_ui(egui::vec2(search_w, 30.0), |ui| {
+                let search_w = (ui.available_width() - 190.0).clamp(120.0, 360.0);
+                ui.allocate_ui(egui::vec2(search_w, kit::BTN_H), |ui| {
                     let r = kit::search_field(ui, &mut self.query, hint, p);
                     if r.changed() {
                         self.similar_to = None;
@@ -999,28 +1217,123 @@ impl ImagesState {
         if let Some(o) = pick {
             self.set_order(if let Order::Shuffled(_) = o { Order::Shuffled(new_seed()) } else { o });
         }
-        ui.add_space(14.0);
+        ui.add_space(16.0);
         self.refresh_shown();
         if self.shown.is_empty() {
+            let scanning = self.scanning.is_some();
+            let references = self.references;
+            let has_lib = self.shared.is_some();
+            let missing = self.shared_missing.clone();
+            let lib_path = self
+                .shared_roots
+                .first()
+                .cloned()
+                .or_else(|| self.shared.as_ref().map(|h| h.root.clone()));
+            let entries_empty = self.entries.is_empty();
+            let filtered = !self.query.trim().is_empty()
+                || self.folder.is_some()
+                || self.collection.is_some()
+                || self.similar_to.is_some();
+            let mut pick = false;
+            let mut turn_off = false;
+            let mut clear = false;
             ui.vertical_centered(|ui| {
-                ui.add_space(90.0);
-                ui.label(kit::icon(icons::IMAGES, 30.0).color(p.faint));
-                ui.add_space(12.0);
-                ui.label(RichText::new(if self.scanning.is_some() { "Procurando imagens…" } else { "Nenhuma imagem" }).font(kit::medium(15.0)).color(p.muted));
+                ui.add_space(72.0);
+                if scanning {
+                    ui.spinner();
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Procurando imagens…").font(kit::medium(15.0)).color(p.muted));
+                } else if references && !has_lib {
+                    ui.label(kit::icon(icons::LIBRARY_BIG, 30.0).color(p.faint));
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(if missing.is_some() { "Pasta da biblioteca não encontrada" } else { "Nenhuma biblioteca escolhida" })
+                            .font(kit::serif(24.0))
+                            .color(p.text),
+                    );
+                    ui.add_space(8.0);
+                    if let Some(path) = &missing {
+                        ui.label(RichText::new(path).size(11.5).color(p.faint));
+                        ui.add_space(4.0);
+                    }
+                    ui.scope(|ui| {
+                        ui.set_max_width(420.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("No references, as imagens vêm só da pasta que você escolher como biblioteca. O cofre não aparece aqui.")
+                                    .size(12.5)
+                                    .color(p.muted),
+                            )
+                            .wrap(),
+                        );
+                    });
+                    ui.add_space(16.0);
+                    if kit::primary(ui, "Escolher pasta da biblioteca…", p).clicked() {
+                        pick = true;
+                    }
+                    if missing.is_some() {
+                        ui.add_space(4.0);
+                        if kit::quiet(ui, None, "Desligar a biblioteca", p).clicked() {
+                            turn_off = true;
+                        }
+                    }
+                } else if references && entries_empty {
+                    ui.label(kit::icon(icons::IMAGES, 30.0).color(p.faint));
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("A biblioteca está vazia").font(kit::serif(24.0)).color(p.text));
+                    ui.add_space(8.0);
+                    if let Some(path) = &lib_path {
+                        ui.label(RichText::new(path.display().to_string()).size(11.5).color(p.faint));
+                        ui.add_space(4.0);
+                    }
+                    ui.label(RichText::new("Adicione imagens à pasta da biblioteca ou escolha outra pasta.").size(12.5).color(p.muted));
+                    ui.add_space(16.0);
+                    if kit::button(ui, Some(icons::FOLDER_OPEN), "Escolher pasta da biblioteca…", p).clicked() {
+                        pick = true;
+                    }
+                } else if references && filtered {
+                    ui.label(kit::icon(icons::SEARCH, 30.0).color(p.faint));
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Nenhuma imagem encontrada").font(kit::serif(24.0)).color(p.text));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Tente outra busca ou limpe os filtros.").size(12.5).color(p.muted));
+                    ui.add_space(16.0);
+                    if kit::button(ui, Some(icons::X), "Limpar filtros", p).clicked() {
+                        clear = true;
+                    }
+                } else {
+                    ui.label(kit::icon(icons::IMAGES, 30.0).color(p.faint));
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Nenhuma imagem").font(kit::serif(24.0)).color(p.text));
+                }
             });
+            if pick {
+                self.pick_library_folder();
+            }
+            if turn_off {
+                self.apply_shared_setting(String::new());
+            }
+            if clear {
+                self.query.clear();
+                self.folder = None;
+                self.collection = None;
+                self.similar_to = None;
+                self.shown_key = String::from("\u{0}");
+            }
             return action;
         }
         let gap = 10.0;
         // justified rows: every picture in its own proportions, the rows
-        // about the chosen height, stretched to fill the width
-        let avail_w = ui.available_width() - 4.0;
+        // about the chosen height, stretched to fill the width (leaving room
+        // for the scroll bar so nothing overflows sideways).
+        let avail_w = (ui.available_width() - 14.0).max(80.0);
         let shown = self.shown.clone();
         let rows = justified_rows(&shown.iter().map(|&i| aspect(&self.entries[i])).collect::<Vec<_>>(), avail_w, self.cell, gap);
         let total = rows.last().map(|r| r.y + r.h).unwrap_or(0.0);
         let mut open: Option<usize> = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show_viewport(ui, |ui, view| {
+        egui::ScrollArea::vertical().id_salt("image-grid").auto_shrink([false, false]).show_viewport(ui, |ui, view| {
             let origin = ui.min_rect().min;
-            ui.allocate_space(egui::vec2(avail_w, total));
+            ui.allocate_space(egui::vec2(avail_w, total + 24.0));
             for row in rows.iter().filter(|r| r.y + r.h >= view.top() - 200.0 && r.y <= view.bottom() + 200.0) {
                 let mut x = 0.0;
                 for (k, w) in row.widths.iter().enumerate() {
@@ -1730,7 +2043,8 @@ fn panel_toggle(ui: &mut egui::Ui, panels: [bool; 2], left: bool, p: crate::them
 
 #[cfg(test)]
 mod tests {
-    use super::justified_rows;
+    use super::{justified_rows, ImagesState};
+    use std::path::Path;
 
     #[test]
     fn rows_fill_the_width_and_keep_proportions() {
@@ -1744,5 +2058,84 @@ mod tests {
         let last = rows.last().unwrap();
         assert_eq!(last.h, 200.0);
         assert_eq!(rows[1].y, first.h + 10.0);
+    }
+
+    #[test]
+    fn references_scans_only_the_chosen_library() {
+        use techne_core::images::{ImageEntry, Origin};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(lib.join("sub")).unwrap();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])).save(lib.join("b.png")).unwrap();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([4, 5, 6, 255])).save(lib.join("sub/c.png")).unwrap();
+        let external = dir.path().join("fora");
+        std::fs::create_dir_all(&external).unwrap();
+        let setting = lib.to_string_lossy().to_string();
+        let home = techne_core::pictogrep::resolve_setting(&setting).unwrap();
+        let roots = ImagesState::library_roots(&home, &setting, &root);
+        assert_eq!(roots, vec![techne_core::pictogrep::clean(&lib)]);
+        let external_list = vec![external.to_string_lossy().to_string()];
+        let refs = ImagesState::sources(&root, Some(&home), &roots, &external_list, true);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].root, techne_core::pictogrep::clean(&lib));
+        assert_eq!(refs[0].origin, Origin::Shared);
+        assert!(refs.iter().all(|s| s.origin == Origin::Shared && !s.root.starts_with(&root)));
+        // image mode still scans vault, shared and external as before
+        let normal = ImagesState::sources(&root, Some(&home), &[], &external_list, false);
+        assert!(normal.iter().any(|s| s.origin == Origin::Vault));
+        assert!(normal.iter().any(|s| s.origin == Origin::External));
+        assert!(normal.iter().any(|s| s.origin == Origin::Shared));
+
+        let entry = |key: &str, abs: std::path::PathBuf, folder: &str, origin: Origin| ImageEntry {
+            key: key.to_string(),
+            abs: abs.to_string_lossy().to_string(),
+            name: key.rsplit('/').next().unwrap_or(key).to_string(),
+            folder: folder.to_string(),
+            mtime: 1,
+            created: 1,
+            size: 1,
+            width: 8,
+            height: 8,
+            external: origin != Origin::Vault,
+            origin,
+        };
+        let lib_clean = techne_core::pictogrep::clean(&lib);
+        let key_b = lib_clean.join("b.png").to_string_lossy().to_string();
+        let key_c = lib_clean.join("sub/c.png").to_string_lossy().to_string();
+        let key_x = external.join("x.png").to_string_lossy().to_string();
+        let folder_lib = lib_clean.to_string_lossy().to_string();
+        let folder_sub = lib_clean.join("sub").to_string_lossy().to_string();
+        let folder_ext = external.to_string_lossy().to_string();
+        let mut st = ImagesState::default();
+        st.references = true;
+        st.show_vault = true;
+        st.shared_roots = roots;
+        st.entries = vec![
+            entry("img/a.png", root.join("img/a.png"), "img", Origin::Vault),
+            entry(&key_b, lib_clean.join("b.png"), &folder_lib, Origin::Shared),
+            entry(&key_c, lib_clean.join("sub/c.png"), &folder_sub, Origin::Shared),
+            entry(&key_x, external.join("x.png"), &folder_ext, Origin::External),
+        ];
+        assert!(st.visible(&st.entries[1]));
+        assert!(st.visible(&st.entries[2]));
+        assert!(!st.visible(&st.entries[0]), "the vault never shows in references");
+        assert!(!st.visible(&st.entries[3]), "external folders never show in references");
+        let folders = st.folders();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].0, folder_sub);
+        assert!(!folders.iter().any(|(f, _, _)| f == "img" || f.contains("Pinterest")));
+        assert_eq!(st.entries.iter().filter(|e| st.visible(e)).count(), 2);
+
+        // a Pictogrep home: scan its library/, not collections/data
+        let pg = dir.path().join("pictogrep");
+        std::fs::create_dir_all(pg.join("library")).unwrap();
+        std::fs::create_dir_all(pg.join("data")).unwrap();
+        let pg_setting = pg.to_string_lossy().to_string();
+        let pg_home = techne_core::pictogrep::resolve_setting(&pg_setting).unwrap();
+        let pg_roots = ImagesState::library_roots(&pg_home, &pg_setting, &root);
+        assert_eq!(pg_roots, vec![techne_core::pictogrep::clean(&pg.join("library"))]);
+        assert!(Path::new(pg_roots[0].as_path()).ends_with("library"));
     }
 }

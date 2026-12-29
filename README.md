@@ -58,6 +58,8 @@ anima --open ateliet --file ~/notas/nota.md   # abre o arquivo direto
 anima --continue            # retoma o último arquivo do modo/vault
 anima --file ~/notas/outra.md # abre no último modo (ou no modo do arquivo)
 anima --verify-update <pasta> # confere manifesto, assinatura e artefato
+anima --update                # atualiza a suíte inteira (anima, ateliet e techne)
+anima --update-status         # estado do manifesto assinado (JSON)
 ```
 
 Atalhos: `1` ateliet, `2` techne, `enter` abrir, `t` tema, `esc` sair. O
@@ -71,22 +73,29 @@ assinatura destacada Ed25519 (`manifest.json.sig`, via `ssh-keygen -Y verify`)
 contra a chave pública fixada em `anima-core` (`PINNED_UPDATE_KEY`; builds
 locais podem fixar outra em `update_key` na config).
 
+A suíte é **uma só**: `anima`, `ateliet` e `techne` vivem juntos no
+`anima.app`. Atualizar por qualquer um dos três (ou por `anima --update`)
+atualiza **os três em sequência** — nunca só o launcher. O artefato precisa
+trazer o `anima.app` completo; pacote parcial é recusado.
+
 Quando o manifesto lista um **artefato** (`.zip` com `anima.app` no macOS;
 `.tar.gz`/`.zip` no Linux), o botão "atualizar" **não compila nada**: baixa o
 pacote (`https://` opcional), confere o sha256 assinado, extrai num diretório
 temporário ao lado do destino e troca o `anima.app` instalado de forma atômica
-(com backup/rollback). O repositório local não é necessário. Sem artefato
+(com backup/rollback), validando `Contents/MacOS/{anima,ateliet,techne}` antes
+de trocar. O repositório local não é necessário. Sem artefato
 (`"artifact": null`), o fallback por código-fonte faz `git pull --ff-only`,
 `cargo build --release --locked` nos três workspaces e empacota com
-`bundle-macos.sh --install --skip-build`.
+`bundle-macos.sh --install --skip-build`; é o caminho lento, só de
+desenvolvimento.
 
 A pasta procurada é `~/Library/Application Support/anima/update` no macOS e
 `~/.config/anima/update` no Linux (sobrescrevível por `ANIMA_UPDATE_DIR`).
-Para gerar o pacote e assinar:
+Para gerar o pacote inteiro (já assinado ad-hoc) e assinar o manifesto:
 
 ```sh
 make bundle
-ditto -c -k --keepParent dist/anima.app dist/anima-0.2.0.zip
+sh scripts/bundle-macos.sh --skip-build --zip dist/anima-0.2.0.zip
 scripts/sign-update.sh keygen /caminho/fora/do/repo/release
 scripts/sign-update.sh --key /caminho/fora/do/repo/release \
   --version 0.2.0 --artifact dist/anima-0.2.0.zip \

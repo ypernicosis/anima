@@ -548,6 +548,38 @@ pub struct HeaderAction {
     pub notes: bool,
 }
 
+/// Truncates a label with an ellipsis to fit within `max_w`, keeping the
+/// original when it already fits.
+fn ellipsize(
+    ui: &eframe::egui::Ui,
+    text: &str,
+    font: eframe::egui::FontId,
+    max_w: f32,
+) -> String {
+    let measure = |s: &str| {
+        ui.fonts_mut(|f| {
+            f.layout_no_wrap(s.to_string(), font.clone(), eframe::egui::Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    if measure(text) <= max_w {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut probe = out.clone();
+        probe.push(ch);
+        probe.push('…');
+        if measure(&probe) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+
 /// The strip on top of every studio: the way back to techne, the name of the
 /// studio, and the two doors — the notes, and the work that receives a product.
 pub fn header(
@@ -557,58 +589,51 @@ pub fn header(
     title: &str,
     subtitle: &str,
 ) -> HeaderAction {
-    use eframe::egui::{self, RichText};
+    use eframe::egui;
     let p = app.palette;
     let mut act = HeaderAction::default();
-    // The dock workspace follows the open studio; load it before the menu
-    // reads (or closes/opens) its panels.
+    // The dock workspace follows the open studio; keep it loaded/saved with
+    // the studio even though the shared header no longer draws a dock menu.
     if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
         st.dock.sync(&root, st.kind);
     }
-    // One thin line, not a toolbar: the breadcrumb carries the hierarchy and
-    // the two doors sit at the far right where the hand already is.
+    // One thin line, not a toolbar: hierarchy on the left, global doors on
+    // the right, aligned to the studio sheet's inner margins.
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(0.0, 5.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom(),
+        egui::Stroke::new(1.0_f32, p.border),
     );
-    let ui = &mut child;
-    if crate::studios::chrome::breadcrumb(ui, "techne", title, p) {
-        act.back = true;
-    }
-    if !subtitle.is_empty() {
-        ui.add_space(9.0);
-        ui.label(RichText::new(subtitle).size(11.0).color(p.faint));
-    }
-    ui.add_space(12.0);
-    if let Some(v) = app.vault.as_ref() {
-        let name = v
-            .root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| v.root.display().to_string());
-        let tip = format!("Trocar de cofre\n{}", v.root.display());
-        if crate::kit::button(
-            ui,
-            Some(crate::icons::FOLDER_CLOSED),
-            &format!("cofre · {name}"),
-            p,
-        )
-        .on_hover_text(tip)
-        .clicked()
-        {
-            st.switch_vault = true;
-        }
-    }
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let content = rect.shrink2(egui::vec2(0.0, 5.0));
+    let compact = content.width() < 640.0;
+
+    // Lay the right-hand actions first so the breadcrumb/subtitle can be
+    // clipped and truncated against their real width instead of overlapping.
+    let mut right_min_x = content.right();
+    {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .layout(egui::Layout::right_to_left(egui::Align::Center))
+                .id_salt("studio-header-actions"),
+        );
+        let ui = &mut child;
+        ui.set_clip_rect(content);
+        ui.spacing_mut().item_spacing.x = 6.0;
+
         let has = st
             .kind
             .craft()
             .and_then(|c| st.asset_for(c, app.vault.as_ref()?.root.as_path()))
             .is_some();
-        let r = crate::kit::button(ui, Some(crate::icons::SHARE_2), "enviar para obra", p);
+        let r = if compact {
+            crate::kit::icon_button(ui, crate::icons::SHARE_2, "enviar para obra", false, p)
+        } else {
+            crate::kit::button(ui, Some(crate::icons::SHARE_2), "enviar para obra", p)
+        };
+        right_min_x = right_min_x.min(r.rect.left());
         if r.clicked() {
             if !has {
                 st.toast =
@@ -622,46 +647,145 @@ pub fn header(
             }
         }
         if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
-            if crate::studios::chrome::ateliet(ui, p)
-                .on_hover_text(&st.bridge.status)
-                .clicked()
-            {
+            let r = if compact {
+                crate::kit::icon_button(
+                    ui,
+                    crate::icons::EXTERNAL_LINK,
+                    &st.bridge.status,
+                    false,
+                    p,
+                )
+            } else {
+                crate::studios::chrome::ateliet(ui, p).on_hover_text(&st.bridge.status)
+            };
+            right_min_x = right_min_x.min(r.rect.left());
+            if r.clicked() {
                 if let Err(e) = st.bridge.launch(&root) {
                     st.toast = Some(e);
                 }
             }
         }
-        if crate::studios::chrome::notes(ui, p)
-            .on_hover_text("voltar às notas do ateliet · ⌘⇧e")
-            .clicked()
-        {
+        let r = if compact {
+            crate::kit::icon_button(
+                ui,
+                crate::icons::STICKY_NOTE,
+                "voltar às notas do ateliet · ⌘⇧e",
+                false,
+                p,
+            )
+        } else {
+            crate::studios::chrome::notes(ui, p)
+                .on_hover_text("voltar às notas do ateliet · ⌘⇧e")
+        };
+        right_min_x = right_min_x.min(r.rect.left());
+        if r.clicked() {
             act.notes = true;
         }
-        if crate::kit::icon_button(
+        let r = crate::kit::icon_button(
             ui,
             crate::icons::CLOCK,
             "histórico unificado (⌘Z · ⇧⌘Z)",
             st.history.open,
             p,
-        )
-        .clicked()
-        {
+        );
+        right_min_x = right_min_x.min(r.rect.left());
+        if r.clicked() {
             st.history.open = !st.history.open;
         }
-        // The dock's workspace menu: panels to open/close, presets, restore.
-        if crate::studios::chrome::workspace_menu(ui, p, &mut st.dock.ws) {
-            st.dock.dirty = true;
-            // Pedir um painel no menu traz o dock de volta na área Engine.
-            if st.kind == Kind::Dev && st.dev.mode == dev::Mode::Engine {
-                st.dev.engine_dock_open = true;
+        if let Some(v) = app.vault.as_ref() {
+            if !compact {
+                ui.add_space(2.0);
+                let (sep, _) =
+                    ui.allocate_exact_size(egui::vec2(1.0, 16.0), egui::Sense::hover());
+                ui.painter().vline(
+                    sep.center().x,
+                    sep.y_range(),
+                    egui::Stroke::new(1.0_f32, p.border_strong),
+                );
+                right_min_x = right_min_x.min(sep.left());
+                ui.add_space(2.0);
+            }
+            let name = v
+                .root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| v.root.display().to_string());
+            let tip = format!("Trocar de cofre\n{}", v.root.display());
+            let r = if compact {
+                crate::kit::icon_button(ui, crate::icons::FOLDER_CLOSED, &tip, false, p)
+            } else {
+                let name = ellipsize(
+                    ui,
+                    &name,
+                    egui::FontId::proportional(crate::kit::BTN_FONT),
+                    72.0,
+                );
+                crate::kit::button(
+                    ui,
+                    Some(crate::icons::FOLDER_CLOSED),
+                    &format!("cofre · {name}"),
+                    p,
+                )
+                .on_hover_text(tip)
+            };
+            right_min_x = right_min_x.min(r.rect.left());
+            if r.clicked() {
+                st.switch_vault = true;
             }
         }
-    });
-    ui.painter().hline(
-        rect.x_range(),
-        rect.bottom(),
-        egui::Stroke::new(1.0_f32, p.border),
-    );
+    }
+
+    let left_w = (right_min_x - 12.0 - content.left()).max(0.0);
+    if left_w > 0.0 {
+        let left_rect = egui::Rect::from_min_max(
+            content.min,
+            egui::pos2(content.left() + left_w, content.bottom()),
+        );
+        let crumb_w = (left_w * 0.64).clamp(96.0, 420.0).min(left_w);
+        let crumb_rect = egui::Rect::from_min_max(
+            left_rect.min,
+            egui::pos2(left_rect.left() + crumb_w, left_rect.bottom()),
+        );
+        let mut crumb_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(crumb_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center))
+                .id_salt("studio-header-crumbs"),
+        );
+        crumb_ui.set_clip_rect(crumb_rect);
+        if crate::studios::chrome::breadcrumb(&mut crumb_ui, "techne", title, p) {
+            act.back = true;
+        }
+        let used = crumb_ui.min_rect().width().clamp(0.0, crumb_w);
+        drop(crumb_ui);
+        if !subtitle.is_empty() {
+            let sub_x = left_rect.left() + used + 10.0;
+            let sub_w = left_rect.right() - sub_x;
+            if sub_w > 24.0 {
+                let sub_rect = egui::Rect::from_min_max(
+                    egui::pos2(sub_x, left_rect.top()),
+                    egui::pos2(sub_x + sub_w, left_rect.bottom()),
+                );
+                let mut sub_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(sub_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center))
+                        .id_salt("studio-header-subtitle"),
+                );
+                sub_ui.set_clip_rect(sub_rect);
+                let mut job = egui::text::LayoutJob::single_section(
+                    subtitle.to_string(),
+                    egui::TextFormat {
+                        font_id: egui::FontId::proportional(11.0),
+                        color: p.muted,
+                        ..Default::default()
+                    },
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width(sub_w);
+                let _ = sub_ui.add(egui::Label::new(job).selectable(false));
+            }
+        }
+    }
 
     // `1`..`5` open a studio from any other studio, except where a plain
     // number already means something (the model editor's 1/2/3) and while a

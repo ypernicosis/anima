@@ -8,8 +8,8 @@ use crate::icons;
 use crate::kit;
 use crate::theme::{contrast, mix, veil, Palette};
 use chrome::{
-    card, ellipsis, frame_shadow, icon_button, keycap, label_button, studio_bg, text_area,
-    text_left, CARD_RADIUS, CTL_RADIUS, FRAME_HEADER, MARGIN, PANEL_W, STATUS_H,
+    card, ellipsis, frame_shadow, icon_button, keycap, keycap_width, label_button, studio_bg,
+    text_area, text_left, CARD_RADIUS, CTL_RADIUS, FRAME_HEADER, MARGIN, PANEL_W, STATUS_H,
 };
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use std::time::{Duration, Instant};
@@ -82,6 +82,43 @@ fn danger_button(ui: &mut Ui, rect: Rect, label: &str, p: Palette) -> egui::Resp
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     r
+}
+
+/// Quebra uma sequência de larguras em linhas que cabem em `max_w`,
+/// preservando a ordem e um `gap` horizontal entre itens da mesma linha.
+/// Um item maior que `max_w` fica sozinho na sua linha (nunca some).
+fn flow_rows(widths: &[f32], gap: f32, max_w: f32) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let mut used = 0.0_f32;
+    for (i, &w) in widths.iter().enumerate() {
+        let needed = if cur.is_empty() { w } else { used + gap + w };
+        if !cur.is_empty() && needed > max_w {
+            rows.push(std::mem::take(&mut cur));
+            used = w;
+        } else {
+            used = needed;
+        }
+        cur.push(i);
+    }
+    if !cur.is_empty() {
+        rows.push(cur);
+    }
+    rows
+}
+
+/// Largura do seletor de canvas na barra: some para um botão-só-globo quando
+/// a janela fica bem estreita, nunca espreme a omnibox contra os botões.
+fn bar_selector_width(bar_w: f32) -> f32 {
+    if bar_w >= 900.0 {
+        176.0
+    } else if bar_w >= 560.0 {
+        128.0
+    } else if bar_w >= 480.0 {
+        104.0
+    } else {
+        0.0
+    }
 }
 
 fn tile_body(outer: Rect) -> Rect {
@@ -399,7 +436,7 @@ impl WebCanvasEditor {
         card(&painter, rect, p);
         let cy = rect.center().y;
         let labels = rect.width() >= 1120.0;
-        let wide = rect.width() >= 900.0;
+        let sel_w = bar_selector_width(rect.width());
 
         // esquerda: painel + seletor de canvas
         let mut x = rect.left() + 10.0;
@@ -429,7 +466,23 @@ impl WebCanvasEditor {
             self.left_open = !self.left_open;
         }
         x += 38.0;
-        let sel_w = if wide { 176.0 } else { 128.0 };
+        if sel_w <= 0.0 {
+            // janela muito estreita: o seletor vira só o globo (abre o mesmo
+            // gerenciador), preservando espaço legível para a omnibox.
+            let compact = Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0));
+            if icon_button(ui, compact, icons::GLOBE, "trocar canvas", self.manager_open, p)
+                .clicked()
+            {
+                self.manager_open = !self.manager_open;
+                self.help_open = false;
+                if self.manager_open {
+                    self.rename_open = false;
+                    self.rename_name = self.name.clone();
+                    self.delete_confirm = None;
+                }
+            }
+            x += 40.0;
+        } else {
         let sel_rect = Rect::from_min_size(pos2(x, cy - 16.0), vec2(sel_w, 32.0));
         let sel_id = ui.scope_id().with("wc-canvas-selector");
         let sel_resp = ui.interact(sel_rect, sel_id, Sense::click());
@@ -499,6 +552,7 @@ impl WebCanvasEditor {
         x += sel_w + 8.0;
         painter.vline(x, (cy - 13.0)..=(cy + 13.0), Stroke::new(1.0_f32, p.border));
         x += 10.0;
+        }
         let ob_left = x;
 
         // direita: fechar, ajuda, salvar, modos
@@ -650,11 +704,13 @@ impl WebCanvasEditor {
         }
         rx = track.left() - 8.0;
 
-        // omnibox
+        // omnibox: encolhe até o espaço que sobra entre o seletor e os botões,
+        // sem nunca invadir o seletor de modos.
         let ob = Rect::from_min_max(
             pos2(ob_left, cy - 18.0),
-            pos2((rx).max(ob_left + 160.0), cy + 18.0),
+            pos2((rx).max(ob_left + 40.0), cy + 18.0),
         );
+        let compact_ob = ob.width() < 140.0;
         let ob_id = ui.make_persistent_id(("wc-omnibox", "field"));
         let focused = ui.memory(|m| m.has_focus(ob_id));
         painter.rect_filled(ob, 10.0, p.bg);
@@ -698,10 +754,14 @@ impl WebCanvasEditor {
                     .x
             }) + 18.0
         };
-        let text_right = ob.right() - chip_w - 14.0;
+        let text_right = if compact_ob {
+            ob.right() - 8.0
+        } else {
+            ob.right() - chip_w - 14.0
+        };
         let text_rect = Rect::from_min_max(
             pos2(ob.left() + 33.0, cy - 11.0),
-            pos2(text_right.max(ob.left() + 60.0), cy + 11.0),
+            pos2(text_right.max(ob.left() + 40.0), cy + 11.0),
         );
         let mut resp: Option<egui::Response> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
@@ -774,32 +834,36 @@ impl WebCanvasEditor {
             pos2(ob.right() - draw_chip_w - 8.0, cy - 10.0),
             vec2(draw_chip_w, 20.0),
         );
-        if after_chip.is_empty() {
-            keycap(ui, &painter, ob.right() - 10.0, cy, "⌘L", p);
-        } else {
-            let cid = ui.scope_id().with("wc-ob-chip");
-            let cr = ui.interact(chip_rect, cid, Sense::click());
-            let active = !after_batch.urls.is_empty();
-            painter.rect_filled(
-                chip_rect,
-                6.0,
-                if active { p.accent_soft } else { p.bg_hover },
-            );
-            let fg = if active { p.accent_strong } else { p.muted };
-            let g = ui.fonts_mut(|f| f.layout_no_wrap(after_chip.clone(), kit::medium(10.5), fg));
-            painter.galley(
-                pos2(
-                    chip_rect.center().x - g.size().x / 2.0,
-                    cy - g.size().y / 2.0,
-                ),
-                g,
-                fg,
-            );
-            if cr.hovered() {
-                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if cr.clicked() {
-                submitted = true;
+        // sem espaço para a cápsula o campo continua legível e o Enter abre
+        if !compact_ob {
+            if after_chip.is_empty() {
+                keycap(ui, &painter, ob.right() - 10.0, cy, "⌘L", p);
+            } else {
+                let cid = ui.scope_id().with("wc-ob-chip");
+                let cr = ui.interact(chip_rect, cid, Sense::click());
+                let active = !after_batch.urls.is_empty();
+                painter.rect_filled(
+                    chip_rect,
+                    6.0,
+                    if active { p.accent_soft } else { p.bg_hover },
+                );
+                let fg = if active { p.accent_strong } else { p.muted };
+                let g =
+                    ui.fonts_mut(|f| f.layout_no_wrap(after_chip.clone(), kit::medium(10.5), fg));
+                painter.galley(
+                    pos2(
+                        chip_rect.center().x - g.size().x / 2.0,
+                        cy - g.size().y / 2.0,
+                    ),
+                    g,
+                    fg,
+                );
+                if cr.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if cr.clicked() {
+                    submitted = true;
+                }
             }
         }
         if submitted {
@@ -1551,92 +1615,162 @@ impl WebCanvasEditor {
 
     fn empty_state(&self, ui: &Ui, painter: &egui::Painter, rect: Rect, p: Palette) {
         let c = rect.center();
-        // pequeno diagrama: três cartões ligados por curvas
-        let y0 = c.y - 70.0;
-        let card = |dx: f32, dy: f32, w: f32, h: f32| {
-            Rect::from_center_size(pos2(c.x + dx, y0 + dy), vec2(w, h))
-        };
-        let a = card(-70.0, 10.0, 58.0, 40.0);
-        let b = card(64.0, -16.0, 58.0, 40.0);
-        let d = card(46.0, 38.0, 58.0, 40.0);
-        let link_color = mix(p.bg, p.accent_strong, 0.55);
-        for (from, to, bend) in [(a, b, 26.0_f32), (a, d, 20.0_f32)] {
-            let s = pos2(from.right(), from.center().y);
-            let e = pos2(to.left(), to.center().y);
-            let pts = [s, pos2(s.x + bend, s.y), pos2(e.x - bend, e.y), e];
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                pts,
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(1.4_f32, link_color),
-            ));
-            painter.circle_filled(e, 3.2, p.accent_strong);
-        }
-        for r in [a, b, d] {
-            painter.rect_filled(r, 7.0, p.bg_secondary);
-            painter.rect_stroke(
-                r,
-                7.0,
-                Stroke::new(1.0_f32, p.border_strong),
-                egui::StrokeKind::Inside,
-            );
-            painter.circle_filled(pos2(r.left() + 11.0, r.top() + 11.0), 3.0, p.accent_soft);
-            painter.rect_filled(
-                Rect::from_min_size(
-                    pos2(r.left() + 8.0, r.bottom() - 13.0),
-                    vec2(r.width() - 16.0, 5.0),
-                ),
-                2.5,
-                p.border,
-            );
-        }
-        let title_y = c.y + 8.0;
-        painter.text(
-            pos2(c.x, title_y),
-            Align2::CENTER_CENTER,
-            "um lugar para pensar o que você encontrou",
+
+        // Mede tudo antes de posicionar: o bloco inteiro fica centralizado
+        // verticalmente e nada encosta no diagrama, na descrição ou nas dicas.
+        let title_text = "um lugar para pensar o que você encontrou";
+        let title_g = ellipsis(
+            ui,
+            title_text,
             kit::medium(17.0),
             p.text,
+            (rect.width() - 24.0).max(120.0),
         );
+
         let sub = "cole um ou vários endereços na barra acima — separe por vírgula, espaço ou linha — e abra todos lado a lado.";
-        let g = ellipsis(
-            ui,
-            sub,
-            FontId::proportional(12.5),
-            p.muted,
-            (rect.width() - 80.0).max(220.0),
+        let sub_max_w = (rect.width() - 56.0).clamp(140.0, 640.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            sub.to_string(),
+            egui::TextFormat {
+                font_id: FontId::proportional(12.5),
+                color: p.muted,
+                ..Default::default()
+            },
         );
-        painter.galley(pos2(c.x - g.size().x / 2.0, title_y + 17.0), g, p.muted);
-        // três pistas discretas
+        job.wrap = egui::text::TextWrapping {
+            max_width: sub_max_w,
+            max_rows: 2,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        };
+        let sub_g = ui.fonts_mut(|f| f.layout_job(job));
+        let title_h = title_g.size().y;
+        let sub_h = sub_g.size().y;
+
+        // três pistas discretas: cada uma é [cápsula + 6 + rótulo]; a linha
+        // quebra em blocos centralizados quando não cabe inteira.
         let hints = [
             ("⌘L", "endereços"),
             ("espaço", "foca a página"),
             ("⌘1 2 3", "mapa · grade · comparar"),
         ];
-        let font = FontId::proportional(11.0);
+        let hint_font = FontId::proportional(11.0);
         let mut widths = Vec::new();
         for (key, label) in hints {
-            let kw = ui.fonts_mut(|f| {
-                f.layout_no_wrap(key.to_string(), FontId::proportional(10.5), p.muted)
-                    .size()
-                    .x
-            }) + 12.0;
+            let kw = keycap_width(ui, key);
             let lw = ui.fonts_mut(|f| {
-                f.layout_no_wrap(label.to_string(), font.clone(), p.muted)
+                f.layout_no_wrap(label.to_string(), hint_font.clone(), p.muted)
                     .size()
                     .x
             });
             widths.push((kw, lw));
         }
-        let total: f32 = widths.iter().map(|(kw, lw)| kw + 6.0 + *lw).sum::<f32>()
-            + 22.0 * (hints.len() as f32 - 1.0);
-        let mut hx = c.x - total / 2.0;
-        let hy = title_y + 44.0;
-        for ((key, label), (kw, lw)) in hints.iter().zip(widths.iter()) {
-            hx = keycap(ui, painter, hx + kw, hy, key, p) + 6.0;
-            let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font.clone(), p.muted));
-            painter.galley(pos2(hx, hy - g.size().y / 2.0), g, p.muted);
-            hx += lw + 22.0;
+        let item_w: Vec<f32> = widths.iter().map(|(kw, lw)| kw + 6.0 + *lw).collect();
+        let hint_gap = 22.0;
+        let hint_max_w = (rect.width() - 48.0).max(120.0);
+        let widest_item = item_w.iter().copied().fold(0.0_f32, f32::max);
+        let rows = if hint_max_w >= widest_item {
+            flow_rows(&item_w, hint_gap, hint_max_w)
+        } else {
+            Vec::new()
+        };
+        let row_h = 18.0;
+        let row_gap = 8.0;
+        let hints_h = if rows.is_empty() {
+            0.0
+        } else {
+            rows.len() as f32 * row_h + (rows.len() - 1) as f32 * row_gap
+        };
+
+        let diagram_h = 94.0;
+        let diagram_gap = 14.0;
+        let title_gap = 6.0;
+        let hints_gap = if rows.is_empty() { 0.0 } else { 12.0 };
+        let text_h = title_h + title_gap + sub_h + hints_gap + hints_h;
+        let with_diagram_h = diagram_h + diagram_gap + text_h;
+        let show_diagram = rect.height() >= with_diagram_h + 28.0;
+        let total_h = if show_diagram {
+            with_diagram_h
+        } else {
+            text_h
+        };
+        let top = (c.y - total_h / 2.0)
+            .min(rect.bottom() - 12.0 - total_h)
+            .max(rect.top() + 12.0);
+        let mut y = top;
+
+        if show_diagram {
+            // pequeno diagrama: três cartões ligados por curvas (ancorado 36 px
+            // abaixo do topo do bloco; a figura ocupa 94 px de altura)
+            let y0 = y + 36.0;
+            let card = |dx: f32, dy: f32, w: f32, h: f32| {
+                Rect::from_center_size(pos2(c.x + dx, y0 + dy), vec2(w, h))
+            };
+            let a = card(-70.0, 10.0, 58.0, 40.0);
+            let b = card(64.0, -16.0, 58.0, 40.0);
+            let d = card(46.0, 38.0, 58.0, 40.0);
+            let link_color = mix(p.bg, p.accent_strong, 0.55);
+            for (from, to, bend) in [(a, b, 26.0_f32), (a, d, 20.0_f32)] {
+                let s = pos2(from.right(), from.center().y);
+                let e = pos2(to.left(), to.center().y);
+                let pts = [s, pos2(s.x + bend, s.y), pos2(e.x - bend, e.y), e];
+                painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                    pts,
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::new(1.4_f32, link_color),
+                ));
+                painter.circle_filled(e, 3.2, p.accent_strong);
+            }
+            for r in [a, b, d] {
+                painter.rect_filled(r, 7.0, p.bg_secondary);
+                painter.rect_stroke(
+                    r,
+                    7.0,
+                    Stroke::new(1.0_f32, p.border_strong),
+                    egui::StrokeKind::Inside,
+                );
+                painter.circle_filled(pos2(r.left() + 11.0, r.top() + 11.0), 3.0, p.accent_soft);
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        pos2(r.left() + 8.0, r.bottom() - 13.0),
+                        vec2(r.width() - 16.0, 5.0),
+                    ),
+                    2.5,
+                    p.border,
+                );
+            }
+            y += diagram_h + diagram_gap;
+        }
+
+        painter.galley(
+            pos2(c.x - title_g.size().x / 2.0, y),
+            title_g,
+            p.text,
+        );
+        y += title_h + title_gap;
+        painter.galley(
+            pos2(c.x - sub_g.size().x / 2.0, y),
+            sub_g,
+            p.muted,
+        );
+        y += sub_h + hints_gap;
+
+        for (ri, row) in rows.iter().enumerate() {
+            let row_w: f32 = row.iter().map(|&i| item_w[i]).sum::<f32>()
+                + hint_gap * (row.len().saturating_sub(1) as f32);
+            let mut hx = c.x - row_w / 2.0;
+            let ry = y + row_h / 2.0 + ri as f32 * (row_h + row_gap);
+            for &i in row {
+                let (kw, lw) = widths[i];
+                let (key, label) = hints[i];
+                keycap(ui, painter, hx + kw, ry, key, p);
+                let g = ui.fonts_mut(|f| {
+                    f.layout_no_wrap(label.to_string(), hint_font.clone(), p.muted)
+                });
+                painter.galley(pos2(hx + kw + 6.0, ry - g.size().y / 2.0), g, p.muted);
+                hx += kw + 6.0 + lw + hint_gap;
+            }
         }
     }
 
@@ -3136,7 +3270,7 @@ impl WebCanvasEditor {
         let reopen_h = if closed > 0 { row_h + 6.0 } else { 0.0 };
         let actions_h = save_h + 6.0 + row_h + 6.0 + reopen_h;
         let stats_h = 18.0;
-        let note_h = (content.height() - actions_h - stats_h - 34.0).max(90.0);
+        let note_h = (content.height() - actions_h - stats_h - 34.0).max(40.0);
         let painter = ui.painter_at(content);
         painter.text(
             pos2(content.left() + 2.0, content.top() + 6.0),
@@ -3208,12 +3342,32 @@ impl WebCanvasEditor {
         }
         y += save_h + 6.0;
         let half = (content.width() - 6.0) / 2.0;
+        let copy_full_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap("copiar markdown".to_string(), kit::medium(12.5), p.text)
+                .size()
+                .x
+        }) + 19.0;
+        let trail_full_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap("copiar trilha".to_string(), kit::medium(12.5), p.text)
+                .size()
+                .x
+        }) + 19.0;
+        let copy_label = if copy_full_w <= half - 2.0 {
+            "copiar markdown"
+        } else {
+            "copiar md"
+        };
+        let trail_label = if trail_full_w <= half - 2.0 {
+            "copiar trilha"
+        } else {
+            "trilha"
+        };
         let copy_rect = Rect::from_min_size(pos2(content.left(), y), vec2(half, row_h));
         if label_button(
             ui,
             copy_rect,
             Some(icons::COPY),
-            "copiar markdown",
+            copy_label,
             false,
             false,
             p,
@@ -3228,7 +3382,7 @@ impl WebCanvasEditor {
             ui,
             trail_rect,
             Some(icons::ROUTE),
-            "copiar trilha",
+            trail_label,
             false,
             false,
             p,
@@ -3544,14 +3698,18 @@ impl WebCanvasEditor {
                     y += 40.0;
                 }
                 if self.delete_confirm.as_deref() == Some(current.as_str()) {
-                    painter.text(
-                        pos2(inner.left(), y + 10.0),
-                        Align2::LEFT_CENTER,
-                        format!("excluir “{current}” e as notas?"),
+                    let bw = 74.0;
+                    let confirm_w = (inner.width() - 2.0 * bw - 6.0 - 10.0).max(24.0);
+                    text_left(
+                        ui,
+                        &painter,
+                        inner.left(),
+                        y + 14.0,
+                        confirm_w,
+                        &format!("excluir “{current}” e as notas?"),
                         FontId::proportional(11.5),
                         p.error,
                     );
-                    let bw = 74.0;
                     let cancel = Rect::from_min_size(
                         pos2(inner.right() - 2.0 * bw - 6.0, y),
                         vec2(bw, 28.0),
@@ -3602,8 +3760,8 @@ impl WebCanvasEditor {
     }
 
     fn help_ui(&mut self, _ui: &mut Ui, ctx: &egui::Context, p: Palette, full: Rect) {
-        let w = 620.0_f32.min(full.width() - 40.0);
-        let h = 372.0_f32.min(full.height() - 40.0);
+        let w = 620.0_f32.min((full.width() - 40.0).max(240.0));
+        let h = 372.0_f32.min((full.height() - 40.0).max(220.0));
         let pos = full.center() - vec2(w / 2.0, h / 2.0);
         let mut close = false;
         egui::Area::new(egui::Id::unique(("wc-help", &self.name)))
@@ -3664,6 +3822,20 @@ impl WebCanvasEditor {
                 ];
                 let col_w = (inner.width() - 28.0) / 2.0;
                 let top = inner.top() + 38.0;
+                let ok_top = inner.bottom() - 32.0;
+                let max_rows = cols
+                    .iter()
+                    .map(|(_, rows)| rows.len())
+                    .max()
+                    .unwrap_or(1) as f32;
+                let first_ry = top + 24.0;
+                let last_ry = ok_top - 12.0;
+                let step = if max_rows > 1.0 {
+                    ((last_ry - first_ry) / (max_rows - 1.0))
+                        .clamp(12.0, 27.0)
+                } else {
+                    27.0
+                };
                 for (ci, (title, rows)) in cols.iter().enumerate() {
                     let cx = inner.left() + ci as f32 * (col_w + 28.0);
                     painter.text(
@@ -3673,24 +3845,26 @@ impl WebCanvasEditor {
                         kit::medium(10.5),
                         p.faint,
                     );
-                    let mut ry = top + 24.0;
+                    let mut ry = first_ry;
                     for (label, key) in rows {
+                        let kw = keycap_width(ui, key);
+                        let label_w = (col_w - kw - 10.0).max(20.0);
                         text_left(
                             ui,
                             &painter,
                             cx,
                             ry,
-                            col_w - 86.0,
+                            label_w,
                             label,
                             FontId::proportional(12.0),
                             p.text,
                         );
                         keycap(ui, &painter, cx + col_w, ry, key, p);
-                        ry += 27.0;
+                        ry += step;
                     }
                 }
                 let ok = Rect::from_min_size(
-                    pos2(inner.right() - 92.0, inner.bottom() - 32.0),
+                    pos2(inner.right() - 92.0, ok_top),
                     vec2(92.0, 32.0),
                 );
                 if label_button(ui, ok, None, "entendi", true, false, p).clicked() {
@@ -3825,5 +3999,64 @@ impl WebCanvasEditor {
                 self.changed();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bar_selector_width, flow_rows};
+
+    fn row_width(widths: &[f32], row: &[usize], gap: f32) -> f32 {
+        row.iter().map(|&i| widths[i]).sum::<f32>() + gap * (row.len().saturating_sub(1) as f32)
+    }
+
+    #[test]
+    fn dicas_ficam_numa_linha_quando_cabem() {
+        // larguras aproximadas das três dicas ("⌘L endereços", etc.)
+        let widths = [85.0, 128.0, 191.0];
+        let rows = flow_rows(&widths, 22.0, 800.0);
+        assert_eq!(rows, vec![vec![0, 1, 2]]);
+        assert!(row_width(&widths, &rows[0], 22.0) <= 800.0);
+    }
+
+    #[test]
+    fn dicas_quebram_em_linhas_sem_colidir_nem_sumir() {
+        let widths = [85.0, 128.0, 191.0];
+        let gap = 22.0;
+        for max_w in [400.0, 300.0, 200.0, 100.0] {
+            let rows = flow_rows(&widths, gap, max_w);
+            let flat: Vec<usize> = rows.iter().flatten().copied().collect();
+            assert_eq!(flat, vec![0, 1, 2], "ordem preservada em {max_w}");
+            for (i, row) in rows.iter().enumerate() {
+                assert!(!row.is_empty());
+                // uma linha só passa do limite quando tem um único item maior
+                // que a largura disponível (nesse caso ele fica sozinho)
+                if row.len() > 1 {
+                    assert!(
+                        row_width(&widths, row, gap) <= max_w,
+                        "linha {i} estourou em {max_w}"
+                    );
+                }
+            }
+        }
+        // 400 px: primeira linha com duas dicas, segunda com a mais longa
+        assert_eq!(
+            flow_rows(&widths, gap, 400.0),
+            vec![vec![0, 1], vec![2]]
+        );
+    }
+
+    #[test]
+    fn seletor_da_barra_encolhe_em_janela_estreita() {
+        assert_eq!(bar_selector_width(1200.0), 176.0);
+        assert_eq!(bar_selector_width(900.0), 176.0);
+        assert_eq!(bar_selector_width(616.0), 128.0);
+        assert_eq!(bar_selector_width(520.0), 104.0);
+        assert_eq!(bar_selector_width(400.0), 0.0);
+        let widths: Vec<f32> = [1200.0, 900.0, 700.0, 500.0, 400.0]
+            .into_iter()
+            .map(bar_selector_width)
+            .collect();
+        assert!(widths.windows(2).all(|w| w[0] >= w[1]));
     }
 }

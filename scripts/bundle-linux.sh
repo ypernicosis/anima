@@ -100,9 +100,23 @@ mkdir -p "$PREFIX/bin" "$PREFIX/share/applications" \
   "$PREFIX/share/icons/hicolor/256x256/apps" \
   "$PREFIX/share/icons/hicolor/512x512/apps" \
   "$PREFIX/share/anima/systemd" "$PREFIX/share/doc/anima"
+# Stage all four first, then rename each into place: rename works even while
+# the app is running (no "Text file busy") and never leaves the suite with
+# only part of its binaries replaced.
+STAGE="$PREFIX/bin/.anima-install.$$"
+trap 'rm -rf "$STAGE"' EXIT HUP INT TERM
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
 for bin in anima ateliet techne anima-clean; do
-  install -m 0755 "$HERE/bin/$bin" "$PREFIX/bin/$bin"
+  [ -f "$HERE/bin/$bin" ] || continue
+  install -m 0755 "$HERE/bin/$bin" "$STAGE/$bin"
 done
+for bin in anima ateliet techne anima-clean; do
+  [ -f "$STAGE/$bin" ] || continue
+  mv -f "$STAGE/$bin" "$PREFIX/bin/$bin"
+done
+rmdir "$STAGE" 2>/dev/null || true
+trap - EXIT HUP INT TERM
 for app in anima ateliet techne; do
   # Absolute Exec so the menu entry works even when ~/.local/bin is not on PATH.
   sed "s|^Exec=\([^ ]*\)|Exec=\"$PREFIX/bin/\1\"|" \

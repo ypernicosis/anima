@@ -3,7 +3,7 @@
 //! labels, hairlines, toasts.
 
 use crate::icons;
-use crate::theme::{Palette, UI, UI_SMALL};
+use crate::theme::{mix, Palette, UI, UI_SMALL};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Response, RichText, Sense, Stroke, Ui};
 
 // Gêmeos: techne/src/kit.rs e ateliet/src/kit.rs são cópias — mudou num,
@@ -32,7 +32,7 @@ pub const CHIP_RADIUS: f32 = 7.0;
 /// lados menores para barras densas, mas nunca desce abaixo de HIT_MIN.
 pub const ICON_BTN: f32 = HIT;
 pub const EYEBROW: f32 = 9.5;
-pub const EYEBROW_TRACK: f32 = 1.4;
+pub const EYEBROW_TRACK: f32 = 1.2;
 
 pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
@@ -62,7 +62,7 @@ pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: P
     let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if active {
-            p.bg_active
+            p.accent_soft
         } else if r.is_pointer_button_down_on() {
             p.bg_active
         } else if r.hovered() {
@@ -70,20 +70,71 @@ pub fn icon_button_sized(ui: &mut Ui, glyph: &str, tip: &str, active: bool, p: P
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, rect.width().min(rect.height()) * 0.5, fill);
-        let color = if active || r.hovered() { p.text } else { p.muted };
+        if fill != Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, 7.0, fill);
+        }
+        let color = if active {
+            p.accent_strong
+        } else if r.hovered() || r.is_pointer_button_down_on() {
+            p.text
+        } else {
+            p.muted
+        };
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, glyph, icon_font(size), color);
+    }
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if tip.is_empty() { r } else { r.on_hover_text(tip) }
 }
 
-/// The one strong button of a screen.
-pub fn primary(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.on_accent)).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
+/// Gives a filled button real hover/pressed states without changing its shape:
+/// the default egui button style is used for the fill, with the explicit
+/// `.fill()`/`.stroke()` overrides reserved for static states.
+fn filled_button(
+    ui: &mut Ui,
+    base: Color32,
+    hover: Color32,
+    active: Color32,
+    add: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    let r = ui
+        .scope(|ui| {
+            let visuals = &mut ui.style_mut().visuals;
+            visuals.button_frame = true;
+            let w = &mut visuals.widgets;
+            for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                s.bg_stroke = Stroke::NONE;
+                s.weak_bg_fill = base;
+                s.bg_fill = base;
+                s.expansion = 0.0;
+            }
+            w.hovered.weak_bg_fill = hover;
+            w.hovered.bg_fill = hover;
+            w.active.weak_bg_fill = active;
+            w.active.bg_fill = active;
+            w.open.weak_bg_fill = active;
+            w.open.bg_fill = active;
+            add(ui)
+        })
+        .inner;
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     r
+}
+
+/// The one strong button of a screen.
+pub fn primary(ui: &mut Ui, label: &str, p: Palette) -> Response {
+    let hover = mix(p.accent_strong, Color32::WHITE, 0.10);
+    let active = mix(p.accent_strong, Color32::BLACK, 0.10);
+    filled_button(ui, p.accent_strong, hover, active, |ui| {
+        ui.add(
+            egui::Button::new(RichText::new(label).font(medium(UI)).color(p.on_accent))
+                .corner_radius(BTN_RADIUS)
+                .min_size(egui::vec2(0.0, BTN_H)),
+        )
+    })
 }
 
 fn srgb_luminance(c: Color32) -> f32 {
@@ -105,16 +156,45 @@ fn contrast_text(bg: Color32) -> Color32 {
 
 /// A destructive confirmation: error fill, text picked for contrast.
 pub fn danger(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(contrast_text(p.error))).fill(p.error).stroke(Stroke::NONE).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
-    if r.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    r
+    let hover = mix(p.error, Color32::BLACK, 0.08);
+    let active = mix(p.error, Color32::BLACK, 0.16);
+    filled_button(ui, p.error, hover, active, |ui| {
+        ui.add(
+            egui::Button::new(RichText::new(label).font(medium(UI)).color(contrast_text(p.error)))
+                .corner_radius(BTN_RADIUS)
+                .min_size(egui::vec2(0.0, BTN_H)),
+        )
+    })
 }
 
 /// A quiet destructive button: error-coloured text and outline, no fill.
 pub fn danger_quiet(ui: &mut Ui, label: &str, p: Palette) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(label).font(medium(UI)).color(p.error)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, p.error)).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
+    let hover_fill = mix(p.bg, p.error, if p.dark { 0.16 } else { 0.08 });
+    let active_fill = mix(p.bg, p.error, if p.dark { 0.24 } else { 0.14 });
+    let r = ui
+        .scope(|ui| {
+            let visuals = &mut ui.style_mut().visuals;
+            visuals.button_frame = true;
+            let w = &mut visuals.widgets;
+            for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                s.bg_stroke = Stroke::new(1.0_f32, p.error);
+                s.weak_bg_fill = Color32::TRANSPARENT;
+                s.bg_fill = Color32::TRANSPARENT;
+                s.expansion = 0.0;
+            }
+            w.hovered.weak_bg_fill = hover_fill;
+            w.hovered.bg_fill = hover_fill;
+            w.active.weak_bg_fill = active_fill;
+            w.active.bg_fill = active_fill;
+            w.open.weak_bg_fill = hover_fill;
+            w.open.bg_fill = hover_fill;
+            ui.add(
+                egui::Button::new(RichText::new(label).font(medium(UI)).color(p.error))
+                    .corner_radius(BTN_RADIUS)
+                    .min_size(egui::vec2(0.0, BTN_H)),
+            )
+        })
+        .inner;
     if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -126,11 +206,15 @@ pub fn primary_icon(ui: &mut Ui, glyph: &str, label: &str, p: Palette) -> Respon
     let mut job = egui::text::LayoutJob::default();
     job.append(glyph, 0.0, egui::TextFormat { font_id: icon_font(BTN_ICON), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
     job.append(label, 8.0, egui::TextFormat { font_id: medium(UI), color: p.on_accent, valign: egui::Align::Center, ..Default::default() });
-    let r = ui.add(egui::Button::new(job).fill(p.accent_strong).stroke(Stroke::NONE).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
-    if r.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    r
+    let hover = mix(p.accent_strong, Color32::WHITE, 0.10);
+    let active = mix(p.accent_strong, Color32::BLACK, 0.10);
+    filled_button(ui, p.accent_strong, hover, active, |ui| {
+        ui.add(
+            egui::Button::new(job)
+                .corner_radius(BTN_RADIUS)
+                .min_size(egui::vec2(0.0, BTN_H)),
+        )
+    })
 }
 
 /// A secondary button: hairline outline, with an optional icon. Same numbers
@@ -142,23 +226,41 @@ pub fn button(ui: &mut Ui, glyph: Option<&str>, label: &str, p: Palette) -> Resp
         job.append(g, 0.0, egui::TextFormat { font_id: icon_font(BTN_ICON), color: p.muted, valign: egui::Align::Center, ..Default::default() });
     }
     job.append(label, if glyph.is_some() { 8.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(BTN_FONT), color: p.text, valign: egui::Align::Center, ..Default::default() });
-    ui.add(egui::Button::new(job).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)))
+    let r = ui.add(egui::Button::new(job).corner_radius(BTN_RADIUS).min_size(egui::vec2(0.0, BTN_H)));
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
 }
 
-/// A frameless text button (links, "show more"…).
+/// A frameless text button (links, "show more"…). It keeps its footprint at
+/// rest and grows a soft hover wash when pointed at, without a permanent box.
 pub fn quiet(ui: &mut Ui, glyph: Option<&str>, label: &str, p: Palette) -> Response {
     let mut job = egui::text::LayoutJob::default();
     if let Some(g) = glyph {
         job.append(g, 0.0, egui::TextFormat { font_id: icon_font(13.0), color: p.muted, valign: egui::Align::Center, ..Default::default() });
     }
     job.append(label, if glyph.is_some() { 6.0 } else { 0.0 }, egui::TextFormat { font_id: FontId::proportional(UI), color: p.muted, valign: egui::Align::Center, ..Default::default() });
-    ui.add(egui::Button::new(job).frame(false).min_size(egui::vec2(0.0, HIT_MIN)))
+    let r = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
+            ui.add(
+                egui::Button::new(job)
+                    .frame_when_inactive(false)
+                    .min_size(egui::vec2(0.0, HIT_MIN)),
+            )
+        })
+        .inner;
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
 }
 
 /// A small label above a group ("Files", "Linked mentions"…).
 pub fn section(ui: &mut Ui, title: &str, p: Palette) {
     ui.add_space(4.0);
-    ui.label(RichText::new(title).font(medium(UI_SMALL)).color(p.faint));
+    ui.label(RichText::new(title).font(medium(UI_SMALL)).color(p.muted));
     ui.add_space(2.0);
 }
 
@@ -167,7 +269,7 @@ pub fn section(ui: &mut Ui, title: &str, p: Palette) {
 pub fn eyebrow(ui: &mut Ui, title: &str, p: Palette) -> Response {
     let mut job = egui::text::LayoutJob::single_section(
         title.to_uppercase(),
-        egui::TextFormat { font_id: medium(EYEBROW), color: p.faint, extra_letter_spacing: EYEBROW_TRACK, ..Default::default() },
+        egui::TextFormat { font_id: medium(EYEBROW), color: p.muted, extra_letter_spacing: EYEBROW_TRACK, ..Default::default() },
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
     ui.label(job)
@@ -226,7 +328,7 @@ pub fn tabs(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palette) ->
             ui.painter().galley(egui::pos2(rect.center().x - g.size().x / 2.0, gy - g.size().y / 2.0), g, p.text);
             if on {
                 let u = egui::Rect::from_min_size(egui::pos2(rect.center().x - tw / 2.0, rect.bottom() - 2.5), egui::vec2(tw, 2.0));
-                ui.painter().rect_filled(u, 1.0, p.accent);
+                ui.painter().rect_filled(u, 1.0, p.accent_strong);
             }
             if r.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -252,7 +354,7 @@ pub fn hairline(ui: &mut Ui, p: Palette) {
 
 /// A connected container: one surface around related controls.
 pub fn group<R>(ui: &mut Ui, p: Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
-    egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(egui::Margin::same(12)).show(ui, add).inner
+    egui::Frame::new().fill(p.bg_secondary).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(8.0).inner_margin(egui::Margin::same(12)).show(ui, add).inner
 }
 
 /// A completion row: glyph, what finished, and an optional detail.
@@ -365,15 +467,17 @@ impl<'a> Row<'a> {
         let painter = ui.painter_at(rect);
         let fill = if self.selected {
             p.bg_active
-        } else if r.is_pointer_button_down_on() {
+        } else if r.is_pointer_button_down_on() && !self.dim {
             p.bg_active
-        } else if r.hovered() {
+        } else if r.hovered() && !self.dim {
             p.bg_hover
         } else {
             Color32::TRANSPARENT
         };
-        painter.rect_filled(rect, CornerRadius::same(8), fill);
-        let mut x = rect.left() + 8.0 + self.depth as f32 * 14.0;
+        if fill != Color32::TRANSPARENT {
+            painter.rect_filled(rect, CornerRadius::same(7), fill);
+        }
+        let mut x = rect.left() + 9.0 + self.depth as f32 * 14.0;
         let cy = rect.center().y;
         if let Some(open) = self.chevron {
             painter.text(egui::pos2(x + 6.0, cy), Align2::CENTER_CENTER, if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, icon_font(12.0), p.faint);
@@ -383,10 +487,10 @@ impl<'a> Row<'a> {
             painter.circle_filled(egui::pos2(x + 4.0, cy), 3.5, c);
             x += 16.0;
         } else if let Some(g) = self.icon {
-            painter.text(egui::pos2(x + 7.0, cy), Align2::CENTER_CENTER, g, icon_font(14.0), if self.selected { p.text } else { p.muted });
+            painter.text(egui::pos2(x + 7.0, cy), Align2::CENTER_CENTER, g, icon_font(14.0), if self.selected { p.accent_strong } else { p.muted });
             x += 22.0;
         }
-        let mut right = rect.right() - 8.0;
+        let mut right = rect.right() - 9.0;
         if let Some(t) = &self.trailing {
             let mut job = egui::text::LayoutJob::single_section(t.clone(), egui::TextFormat { font_id: FontId::proportional(UI_SMALL), color: p.faint, ..Default::default() });
             job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() * 0.5);
@@ -411,16 +515,39 @@ impl<'a> Row<'a> {
     }
 }
 
-/// A text field with a leading icon (search boxes).
+/// A text field with a leading icon (search boxes). The frame owns the fill,
+/// hairline and focus ring; the inner TextEdit stays frameless so the icon and
+/// field line up at the same 32 px height as buttons.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, p: Palette) -> Response {
-    let r = egui::Frame::new().fill(if p.dark { Color32::from_rgb(0x15, 0x15, 0x15) } else { p.bg }).stroke(Stroke::new(1.0_f32, p.border_strong)).corner_radius(7.0).inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 6 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(icon(icons::SEARCH, 13.0).color(p.faint));
-            ui.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(p.faint)).frame(egui::Frame::NONE).desired_width(f32::INFINITY))
-        })
-        .inner
-    });
-    r.inner
+    let field_bg = if p.dark { p.code_bg } else { p.bg_secondary };
+    let out = egui::Frame::new()
+        .fill(field_bg)
+        .corner_radius(7.0)
+        .inner_margin(egui::Margin { left: 10, right: 8, top: 0, bottom: 0 })
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(icon(icons::SEARCH, 13.0).color(p.faint));
+                ui.add(
+                    egui::TextEdit::singleline(text)
+                        .hint_text(RichText::new(hint).color(p.faint))
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner
+        });
+    let frame_rect = out.response.rect;
+    let resp = out.inner;
+    let border = if resp.has_focus() { p.accent_strong } else { p.border_strong };
+    // Painted inside the frame so the stroke never adds to the 32 px height.
+    ui.painter().rect_stroke(
+        frame_rect,
+        7.0,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    resp
 }
 
 /// An on/off switch.
@@ -437,6 +564,9 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, p: Palette) -> Response {
     ui.painter().rect_filled(track, 10.0, color);
     let x = egui::lerp((track.left() + 10.0)..=(track.right() - 10.0), t);
     ui.painter().circle_filled(egui::pos2(x, track.center().y), 8.0, Color32::WHITE);
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     r
 }
 
@@ -482,10 +612,11 @@ pub fn scrim(ctx: &egui::Context, p: Palette) {
 }
 
 /// A segmented control: icon + label pills on a soft track. Returns the
-/// index clicked.
+/// index clicked. The 1 px track inset keeps the whole control 32 px tall,
+/// matching buttons and fields; the selected pill is a paper tab on the track.
 pub fn segmented(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palette) -> Option<usize> {
     let mut out = None;
-    egui::Frame::new().fill(p.bg_secondary).corner_radius(9.0).inner_margin(3.0).show(ui, |ui| {
+    egui::Frame::new().fill(p.bg_secondary).corner_radius(8.0).inner_margin(egui::Margin { left: 1, right: 1, top: 0, bottom: 0 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (i, (glyph, label)) in items.iter().enumerate() {
@@ -521,7 +652,7 @@ pub fn segmented(ui: &mut Ui, items: &[(&str, &str)], selected: usize, p: Palett
 
 /// The width `segmented` takes for these items.
 pub fn segmented_width(ui: &Ui, items: &[(&str, &str)]) -> f32 {
-    let mut w = 6.0 + 2.0 * items.len().saturating_sub(1) as f32;
+    let mut w = 2.0 + 2.0 * items.len().saturating_sub(1) as f32;
     for (glyph, label) in items {
         w += 20.0 + ui.fonts_mut(|f| {
             let g = if glyph.is_empty() { 0.0 } else { f.layout_no_wrap(glyph.to_string(), icon_font(13.0), Color32::WHITE).size().x };
@@ -599,9 +730,9 @@ pub fn menu_entry(ui: &mut Ui, glyph: &str, label: &str, keys: &str, enabled: bo
     let rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right().max(ui.min_rect().right()), rect.bottom()));
     if enabled {
         if r.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, 8.0, p.bg_active);
+            ui.painter().rect_filled(rect, 6.0, p.bg_active);
         } else if r.hovered() {
-            ui.painter().rect_filled(rect, 8.0, p.bg_hover);
+            ui.painter().rect_filled(rect, 6.0, p.bg_hover);
         }
         if r.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

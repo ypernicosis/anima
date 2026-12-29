@@ -344,6 +344,50 @@ impl Terminal {
                     );
                 });
         }
+        self.prompt(ui, dir, p);
+    }
+
+    /// Output + prompt filling the available height. Used inside the IDE
+    /// bottom panel, which already draws its own tab header and controls.
+    pub fn body(&mut self, ui: &mut egui::Ui, dir: &Path, p: Palette) {
+        let _ = self.poll();
+        let input_h = 34.0;
+        let out_h = (ui.available_height() - input_h).max(20.0);
+        if self.output.is_empty() {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), out_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("terminal vazio — digite um comando abaixo")
+                            .size(10.0)
+                            .color(p.faint),
+                    );
+                },
+            );
+        } else {
+            egui::ScrollArea::both()
+                .id_salt("dev-code-terminal-out")
+                .stick_to_bottom(true)
+                .max_height(out_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&self.output)
+                                .monospace()
+                                .size(10.5)
+                                .color(p.muted),
+                        )
+                        .selectable(true),
+                    );
+                });
+        }
+        self.prompt(ui, dir, p);
+    }
+
+    fn prompt(&mut self, ui: &mut egui::Ui, dir: &Path, p: Palette) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("$")
@@ -351,10 +395,11 @@ impl Terminal {
                     .size(11.0)
                     .color(p.accent_strong),
             );
+            let w = (ui.available_width() - 4.0).max(60.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.input)
                     .hint_text("comando no diretório do projeto")
-                    .desired_width(ui.available_width())
+                    .desired_width(w)
                     .font(egui::TextStyle::Monospace),
             );
             let focused = r.has_focus();

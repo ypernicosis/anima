@@ -105,27 +105,33 @@ impl FilmMode {
         ui.add_space(6.0);
         w::bar(ui, overall, p.accent_strong, p, 5.0);
         ui.add_space(10.0);
-        let gap = 10.0;
-        let cols = if ui.available_width() >= 700.0 { 4 } else { 2 };
-        let card_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(150.0);
+        let gap = 12.0;
+        let avail = ui.available_width();
+        let cols = w::checklist_cols(avail);
+        let card_w = w::grid_cell_width(avail, cols, gap);
+        let inner_w = w::card_inner_width(card_w, 12.0);
         let mut jump: Option<Section> = None;
-        for (i, step) in checks.iter().enumerate() {
-            if i % cols == 0 {
-                if i > 0 {
-                    ui.add_space(gap);
-                }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for j in 0..cols {
-                        if let Some(step) = checks.get(i + j) {
-                            let resp = egui::Frame::new()
+        for (row_idx, row) in checks.chunks(cols).enumerate() {
+            if row_idx > 0 {
+                ui.add_space(gap);
+            }
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (j, step) in row.iter().enumerate() {
+                    let i = row_idx * cols + j;
+                    let card = ui.allocate_ui_with_layout(
+                        egui::vec2(card_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(card_w);
+                            egui::Frame::new()
                                 .fill(p.bg_secondary)
                                 .stroke(Stroke::new(1.0_f32, p.border))
                                 .corner_radius(10)
                                 .inner_margin(egui::Margin::symmetric(12, 10))
                                 .show(ui, |ui| {
-                                    ui.set_width(card_w - 24.0);
-                                    ui.set_min_height(76.0);
+                                    ui.set_width(inner_w);
+                                    ui.set_min_height(84.0);
                                     ui.horizontal(|ui| {
                                         let glyph = if step.done {
                                             icons::CHECK
@@ -137,13 +143,16 @@ impl FilmMode {
                                         } else {
                                             p.faint
                                         }));
-                                        ui.label(
-                                            RichText::new(step.title)
-                                                .font(kit::medium(12.5))
-                                                .color(p.text),
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(step.title)
+                                                    .font(kit::medium(12.5))
+                                                    .color(p.text),
+                                            )
+                                            .wrap(),
                                         );
                                     });
-                                    ui.add_space(4.0);
+                                    ui.add_space(5.0);
                                     w::bar(
                                         ui,
                                         step.progress,
@@ -155,36 +164,36 @@ impl FilmMode {
                                         p,
                                         3.0,
                                     );
-                                    ui.add_space(5.0);
+                                    ui.add_space(6.0);
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(&step.detail)
-                                                .font(FontId::proportional(11.0))
+                                                .font(FontId::proportional(11.5))
                                                 .color(p.muted),
                                         )
                                         .wrap(),
                                     );
                                 });
-                            let hit = ui.interact(
-                                resp.response.rect,
-                                ui.id().with(("proj-step", i + j)),
-                                Sense::click(),
-                            );
-                            if hit.hovered() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                            if hit.clicked() || resp.response.clicked() {
-                                jump = Some(match step.id {
-                                    "shots" => Section::Shots,
-                                    "locations" => Section::Locations,
-                                    "look" => Section::Lookbook,
-                                    _ => Section::Schedule,
-                                });
-                            }
-                        }
+                        },
+                    );
+                    let hit = ui.interact(
+                        card.response.rect,
+                        ui.make_persistent_id(("proj-step", i)),
+                        Sense::click(),
+                    );
+                    if hit.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                });
-            }
+                    if hit.clicked() {
+                        jump = Some(match step.id {
+                            "shots" => Section::Shots,
+                            "locations" => Section::Locations,
+                            "look" => Section::Lookbook,
+                            _ => Section::Schedule,
+                        });
+                    }
+                }
+            });
         }
         if let Some(sec) = jump {
             self.section = sec;

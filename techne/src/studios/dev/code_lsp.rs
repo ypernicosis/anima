@@ -758,6 +758,13 @@ impl LspPanel {
         }
     }
 
+    /// Pumps server notifications and syncs the open document without drawing.
+    /// Keeps diagnostics fresh even when the Problems panel is closed.
+    pub fn tick(&mut self, root: &Path, rel: Option<&str>, text: &str) {
+        self.client.poll();
+        self.sync_file(root, rel, text, false);
+    }
+
     /// Draws the compact LSP bar (toggle, command, hover/completar, lines of
     /// diagnostics/hover/completions). Returns a completion to insert, if the
     /// user picked one.
@@ -770,8 +777,7 @@ impl LspPanel {
         editor_id: Option<egui::Id>,
         p: Palette,
     ) -> Option<Insertion> {
-        self.client.poll();
-        self.sync_file(root, rel, text, false);
+        self.tick(root, rel, text);
         let mut insertion = None;
         let mut start_now = false;
         let mut stop_now = false;

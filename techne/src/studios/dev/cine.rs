@@ -6297,7 +6297,7 @@ fn floating_area<R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let width = width.max(140.0);
-    egui::Area::new(egui::Id::new(id))
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {

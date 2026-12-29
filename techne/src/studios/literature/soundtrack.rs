@@ -7,7 +7,8 @@ use crate::app::App;
 use crate::icons;
 use crate::kit;
 use crate::studios::Studio;
-use eframe::egui::{self, vec2, RichText};
+use crate::theme::Palette;
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke};
 use serde_json::{json, Value as Json};
 use std::time::{Duration, Instant};
 use techne_core::scriptorium::trilha as tr;
@@ -172,349 +173,293 @@ impl App {
         let mut act: Option<Act> = None;
         let mut add_clicked = false;
         let mut query2 = query.clone();
+        let content_w = ui.available_width().min(1040.0);
+        {
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        let caches = &mut self.caches;
 
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("Trilha").font(kit::serif(24.0)).color(p.text));
-                let mut sub = format!(
-                    "{} · {} {}",
-                    b.title,
-                    faixas.len(),
-                    if faixas.len() == 1 { "faixa" } else { "faixas" }
-                );
-                if total_secs > 0.0 {
-                    sub.push_str(&format!(" · {}", tr::fmt_min(total_secs)));
-                }
-                if let Some(pl) = &playlist {
-                    sub.push_str(&format!(" · playlist \"{pl}\""));
-                }
-                ui.label(RichText::new(sub).size(12.0).color(p.faint));
+        ui.scope(|ui| {
+            ui.set_width(content_w);
+
+            // ── header ──────────────────────────────────────────────────────
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(RichText::new("Trilha").font(kit::serif(24.0)).color(p.text));
+                    let mut sub = format!(
+                        "{} {}",
+                        faixas.len(),
+                        if faixas.len() == 1 {
+                            "faixa"
+                        } else {
+                            "faixas"
+                        }
+                    );
+                    if total_secs > 0.0 {
+                        sub.push_str(&format!(" · {}", tr::fmt_min(total_secs)));
+                    }
+                    if let Some(pl) = &playlist {
+                        sub.push_str(&format!(" · playlist \"{pl}\""));
+                    }
+                    ui.label(RichText::new(sub).size(12.0).color(p.faint));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    style::save_state(ui, saving, p);
+                    if !faixas.is_empty() {
+                        if kit::button(ui, Some(icons::PLUS), "Adicionar faixa", p).clicked() {
+                            add_clicked = true;
+                        }
+                        ui.allocate_ui(vec2(190.0, 32.0), |ui| {
+                            kit::search_field(ui, &mut query2, "Buscar faixa", p);
+                        });
+                    }
+                });
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                style::save_state(ui, saving, p);
-                let r = if faixas.is_empty() {
-                    kit::primary_icon(ui, icons::PLUS, "Adicionar faixa", p)
-                } else {
-                    kit::button(ui, Some(icons::PLUS), "Adicionar faixa", p)
-                };
-                if r.clicked() {
+            ui.add_space(12.0);
+
+            // ── add form ────────────────────────────────────────────────────
+            if add_open {
+                let taken = st
+                    .literature
+                    .workspace
+                    .as_mut()
+                    .and_then(|ws| ws.soundtrack.add.take());
+                if let Some(mut form) = taken {
+                    let mut cancel = false;
+                    let mut confirm_add = false;
+                    style::soft_frame(p).inner_margin(16).show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Nova faixa")
+                                .font(kit::medium(13.5))
+                                .color(p.text),
+                        );
+                        ui.add_space(8.0);
+                        ui.columns(2, |cols| {
+                            for (ci, label, key) in [
+                                (0usize, "Título", 0usize),
+                                (1, "Artista", 1),
+                                (0, "Link (Spotify, YouTube, Apple Music…)", 2),
+                                (1, "Arquivo de áudio no cofre (opcional)", 3),
+                            ] {
+                                let field = match key {
+                                    0 => &mut form.name,
+                                    1 => &mut form.artist,
+                                    2 => &mut form.link,
+                                    _ => &mut form.file,
+                                };
+                                cols[ci].label(
+                                    RichText::new(label).size(11.5).color(p.muted),
+                                );
+                                cols[ci].add(
+                                    egui::TextEdit::singleline(field)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(8, 6)),
+                                );
+                                cols[ci].add_space(6.0);
+                            }
+                        });
+                        if let Some(e) = &form.error {
+                            ui.label(RichText::new(e).size(11.5).color(p.error));
+                            ui.add_space(4.0);
+                        }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if kit::primary(ui, "Adicionar", p).clicked() {
+                                confirm_add = true;
+                            }
+                            if kit::quiet(ui, None, "cancelar", p).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+                    let mut added = false;
+                    if !cancel && confirm_add {
+                        let name = form.name.trim().to_string();
+                        if name.is_empty() {
+                            form.error = Some("Dê um nome à faixa.".into());
+                        } else {
+                            let artist = form.artist.trim().to_string();
+                            let link = form.link.trim().to_string();
+                            let file = form.file.trim().to_string();
+                            let valid_link = link.is_empty()
+                                || link.starts_with("http://")
+                                || link.starts_with("https://");
+                            let rel_file = if file.is_empty() {
+                                None
+                            } else {
+                                super::letter_safe_rel(&file)
+                            };
+                            let file_ok = rel_file
+                                .as_ref()
+                                .is_some_and(|rel| vault.root.join(rel).is_file());
+                            if !valid_link {
+                                form.error =
+                                    Some("O link precisa começar com http:// ou https://.".into());
+                            } else if link.is_empty() && file.is_empty() {
+                                form.error =
+                                    Some("Informe um link ou um arquivo de áudio do cofre.".into());
+                            } else if !file.is_empty() && !file_ok {
+                                form.error = Some(
+                                    "Arquivo do cofre não encontrado (use um caminho relativo dentro do cofre)."
+                                        .into(),
+                                );
+                            }
+                            if form.error.is_none() {
+                                let file = rel_file.unwrap_or_default();
+                                let mut key = tr::track_key(&artist, &name);
+                                let base = key.clone();
+                                let mut n = 2;
+                                let existing = st
+                                    .literature
+                                    .workspace
+                                    .as_ref()
+                                    .map(|w| w.soundtrack.data.clone())
+                                    .unwrap_or_else(tr::blank);
+                                while tr::find(&existing, &key).is_some() {
+                                    key = format!("{base}-{n}");
+                                    n += 1;
+                                }
+                                let mut track = json!({
+                                    "k": key,
+                                    "nome": name,
+                                    "artista": artist,
+                                    "album": "",
+                                    "ano": "",
+                                    "genero": "",
+                                    "dur": 0,
+                                    "temas": [],
+                                    "notas": ""
+                                });
+                                if !link.is_empty() {
+                                    track["link"] = json!(link);
+                                }
+                                if !file.is_empty() {
+                                    track["arquivo"] = json!(file);
+                                }
+                                if let Some(ws) = st.literature.workspace.as_mut() {
+                                    if !ws.soundtrack.data["faixas"].is_array() {
+                                        ws.soundtrack.data["faixas"] = json!([]);
+                                    }
+                                    ws.soundtrack.data["faixas"]
+                                        .as_array_mut()
+                                        .unwrap()
+                                        .push(track);
+                                    ws.soundtrack.dirty = true;
+                                    ws.soundtrack.edited = Some(Instant::now());
+                                    added = true;
+                                }
+                            }
+                        }
+                    }
+                    if !cancel && !added {
+                        if let Some(ws) = st.literature.workspace.as_mut() {
+                            ws.soundtrack.add = Some(form);
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+            }
+
+            if faixas.is_empty() {
+                let mut create = false;
+                let empty_h = ui.available_height().max(100.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("letter-trilha-empty")
+                    .auto_shrink([false, false])
+                    .max_height(empty_h)
+                    .show(ui, |ui| {
+                        style::empty_state(
+                            ui,
+                            icons::MUSIC,
+                            "Nenhuma faixa na trilha",
+                            "Adicione um link (Spotify, YouTube, Apple Music…) ou um arquivo de áudio do cofre para ouvir enquanto escreve.",
+                            p,
+                            |ui| {
+                                if kit::primary_icon(ui, icons::PLUS, "Adicionar primeira faixa", p)
+                                    .clicked()
+                                {
+                                    create = true;
+                                }
+                            },
+                        );
+                        ui.add_space(16.0);
+                    });
+                if create {
                     add_clicked = true;
                 }
-                if !faixas.is_empty() {
-                    ui.allocate_ui(vec2(190.0, 32.0), |ui| {
-                        kit::search_field(ui, &mut query2, "Buscar faixa", p);
-                    });
-                }
-            });
-        });
-        ui.add_space(8.0);
-
-        if add_open {
-            let taken = st
-                .literature
-                .workspace
-                .as_mut()
-                .and_then(|ws| ws.soundtrack.add.take());
-            if let Some(mut form) = taken {
-                let mut cancel = false;
-                let mut confirm_add = false;
-                style::soft_frame(p).inner_margin(12).show(ui, |ui| {
-                    ui.label(
-                        RichText::new("Nova faixa")
-                            .font(kit::medium(13.0))
-                            .color(p.text),
-                    );
-                    ui.add_space(4.0);
-                    ui.columns(2, |cols| {
-                        for (ci, label, key) in [
-                            (0usize, "Título", 0usize),
-                            (1, "Artista", 1),
-                            (0, "Link (Spotify, YouTube, Apple Music…)", 2),
-                            (1, "Arquivo de áudio no cofre (opcional)", 3),
-                        ] {
-                            let field = match key {
-                                0 => &mut form.name,
-                                1 => &mut form.artist,
-                                2 => &mut form.link,
-                                _ => &mut form.file,
-                            };
-                            cols[ci].label(RichText::new(label).size(11.0).color(p.muted));
-                            cols[ci].add(
-                                egui::TextEdit::singleline(field)
-                                    .desired_width(f32::INFINITY)
-                                    .margin(egui::Margin::symmetric(7, 5)),
-                            );
-                            cols[ci].add_space(4.0);
-                        }
-                    });
-                    if let Some(e) = &form.error {
-                        ui.label(RichText::new(e).size(11.5).color(p.error));
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if kit::primary(ui, "Adicionar", p).clicked() {
-                            confirm_add = true;
-                        }
-                        if kit::quiet(ui, None, "cancelar", p).clicked() {
-                            cancel = true;
-                        }
-                    });
-                });
-                let mut added = false;
-                if !cancel && confirm_add {
-                    let name = form.name.trim().to_string();
-                    if name.is_empty() {
-                        form.error = Some("Dê um nome à faixa.".into());
-                    } else {
-                        let artist = form.artist.trim().to_string();
-                        let link = form.link.trim().to_string();
-                        let file = form.file.trim().to_string();
-                        let valid_link =
-                            link.is_empty() || link.starts_with("http://") || link.starts_with("https://");
-                        let rel_file = if file.is_empty() {
-                            None
-                        } else {
-                            super::letter_safe_rel(&file)
-                        };
-                        let file_ok = rel_file.as_ref().is_some_and(|rel| {
-                            self.vault
-                                .as_ref()
-                                .is_some_and(|v| v.root.join(rel).is_file())
-                        });
-                        if !valid_link {
-                            form.error = Some("O link precisa começar com http:// ou https://.".into());
-                        } else if link.is_empty() && file.is_empty() {
-                            form.error = Some("Informe um link ou um arquivo de áudio do cofre.".into());
-                        } else if !file.is_empty() && !file_ok {
-                            form.error = Some("Arquivo do cofre não encontrado (use um caminho relativo dentro do cofre).".into());
-                        }
-                        if form.error.is_none() {
-                            let file = rel_file.unwrap_or_default();
-                            let mut key = tr::track_key(&artist, &name);
-                            let base = key.clone();
-                            let mut n = 2;
-                            let existing = st
-                                .literature
-                                .workspace
-                                .as_ref()
-                                .map(|w| w.soundtrack.data.clone())
-                                .unwrap_or_else(tr::blank);
-                            while tr::find(&existing, &key).is_some() {
-                                key = format!("{base}-{n}");
-                                n += 1;
-                            }
-                            let mut track = json!({
-                                "k": key,
-                                "nome": name,
-                                "artista": artist,
-                                "album": "",
-                                "ano": "",
-                                "genero": "",
-                                "dur": 0,
-                                "temas": [],
-                                "notas": ""
-                            });
-                            if !link.is_empty() {
-                                track["link"] = json!(link);
-                            }
-                            if !file.is_empty() {
-                                track["arquivo"] = json!(file);
-                            }
-                            if let Some(ws) = st.literature.workspace.as_mut() {
-                                if !ws.soundtrack.data["faixas"].is_array() {
-                                    ws.soundtrack.data["faixas"] = json!([]);
+            } else {
+                let needle = query2.trim().to_lowercase();
+                let shown: Vec<&Json> = faixas
+                    .iter()
+                    .filter(|t| {
+                        needle.is_empty()
+                            || format!(
+                                "{} {} {}",
+                                tr::str_of(t, "nome"),
+                                tr::str_of(t, "artista"),
+                                tr::str_of(t, "album")
+                            )
+                            .to_lowercase()
+                            .contains(&needle)
+                    })
+                    .collect();
+                let list_w = ui.available_width();
+                let list_h = ui.available_height().max(120.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("letter-trilha")
+                    .auto_shrink([false, false])
+                    .max_height(list_h)
+                    .show(ui, |ui| {
+                        ui.add_space(4.0);
+                        kit::hairline(ui, p);
+                        ui.add_space(4.0);
+                        if shown.is_empty() {
+                            ui.add_space(20.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Nenhuma faixa com esse filtro.")
+                                        .size(12.5)
+                                        .color(p.muted),
+                                );
+                                if kit::quiet(ui, None, "limpar busca", p).clicked() {
+                                    query2.clear();
                                 }
-                                ws.soundtrack.data["faixas"]
-                                    .as_array_mut()
-                                    .unwrap()
-                                    .push(track);
-                                ws.soundtrack.dirty = true;
-                                ws.soundtrack.edited = Some(Instant::now());
-                                added = true;
+                            });
+                        }
+                        for (i, t) in shown.iter().enumerate() {
+                            let key = tr::str_of(t, "k").to_string();
+                            let capa = tr::str_of(t, "capa").to_string();
+                            let tex = if capa.is_empty() {
+                                None
+                            } else {
+                                crate::host::image(ui.ctx(), vault, caches, &capa, "")
+                            };
+                            let num = faixas
+                                .iter()
+                                .position(|x| tr::str_of(x, "k") == key)
+                                .map(|p| p + 1)
+                                .unwrap_or(i + 1);
+                            let is_confirm = confirm.as_deref() == Some(key.as_str());
+                            if let Some(a) =
+                                track_row(ui, num, *t, is_confirm, tex, list_w, p)
+                            {
+                                act = Some(a);
                             }
                         }
-                    }
-                }
-                if !cancel && !added {
-                    if let Some(ws) = st.literature.workspace.as_mut() {
-                        ws.soundtrack.add = Some(form);
-                    }
-                }
+                        ui.add_space(24.0);
+                        style::hints(
+                            ui,
+                            &[("ícones", "abrir link/arquivo · remover"), ("esc", "estante")],
+                            p,
+                        );
+                        ui.add_space(32.0);
+                    });
             }
-            ui.add_space(8.0);
-        }
-
-        if faixas.is_empty() {
-            let mut create = false;
-            style::empty_state(
-                ui,
-                icons::MUSIC,
-                "Nenhuma faixa na trilha",
-                "Adicione um link ou um arquivo de áudio do cofre para ouvir enquanto escreve.",
-                p,
-                |ui| {
-                    if kit::primary_icon(ui, icons::PLUS, "Adicionar primeira faixa", p).clicked() {
-                        create = true;
-                    }
-                },
-            );
-            if create {
-                add_clicked = true;
-            }
-        } else {
-            let needle = query2.trim().to_lowercase();
-            let shown: Vec<&Json> = faixas
-                .iter()
-                .filter(|t| {
-                    needle.is_empty()
-                        || format!(
-                            "{} {} {}",
-                            tr::str_of(t, "nome"),
-                            tr::str_of(t, "artista"),
-                            tr::str_of(t, "album")
-                        )
-                        .to_lowercase()
-                        .contains(&needle)
-                })
-                .collect();
-            egui::ScrollArea::vertical()
-                .id_salt("letter-trilha")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if shown.is_empty() {
-                        ui.add_space(16.0);
-                        ui.label(RichText::new("Nenhuma faixa com esse filtro.").color(p.muted));
-                    }
-                    for (i, t) in shown.iter().enumerate() {
-                        let key = tr::str_of(t, "k").to_string();
-                        let name = tr::str_of(t, "nome").to_string();
-                        let artist = tr::str_of(t, "artista").to_string();
-                        let album = tr::str_of(t, "album").to_string();
-                        let dur = t["dur"].as_f64().unwrap_or(0.0);
-                        let link = tr::str_of(t, "link").to_string();
-                        let file = tr::str_of(t, "arquivo").to_string();
-                        let is_confirm = confirm.as_deref() == Some(key.as_str());
-                        style::panel_frame(p)
-                            .inner_margin(egui::Margin {
-                                left: 12,
-                                right: 10,
-                                top: 8,
-                                bottom: 8,
-                            })
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("{:02}", i + 1))
-                                            .font(egui::FontId::monospace(10.0))
-                                            .color(p.faint),
-                                    );
-                                    ui.vertical(|ui| {
-                                        ui.spacing_mut().item_spacing.y = 0.0;
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&name)
-                                                        .font(kit::medium(13.5))
-                                                        .color(p.text),
-                                                )
-                                                .truncate(),
-                                            );
-                                            if dur > 0.0 {
-                                                ui.label(
-                                                    RichText::new(tr::fmt_dur(dur))
-                                                        .font(egui::FontId::monospace(10.0))
-                                                        .color(p.faint),
-                                                );
-                                            }
-                                        });
-                                        let mut sub = String::new();
-                                        if !artist.is_empty() {
-                                            sub.push_str(&artist);
-                                        }
-                                        if !album.is_empty() {
-                                            if !sub.is_empty() {
-                                                sub.push_str(" · ");
-                                            }
-                                            sub.push_str(&album);
-                                        }
-                                        if !file.is_empty() {
-                                            if !sub.is_empty() {
-                                                sub.push_str(" · ");
-                                            }
-                                            sub.push_str(&file);
-                                        }
-                                        if !sub.is_empty() {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(sub).size(11.5).color(p.muted),
-                                                )
-                                                .truncate(),
-                                            );
-                                        }
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.spacing_mut().item_spacing.x = 4.0;
-                                            if is_confirm {
-                                                if kit::danger_quiet(ui, "remover?", p).clicked() {
-                                                    act = Some(Act::Remove(key.clone()));
-                                                }
-                                                if kit::quiet(ui, None, "não", p).clicked() {
-                                                    act = Some(Act::CancelConfirm);
-                                                }
-                                            } else if kit::icon_button_sized(
-                                                ui,
-                                                icons::TRASH_2,
-                                                "Remover faixa",
-                                                false,
-                                                p,
-                                                28.0,
-                                                13.0,
-                                            )
-                                            .clicked()
-                                            {
-                                                act = Some(Act::Confirm(key.clone()));
-                                            }
-                                            if !file.is_empty()
-                                                && kit::quiet(
-                                                    ui,
-                                                    Some(icons::FILE_TEXT),
-                                                    "arquivo",
-                                                    p,
-                                                )
-                                                .clicked()
-                                            {
-                                                act = Some(Act::OpenFile(file.clone()));
-                                            }
-                                            if !link.is_empty() {
-                                                let svc = tr::service(&link).unwrap_or("link");
-                                                if kit::quiet(
-                                                    ui,
-                                                    Some(icons::EXTERNAL_LINK),
-                                                    &format!("abrir no {svc}"),
-                                                    p,
-                                                )
-                                                .clicked()
-                                                {
-                                                    act = Some(Act::OpenLink(link.clone()));
-                                                }
-                                            }
-                                        },
-                                    );
-                                });
-                            });
-                        ui.add_space(6.0);
-                    }
-                    ui.add_space(12.0);
-                    style::hints(
-                        ui,
-                        &[("clique", "abrir link/arquivo"), ("esc", "estante")],
-                        p,
-                    );
-                });
+        });
         }
 
         if query2 != query {
@@ -589,4 +534,208 @@ impl App {
             ui.ctx().request_repaint_after(Duration::from_millis(300));
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn track_row(
+    ui: &mut egui::Ui,
+    num: usize,
+    t: &Json,
+    is_confirm: bool,
+    capa_tex: Option<(egui::TextureId, egui::Vec2)>,
+    width: f32,
+    p: Palette,
+) -> Option<Act> {
+    let key = tr::str_of(t, "k").to_string();
+    let name = tr::str_of(t, "nome");
+    let artist = tr::str_of(t, "artista");
+    let album = tr::str_of(t, "album");
+    let dur = t["dur"].as_f64().unwrap_or(0.0);
+    let link = tr::str_of(t, "link").to_string();
+    let file = tr::str_of(t, "arquivo").to_string();
+
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    if ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(rect, 6.0, p.bg_hover);
+    }
+    ui.painter().hline(
+        rect.x_range().shrink(2.0),
+        rect.bottom(),
+        Stroke::new(1.0_f32, p.border),
+    );
+
+    // number
+    ui.painter().text(
+        pos2(rect.left() + 12.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        format!("{num:02}"),
+        FontId::monospace(11.0),
+        p.faint,
+    );
+
+    // art / cover
+    let art = Rect::from_min_size(
+        pos2(rect.left() + 40.0, rect.top() + 8.0),
+        vec2(48.0, 48.0),
+    );
+    if let Some((id, sz)) = capa_tex {
+        let k = (art.width() / sz.x.max(1.0)).max(art.height() / sz.y.max(1.0));
+        let uv = Rect::from_center_size(
+            pos2(0.5, 0.5),
+            vec2(art.width() / (sz.x * k), art.height() / (sz.y * k)),
+        );
+        ui.painter().add(
+            egui::epaint::RectShape::filled(art, 6.0, Color32::WHITE).with_texture(id, uv),
+        );
+    } else {
+        ui.painter().rect_filled(art, 6.0, p.accent_soft);
+        ui.painter().text(
+            art.center(),
+            Align2::CENTER_CENTER,
+            icons::MUSIC,
+            kit::icon_font(19.0),
+            p.accent_strong,
+        );
+    }
+    ui.painter().rect_stroke(
+        art,
+        6.0,
+        Stroke::new(1.0_f32, p.border),
+        egui::StrokeKind::Inside,
+    );
+
+    // title + artist · album
+    let actions_w = if is_confirm {
+        152.0
+    } else {
+        let mut w = 32.0;
+        if !link.is_empty() {
+            w += 4.0 + 32.0;
+        }
+        if !file.is_empty() {
+            w += 4.0 + 32.0;
+        }
+        w
+    };
+    let dur_reserve = if dur > 0.0 { 44.0 + 12.0 } else { 0.0 };
+    let text_x = art.right() + 12.0;
+    let text_right = rect.right() - 8.0 - actions_w - dur_reserve;
+    let text_w = (text_right - text_x - 8.0).max(40.0);
+
+    {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    pos2(text_x, rect.center().y - 20.0),
+                    vec2(text_w, 40.0),
+                ))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let ui = &mut child;
+        ui.set_width(text_w);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let title = if name.trim().is_empty() {
+            "Faixa sem título"
+        } else {
+            name
+        };
+        ui.add(
+            egui::Label::new(
+                RichText::new(title)
+                    .font(kit::medium(13.5))
+                    .color(p.text),
+            )
+            .truncate(),
+        );
+        let mut meta: Vec<&str> = Vec::new();
+        if !artist.trim().is_empty() {
+            meta.push(artist.trim());
+        }
+        if !album.trim().is_empty() {
+            meta.push(album.trim());
+        }
+        let fallback;
+        if meta.is_empty() {
+            if !file.is_empty() {
+                fallback = file.clone();
+                meta.push(&fallback);
+            } else if !link.is_empty() {
+                fallback = tr::service(&link).unwrap_or("link").to_string();
+                meta.push(&fallback);
+            } else {
+                meta.push("sem artista");
+            }
+        }
+        ui.add(
+            egui::Label::new(RichText::new(meta.join(" · ")).size(12.0).color(p.muted))
+                .truncate(),
+        );
+    }
+
+    // duration
+    if dur > 0.0 {
+        ui.painter().text(
+            pos2(rect.right() - 8.0 - actions_w - 12.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            tr::fmt_dur(dur),
+            FontId::monospace(11.5),
+            p.faint,
+        );
+    }
+
+    // actions
+    let actions_rect = Rect::from_min_max(
+        pos2(rect.right() - 8.0 - actions_w, rect.center().y - 16.0),
+        pos2(rect.right() - 8.0, rect.center().y + 16.0),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(actions_rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    let ui = &mut child;
+    ui.spacing_mut().item_spacing.x = 4.0;
+    let mut out = None;
+    if is_confirm {
+        if kit::danger_quiet(ui, "remover?", p).clicked() {
+            out = Some(Act::Remove(key.clone()));
+        }
+        if kit::quiet(ui, None, "não", p).clicked() {
+            out = Some(Act::CancelConfirm);
+        }
+    } else {
+        if kit::icon_button(ui, icons::TRASH_2, "Remover faixa", false, p).clicked() {
+            out = Some(Act::Confirm(key.clone()));
+        }
+        if !file.is_empty()
+            && kit::icon_button(
+                ui,
+                icons::FILE_TEXT,
+                &format!("Abrir arquivo · {file}"),
+                false,
+                p,
+            )
+            .clicked()
+        {
+            out = Some(Act::OpenFile(file.clone()));
+        }
+        if !link.is_empty() {
+            let svc = tr::service(&link).unwrap_or("navegador");
+            if kit::icon_button(
+                ui,
+                icons::EXTERNAL_LINK,
+                &format!("Abrir no {svc}"),
+                false,
+                p,
+            )
+            .clicked()
+            {
+                out = Some(Act::OpenLink(link.clone()));
+            }
+        }
+    }
+    out
 }

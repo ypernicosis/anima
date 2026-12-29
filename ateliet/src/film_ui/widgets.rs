@@ -4,11 +4,154 @@
 use crate::film_mode::FilmOut;
 use crate::icons;
 use crate::kit;
-use crate::theme::{mix, Palette};
+use crate::theme::{mix, veil, Palette};
 use ateliet_core::film::hex_rgb;
 use eframe::egui::{
     self, Align2, Color32, FontFamily, FontId, Response, RichText, Sense, Stroke, Ui,
 };
+
+/// Gradiente linear desenhado como malha de vértices coloridos.
+/// `stops` são pares (posição 0..1, cor) em ordem; `horizontal` escolhe o eixo.
+pub fn gradient(ui: &Ui, rect: egui::Rect, stops: &[(f32, Color32)], horizontal: bool) {
+    if stops.len() < 2 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    for (t, color) in stops {
+        let t = t.clamp(0.0, 1.0);
+        let (a, b) = if horizontal {
+            (
+                egui::pos2(rect.left() + rect.width() * t, rect.top()),
+                egui::pos2(rect.left() + rect.width() * t, rect.bottom()),
+            )
+        } else {
+            (
+                egui::pos2(rect.left(), rect.top() + rect.height() * t),
+                egui::pos2(rect.right(), rect.top() + rect.height() * t),
+            )
+        };
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: a,
+            uv: egui::epaint::WHITE_UV,
+            color: *color,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b,
+            uv: egui::epaint::WHITE_UV,
+            color: *color,
+        });
+    }
+    for i in 0..stops.len() - 1 {
+        let k = (i * 2) as u32;
+        mesh.indices
+            .extend_from_slice(&[k, k + 2, k + 1, k + 2, k + 3, k + 1]);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+/// Véu do cabeçalho do modo Filme: quase opaco no topo, abre um pouco para o
+/// wallpaper na base.
+pub fn header_backdrop(ui: &Ui, p: Palette) {
+    if !p.wallpaper {
+        return;
+    }
+    let rect = ui.clip_rect();
+    gradient(
+        ui,
+        rect,
+        &[
+            (0.0, veil(p.bg_secondary, 0.95)),
+            (1.0, veil(p.bg_secondary, 0.89)),
+        ],
+        false,
+    );
+}
+
+/// Véu do rail esquerdo: quase opaco junto à borda externa/texto e mais aberto
+/// para o lado do wallpaper (à direita).
+pub fn rail_backdrop(ui: &Ui, p: Palette) {
+    if !p.wallpaper {
+        return;
+    }
+    let rect = ui.clip_rect();
+    gradient(
+        ui,
+        rect,
+        &[
+            (0.0, veil(p.bg_secondary, 0.96)),
+            (0.65, veil(p.bg_secondary, 0.93)),
+            (1.0, veil(p.bg, 0.90)),
+        ],
+        true,
+    );
+}
+
+/// Véu do inspetor direito: mais aberto do lado do wallpaper (esquerda) e
+/// quase opaco junto à borda externa.
+pub fn inspector_backdrop(ui: &Ui, p: Palette) {
+    if !p.wallpaper {
+        return;
+    }
+    let rect = ui.clip_rect();
+    gradient(
+        ui,
+        rect,
+        &[
+            (0.0, veil(p.bg, 0.90)),
+            (0.35, veil(p.bg_secondary, 0.93)),
+            (1.0, veil(p.bg_secondary, 0.96)),
+        ],
+        true,
+    );
+}
+
+/// Véu da área central: base discreta sobre o wallpaper e faixa de gradiente
+/// mais forte atrás do cabeçalho/títulos para leitura segura.
+pub fn page_backdrop(ui: &Ui, p: Palette) {
+    if !p.wallpaper {
+        return;
+    }
+    let rect = ui.clip_rect();
+    ui.painter().rect_filled(rect, 0.0, veil(p.bg, 0.84));
+    let band = rect.height().min(260.0);
+    if band > 1.0 {
+        let top = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), band));
+        gradient(
+            ui,
+            top,
+            &[
+                (0.0, veil(p.bg, 0.60)),
+                (0.55, veil(p.bg, 0.22)),
+                (1.0, veil(p.bg, 0.0)),
+            ],
+            false,
+        );
+    }
+}
+
+/// Quantas colunas o checklist de pré-produção usa: no máximo 2, para os
+/// cartões nunca virarem tiras estreitas.
+pub fn checklist_cols(avail: f32) -> usize {
+    if avail >= 520.0 { 2 } else { 1 }
+}
+
+/// Quantas colunas a pasta de produção usa: 2 só quando há largura de sobra.
+pub fn binder_cols(avail: f32) -> usize {
+    if avail >= 560.0 { 2 } else { 1 }
+}
+
+/// Largura de uma célula de grade que caiba exatamente em `avail`, descontando
+/// os espaçamentos `gap` entre colunas.
+pub fn grid_cell_width(avail: f32, cols: usize, gap: f32) -> f32 {
+    let cols = cols.max(1) as f32;
+    ((avail - gap * (cols - 1.0)) / cols).max(0.0)
+}
+
+/// Largura útil dentro de um cartão com margem horizontal `margin_x` e fio de
+/// 1 px em cada lado.
+pub fn card_inner_width(card_w: f32, margin_x: f32) -> f32 {
+    (card_w - margin_x * 2.0 - 2.0).max(0.0)
+}
 
 pub const FERRUGEM: Color32 = Color32::from_rgb(0xB4, 0x7C, 0x53);
 pub const ARDOSIA: Color32 = Color32::from_rgb(0x57, 0x56, 0x6F);
@@ -457,5 +600,35 @@ pub fn open_link_button(ui: &mut Ui, text: &str, p: Palette, out: &mut Vec<FilmO
         if mini_action(ui, icons::EXTERNAL_LINK, "abrir", "abrir no navegador", p).clicked() {
             out.push(FilmOut::OpenUrl(url));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grids_stay_at_two_columns_and_fit_the_width() {
+        assert_eq!(checklist_cols(519.0), 1);
+        assert_eq!(checklist_cols(520.0), 2);
+        assert_eq!(checklist_cols(1040.0), 2);
+        assert_eq!(binder_cols(559.0), 1);
+        assert_eq!(binder_cols(560.0), 2);
+        assert_eq!(binder_cols(1040.0), 2);
+        for avail in [280.0, 420.0, 500.0, 520.0, 560.0, 752.0, 1040.0] {
+            for cols in [checklist_cols(avail), binder_cols(avail)] {
+                assert!((1..=2).contains(&cols));
+                let cell = grid_cell_width(avail, cols, 12.0);
+                let total = cell * cols as f32 + 12.0 * (cols.saturating_sub(1)) as f32;
+                assert!(cell > 0.0);
+                assert!(total <= avail + 0.01, "grid overflow: {total} > {avail}");
+            }
+        }
+    }
+
+    #[test]
+    fn card_inner_width_discounts_margins_and_stroke() {
+        assert!((card_inner_width(352.0, 12.0) - 326.0).abs() < 0.01);
+        assert_eq!(card_inner_width(10.0, 12.0), 0.0);
     }
 }

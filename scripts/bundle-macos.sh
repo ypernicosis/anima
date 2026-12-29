@@ -4,10 +4,12 @@
 # same geometry as the mark; if cairosvg is unavailable the app still builds,
 # just without the custom icon.
 #
-#   sh scripts/bundle-macos.sh [--install] [--skip-build]
+#   sh scripts/bundle-macos.sh [--install] [--skip-build] [--zip <arquivo>]
 #
 # --skip-build reuses the release binaries already compiled (used by the
 # updater after it ran the three cargo builds itself, so they don't run twice).
+# --zip packs the signed dist/anima.app (anima + ateliet + techne) with
+# `ditto -c -k --keepParent`; relative paths are relative to the repo root.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -15,11 +17,22 @@ cd "$ROOT"
 
 INSTALL=0
 SKIP_BUILD=0
-for arg in "$@"; do
-  case "$arg" in
-    --install) INSTALL=1 ;;
-    --skip-build) SKIP_BUILD=1 ;;
-    *) echo "anima: opção desconhecida: $arg" >&2; exit 2 ;;
+ZIP=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --install) INSTALL=1; shift ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    --zip)
+      [ $# -ge 2 ] || { echo "anima: --zip precisa de um arquivo" >&2; exit 2; }
+      ZIP=$2
+      shift 2
+      ;;
+    --zip=*)
+      ZIP=${1#--zip=}
+      [ -n "$ZIP" ] || { echo "anima: --zip precisa de um arquivo" >&2; exit 2; }
+      shift
+      ;;
+    *) echo "anima: opção desconhecida: $1" >&2; exit 2 ;;
   esac
 done
 
@@ -108,6 +121,18 @@ fi
 
 codesign --force --deep -s - "$APP" >/dev/null 2>&1 || exit 1
 codesign --verify --deep --strict "$APP" || exit 1
+
+if [ -n "$ZIP" ]; then
+  case "$ZIP" in
+    /*) ZIP_PATH="$ZIP" ;;
+    *) ZIP_PATH="$ROOT/$ZIP" ;;
+  esac
+  mkdir -p "$(dirname -- "$ZIP_PATH")"
+  rm -f "$ZIP_PATH"
+  ditto -c -k --keepParent "$APP" "$ZIP_PATH"
+  test -s "$ZIP_PATH" || { echo "anima: não consegui gerar $ZIP_PATH" >&2; exit 1; }
+  echo "pacote: $ZIP_PATH (anima.app com anima, ateliet e techne)"
+fi
 
 if [ "$INSTALL" -eq 1 ]; then
   rm -rf "/Applications/anima.app"

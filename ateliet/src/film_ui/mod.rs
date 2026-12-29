@@ -13,7 +13,7 @@ pub(super) mod widgets;
 use crate::film_mode::{ConfirmAction, FilmMode, FilmOut, Section};
 use crate::icons;
 use crate::kit;
-use crate::theme::Palette;
+use crate::theme::{mix, Palette};
 use crate::vault::Vault;
 use ateliet_core::datefmt::{self, Locale};
 use ateliet_core::film::FilmProject;
@@ -35,6 +35,18 @@ impl FilmMode {
         locale: &str,
     ) -> Vec<FilmOut> {
         let mut out: Vec<FilmOut> = Vec::new();
+        // Sobre wallpaper, o texto secundário ganha um passo de tinta para
+        // continuar legível sobre os véus dos painéis.
+        let mut p = p;
+        if p.wallpaper {
+            let ink = if p.dark {
+                egui::Color32::from_rgb(0xf2, 0xf2, 0xef)
+            } else {
+                egui::Color32::from_rgb(0x10, 0x10, 0x18)
+            };
+            p.muted = mix(p.muted, ink, 0.24);
+            p.faint = p.muted;
+        }
         if !self.loaded || self.root.as_deref() != Some(vault.root.as_path()) {
             let keep_section = self.section;
             self.reload(vault);
@@ -140,6 +152,7 @@ impl FilmMode {
                     }),
             )
             .show(ui, |ui| {
+                w::header_backdrop(ui, p);
                 let clip = ui.clip_rect();
                 ui.painter().hline(
                     clip.x_range(),
@@ -429,6 +442,7 @@ impl FilmMode {
         // projeto inexistente: estado vazio global
         if project.is_none() {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(page_fill)).show(ui, |ui| {
+                w::page_backdrop(ui, p);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let max_w = 760.0;
                     let avail = ui.available_width();
@@ -460,9 +474,15 @@ impl FilmMode {
 
         // índice lateral de documentos (some em janelas estreitas; o
         // seletor da barra superior assume)
+        let show_inspector = self.show_inspector;
+        // com os dois painéis abertos em janelas médias, estreita um pouco
+        // cada um para a área central respirar
+        let both_sides = rail_visible && show_inspector;
+        let rail_w = if both_sides && width < 1200.0 { 188.0 } else { 208.0 };
+        let inspector_w = if both_sides && width < 1200.0 { 300.0 } else { 326.0 };
         if rail_visible {
             egui::Panel::left("film-rail")
-                .exact_size(208.0)
+                .exact_size(rail_w)
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(
@@ -474,6 +494,7 @@ impl FilmMode {
                     }),
                 )
                 .show(ui, |ui| {
+                    w::rail_backdrop(ui, p);
                     let clip = ui.clip_rect();
                     ui.painter().vline(
                         clip.right() - 0.5,
@@ -486,10 +507,9 @@ impl FilmMode {
 
         // inspetor contextual (em janelas estreitas vira o único editor; não
         // o escondemos abaixo de um breakpoint)
-        let show_inspector = self.show_inspector;
         if show_inspector {
             egui::Panel::right("film-inspector")
-                .exact_size(326.0)
+                .exact_size(inspector_w)
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin {
@@ -499,6 +519,7 @@ impl FilmMode {
                     bottom: 12,
                 }))
                 .show(ui, |ui| {
+                    w::inspector_backdrop(ui, p);
                     let clip = ui.clip_rect();
                     ui.painter().vline(
                         clip.left() + 0.5,
@@ -580,6 +601,7 @@ impl FilmMode {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(page_fill))
             .show(ui, |ui| {
+                w::page_backdrop(ui, p);
                 let salt = format!(
                     "film:{}:{:?}",
                     project.as_ref().map(|p| p.id.as_str()).unwrap_or(""),
@@ -598,10 +620,15 @@ impl FilmMode {
                             Section::Budget | Section::Equipment => 1160.0,
                             _ => 1080.0,
                         };
-                        let margin = if avail < 900.0 { 20.0 } else { 34.0 };
-                        let w_avail = (avail - margin * 2.0).max(280.0);
-                        let cw = w_avail.min(max_w);
-                        let side = ((avail - cw) / 2.0).max(margin);
+                        let margin = if avail < 720.0 {
+                            14.0
+                        } else if avail < 1100.0 {
+                            22.0
+                        } else {
+                            34.0
+                        };
+                        let cw = (avail - margin * 2.0).max(120.0).min(max_w);
+                        let side = ((avail - cw) * 0.5).max(0.0);
                         ui.horizontal_top(|ui| {
                             ui.add_space(side);
                             ui.vertical(|ui| {

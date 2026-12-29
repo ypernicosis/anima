@@ -964,6 +964,289 @@ fn continue_pula_o_arquivo_apagado_e_abre_o_anterior() {
 }
 
 #[test]
+fn ajuda_mostra_update_da_suite() {
+    let out = anima().arg("--help").output().expect("roda anima --help");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    for needle in ["--update", "--update-status", "suíte inteira"] {
+        assert!(text.contains(needle), "faltou {needle}: {text}");
+    }
+}
+
+#[test]
+fn update_status_sem_manifesto_e_idle_sem_erro() {
+    let home = Home::new("update-status-vazio");
+    let dir = home.dir.join("update-vazio");
+    let out = home
+        .animate()
+        .env("ANIMA_UPDATE_DIR", &dir)
+        .arg("--update-status")
+        .output()
+        .expect("roda anima --update-status");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let status: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert_eq!(status["available"], false, "{status}");
+    assert_eq!(status["source"], "sem manifesto assinado");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn bin_exec(path: &std::path::Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn empacotar_suite(dir: &std::path::Path, nome: &str, bins: &[&str]) -> std::path::PathBuf {
+    let app = dir.join("build").join("anima.app");
+    let macos = app.join("Contents").join("MacOS");
+    let _ = std::fs::remove_dir_all(dir.join("build"));
+    std::fs::create_dir_all(&macos).unwrap();
+    std::fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
+    for bin in bins {
+        bin_exec(&macos.join(bin), &format!("novo {bin}"));
+    }
+    let zip = dir.join(nome);
+    let out = Command::new("ditto")
+        .args(["-c", "-k", "--keepParent"])
+        .arg(&app)
+        .arg(&zip)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "ditto: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    zip
+}
+
+#[cfg(target_os = "linux")]
+fn empacotar_suite(dir: &std::path::Path, nome: &str, bins: &[&str]) -> std::path::PathBuf {
+    let root = dir.join("build");
+    let pkg = root.join("anima-test");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&pkg).unwrap();
+    for bin in bins {
+        bin_exec(&pkg.join("bin").join(bin), &format!("novo {bin}"));
+    }
+    std::fs::write(
+        pkg.join("install.sh"),
+        "#!/bin/sh\nset -eu\nHERE=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nPREFIX=\"${PREFIX:-$HOME/.local}\"\nmkdir -p \"$PREFIX/bin\"\nfor b in anima ateliet techne; do\n  if [ -f \"$HERE/bin/$b\" ]; then install -m 0755 \"$HERE/bin/$b\" \"$PREFIX/bin/$b\"; fi\ndone\n",
+    )
+    .unwrap();
+    let archive = dir.join(nome);
+    let out = Command::new("tar")
+        .args(["-C"])
+        .arg(&root)
+        .args(["-czf"])
+        .arg(&archive)
+        .arg("anima-test")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "tar: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    archive
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn preparar_update_assinado(home: &Home, update_dir: &std::path::Path, bins: &[&str]) -> bool {
+    if !ssh_keygen_ok() {
+        eprintln!("ssh-keygen indisponível; pulando teste de atualização da suíte");
+        return false;
+    }
+    use anima_core::signed::{sha256_hex, MANIFEST_FILE, SIGNATURE_FILE};
+
+    let key = home.dir.join("release");
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "teste", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    home.write_config_both(&format!(
+        r#"{{"version":2,"theme":"dark","update_key":{:?}}}"#,
+        public.trim()
+    ));
+
+    std::fs::create_dir_all(update_dir).unwrap();
+    let work = home.dir.join("pacote");
+    std::fs::create_dir_all(&work).unwrap();
+    let nome = if cfg!(target_os = "macos") {
+        "anima-0.2.0.zip"
+    } else {
+        "anima-0.2.0-linux.tar.gz"
+    };
+    let built = empacotar_suite(&work, nome, bins);
+    let bytes = std::fs::read(&built).unwrap();
+    std::fs::write(update_dir.join(nome), &bytes).unwrap();
+    let manifest = format!(
+        r#"{{"schema":1,"version":"0.2.0","artifact":{{"name":"{nome}","sha256":"{}"}},"notes":"suíte inteira"}}"#,
+        sha256_hex(&bytes)
+    );
+    std::fs::write(update_dir.join(MANIFEST_FILE), &manifest).unwrap();
+    let status = Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-q", "-f"])
+        .arg(&key)
+        .args(["-n", "anima-update"])
+        .arg(update_dir.join(MANIFEST_FILE))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(update_dir.join(SIGNATURE_FILE).is_file());
+    true
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn falsos_git_e_cargo(home: &Home) {
+    // Se o caminho por artefato cair em git/cargo, o marcador aparece (e o
+    // comando falso falha com código 99).
+    let bin = home.dir.join(".cargo").join("bin");
+    for tool in ["cargo", "git"] {
+        bin_exec(
+            &bin.join(tool),
+            &format!("#!/bin/sh\necho {tool} >> \"$HOME/tool-called.txt\"\nexit 99\n"),
+        );
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn update_cli_instala_a_suite_inteira_por_artefato_sem_git_nem_cargo() {
+    let home = Home::new("suite-update");
+    let update_dir = home.dir.join("update");
+    if !preparar_update_assinado(&home, &update_dir, &["anima", "ateliet", "techne"]) {
+        return;
+    }
+    falsos_git_e_cargo(&home);
+
+    let mut cmd = home.animate();
+    cmd.env("ANIMA_UPDATE_DIR", &update_dir).arg("--update");
+    #[cfg(target_os = "macos")]
+    let target = {
+        let target = home.dir.join("Applications").join("anima.app");
+        std::fs::create_dir_all(target.join("Contents")).unwrap();
+        std::fs::write(target.join("Contents").join("antigo"), "velho").unwrap();
+        cmd.env("ANIMA_INSTALL_APP", &target);
+        target
+    };
+    #[cfg(target_os = "linux")]
+    let target = {
+        let prefix = home.dir.join("local");
+        std::fs::create_dir_all(&prefix).unwrap();
+        cmd.env("ANIMA_INSTALL_PREFIX", &prefix);
+        prefix
+    };
+
+    let out = cmd.output().expect("roda anima --update");
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("suíte atualizada"), "{stdout}");
+    assert!(stdout.contains("anima, ateliet e techne"), "{stdout}");
+    assert!(!stdout.contains("cargo build"), "{stdout}");
+    assert!(
+        !home.dir.join("tool-called.txt").exists(),
+        "o caminho por artefato não pode chamar git/cargo"
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        for bin in ["anima", "ateliet", "techne"] {
+            assert_eq!(
+                std::fs::read_to_string(target.join("Contents/MacOS").join(bin)).unwrap(),
+                format!("novo {bin}"),
+                "{bin} não foi instalado"
+            );
+        }
+        assert!(!target.join("Contents").join("antigo").exists());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for bin in ["anima", "ateliet", "techne"] {
+            assert_eq!(
+                std::fs::read_to_string(target.join("bin").join(bin)).unwrap(),
+                format!("novo {bin}"),
+                "{bin} não foi instalado"
+            );
+        }
+    }
+
+    // --update-status usa o mesmo manifesto assinado e a mesma chave.
+    let out = home
+        .animate()
+        .env("ANIMA_UPDATE_DIR", &update_dir)
+        .arg("--update-status")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let status: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert_eq!(status["available"], true, "{status}");
+    assert_eq!(status["latest"], "0.2.0");
+    assert_eq!(status["source"], "pacote assinado");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn update_cli_recusa_artefato_parcial_sem_tocar_nos_binarios_instalados() {
+    let home = Home::new("suite-update-parcial");
+    let update_dir = home.dir.join("update");
+    if !preparar_update_assinado(&home, &update_dir, &["anima"]) {
+        return;
+    }
+
+    let mut cmd = home.animate();
+    cmd.env("ANIMA_UPDATE_DIR", &update_dir).arg("--update");
+    #[cfg(target_os = "macos")]
+    let marker = {
+        let target = home.dir.join("Applications").join("anima.app");
+        std::fs::create_dir_all(target.join("Contents")).unwrap();
+        let marker = target.join("Contents").join("antigo");
+        std::fs::write(&marker, "velho").unwrap();
+        cmd.env("ANIMA_INSTALL_APP", &target);
+        marker
+    };
+    #[cfg(target_os = "linux")]
+    let marker = {
+        let prefix = home.dir.join("local");
+        std::fs::create_dir_all(&prefix).unwrap();
+        let marker = prefix.join("antigo");
+        std::fs::write(&marker, "velho").unwrap();
+        cmd.env("ANIMA_INSTALL_PREFIX", &prefix);
+        marker
+    };
+
+    let out = cmd.output().expect("roda anima --update");
+    assert!(!out.status.success(), "artefato parcial não pode instalar");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("pacote inválido"), "{stderr}");
+    assert!(
+        stderr.contains("ateliet") || stderr.contains("techne"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "velho");
+}
+
+#[test]
 fn config_corrompida_ou_futura_vira_bak_e_avisa_no_stderr() {
     for (tag, texto) in [
         ("corrompida", "{ nao é json"),
