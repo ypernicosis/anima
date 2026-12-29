@@ -430,6 +430,22 @@ pub fn default_update_key() -> String {
     resolve_update_key(update_key_from_config_file(&crate::Config::path()).as_deref())
 }
 
+/// O fallback `git pull` + `cargo build` só existe em builds de
+/// desenvolvimento (ou com `ANIMA_DEV_UPDATE=1`). Em release, toda versão
+/// publicada precisa trazer um artefato assinado da suíte inteira; o updater
+/// recusa `artifact: null` em vez de recompilar por 30 minutos na máquina do
+/// usuário.
+pub fn source_fallback_allowed() -> bool {
+    cfg!(debug_assertions) || std::env::var("ANIMA_DEV_UPDATE").as_deref() == Ok("1")
+}
+
+fn artifact_required_error() -> String {
+    "manifesto sem artefato: toda versão publicada precisa trazer o pacote \
+     assinado (anima, ateliet e techne); o fallback por código-fonte só existe \
+     em desenvolvimento (ANIMA_DEV_UPDATE=1)"
+        .to_string()
+}
+
 /// Porta de entrada da atualização da suíte inteira, com o destino padrão da
 /// máquina atual (`anima.app` no macOS, prefixo de instalação no Linux), a
 /// pasta `signed::manifest_dir()` e a chave efetiva (`default_update_key`).
@@ -476,6 +492,12 @@ pub fn check_signed_update(
         .map_err(|e| format!("atualização recusada: {e}"))?;
     let latest = update.manifest.version.clone();
     let artifact = update.manifest.artifact.as_ref();
+    if artifact.is_none() && !source_fallback_allowed() {
+        return Err(format!(
+            "atualização recusada: {}",
+            artifact_required_error()
+        ));
+    }
     Ok(UpdateCheck {
         available: version_newer(&latest, current_version),
         current: current_version.to_string(),
@@ -595,6 +617,12 @@ fn prepare_verified_at(
             target: install_target,
         })
     } else {
+        if !source_fallback_allowed() {
+            return Err(format!(
+                "atualização recusada: {}",
+                artifact_required_error()
+            ));
+        }
         let root = root.ok_or_else(|| {
             "suíte não encontrada no disco: a atualização por código-fonte precisa do repositório; publique um artefato assinado no manifesto".to_string()
         })?;

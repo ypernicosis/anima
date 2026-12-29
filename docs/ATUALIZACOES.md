@@ -24,9 +24,13 @@ assinatura do manifesto de atualização e o hash do artefato (quando há um).
 
 - `schema` precisa ser `1`; schema desconhecido é recusado.
 - `version` é `x.y.z` com sufixo `-pre` opcional.
-- `artifact` pode ser `null` (fallback por git + cargo) ou um arquivo com nome
+- `artifact` é **obrigatório em toda versão publicada**: arquivo com nome
   simples (sem `/`, `\`, `.`/`..` ou começo com `.`), sha256 de 64 hex e,
   opcionalmente, `url` de download (`https://`, sem espaços/controle).
+  `null` existe só para desenvolvimento local: em build release
+  `prepare_verified`/`check_signed_update` recusam com
+  `"manifesto sem artefato..."` (o override de dev é `ANIMA_DEV_UPDATE=1`), e
+  `scripts/sign-update.sh` só gera manifesto sem artefato com `--dev`.
 - `manifest.json.sig` é a assinatura destacada do OpenSSH:
   `ssh-keygen -Y sign -f <chave> -n anima-update manifest.json`, sobre os
   bytes exatos do arquivo.
@@ -130,6 +134,19 @@ desenvolvimento (`artifact: null`) e ganhou incremental no launcher,
 
 ### assinando
 
+O caminho normal é `scripts/release-update.sh`, que lê a versão do
+`Cargo.toml`, gera o pacote completo (`bundle-macos.sh --zip` ou
+`bundle-linux.sh`) e assina o manifesto com o artefato — versão do binário e
+do manifesto sempre juntas:
+
+```sh
+scripts/release-update.sh --key /fora/do/repo/release \
+  --url https://exemplo.com/anima-0.2.0.zip \
+  --notes "notas da versão" --out dist/update
+```
+
+Para assinar um pacote já gerado (`--skip-build` reutiliza os binários):
+
 ```sh
 scripts/sign-update.sh keygen /fora/do/repo/release
 # cole a linha impressa (release.pub) em Config::update_key ou PINNED_UPDATE_KEY
@@ -139,12 +156,11 @@ scripts/sign-update.sh --key /fora/do/repo/release \
   --notes "notas da versão" --out dist/update
 ```
 
-O script copia o artefato para a pasta de saída, calcula o sha256
+O `sign-update.sh` copia o artefato para a pasta de saída, calcula o sha256
 (`shasum`/`sha256sum`/`openssl`), grava `url` se `--url` for passada, escreve
-`manifest.json` e assina com `ssh-keygen -Y sign -n anima-update`. No macOS,
-gere o pacote com `ditto -c -k --keepParent dist/anima.app dist/anima-0.2.0.zip`
-(depois de `make bundle`); no Linux, o `.tar.gz` do `bundle-linux.sh` já tem o
-layout com `install.sh`.
+`manifest.json` e assina com `ssh-keygen -Y sign -n anima-update`; sem
+`--artifact` ele recusa, a não ser com `--dev` (manifesto local sem artefato).
+O `bundle-macos.sh` grava a versão do `Cargo.toml` no `Info.plist` do app.
 
 ## 2. config v2 e migração
 

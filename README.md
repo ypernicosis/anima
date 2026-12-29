@@ -91,16 +91,21 @@ desenvolvimento.
 
 A pasta procurada é `~/Library/Application Support/anima/update` no macOS e
 `~/.config/anima/update` no Linux (sobrescrevível por `ANIMA_UPDATE_DIR`).
-Para gerar o pacote inteiro (já assinado ad-hoc) e assinar o manifesto:
+**Toda versão publicada precisa de artefato**: em builds release o updater
+recusa `artifact: null` com mensagem clara em vez de recompilar; o fallback
+por código só existe em desenvolvimento (`ANIMA_DEV_UPDATE=1` ou
+`sign-update.sh --dev`). Para gerar o pacote inteiro na versão do `Cargo.toml`,
+assinar e deixar o manifesto prontos numa única etapa:
 
 ```sh
-make bundle
-sh scripts/bundle-macos.sh --skip-build --zip dist/anima-0.2.0.zip
-scripts/sign-update.sh keygen /caminho/fora/do/repo/release
-scripts/sign-update.sh --key /caminho/fora/do/repo/release \
-  --version 0.2.0 --artifact dist/anima-0.2.0.zip \
+scripts/release-update.sh --key /caminho/fora/do/repo/release \
   --url https://exemplo.com/anima-0.2.0.zip --out dist/update
+# ou, depois de make bundle: adiciona --skip-build
 ```
+
+O script usa `scripts/bundle-macos.sh --zip` (ou `bundle-linux.sh`), lê a
+versão do workspace e chama `scripts/sign-update.sh` com `--artifact`; o
+manifesto e a versão do binário saem sempre alinhados.
 
 ### config v2 e migração
 

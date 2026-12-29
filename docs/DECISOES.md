@@ -127,8 +127,10 @@ montar o plano. **Quando há artefato, `update::execute` o aplica direto**
 (baixa se preciso, confere o sha256, extrai e troca o `anima.app` inteiro com
 rollback, validando `anima`, `ateliet` e `techne`) — sem git pull nem cargo;
 atualizar por qualquer um dos três apps atualiza a suíte inteira em sequência,
-e pacote parcial é recusado. O build por código-fonte é só fallback para
-`artifact: null` (desenvolvimento). A config vira v2 (v1 é migrada com
+e pacote parcial é recusado. O build por código-fonte é só fallback de
+desenvolvimento (`artifact: null` com `ANIMA_DEV_UPDATE=1`): em build release
+o updater recusa manifesto sem artefato, e `scripts/release-update.sh` gera o
+zip/tar completo já com a versão do `Cargo.toml` e o manifesto assinado. A config vira v2 (v1 é migrada com
 backup `config.json.v1.bak`) e guarda `last_file`/`recent_files` por modo e
 vault — o cartão do modo mostra `continuar: <arquivo>` e
 `--file`/`--continue` passam o arquivo como argumento posicional do modo.
