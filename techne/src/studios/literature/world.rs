@@ -213,8 +213,13 @@ impl App {
                             Ok(()) => {
                                 if let Some(ws) = st.literature.workspace.as_mut() {
                                     ws.world.entry_dirty = false;
+                                    // O códice será reconstruído com as linhas
+                                    // novas; limpa o buffer para o próximo load
+                                    // não reinserir o texto antigo na faixa nova.
                                     ws.world.codex = None;
                                     ws.world.codex_sig.clear();
+                                    ws.world.edit_key = None;
+                                    ws.world.edit_text = None;
                                     ws.world.sync_dirty();
                                 }
                             }
@@ -222,8 +227,19 @@ impl App {
                                 st.toast = Some(e);
                             }
                         }
+                    } else {
+                        st.toast = Some(format!(
+                            "Não foi possível ler a nota do verbete: {path}"
+                        ));
                     }
                 }
+            } else if st
+                .literature
+                .workspace
+                .as_ref()
+                .is_some_and(|w| w.world.entry_dirty)
+            {
+                st.toast = Some("O verbete está sem referência no códice; salve de novo após reabrir.".into());
             }
         }
         // edits to a map note
@@ -299,11 +315,15 @@ impl App {
             .as_ref()
             .is_some_and(|w| w.world.loaded);
         if !loaded {
-            let data = mu::load(&root, &home_book);
-            let mtime = std::fs::metadata(root.join(mu::path(&home_book)))
-                .and_then(|m| m.modified())
-                .ok();
-            let _ = mtime;
+            let mut data = mu::load(&root, &home_book);
+            let removed = prune_unsafe_sources(&mut data);
+            let pruned = removed > 0;
+            if pruned {
+                st.toast = Some(format!(
+                    "{} fonte(s) com caminho inseguro foram removidas do mundo.",
+                    removed
+                ));
+            }
             let wid = data["mundos"]
                 .as_array()
                 .and_then(|a| a.first())
@@ -314,8 +334,11 @@ impl App {
                 ws.world.home = Some(home_book.path.clone());
                 ws.world.world_id = wid;
                 ws.world.loaded = true;
-                ws.world.data_dirty = false;
-                ws.world.dirty = false;
+                ws.world.data_dirty = pruned;
+                ws.world.dirty = pruned;
+                if pruned {
+                    ws.world.edited = Some(Instant::now());
+                }
             }
         }
         // keep the selected world valid
@@ -499,6 +522,7 @@ impl App {
             save: false,
             select_entry: None,
         };
+        let mut switch_world: Option<String> = None;
         let mut tab = st
             .literature
             .workspace
@@ -655,6 +679,7 @@ impl App {
                         codex.as_ref().map(|c| c.as_ref()),
                         &root,
                         &mut flags.select_entry,
+                        &mut switch_world,
                         source_form,
                     );
                     world_changed = changed;
@@ -671,7 +696,28 @@ impl App {
             }
             flags.save = true;
         }
-        if world_switched {
+        if let Some(target) = switch_world {
+            // Grava o verbete/edições pendentes antes de trocar de mundo; se
+            // o save falhar, permanece no mundo atual com o buffer sujo.
+            self.letter_save_world(st);
+            let can_switch = st
+                .literature
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| !ws.world.entry_dirty);
+            if can_switch {
+                if let Some(ws) = st.literature.workspace.as_mut() {
+                    ws.world.world_id = Some(target);
+                    ws.world.sel_entry = None;
+                    ws.world.edit_key = None;
+                    ws.world.edit_text = None;
+                    ws.world.entry_dirty = false;
+                    ws.world.codex = None;
+                    ws.world.codex_sig.clear();
+                    ws.world.sync_dirty();
+                }
+            }
+        } else if world_switched {
             if let Some(ws) = st.literature.workspace.as_mut() {
                 ws.world.codex = None;
                 ws.world.codex_sig.clear();
@@ -821,9 +867,36 @@ impl App {
                     }
                     return;
                 }
+                self.letter_save_world(st);
+                if st
+                    .literature
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.world.entry_dirty)
+                {
+                    f.error = Some("salve o verbete atual antes de criar outro mundo.".into());
+                    if let Some(ws) = st.literature.workspace.as_mut() {
+                        ws.world.new_world = Some(f);
+                    }
+                    return;
+                }
+                let raw_src = f.source.trim().to_string();
+                let src = if raw_src.is_empty() {
+                    String::new()
+                } else {
+                    match super::letter_safe_rel(&raw_src) {
+                        Some(s) => s,
+                        None => {
+                            f.error = Some("Caminho da fonte inválido: use relativo dentro do cofre, sem '..' ou raiz absoluta.".into());
+                            if let Some(ws) = st.literature.workspace.as_mut() {
+                                ws.world.new_world = Some(f);
+                            }
+                            return;
+                        }
+                    }
+                };
                 let id = en::uid("w");
                 let name = f.name.trim().to_string();
-                let src = f.source.trim().to_string();
                 if let Some(ws) = st.literature.workspace.as_mut() {
                     let n = ws.world.data["mundos"]
                         .as_array()
@@ -976,14 +1049,14 @@ impl App {
                     }
                     return;
                 }
-                let path = f.path.trim().trim_matches('/').to_string();
-                if path.is_empty() {
-                    f.error = Some("Escolha uma pasta ou nota.".into());
+                let raw_path = f.path.trim().trim_matches('/').to_string();
+                let Some(path) = super::letter_safe_rel(&raw_path) else {
+                    f.error = Some("Caminho inválido: use um caminho relativo dentro do cofre, sem '..' ou raiz absoluta.".into());
                     if let Some(ws) = st.literature.workspace.as_mut() {
                         ws.world.source_form = Some(f);
                     }
                     return;
-                }
+                };
                 let folder = self
                     .vault
                     .as_ref()
@@ -1265,6 +1338,7 @@ fn world_body_ui(
     codex: Option<&Codex>,
     _root: &Path,
     pending_select: &mut Option<String>,
+    switch_to: &mut Option<String>,
     source_form: &mut Option<SourceForm>,
 ) -> (bool, bool, bool) {
     let mut changed_data = false;
@@ -1277,8 +1351,7 @@ fn world_body_ui(
         for (id, name, color) in worlds {
             let on = world_id.as_deref() == Some(id.as_str());
             if trama_chip(ui, name, color, on, p).clicked() && !on {
-                *world_id = Some(id.clone());
-                pending_select_clear(sel_entry, edit_key, edit_text, entry_dirty);
+                *switch_to = Some(id.clone());
                 switched = true;
             }
         }
@@ -1533,16 +1606,23 @@ fn world_body_ui(
     (changed_data, false, text_changed)
 }
 
-fn pending_select_clear(
-    sel_entry: &mut Option<String>,
-    edit_key: &mut Option<String>,
-    edit_text: &mut Option<String>,
-    entry_dirty: &mut bool,
-) {
-    *sel_entry = None;
-    *edit_key = None;
-    *edit_text = None;
-    *entry_dirty = false;
+/// Remove fontes com caminho fora do cofre que possam ter vindo de um
+/// `Mundo.md` antigo/manual. Devolve quantas foram removidas.
+fn prune_unsafe_sources(data: &mut Json) -> usize {
+    let mut removed = 0usize;
+    if let Some(mundos) = data["mundos"].as_array_mut() {
+        for w in mundos {
+            if let Some(fontes) = w["fontes"].as_array_mut() {
+                let before = fontes.len();
+                fontes.retain(|f| {
+                    let p = f["caminho"].as_str().unwrap_or("");
+                    super::letter_safe_rel(p).is_some()
+                });
+                removed += before.saturating_sub(fontes.len());
+            }
+        }
+    }
+    removed
 }
 
 fn trama_chip(

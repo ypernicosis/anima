@@ -204,11 +204,7 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(10.0);
             if icon_button(ui, icons::GRID_2X2, "Techne: os cinco estúdios (⌘⇧E)", app.studio.is_some(), p).clicked() {
                 if app.studio.is_some() {
-                    if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
-                        if let Some(st) = app.studio.as_mut() {
-                            st.save(&root);
-                        }
-                    }
+                    app.flush_studio();
                     app.studio = None;
                 } else {
                     app.enter_studio();
@@ -1999,13 +1995,14 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                                 });
                             });
                             // the library the setting points at (image mode may not have loaded it yet)
-                            let in_use = match shared.trim() {
-                                "" => None,
-                                "auto" => app.images.shared.clone(),
-                                path => Some(techne_core::pictogrep::Home::new(std::path::PathBuf::from(path))).filter(|h| h.root.is_dir()),
+                            let in_use = if shared.trim() == "auto" {
+                                app.images.shared.clone()
+                            } else {
+                                techne_core::pictogrep::resolve_setting(&shared)
                             };
                             match &in_use {
                                 Some(h) => ui.label(RichText::new(format!("Em uso: {}{}", h.root.display(), if techne_core::pictogrep::is_running(h) { " (o Pictogrep está aberto)" } else { "" })).size(11.5).color(p.faint)),
+                                None if !shared.trim().is_empty() && shared.trim() != "auto" => ui.label(RichText::new(format!("Pasta não encontrada: {}", shared.trim())).size(11.5).color(p.accent_strong)),
                                 None => ui.label(RichText::new("Nenhuma biblioteca compartilhada em uso.").size(11.5).color(p.faint)),
                             };
                             ui.add_space(6.0);

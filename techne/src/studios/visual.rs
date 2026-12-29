@@ -112,10 +112,29 @@ impl Visual {
     }
 }
 
+impl Studio {
+    /// O Visual Studio está na pintura com o palco imersivo/tela cheia?
+    pub(crate) fn paint_immersive(&self) -> bool {
+        self.kind == crate::studios::Kind::Visual
+            && self.visual.tab == Tab::Paint
+            && self
+                .visual
+                .board
+                .as_ref()
+                .is_some_and(crate::board_ui::BoardEditor::immersive)
+    }
+}
+
 impl App {
     /// The visual studio screen. Returns false when the studio should close.
     pub(crate) fn visual_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
         let p = self.palette;
+        if st.paint_immersive() {
+            // Modo imersivo/tela cheia: o App já escondeu folha, header,
+            // dock e margem nativa; aqui só o canvas (e a barra fina do foco).
+            self.visual_paint(st, ui);
+            return true;
+        }
         let act = header(self, st, ui, "visual studio", "");
         let root = self.vault.as_ref().map(|v| v.root.clone());
 
@@ -275,6 +294,18 @@ impl App {
                     && kit::quiet(ui, Some(icons::MAXIMIZE_2), "abrir em aba", p).clicked()
                 {
                     open_tab = true;
+                }
+                if st.visual.tab == Tab::Paint
+                    && st.visual.board.is_some()
+                    && kit::quiet(ui, Some(icons::FULLSCREEN), "tela cheia", p)
+                        .on_hover_text("Modo imersivo em tela cheia (F11)")
+                        .clicked()
+                {
+                    if let Some(b) = st.visual.board.as_mut() {
+                        b.enter_immersive();
+                    }
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
                 }
                 if let Some(t) = st.visual.tool {
                     if kit::quiet(ui, Some(icons::ARROW_LEFT), "voltar", p)

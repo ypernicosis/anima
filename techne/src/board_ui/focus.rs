@@ -357,7 +357,7 @@ impl BoardEditor {
                         }
                     });
                     let fs = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    if kit::icon_button(ui, icons::MAXIMIZE_2, "Tela cheia do sistema", fs, p).clicked() {
+                    if kit::icon_button(ui, icons::MAXIMIZE_2, "Tela cheia do sistema (F11)", fs, p).clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
                     }
                     if kit::icon_button(ui, icons::X, "Sair do modo foco (Esc ou Tab)", false, p).clicked() {

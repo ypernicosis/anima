@@ -672,6 +672,7 @@ pub fn header(
         let blocked = model_numbers
             || st.new_work.is_some()
             || st.pending_asset.is_some()
+            || st.literature.dialog.is_some()
             || ui.ctx().any_popup_open()
             || ui.ctx().egui_wants_keyboard_input();
         if !blocked {

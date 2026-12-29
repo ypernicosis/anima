@@ -505,9 +505,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         Cmd::ImageMode => app.enter_visual_references(),
         Cmd::Studio => {
             if app.studio.is_some() {
-                if let (Some(st), Some(root)) = (app.studio.as_mut(), app.vault.as_ref().map(|v| v.root.clone())) {
-                    st.save(&root);
-                }
+                app.flush_studio();
                 app.studio = None;
             } else {
                 app.enter_studio();
@@ -519,6 +517,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         Cmd::StudioAudio => app.enter_studio_kind(crate::studios::Kind::Audio),
         Cmd::StudioDev => app.enter_studio_kind(crate::studios::Kind::Dev),
         Cmd::JournalMode => {
+            app.flush_studio();
             app.studio = None;
             app.journal_mode = !app.journal_mode;
             app.images_mode = false;
@@ -547,6 +546,10 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
         }
         Cmd::ChangeVault => {
             app.save_all();
+            app.flush_studio();
+            if let Some(sc) = app.sc.as_mut() {
+                sc.settings.save();
+            }
             app.vault = None;
             app.tabs.clear();
         }
@@ -557,6 +560,28 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
 pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     // a shortcut being recorded in the settings takes the keys
     if ctx.data(|d| d.get_temp::<String>(egui::Id::unique("hotkey-capture")).is_some()) {
+        return;
+    }
+    // Com um estúdio aberto, o teclado pertence ao estúdio (⌘S salva o
+    // capítulo, ⌘P/⌘F etc. são do letter/visual/dev). Só os atalhos globais
+    // seguros — sair dos estúdios (⌘⇧E) e configurações (⌘,) — passam por aqui.
+    if app.studio.is_some() {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma))
+        }) {
+            app.settings_open = !app.settings_open;
+            return;
+        }
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                Key::E,
+            ))
+        }) {
+            app.flush_studio();
+            app.studio = None;
+            return;
+        }
         return;
     }
     if app.palette_ui.is_some() || app.ask.is_some() || app.templater.current.is_some() {

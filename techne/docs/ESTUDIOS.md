@@ -736,6 +736,12 @@ Jogo 3D e sem uma aba/divisão fixa no topo.
 
 ### IDE × Zed
 
+A área IDE aparece na interface como **techne IDE** (o identificador interno
+continua `Mode::Ide` / `dev.json` `"ide"`, e as chaves antigas `"código"`,
+`"code"` e `"zed"` seguem aceitas). O estudo de Zed e Neovim que orienta a
+evolução (P0/P1, modelo de buffers, keymap, busca/LSP assíncronos, sessão e
+terminal) está em [TECHNE_IDE.md](TECHNE_IDE.md).
+
 `src/studios/dev/text.rs` guarda os buffers e o tokenizador. A árvore de
 arquivos abre e fecha pastas, as abas mostram o buffer ativo, os breadcrumbs
 mostram o caminho, o editor tem números de linha, gutter de modificação e

@@ -60,15 +60,19 @@ impl Default for LayoutState {
 }
 
 fn apply_style(cfg: &mut Json, set: &Json) {
+    // Cada preset parte do layout padrão para não herdar chaves ausentes de um
+    // preset anterior (ex.: HQ -> Romance clássico).
+    let mut next = (*book::DEFAULT_LAYOUT).clone();
     for (k, v) in set.as_object().into_iter().flatten() {
         if k == "margens" {
             for (a, b) in v.as_object().into_iter().flatten() {
-                cfg["margens"][a] = b.clone();
+                next["margens"][a] = b.clone();
             }
         } else {
-            cfg[k] = v.clone();
+            next[k] = v.clone();
         }
     }
+    *cfg = next;
 }
 
 fn matches_style(cfg: &Json, set: &Json) -> bool {
@@ -87,29 +91,39 @@ fn matches_style(cfg: &Json, set: &Json) -> bool {
 }
 
 impl App {
-    pub(super) fn letter_save_layout(&mut self, st: &mut Studio) {
-        let (book, cfg) = {
+    pub(super) fn letter_save_layout(&mut self, st: &mut Studio) -> bool {
+        let (book_path, cfg) = {
             let Some(ws) = st.literature.workspace.as_ref() else {
-                return;
+                return true;
             };
             if !ws.layout.dirty {
-                return;
+                return true;
             }
             (ws.book.clone(), ws.layout.cfg.clone())
         };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            st.toast = Some("Cofre fechado: não foi possível salvar a diagramação.".into());
+            return false;
+        };
+        let orig = match std::fs::read_to_string(root.join(&book_path)) {
+            Ok(t) => t,
+            Err(e) => {
+                st.toast = Some(format!("Não foi possível ler o livro para salvar a diagramação: {e}"));
+                return false;
+            }
+        };
         let diff = book::layout_diff(&cfg);
-        self.edit_file(&book, |t| {
-            techne_core::scriptorium::set_frontmatter(t, "diagramacao", Some(&diff))
-        });
+        let text = techne_core::scriptorium::set_frontmatter(&orig, "diagramacao", Some(&diff));
+        if let Err(e) = self.letter_write(&book_path, &text) {
+            st.toast = Some(e);
+            return false;
+        }
         if let Some(ws) = st.literature.workspace.as_mut() {
-            if ws.book == book {
+            if ws.book == book_path {
                 ws.layout.dirty = false;
             }
         }
-        // refresh the book page so the cache recomputes if needed
-        if let Some(v) = self.vault.as_mut() {
-            v.rescan();
-        }
+        true
     }
 
     pub(super) fn layout_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
@@ -120,10 +134,11 @@ impl App {
             };
             ws.book.clone()
         };
-        let Some((b, _)) = self.letter_book(&book) else {
+        let Some((b, stats)) = self.letter_book(&book) else {
             ui.label("Livro não encontrado.");
             return;
         };
+        let content_sig = format!("{}|{}", stats.words, stats.chapters);
         let need_load = {
             let Some(ws) = st.literature.workspace.as_ref() else {
                 return;
@@ -544,7 +559,11 @@ impl App {
 
                 // ── real page preview ──────────────────────────────────────
                 ui.vertical(|ui| {
-                    let key = format!("{}|{}", cfg, opts.typography);
+                    let key = format!("{}|{}|{}", cfg, opts.typography, content_sig);
+                    let matching_now = tex.as_ref().is_some_and(|(k, _, _)| k == &key);
+                    if !matching_now && job.is_none() && want.is_none() {
+                        *want = Some(Instant::now());
+                    }
                     let want_spawn = !cfg!(test)
                         && want.is_some_and(|t| t.elapsed() >= Duration::from_millis(250))
                         && job.is_none();
@@ -625,6 +644,7 @@ impl App {
                             }
                             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                                 *job = None;
+                                *want = Some(Instant::now());
                             }
                             _ => {}
                         }
@@ -716,7 +736,7 @@ impl App {
                 sc.settings.set("pageCounts", pc);
             }
         }
-        if go_export {
+        if go_export && self.letter_save_layout(st) {
             if let Some(ws) = st.literature.workspace.as_mut() {
                 ws.tool = super::BookTool::Export;
             }

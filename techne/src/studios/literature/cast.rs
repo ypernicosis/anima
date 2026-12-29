@@ -69,12 +69,20 @@ const MAIN_ATTRS: [(&str, &str); 8] = [
 
 impl App {
     pub(super) fn letter_cast_select(&mut self, st: &mut Studio, path: &str) {
-        self.letter_save_cast(st);
+        if !self.letter_save_cast(st) {
+            return;
+        }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return;
         };
         let abs = root.join(path);
-        let text = std::fs::read_to_string(&abs).unwrap_or_default();
+        let text = match std::fs::read_to_string(&abs) {
+            Ok(t) => t,
+            Err(e) => {
+                st.toast = Some(format!("Não foi possível abrir {path}: {e}"));
+                return;
+            }
+        };
         let mtime = std::fs::metadata(&abs).and_then(|m| m.modified()).ok();
         let name = path
             .rsplit('/')
@@ -97,13 +105,13 @@ impl App {
         }
     }
 
-    pub(super) fn letter_save_cast(&mut self, st: &mut Studio) {
+    pub(super) fn letter_save_cast(&mut self, st: &mut Studio) -> bool {
         let prepared = {
             let Some(ws) = st.literature.workspace.as_ref() else {
-                return;
+                return true;
             };
             if !ws.cast.dirty {
-                return;
+                return true;
             }
             ws.cast
                 .sheet
@@ -114,7 +122,7 @@ impl App {
             if let Some(ws) = st.literature.workspace.as_mut() {
                 ws.cast.dirty = false;
             }
-            return;
+            return true;
         };
         match self.letter_write(&path, &text) {
             Ok(()) => {
@@ -129,9 +137,11 @@ impl App {
                         edit.mtime = mtime;
                     }
                 }
+                true
             }
             Err(e) => {
                 st.toast = Some(e);
+                false
             }
         }
     }
@@ -227,7 +237,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|w| w.cast.dirty);
         if due {
-            self.letter_save_cast(st);
+            let _ = self.letter_save_cast(st);
         }
         if st
             .literature

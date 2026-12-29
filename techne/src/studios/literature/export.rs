@@ -17,10 +17,10 @@ impl App {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return;
         };
-        let title = self
+        let (title, folder) = self
             .letter_book(book)
-            .map(|(b, _)| b.title)
-            .unwrap_or_else(|| book::title_from_name(book));
+            .map(|(b, _)| (b.title, b.folder))
+            .unwrap_or_else(|| (book::title_from_name(book), String::new()));
         let text = match std::fs::read_to_string(root.join(book)) {
             Ok(t) => t,
             Err(e) => {
@@ -34,12 +34,15 @@ impl App {
             json!({ "markdown": text, "source": book }),
         );
         pkg = pkg.with_source(book);
-        let out = format!("Livros/{}.ttext", techne_core::techne::slug(&title));
+        let dir = if folder.trim().is_empty() {
+            "Exportações".to_string()
+        } else {
+            format!("{}/Exportações", folder.trim_matches('/'))
+        };
+        let out = format!("{dir}/{}.ttext", techne_core::techne::slug(&title));
         match pkg.save(&root.join(&out)) {
             Ok(()) => {
-                if let Some(v) = self.vault.as_mut() {
-                    v.rescan();
-                }
+                self.letter_written(std::slice::from_ref(&out));
                 st.toast = Some(format!("Salvo em {out}"));
             }
             Err(e) => st.toast = Some(e),
@@ -51,35 +54,49 @@ impl App {
             st.toast = Some("Livro não encontrado.".into());
             return;
         };
-        let data = {
+        let chapters: Result<Vec<serde_json::Value>, String> = {
             let Some(v) = self.vault.as_ref() else { return };
-            let Ok(ix) = v.index.read() else { return };
-            let chapters = book::chapters(&ix, &b);
-            let ch: Vec<serde_json::Value> = chapters
+            let Ok(ix) = v.index.read() else {
+                st.toast = Some("Índice do cofre indisponível.".into());
+                return;
+            };
+            book::chapters(&ix, &b)
                 .iter()
                 .map(|c| {
-                    let text = std::fs::read_to_string(v.root.join(&c.path)).unwrap_or_default();
-                    json!({ "title": c.title, "path": c.path, "markdown": text })
+                    std::fs::read_to_string(v.root.join(&c.path))
+                        .map(|text| json!({ "title": c.title, "path": c.path, "markdown": text }))
+                        .map_err(|e| format!("Não foi possível ler {}: {e}", c.path))
                 })
-                .collect();
-            (b.title.clone(), b.author.clone(), ch)
+                .collect()
         };
-        let (title, author, chapters) = data;
+        let chapters = match chapters {
+            Ok(ch) => ch,
+            Err(e) => {
+                st.toast = Some(e);
+                return;
+            }
+        };
+        let title = b.title.clone();
+        let author = b.author.clone();
+        let folder = b.folder.clone();
         let mut pkg = Package::new(
             NativeKind::Book,
             &title,
             json!({ "title": title, "author": author, "chapters": chapters }),
         );
         pkg = pkg.with_source(book);
-        let out = format!("Livros/{}.tbook", techne_core::techne::slug(&title));
+        let dir = if folder.trim().is_empty() {
+            "Exportações".to_string()
+        } else {
+            format!("{}/Exportações", folder.trim_matches('/'))
+        };
+        let out = format!("{dir}/{}.tbook", techne_core::techne::slug(&title));
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return;
         };
         match pkg.save(&root.join(&out)) {
             Ok(()) => {
-                if let Some(v) = self.vault.as_mut() {
-                    v.rescan();
-                }
+                self.letter_written(std::slice::from_ref(&out));
                 st.toast = Some(format!("Livro salvo em {out}"));
             }
             Err(e) => st.toast = Some(e),
@@ -116,19 +133,50 @@ impl App {
                 })
                 .map(|text| (name.clone(), text))
         } else if ext == "ttext" || ext == "tbook" {
-            Package::load(&f).map(|pkg| {
-                let md = pkg
-                    .content
-                    .get("markdown")
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("")
-                    .to_string();
+            Package::load(&f).and_then(|pkg| {
                 let title = if pkg.manifest.title.trim().is_empty() {
                     name.clone()
                 } else {
                     pkg.manifest.title.clone()
                 };
-                (title, md)
+                let md = if ext == "tbook" {
+                    if let Some(md) = pkg.content.get("markdown").and_then(|m| m.as_str()) {
+                        md.to_string()
+                    } else {
+                        let mut parts: Vec<String> = Vec::new();
+                        for ch in pkg
+                            .content
+                            .get("chapters")
+                            .and_then(|c| c.as_array())
+                            .into_iter()
+                            .flatten()
+                        {
+                            let ctitle = ch.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                            let body = ch.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
+                            if body.trim().is_empty() {
+                                continue;
+                            }
+                            if ctitle.is_empty() {
+                                parts.push(body.to_string());
+                            } else {
+                                parts.push(format!("## {ctitle}\n\n{body}"));
+                            }
+                        }
+                        parts.join("\n\n")
+                    }
+                } else {
+                    pkg.content
+                        .get("markdown")
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                if md.trim().is_empty() {
+                    return Err(format!(
+                        "O pacote .{ext} não contém texto importável (nenhum capítulo ou markdown)."
+                    ));
+                }
+                Ok((title, md))
             })
         } else {
             std::fs::read_to_string(&f)
@@ -137,10 +185,11 @@ impl App {
         };
         match loaded {
             Ok((title, md)) => {
+                let safe = techne_core::scriptorium::safe_name(&title);
                 let rel = self
                     .vault
                     .as_ref()
-                    .map(|v| v.available_path(&format!("Livros/{title}"), "md"));
+                    .map(|v| v.available_path(&format!("Livros/{safe}"), "md"));
                 let Some(rel) = rel else { return };
                 match self.letter_write(&rel, &md) {
                     Ok(()) => st.toast = Some(format!("Texto importado em {rel}")),

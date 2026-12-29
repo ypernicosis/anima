@@ -474,7 +474,8 @@ impl FilmMode {
         if export_call {
             if let Some(md) = proj.export_call_sheet_md(day_id) {
                 let safe = film::sanitize_slug(&label);
-                let name = format!("call-sheet-{safe}.md");
+                let id_safe = film::sanitize_slug(day_id);
+                let name = format!("call-sheet-{safe}-{id_safe}.md");
                 self.selected_day = Some(day_id.to_string());
                 self.export(vault, &name, &md, out);
             }
@@ -505,6 +506,9 @@ impl FilmMode {
                 p,
                 &mut close,
             );
+            if close {
+                self.show_inspector = false;
+            }
             w::body(ui, "clique no título de uma diária para editar data, chamada, locação, equipe e notas.", p);
             ui.add_space(12.0);
             if kit::primary_icon(ui, icons::PLUS, "nova diária", p).clicked() {
@@ -591,8 +595,17 @@ impl FilmMode {
             }
         }
         ui.horizontal(|ui| {
-            w::input(ui, &mut self.new_crew_ref, "nome de quem foi convocado");
-            if kit::icon_button_sized(ui, icons::PLUS, "convocar", false, p, 28.0, 14.0).clicked() {
+            let field_w = (ui.available_width() - 36.0).max(90.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.new_crew_ref)
+                    .hint_text("nome de quem foi convocado")
+                    .desired_width(field_w)
+                    .margin(egui::Margin::symmetric(8, 5)),
+            );
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if kit::icon_button_sized(ui, icons::PLUS, "convocar", false, p, 28.0, 14.0).clicked()
+                || enter
+            {
                 let name = self.new_crew_ref.trim().to_string();
                 if !name.is_empty() && !day.crew.iter().any(|c| c == &name) {
                     day.crew.push(name);
@@ -647,7 +660,13 @@ impl FilmMode {
         if kit::quiet(ui, Some(icons::DOWNLOAD), "exportar call sheet", p).clicked() {
             if let Some(md) = proj.export_call_sheet_md(&id) {
                 let safe = film::sanitize_slug(&name);
-                self.export(_vault, &format!("call-sheet-{safe}.md"), &md, out);
+                let id_safe = film::sanitize_slug(&id);
+                self.export(
+                    _vault,
+                    &format!("call-sheet-{safe}-{id_safe}.md"),
+                    &md,
+                    out,
+                );
             }
         }
         if kit::quiet(ui, Some(icons::TRASH_2), "excluir diária", p).clicked() {
@@ -936,7 +955,7 @@ fn day_timeline(
             );
             let painter = ui.painter_at(rect);
             let base_y = rect.bottom() - 34.0;
-            let top_pad = 8.0;
+            let top_pad = 22.0;
             let plot_h = (base_y - rect.top() - top_pad).max(40.0);
             // linhas de 8 h e 10 h
             for (mins, lbl, col) in [(480.0f32, "8h", w::FERRUGEM), (600.0, "10h", p.error)] {
@@ -998,7 +1017,7 @@ fn day_timeline(
                     "livre".into()
                 };
                 painter.text(
-                    egui::pos2(cx, base_y - plot_h - 10.0),
+                    egui::pos2(cx, (base_y - plot_h - 10.0).max(rect.top() + 10.0)),
                     Align2::CENTER_CENTER,
                     film::minutes_label(load.minutes),
                     FontId::monospace(10.5),

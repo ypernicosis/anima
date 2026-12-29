@@ -195,10 +195,11 @@ pub fn copy_library_ui(app: &mut App, ui: &mut egui::Ui, root: &std::path::Path,
         return rescan;
     }
     let st = crate::images_ui::ImagesState::settings(root);
-    let home = match st["shared"].as_str().unwrap_or("auto").trim() {
-        "" => None,
-        "auto" => app.images.shared.clone(),
-        path => Some(techne_core::pictogrep::Home::new(std::path::PathBuf::from(path))).filter(|h| h.root.is_dir()),
+    let setting = st["shared"].as_str().unwrap_or("auto");
+    let home = if setting.trim() == "auto" {
+        app.images.shared.clone()
+    } else {
+        techne_core::pictogrep::resolve_setting(setting)
     };
     let Some(home) = home else { return false };
     if techne_core::pictogrep::copied_from(&home).is_some() {

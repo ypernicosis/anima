@@ -14,7 +14,7 @@
 //! depender de relógio nem de ordem de hash.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
@@ -66,6 +66,37 @@ pub const LOOK_CATEGORIES: &[&str] = &[
     "figurino",
     "textura",
 ];
+
+/// Grupos sugeridos do orçamento (top sheet).
+pub const BUDGET_CATEGORIES: &[&str] = &[
+    "acima da linha",
+    "produção",
+    "pós-produção",
+    "outros",
+    "contingência",
+];
+
+/// Categorias sugeridas para a lista de equipamentos.
+pub const EQUIPMENT_CATEGORIES: &[&str] = &[
+    "câmera",
+    "lentes",
+    "luz",
+    "maquinaria",
+    "som",
+    "arte",
+    "figurino",
+    "transporte",
+    "consumíveis",
+];
+
+/// Termos padrão de um memorando de equipe (usados quando o campo está vazio).
+pub const CREW_TERMS_DEFAULT: &str = "O membro da equipe concorda em prestar os serviços descritos neste memorando nas datas e pelo valor combinados. O material e os direitos do trabalho realizado para a produção pertencem à produção, que pode usar o nome do membro nos créditos e em material de divulgação. O membro pode incluir o trabalho em portfólio após a estreia. Equipamento próprio, quando indicado, é de responsabilidade do membro, salvo acordo em contrário.";
+
+/// Termos padrão de uma autorização de imagem (talent release).
+pub const TALENT_TERMS_DEFAULT: &str = "A pessoa autoriza a produção a registrar e usar sua imagem, voz, nome e atuação neste filme e em material de divulgação (festivais, trailers, cartazes e redes sociais), em qualquer mídia e território, sem prazo determinado, podendo editar, cortar ou não usar a gravação. Se menor de idade, a autorização é assinada pelo responsável legal.";
+
+/// Termos padrão de um acordo de locação (location agreement).
+pub const LOCATION_TERMS_DEFAULT: &str = "O proprietário autoriza a produção a entrar e filmar no imóvel nas datas e horários indicados, usando apenas as áreas relacionadas. A produção pode mover objetos e vestir o espaço, devolvendo tudo em condição semelhante à encontrada e arcando com danos causados pela equipe. A produção fornece seguro quando indicado e pode exibir o imóvel no filme e em material de divulgação, sem obrigação de mostrar o endereço ou nome no filme.";
 
 fn default_schema() -> u32 {
     SCHEMA
@@ -303,11 +334,537 @@ pub struct FilmSummary {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct CrewMember {
     #[serde(default)]
+    pub id: String,
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub role: String,
     #[serde(default)]
     pub contact: String,
+    /// Cachê/valor combinado (por dia ou total, conforme `days`).
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub days: u32,
+    #[serde(default)]
+    pub start_date: String,
+    #[serde(default)]
+    pub end_date: String,
+    #[serde(default)]
+    pub duties: String,
+    #[serde(default)]
+    pub credit: String,
+    /// Equipamento próprio trazido pelo membro (texto livre).
+    #[serde(default)]
+    pub kit: String,
+    #[serde(default)]
+    pub signed: bool,
+    #[serde(default)]
+    pub signed_date: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// Um integrante do elenco e a autorização de imagem (talent release).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct CastMember {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub character: String,
+    #[serde(default)]
+    pub contact: String,
+    #[serde(default)]
+    pub agent: String,
+    #[serde(default)]
+    pub fee: f64,
+    /// Números de cena em que o personagem aparece.
+    #[serde(default)]
+    pub scenes: Vec<u32>,
+    /// Ids das diárias em que foi convocado.
+    #[serde(default)]
+    pub days: Vec<String>,
+    #[serde(default)]
+    pub minor: bool,
+    #[serde(default)]
+    pub guardian: String,
+    #[serde(default)]
+    pub release_signed: bool,
+    #[serde(default)]
+    pub release_date: String,
+    /// Termos específicos; vazio usa o texto padrão da autorização.
+    #[serde(default)]
+    pub terms: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// O acordo de locação (location agreement) de uma locação do scouting.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct LocationAgreement {
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub start_date: String,
+    #[serde(default)]
+    pub end_date: String,
+    #[serde(default)]
+    pub hours: String,
+    #[serde(default)]
+    pub fee: f64,
+    #[serde(default)]
+    pub deposit: f64,
+    #[serde(default)]
+    pub areas: String,
+    #[serde(default)]
+    pub restrictions: String,
+    #[serde(default)]
+    pub insurance: String,
+    #[serde(default)]
+    pub restoration: String,
+    #[serde(default)]
+    pub signage: String,
+    #[serde(default)]
+    pub terms: String,
+    #[serde(default)]
+    pub signed: bool,
+    #[serde(default)]
+    pub signed_date: String,
+}
+
+/// Campos extras do call sheet de uma diária.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct CallSheetInfo {
+    #[serde(default)]
+    pub version: String,
+    /// Chamada de filmagem (o `call` do ShootDay é a chamada geral).
+    #[serde(default)]
+    pub shooting_call: String,
+    #[serde(default)]
+    pub lunch: String,
+    #[serde(default)]
+    pub wrap: String,
+    #[serde(default)]
+    pub weather: String,
+    #[serde(default)]
+    pub sunrise: String,
+    #[serde(default)]
+    pub sunset: String,
+    #[serde(default)]
+    pub hospital_name: String,
+    #[serde(default)]
+    pub hospital_address: String,
+    #[serde(default)]
+    pub hospital_phone: String,
+    #[serde(default)]
+    pub emergency: String,
+    #[serde(default)]
+    pub parking: String,
+    #[serde(default)]
+    pub basecamp: String,
+    #[serde(default)]
+    pub safety: String,
+    /// Contatos-chave (direção, produção, 1º AD…) em texto livre.
+    #[serde(default)]
+    pub contacts: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl CallSheetInfo {
+    pub fn has_content(&self) -> bool {
+        [
+            &self.version,
+            &self.shooting_call,
+            &self.lunch,
+            &self.wrap,
+            &self.weather,
+            &self.sunrise,
+            &self.sunset,
+            &self.hospital_name,
+            &self.hospital_address,
+            &self.hospital_phone,
+            &self.emergency,
+            &self.parking,
+            &self.basecamp,
+            &self.safety,
+            &self.contacts,
+            &self.notes,
+        ]
+        .iter()
+        .any(|s| !s.trim().is_empty())
+    }
+}
+
+/// Uma cena do roteiro, com a decupagem (script breakdown) embutida.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct SceneBreakdown {
+    #[serde(default)]
+    pub cast: Vec<String>,
+    #[serde(default)]
+    pub props: Vec<String>,
+    #[serde(default)]
+    pub wardrobe: Vec<String>,
+    #[serde(default)]
+    pub makeup: Vec<String>,
+    #[serde(default)]
+    pub extras: Vec<String>,
+    #[serde(default)]
+    pub stunts: Vec<String>,
+    #[serde(default)]
+    pub vehicles: Vec<String>,
+    #[serde(default)]
+    pub animals: Vec<String>,
+    #[serde(default)]
+    pub sound: Vec<String>,
+    #[serde(default)]
+    pub equipment: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl SceneBreakdown {
+    /// Algum elemento ou nota preenchido? (marca a cena como iniciada)
+    pub fn has_content(&self) -> bool {
+        self.done
+            || !self.notes.trim().is_empty()
+            || [
+                &self.cast,
+                &self.props,
+                &self.wardrobe,
+                &self.makeup,
+                &self.extras,
+                &self.stunts,
+                &self.vehicles,
+                &self.animals,
+                &self.sound,
+                &self.equipment,
+            ]
+            .iter()
+            .any(|v| !v.is_empty())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScriptScene {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "one_u32")]
+    pub number: u32,
+    /// Cabeçalho da cena: `INT. COZINHA - NOITE`.
+    #[serde(default)]
+    pub heading: String,
+    #[serde(default)]
+    pub int_ext: IntExt,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub day_night: DayNight,
+    #[serde(default)]
+    pub synopsis: String,
+    /// Texto da cena (ação e diálogo, livre).
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub pages: f32,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub breakdown: SceneBreakdown,
+}
+
+impl ScriptScene {
+    pub fn new(id: impl Into<String>, number: u32) -> ScriptScene {
+        ScriptScene {
+            id: id.into(),
+            number: number.max(1),
+            heading: String::new(),
+            int_ext: IntExt::Int,
+            location: String::new(),
+            day_night: DayNight::Day,
+            synopsis: String::new(),
+            body: String::new(),
+            pages: 0.0,
+            notes: String::new(),
+            breakdown: SceneBreakdown::default(),
+        }
+    }
+}
+
+/// Roteiro: página de roteiro (texto livre) e cenas estruturadas.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct ScriptDoc {
+    #[serde(default)]
+    pub draft: String,
+    #[serde(default)]
+    pub author: String,
+    /// Roteiro integral em texto livre (opcional; as cenas ficam abaixo).
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub scenes: Vec<ScriptScene>,
+}
+
+/// Uma linha do orçamento (budget detail).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct BudgetItem {
+    #[serde(default)]
+    pub id: String,
+    /// Conta/grupo: acima da linha, produção, pós, outros…
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub qty: f64,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub rate: f64,
+    /// Duração em dias/semanas da linha (multiplica qty × rate).
+    #[serde(default)]
+    pub days: f64,
+    /// Gasto real (actual).
+    #[serde(default)]
+    pub actual: f64,
+    #[serde(default)]
+    pub paid: bool,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl BudgetItem {
+    /// Estimativa da linha: quantidade × dias × valor unitário.
+    pub fn planned(&self) -> f64 {
+        let q = if self.qty.is_finite() { self.qty.max(0.0) } else { 0.0 };
+        let d = if self.days.is_finite() { self.days.max(0.0) } else { 0.0 };
+        let r = if self.rate.is_finite() { self.rate.max(0.0) } else { 0.0 };
+        q * d * r
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct BudgetDoc {
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub items: Vec<BudgetItem>,
+    /// Reserva de contingência em porcentagem (0..=100).
+    #[serde(default)]
+    pub contingency_pct: f64,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl BudgetDoc {
+    pub fn total_planned(&self) -> f64 {
+        self.items.iter().map(BudgetItem::planned).sum()
+    }
+    pub fn total_actual(&self) -> f64 {
+        self.items
+            .iter()
+            .map(|i| if i.actual.is_finite() { i.actual.max(0.0) } else { 0.0 })
+            .sum()
+    }
+    pub fn contingency(&self) -> f64 {
+        let pct = if self.contingency_pct.is_finite() {
+            self.contingency_pct.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        self.total_planned() * pct / 100.0
+    }
+    pub fn grand_total(&self) -> f64 {
+        self.total_planned() + self.contingency()
+    }
+}
+
+/// Um item da lista de equipamentos (equipment list).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct EquipmentItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default = "one_u32")]
+    pub qty: u32,
+    /// Próprio, alugado, fornecedor ou responsável.
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub days: f64,
+    #[serde(default)]
+    pub pickup: String,
+    #[serde(default)]
+    pub return_date: String,
+    #[serde(default)]
+    pub responsible: String,
+    #[serde(default)]
+    pub packed: bool,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl EquipmentItem {
+    pub fn cost(&self) -> f64 {
+        let r = if self.rate.is_finite() { self.rate.max(0.0) } else { 0.0 };
+        let d = if self.days.is_finite() { self.days.max(0.0) } else { 0.0 };
+        self.qty as f64 * d * r
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct EquipmentDoc {
+    #[serde(default)]
+    pub items: Vec<EquipmentItem>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// Um quadro do storyboard vindo do Techne (ou desenhado no próprio filme).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StoryboardFrame {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "one_u32")]
+    pub scene: u32,
+    #[serde(default = "one_u32")]
+    pub number: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub shot_size: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub dialogue: String,
+    #[serde(default)]
+    pub camera: String,
+    #[serde(default)]
+    pub sound: String,
+    #[serde(default)]
+    pub duration_sec: f32,
+    /// PNG renderizado do quadro, relativo à raiz do cofre.
+    #[serde(default)]
+    pub image: String,
+    /// Caminho do `.storyboard` de origem no cofre.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub source_frame_id: String,
+    /// Plano da lista de planos ligado a este quadro.
+    #[serde(default)]
+    pub shot_id: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct StoryboardDoc {
+    #[serde(default)]
+    pub project_name: String,
+    /// Último `.storyboard` importado (caminho no cofre).
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub source_mtime: u64,
+    #[serde(default)]
+    pub updated: String,
+    #[serde(default)]
+    pub frames: Vec<StoryboardFrame>,
+}
+
+/// Resultado de importar um `.storyboard` do Techne.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct StoryboardImport {
+    pub frames: usize,
+    pub images: usize,
+    pub source: String,
+    pub folder: String,
+}
+
+/// Os doze documentos de produção (mais visão geral e fontes, que são apoio).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DocKind {
+    Script,
+    Breakdown,
+    Budget,
+    Lookbook,
+    Shots,
+    Storyboard,
+    Schedule,
+    CallSheet,
+    Equipment,
+    Locations,
+    Talent,
+    Crew,
+}
+
+impl DocKind {
+    pub const ALL: [DocKind; 12] = [
+        DocKind::Script,
+        DocKind::Breakdown,
+        DocKind::Lookbook,
+        DocKind::Budget,
+        DocKind::Shots,
+        DocKind::Storyboard,
+        DocKind::Schedule,
+        DocKind::Equipment,
+        DocKind::Locations,
+        DocKind::CallSheet,
+        DocKind::Talent,
+        DocKind::Crew,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DocKind::Script => "roteiro",
+            DocKind::Breakdown => "decupagem",
+            DocKind::Budget => "orçamento",
+            DocKind::Lookbook => "referências",
+            DocKind::Shots => "lista de planos",
+            DocKind::Storyboard => "storyboard",
+            DocKind::Schedule => "cronograma",
+            DocKind::CallSheet => "call sheet",
+            DocKind::Equipment => "equipamentos",
+            DocKind::Locations => "locações & acordos",
+            DocKind::Talent => "autorizações de imagem",
+            DocKind::Crew => "memorandos de equipe",
+        }
+    }
+
+    pub fn phase(self) -> &'static str {
+        match self {
+            DocKind::Script | DocKind::Breakdown | DocKind::Lookbook => "desenvolvimento",
+            DocKind::Budget
+            | DocKind::Shots
+            | DocKind::Storyboard
+            | DocKind::Schedule
+            | DocKind::Equipment
+            | DocKind::Locations => "pré-produção",
+            DocKind::CallSheet => "produção",
+            DocKind::Talent | DocKind::Crew => "elenco & jurídico",
+        }
+    }
+}
+
+/// Andamento derivado de um documento, para o índice lateral e o checklist.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocProgress {
+    pub kind: DocKind,
+    pub detail: String,
+    pub filled: usize,
+    pub total: usize,
+    /// Documento com conteúdo suficiente para seguir no fluxo.
+    pub ready: bool,
 }
 
 /// Um plano da lista de planos. A numeração (1A, 1B…) é derivada da cena e
@@ -414,6 +971,9 @@ pub struct FilmLocation {
     /// Caminhos do cofre ou URLs de referência.
     #[serde(default)]
     pub refs: Vec<String>,
+    /// Acordo de uso da locação (location agreement).
+    #[serde(default)]
+    pub agreement: LocationAgreement,
 }
 
 impl FilmLocation {
@@ -435,6 +995,7 @@ impl FilmLocation {
             rating: 0,
             status: LocationStatus::Candidate,
             refs: Vec::new(),
+            agreement: LocationAgreement::default(),
         }
     }
 }
@@ -491,6 +1052,9 @@ pub struct ShootDay {
     pub crew: Vec<String>,
     #[serde(default)]
     pub notes: String,
+    /// Dados do call sheet desta diária.
+    #[serde(default)]
+    pub call_info: CallSheetInfo,
 }
 
 impl ShootDay {
@@ -503,6 +1067,7 @@ impl ShootDay {
             location: String::new(),
             crew: Vec::new(),
             notes: String::new(),
+            call_info: CallSheetInfo::default(),
         }
     }
 }
@@ -687,6 +1252,18 @@ pub struct FilmProject {
     pub strips: Vec<Strip>,
     #[serde(default)]
     pub research: Research,
+    /// Roteiro e cenas (a decupagem fica em cada cena).
+    #[serde(default)]
+    pub script: ScriptDoc,
+    /// Orçamento detalhado (a ficha guarda o teto em `budget`).
+    #[serde(default)]
+    pub budget_doc: BudgetDoc,
+    #[serde(default)]
+    pub equipment: EquipmentDoc,
+    #[serde(default)]
+    pub cast: Vec<CastMember>,
+    #[serde(default)]
+    pub storyboard: StoryboardDoc,
 }
 
 impl FilmProject {
@@ -721,6 +1298,14 @@ impl FilmProject {
             days: Vec::new(),
             strips: Vec::new(),
             research: Research::default(),
+            script: ScriptDoc::default(),
+            budget_doc: BudgetDoc {
+                currency: "R$".into(),
+                ..BudgetDoc::default()
+            },
+            equipment: EquipmentDoc::default(),
+            cast: Vec::new(),
+            storyboard: StoryboardDoc::default(),
         }
     }
 
@@ -769,12 +1354,14 @@ impl FilmProject {
             .collect();
         let mut used: BTreeSet<String> = BTreeSet::new();
         let mut next = 1usize;
+        let mut shot_map: HashMap<String, String> = HashMap::new();
         for shot in &mut self.shots {
             shot.scene = shot.scene.max(1);
             shot.pages = clean_f32(shot.pages);
             shot.minutes = clean_f32(shot.minutes);
-            let id = shot.id.trim().to_string();
-            if id.is_empty() || !used.insert(id.clone()) {
+            let orig = shot.id.clone();
+            let id = orig.trim().to_string();
+            let new_id = if id.is_empty() || !used.insert(id.clone()) {
                 let mut cand = format!("s{next}");
                 while all.contains(&cand) || used.contains(&cand) {
                     next += 1;
@@ -782,10 +1369,13 @@ impl FilmProject {
                 }
                 next += 1;
                 used.insert(cand.clone());
-                shot.id = cand;
+                cand
             } else {
-                shot.id = id;
-            }
+                id
+            };
+            shot.id = new_id.clone();
+            shot_map.entry(orig.clone()).or_insert_with(|| new_id.clone());
+            shot_map.entry(orig.trim().to_string()).or_insert(new_id);
         }
 
         // locações
@@ -862,9 +1452,12 @@ impl FilmProject {
             .collect();
         let mut used: BTreeSet<String> = BTreeSet::new();
         let mut next = 1usize;
+        let mut day_map: HashMap<String, String> = HashMap::new();
+        let mut seen_labels: BTreeSet<String> = BTreeSet::new();
         for (i, day) in self.days.iter_mut().enumerate() {
-            let id = day.id.trim().to_string();
-            if id.is_empty() || !used.insert(id.clone()) {
+            let orig = day.id.clone();
+            let id = orig.trim().to_string();
+            let new_id = if id.is_empty() || !used.insert(id.clone()) {
                 let mut cand = format!("d{next}");
                 while all.contains(&cand) || used.contains(&cand) {
                     next += 1;
@@ -872,14 +1465,25 @@ impl FilmProject {
                 }
                 next += 1;
                 used.insert(cand.clone());
-                day.id = cand;
+                cand
             } else {
-                day.id = id;
-            }
+                id
+            };
+            day.id = new_id.clone();
+            day_map.entry(orig.clone()).or_insert_with(|| new_id.clone());
+            day_map.entry(orig.trim().to_string()).or_insert(new_id);
             day.label = day.label.trim().to_string();
             if day.label.is_empty() {
                 day.label = format!("Dia {}", i + 1);
             }
+            let base_label = day.label.clone();
+            let mut label = base_label.clone();
+            let mut k = 2usize;
+            while !seen_labels.insert(fold(&label)) {
+                label = format!("{base_label} ({k})");
+                k += 1;
+            }
+            day.label = label;
             day.crew = day
                 .crew
                 .iter()
@@ -888,11 +1492,24 @@ impl FilmProject {
                 .collect();
         }
 
-        // strips: só pares válidos, um strip por plano
+        // strips: só pares válidos, um strip por plano; os ids são remapeados
+        // quando o sanitize apara espaços ou resolve duplicatas.
         let shot_ids: BTreeSet<String> = self.shots.iter().map(|s| s.id.clone()).collect();
         let day_ids: BTreeSet<String> = self.days.iter().map(|d| d.id.clone()).collect();
         let mut seen_shots: BTreeSet<String> = BTreeSet::new();
-        self.strips.retain(|s| {
+        self.strips.retain_mut(|s| {
+            let raw_shot = s.shot_id.clone();
+            let raw_day = s.day_id.clone();
+            s.shot_id = shot_map
+                .get(&raw_shot)
+                .or_else(|| shot_map.get(raw_shot.trim()))
+                .cloned()
+                .unwrap_or_else(|| raw_shot.trim().to_string());
+            s.day_id = day_map
+                .get(&raw_day)
+                .or_else(|| day_map.get(raw_day.trim()))
+                .cloned()
+                .unwrap_or_else(|| raw_day.trim().to_string());
             shot_ids.contains(&s.shot_id)
                 && day_ids.contains(&s.day_id)
                 && seen_shots.insert(s.shot_id.clone())
@@ -925,6 +1542,293 @@ impl FilmProject {
             }
             link.title = link.title.trim().to_string();
             link.url = link.url.trim().to_string();
+        }
+
+        // equipe: ids estáveis para os memorandos (crew deal memos)
+        let all: BTreeSet<String> = self
+            .crew
+            .iter()
+            .map(|m| m.id.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut next = 1usize;
+        for member in &mut self.crew {
+            let id = member.id.trim().to_string();
+            if id.is_empty() || !used.insert(id.clone()) {
+                let mut cand = format!("m{next}");
+                while all.contains(&cand) || used.contains(&cand) {
+                    next += 1;
+                    cand = format!("m{next}");
+                }
+                next += 1;
+                used.insert(cand.clone());
+                member.id = cand;
+            } else {
+                member.id = id;
+            }
+            member.name = member.name.trim().to_string();
+            member.role = member.role.trim().to_string();
+            member.contact = member.contact.trim().to_string();
+            member.rate = clean_f64(member.rate);
+            member.start_date = member.start_date.trim().to_string();
+            member.end_date = member.end_date.trim().to_string();
+            member.signed_date = member.signed_date.trim().to_string();
+            member.duties = member.duties.trim().to_string();
+            member.credit = member.credit.trim().to_string();
+            member.kit = member.kit.trim().to_string();
+            member.notes = member.notes.trim().to_string();
+        }
+
+        // roteiro e decupagem por cena
+        let all: BTreeSet<String> = self
+            .script
+            .scenes
+            .iter()
+            .map(|s| s.id.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut next = 1usize;
+        for (i, scene) in self.script.scenes.iter_mut().enumerate() {
+            let id = scene.id.trim().to_string();
+            if id.is_empty() || !used.insert(id.clone()) {
+                let mut cand = format!("sc{next}");
+                while all.contains(&cand) || used.contains(&cand) {
+                    next += 1;
+                    cand = format!("sc{next}");
+                }
+                next += 1;
+                used.insert(cand.clone());
+                scene.id = cand;
+            } else {
+                scene.id = id;
+            }
+            if scene.number == 0 {
+                scene.number = (i + 1) as u32;
+            }
+            scene.heading = scene.heading.trim().to_string();
+            scene.location = scene.location.trim().to_string();
+            scene.synopsis = scene.synopsis.trim().to_string();
+            scene.notes = scene.notes.trim().to_string();
+            scene.pages = clean_f32(scene.pages);
+            let b = &mut scene.breakdown;
+            b.cast = dedup_trim(&b.cast);
+            b.props = dedup_trim(&b.props);
+            b.wardrobe = dedup_trim(&b.wardrobe);
+            b.makeup = dedup_trim(&b.makeup);
+            b.extras = dedup_trim(&b.extras);
+            b.stunts = dedup_trim(&b.stunts);
+            b.vehicles = dedup_trim(&b.vehicles);
+            b.animals = dedup_trim(&b.animals);
+            b.sound = dedup_trim(&b.sound);
+            b.equipment = dedup_trim(&b.equipment);
+            b.notes = b.notes.trim().to_string();
+        }
+        self.script.draft = self.script.draft.trim().to_string();
+        self.script.author = self.script.author.trim().to_string();
+
+        // orçamento
+        self.budget_doc.currency = self.budget_doc.currency.trim().to_string();
+        if self.budget_doc.currency.is_empty() {
+            self.budget_doc.currency = "R$".into();
+        }
+        self.budget_doc.contingency_pct = if self.budget_doc.contingency_pct.is_finite() {
+            self.budget_doc.contingency_pct.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        self.budget_doc.notes = self.budget_doc.notes.trim().to_string();
+        let all: BTreeSet<String> = self
+            .budget_doc
+            .items
+            .iter()
+            .map(|i| i.id.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut next = 1usize;
+        for item in &mut self.budget_doc.items {
+            let id = item.id.trim().to_string();
+            if id.is_empty() || !used.insert(id.clone()) {
+                let mut cand = format!("b{next}");
+                while all.contains(&cand) || used.contains(&cand) {
+                    next += 1;
+                    cand = format!("b{next}");
+                }
+                next += 1;
+                used.insert(cand.clone());
+                item.id = cand;
+            } else {
+                item.id = id;
+            }
+            item.category = item.category.trim().to_string();
+            item.description = item.description.trim().to_string();
+            item.unit = item.unit.trim().to_string();
+            item.notes = item.notes.trim().to_string();
+            item.qty = clean_f64(item.qty);
+            item.rate = clean_f64(item.rate);
+            item.days = clean_f64(item.days);
+            item.actual = clean_f64(item.actual);
+        }
+
+        // equipamentos
+        self.equipment.notes = self.equipment.notes.trim().to_string();
+        let all: BTreeSet<String> = self
+            .equipment
+            .items
+            .iter()
+            .map(|i| i.id.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut next = 1usize;
+        for item in &mut self.equipment.items {
+            let id = item.id.trim().to_string();
+            if id.is_empty() || !used.insert(id.clone()) {
+                let mut cand = format!("e{next}");
+                while all.contains(&cand) || used.contains(&cand) {
+                    next += 1;
+                    cand = format!("e{next}");
+                }
+                next += 1;
+                used.insert(cand.clone());
+                item.id = cand;
+            } else {
+                item.id = id;
+            }
+            item.name = item.name.trim().to_string();
+            item.category = item.category.trim().to_string();
+            item.owner = item.owner.trim().to_string();
+            item.pickup = item.pickup.trim().to_string();
+            item.return_date = item.return_date.trim().to_string();
+            item.responsible = item.responsible.trim().to_string();
+            item.notes = item.notes.trim().to_string();
+            item.qty = item.qty.min(1_000_000);
+            item.rate = clean_f64(item.rate);
+            item.days = clean_f64(item.days);
+        }
+
+        // elenco e autorizações
+        let scene_nums: BTreeSet<u32> = self
+            .script
+            .scenes
+            .iter()
+            .map(|s| s.number)
+            .chain(self.shots.iter().map(|s| s.scene))
+            .collect();
+        let day_ids: BTreeSet<String> = self.days.iter().map(|d| d.id.clone()).collect();
+        let all: BTreeSet<String> = self
+            .cast
+            .iter()
+            .map(|c| c.id.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut next = 1usize;
+        for member in &mut self.cast {
+            let id = member.id.trim().to_string();
+            if id.is_empty() || !used.insert(id.clone()) {
+                let mut cand = format!("a{next}");
+                while all.contains(&cand) || used.contains(&cand) {
+                    next += 1;
+                    cand = format!("a{next}");
+                }
+                next += 1;
+                used.insert(cand.clone());
+                member.id = cand;
+            } else {
+                member.id = id;
+            }
+            member.name = member.name.trim().to_string();
+            member.character = member.character.trim().to_string();
+            member.contact = member.contact.trim().to_string();
+            member.agent = member.agent.trim().to_string();
+            member.fee = clean_f64(member.fee);
+            member.guardian = member.guardian.trim().to_string();
+            member.release_date = member.release_date.trim().to_string();
+            member.notes = member.notes.trim().to_string();
+            member.scenes.sort_unstable();
+            member.scenes.dedup();
+            if !scene_nums.is_empty() {
+                member.scenes.retain(|n| scene_nums.contains(n));
+            }
+            member.days.retain(|d| day_ids.contains(d));
+            member.days.sort();
+            member.days.dedup();
+        }
+
+        // acordos de locação
+        for loc in &mut self.locations {
+            let a = &mut loc.agreement;
+            a.owner = a.owner.trim().to_string();
+            a.start_date = a.start_date.trim().to_string();
+            a.end_date = a.end_date.trim().to_string();
+            a.hours = a.hours.trim().to_string();
+            a.areas = a.areas.trim().to_string();
+            a.restrictions = a.restrictions.trim().to_string();
+            a.insurance = a.insurance.trim().to_string();
+            a.restoration = a.restoration.trim().to_string();
+            a.signage = a.signage.trim().to_string();
+            a.terms = a.terms.trim().to_string();
+            a.signed_date = a.signed_date.trim().to_string();
+            a.fee = clean_f64(a.fee);
+            a.deposit = clean_f64(a.deposit);
+        }
+
+        // storyboard
+        let shot_ids: BTreeSet<String> = self.shots.iter().map(|s| s.id.clone()).collect();
+        self.storyboard.project_name = self.storyboard.project_name.trim().to_string();
+        self.storyboard.source = self.storyboard.source.trim().to_string();
+        self.storyboard.updated = self.storyboard.updated.trim().to_string();
+        let all: BTreeSet<String> = self
+            .storyboard
+            .frames
+            .iter()
+            .map(|f| f.id.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut used: BTreeSet<String> = BTreeSet::new();
+        let mut next = 1usize;
+        for (i, frame) in self.storyboard.frames.iter_mut().enumerate() {
+            let id = frame.id.trim().to_string();
+            if id.is_empty() || !used.insert(id.clone()) {
+                let mut cand = format!("sb{next}");
+                while all.contains(&cand) || used.contains(&cand) {
+                    next += 1;
+                    cand = format!("sb{next}");
+                }
+                next += 1;
+                used.insert(cand.clone());
+                frame.id = cand;
+            } else {
+                frame.id = id;
+            }
+            frame.scene = frame.scene.max(1);
+            if frame.number == 0 {
+                frame.number = (i + 1) as u32;
+            }
+            frame.name = frame.name.trim().to_string();
+            frame.shot_size = frame.shot_size.trim().to_string();
+            frame.description = frame.description.trim().to_string();
+            frame.dialogue = frame.dialogue.trim().to_string();
+            frame.camera = frame.camera.trim().to_string();
+            frame.sound = frame.sound.trim().to_string();
+            frame.notes = frame.notes.trim().to_string();
+            frame.duration_sec = clean_f32(frame.duration_sec);
+            frame.image = frame.image.trim().to_string();
+            if !safe_rel_path(&frame.image) {
+                frame.image.clear();
+            }
+            frame.source = frame.source.trim().to_string();
+            if !safe_rel_path(&frame.source) {
+                frame.source.clear();
+            }
+            frame.source_frame_id = frame.source_frame_id.trim().to_string();
+            frame.shot_id = frame.shot_id.trim().to_string();
+            if !frame.shot_id.is_empty() && !shot_ids.contains(&frame.shot_id) {
+                frame.shot_id.clear();
+            }
         }
     }
 
@@ -1062,7 +1966,7 @@ impl FilmProject {
         if !dir.starts_with(&film_dir) {
             return Err("caminho fora do cofre".into());
         }
-        if !dir.is_dir() {
+        if !dir.is_dir() || !dir.join(FILE_NAME).is_file() {
             return Err(format!("filme não encontrado: {slug}"));
         }
         fs::remove_dir_all(&dir).map_err(|e| format!("não foi possível apagar {slug}: {e}"))
@@ -1076,7 +1980,11 @@ impl FilmProject {
         file_name: &str,
         content: &str,
     ) -> Result<String, String> {
-        let slug = sanitize_slug(&self.id);
+        let slug = if valid_slug(&self.id) {
+            self.id.clone()
+        } else {
+            sanitize_slug(&self.id)
+        };
         let rel = project_rel(&slug)?;
         let dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or(FOLDER);
         let name = sanitize_file_name(file_name);
@@ -1419,7 +2327,7 @@ impl FilmProject {
     pub fn add_day(&mut self) -> String {
         let all: BTreeSet<String> = self.days.iter().map(|d| d.id.clone()).collect();
         let id = unique_id("d", &all, &BTreeSet::new());
-        let mut n = self
+        let max_label = self
             .days
             .iter()
             .filter_map(|d| {
@@ -1429,13 +2337,22 @@ impl FilmProject {
                     .and_then(|x| x.trim().parse::<u32>().ok())
             })
             .max()
-            .unwrap_or(0)
-            .max(self.days.len() as u32)
-            + 1;
+            .unwrap_or(0);
+        let mut n = max_label
+            .max(self.days.len().min(u32::MAX as usize) as u32)
+            .saturating_add(1);
+        if n == u32::MAX {
+            n = self.days.len().saturating_add(1) as u32;
+        }
         let mut label = format!("Dia {n}");
-        while self.days.iter().any(|d| fold(&d.label) == fold(&label)) {
-            n += 1;
+        let mut guard = 0usize;
+        while self.days.iter().any(|d| fold(&d.label) == fold(&label)) && guard < 1_000_000 {
+            n = n.saturating_add(1);
+            if n == u32::MAX {
+                n = 1;
+            }
             label = format!("Dia {n}");
+            guard += 1;
         }
         self.days.push(ShootDay::new(id.clone(), label));
         id
@@ -1489,7 +2406,7 @@ impl FilmProject {
             .strips
             .iter()
             .filter(|s| s.day_id == day_id)
-            .map(|s| s.order + 1)
+            .map(|s| s.order.saturating_add(1))
             .max()
             .unwrap_or(0);
         self.strips.push(Strip {
@@ -1596,6 +2513,609 @@ impl FilmProject {
         self.research.links.iter_mut().find(|l| l.id == id)
     }
 
+    // ── roteiro, decupagem, orçamento, equipamentos, elenco e equipe ───────
+
+    pub fn add_scene(&mut self) -> String {
+        let all: BTreeSet<String> = self.script.scenes.iter().map(|s| s.id.clone()).collect();
+        let id = unique_id("sc", &all, &BTreeSet::new());
+        let number = self
+            .script
+            .scenes
+            .iter()
+            .map(|s| s.number)
+            .chain(self.shots.iter().map(|s| s.scene))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+            .max(1);
+        self.script.scenes.push(ScriptScene::new(id.clone(), number));
+        id
+    }
+
+    pub fn scene_mut(&mut self, id: &str) -> Option<&mut ScriptScene> {
+        self.script.scenes.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn scene(&self, id: &str) -> Option<&ScriptScene> {
+        self.script.scenes.iter().find(|s| s.id == id)
+    }
+
+    pub fn remove_scene(&mut self, id: &str) -> Option<ScriptScene> {
+        let idx = self.script.scenes.iter().position(|s| s.id == id)?;
+        Some(self.script.scenes.remove(idx))
+    }
+
+    pub fn add_budget_item(&mut self) -> String {
+        let all: BTreeSet<String> = self.budget_doc.items.iter().map(|i| i.id.clone()).collect();
+        let id = unique_id("b", &all, &BTreeSet::new());
+        self.budget_doc.items.push(BudgetItem {
+            id: id.clone(),
+            qty: 1.0,
+            days: 1.0,
+            unit: "dia".into(),
+            ..BudgetItem::default()
+        });
+        id
+    }
+
+    pub fn budget_item_mut(&mut self, id: &str) -> Option<&mut BudgetItem> {
+        self.budget_doc.items.iter_mut().find(|i| i.id == id)
+    }
+
+    pub fn remove_budget_item(&mut self, id: &str) -> Option<BudgetItem> {
+        let idx = self.budget_doc.items.iter().position(|i| i.id == id)?;
+        Some(self.budget_doc.items.remove(idx))
+    }
+
+    pub fn add_equipment(&mut self) -> String {
+        let all: BTreeSet<String> = self.equipment.items.iter().map(|i| i.id.clone()).collect();
+        let id = unique_id("e", &all, &BTreeSet::new());
+        self.equipment.items.push(EquipmentItem {
+            id: id.clone(),
+            qty: 1,
+            days: 1.0,
+            ..EquipmentItem::default()
+        });
+        id
+    }
+
+    pub fn equipment_mut(&mut self, id: &str) -> Option<&mut EquipmentItem> {
+        self.equipment.items.iter_mut().find(|i| i.id == id)
+    }
+
+    pub fn remove_equipment(&mut self, id: &str) -> Option<EquipmentItem> {
+        let idx = self.equipment.items.iter().position(|i| i.id == id)?;
+        Some(self.equipment.items.remove(idx))
+    }
+
+    pub fn add_cast(&mut self) -> String {
+        let all: BTreeSet<String> = self.cast.iter().map(|c| c.id.clone()).collect();
+        let id = unique_id("a", &all, &BTreeSet::new());
+        self.cast.push(CastMember {
+            id: id.clone(),
+            ..CastMember::default()
+        });
+        id
+    }
+
+    pub fn cast_mut(&mut self, id: &str) -> Option<&mut CastMember> {
+        self.cast.iter_mut().find(|c| c.id == id)
+    }
+
+    pub fn remove_cast(&mut self, id: &str) -> Option<CastMember> {
+        let idx = self.cast.iter().position(|c| c.id == id)?;
+        Some(self.cast.remove(idx))
+    }
+
+    pub fn add_crew(&mut self) -> String {
+        let all: BTreeSet<String> = self.crew.iter().map(|m| m.id.clone()).collect();
+        let id = unique_id("m", &all, &BTreeSet::new());
+        self.crew.push(CrewMember {
+            id: id.clone(),
+            ..CrewMember::default()
+        });
+        id
+    }
+
+    pub fn crew_mut(&mut self, id: &str) -> Option<&mut CrewMember> {
+        self.crew.iter_mut().find(|m| m.id == id)
+    }
+
+    pub fn remove_crew(&mut self, id: &str) -> Option<CrewMember> {
+        let idx = self.crew.iter().position(|m| m.id == id)?;
+        Some(self.crew.remove(idx))
+    }
+
+    /// Diárias com data, locação, chamada e hospital preenchidos (prontas
+    /// para o call sheet sair).
+    pub fn days_ready(&self) -> usize {
+        self.days
+            .iter()
+            .filter(|d| {
+                !d.date.trim().is_empty()
+                    && !d.location.trim().is_empty()
+                    && !d.call.trim().is_empty()
+                    && !d.call_info.hospital_name.trim().is_empty()
+            })
+            .count()
+    }
+
+    /// Progresso de cada um dos doze documentos de produção.
+    pub fn doc_progress(&self, kind: DocKind) -> DocProgress {
+        let mut p = DocProgress {
+            kind,
+            detail: String::new(),
+            filled: 0,
+            total: 0,
+            ready: false,
+        };
+        match kind {
+            DocKind::Script => {
+                let total = self.script.scenes.len();
+                let filled = self
+                    .script
+                    .scenes
+                    .iter()
+                    .filter(|s| {
+                        !s.heading.trim().is_empty()
+                            || !s.body.trim().is_empty()
+                            || !s.synopsis.trim().is_empty()
+                    })
+                    .count();
+                p.total = total;
+                p.filled = filled;
+                p.ready = filled > 0 || !self.script.text.trim().is_empty();
+                p.detail = if total == 0 {
+                    if p.ready {
+                        "roteiro em texto livre".into()
+                    } else {
+                        "sem cenas ainda".into()
+                    }
+                } else {
+                    format!("{filled}/{total} cenas escritas")
+                };
+            }
+            DocKind::Breakdown => {
+                let total = self.script.scenes.len();
+                let done = self
+                    .script
+                    .scenes
+                    .iter()
+                    .filter(|s| s.breakdown.done)
+                    .count();
+                let started = self
+                    .script
+                    .scenes
+                    .iter()
+                    .filter(|s| s.breakdown.has_content())
+                    .count();
+                p.total = total;
+                p.filled = started;
+                p.ready = total > 0 && done == total;
+                p.detail = if total == 0 {
+                    "crie cenas no roteiro primeiro".into()
+                } else {
+                    format!("{started} iniciada(s) · {done}/{total} concluída(s)")
+                };
+            }
+            DocKind::Budget => {
+                let total = self.budget_doc.items.len();
+                let filled = self
+                    .budget_doc
+                    .items
+                    .iter()
+                    .filter(|i| !i.description.trim().is_empty())
+                    .count();
+                p.total = total;
+                p.filled = filled;
+                p.ready = filled > 0;
+                let cur = self.budget_doc.currency.trim();
+                p.detail = if total == 0 {
+                    "sem linhas ainda".into()
+                } else {
+                    format!(
+                        "{filled} linha(s) · previsto {}",
+                        money_label(cur, self.budget_doc.grand_total())
+                    )
+                };
+            }
+            DocKind::Lookbook => {
+                let parts = [
+                    !self.look.direction.trim().is_empty(),
+                    !self.look.palette.is_empty(),
+                    !self.look.cards.is_empty(),
+                ];
+                let filled = parts.iter().filter(|b| **b).count();
+                p.total = 3;
+                p.filled = filled;
+                p.ready = filled == 3;
+                p.detail = format!("{filled} de 3: direção, paleta e cartões");
+            }
+            DocKind::Shots => {
+                let total = self.shots.len();
+                let done = self
+                    .shots
+                    .iter()
+                    .filter(|s| {
+                        !s.description.trim().is_empty()
+                            && !s.location.trim().is_empty()
+                            && s.minutes > 0.0
+                    })
+                    .count();
+                p.total = total;
+                p.filled = done;
+                p.ready = total > 0 && done == total;
+                p.detail = if total == 0 {
+                    "sem planos ainda".into()
+                } else {
+                    format!("{done}/{total} planos completos")
+                };
+            }
+            DocKind::Storyboard => {
+                let total = self.storyboard.frames.len();
+                let with_image = self
+                    .storyboard
+                    .frames
+                    .iter()
+                    .filter(|f| !f.image.trim().is_empty())
+                    .count();
+                let written = self
+                    .storyboard
+                    .frames
+                    .iter()
+                    .filter(|f| {
+                        !f.description.trim().is_empty()
+                            || !f.dialogue.trim().is_empty()
+                            || !f.shot_size.trim().is_empty()
+                    })
+                    .count();
+                p.total = total;
+                p.filled = written.max(with_image);
+                p.ready = total > 0 && written > 0;
+                p.detail = if total == 0 {
+                    "importe um storyboard do Techne".into()
+                } else {
+                    format!("{total} quadro(s) · {written} com texto")
+                };
+            }
+            DocKind::Schedule => {
+                let total = self.shots.len();
+                let scheduled: BTreeSet<&str> =
+                    self.strips.iter().map(|s| s.shot_id.as_str()).collect();
+                let assigned = self
+                    .shots
+                    .iter()
+                    .filter(|s| scheduled.contains(s.id.as_str()))
+                    .count();
+                p.total = total;
+                p.filled = assigned;
+                p.ready = total > 0 && assigned == total && !self.days.is_empty();
+                p.detail = format!(
+                    "{assigned}/{total} planos em {} diária(s)",
+                    self.days.len()
+                );
+            }
+            DocKind::CallSheet => {
+                let total = self.days.len();
+                let filled = self
+                    .days
+                    .iter()
+                    .filter(|d| d.call_info.has_content() || !d.call.trim().is_empty())
+                    .count();
+                let ready = self.days_ready();
+                p.total = total;
+                p.filled = filled;
+                p.ready = total > 0 && ready == total;
+                p.detail = if total == 0 {
+                    "crie uma diária no cronograma".into()
+                } else {
+                    format!("{ready}/{total} diária(s) prontas")
+                };
+            }
+            DocKind::Equipment => {
+                let total = self.equipment.items.len();
+                let filled = self
+                    .equipment
+                    .items
+                    .iter()
+                    .filter(|i| !i.name.trim().is_empty())
+                    .count();
+                let cost: f64 = self.equipment.items.iter().map(EquipmentItem::cost).sum();
+                p.total = total;
+                p.filled = filled;
+                p.ready = filled > 0;
+                p.detail = if total == 0 {
+                    "sem equipamentos ainda".into()
+                } else {
+                    format!(
+                        "{filled} item(ns) · {}",
+                        money_label(self.budget_doc.currency.trim(), cost)
+                    )
+                };
+            }
+            DocKind::Locations => {
+                let total = self.locations.len();
+                let approved = self
+                    .locations
+                    .iter()
+                    .filter(|l| l.status == LocationStatus::Approved)
+                    .count();
+                let signed = self
+                    .locations
+                    .iter()
+                    .filter(|l| l.agreement.signed)
+                    .count();
+                p.total = total;
+                p.filled = signed;
+                p.ready = self
+                    .locations
+                    .iter()
+                    .any(|l| l.status == LocationStatus::Approved && l.agreement.signed);
+                p.detail = format!("{approved} aprovada(s) · {signed} acordo(s) assinado(s)");
+            }
+            DocKind::Talent => {
+                let total = self.cast.len();
+                let signed = self.cast.iter().filter(|c| c.release_signed).count();
+                let named = self.cast.iter().filter(|c| !c.name.trim().is_empty()).count();
+                p.total = total;
+                p.filled = named;
+                p.ready = total > 0 && signed == total;
+                p.detail = if total == 0 {
+                    "sem elenco ainda".into()
+                } else {
+                    format!("{signed}/{total} autorizações assinadas")
+                };
+            }
+            DocKind::Crew => {
+                let total = self.crew.len();
+                let signed = self.crew.iter().filter(|m| m.signed).count();
+                let named = self
+                    .crew
+                    .iter()
+                    .filter(|m| !m.name.trim().is_empty() && !m.role.trim().is_empty())
+                    .count();
+                p.total = total;
+                p.filled = named;
+                p.ready = total > 0 && signed == total;
+                p.detail = if total == 0 {
+                    "sem equipe ainda".into()
+                } else {
+                    format!("{signed}/{total} memorandos assinados")
+                };
+            }
+        }
+        p
+    }
+
+    /// Importa (ou atualiza) um `.storyboard` do Techne: lê os quadros, seus
+    /// textos e renderiza cada quadro em PNG dentro de
+    /// `Filme/<slug>/storyboard/`. Campos escritos no filme (cena, tamanho,
+    /// descrição…) são preservados quando já preenchidos.
+    pub fn import_storyboard(
+        &mut self,
+        root: &Path,
+        vault_rel: &str,
+    ) -> Result<StoryboardImport, String> {
+        let rel = vault_rel.trim().trim_start_matches("./").replace('\\', "/");
+        if !safe_rel_path(&rel) || !rel.to_lowercase().ends_with(".storyboard") {
+            return Err(format!("caminho de storyboard inválido: {vault_rel:?}"));
+        }
+        let abs = root.join(&rel);
+        let meta = fs::metadata(&abs)
+            .map_err(|e| format!("não foi possível abrir {rel}: {e}"))?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut doc = crate::board::doc::BoardDoc::open(&abs)?;
+        let n = doc.frame_count();
+        if n == 0 {
+            return Err("o storyboard não tem quadros.".into());
+        }
+        let slug = if valid_slug(&self.id) {
+            self.id.clone()
+        } else {
+            sanitize_slug(&self.id)
+        };
+        let folder = format!("{FOLDER}/{slug}/storyboard");
+        let dir = root.join(&folder);
+        fs::create_dir_all(&dir).map_err(|e| format!("não foi possível criar {folder}: {e}"))?;
+        let stem = rel
+            .rsplit('/')
+            .next()
+            .unwrap_or(&rel)
+            .trim_end_matches(".storyboard")
+            .trim_end_matches(".STORYBOARD");
+        let base = sanitize_file_name(stem);
+        let fps = doc.fps().max(1) as f32;
+        let side = doc.width().max(doc.height()).max(1) as f32;
+        let scale = (960.0 / side).min(1.0);
+        let mut out_frames: Vec<StoryboardFrame> = Vec::with_capacity(n);
+        let mut images = 0usize;
+        for i in 0..n {
+            let f = doc.frame(i).clone();
+            let fid = doc.frame_id(i);
+            let notes = &f["notes"];
+            let tech_name = f["name"].as_str().unwrap_or("").trim().to_string();
+            let text = |k: &str| {
+                notes[k]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            };
+            let tech_scene = parse_scene_hint(&notes["scene"], &tech_name);
+            let duration = f["duration"]
+                .as_f64()
+                .unwrap_or(24.0)
+                .clamp(1.0, 1_000_000.0) as f32
+                / fps;
+            let (w, h, px) = crate::board::export::frame_rgba(
+                &mut doc,
+                &mut crate::board::compose::Pictures::default(),
+                i,
+                scale,
+                false,
+                false,
+            );
+            let img = image::RgbaImage::from_raw(w, h, px)
+                .ok_or_else(|| format!("quadro {} com dimensões inválidas", i + 1))?;
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut png),
+                    image::ImageFormat::Png,
+                )
+                .map_err(|e| format!("não foi possível codificar o quadro {}: {e}", i + 1))?;
+            let file = format!("{base} {:03}.png", i + 1);
+            let dst = dir.join(&file);
+            let tmp = dir.join(format!(".tmp-{}-{i}.png", std::process::id()));
+            fs::write(&tmp, &png).map_err(|e| format!("não foi possível gravar {}: {e}", file))?;
+            fs::rename(&tmp, &dst).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                format!("não foi possível gravar {}: {e}", file)
+            })?;
+            images += 1;
+            let image_rel = format!("{folder}/{file}");
+            let existing = self
+                .storyboard
+                .frames
+                .iter()
+                .find(|fr| {
+                    !fid.is_empty()
+                        && fr.source_frame_id == fid
+                        && (fr.source == rel || fr.source.is_empty())
+                })
+                .cloned();
+            let mut frame = existing.unwrap_or_else(|| StoryboardFrame {
+                id: {
+                    let all: BTreeSet<String> =
+                        self.storyboard.frames.iter().map(|x| x.id.clone()).collect();
+                    let prefix = if fid.is_empty() {
+                        format!("sb{}", i + 1)
+                    } else {
+                        format!("sb-{fid}")
+                    };
+                    if !all.contains(&prefix) {
+                        prefix
+                    } else {
+                        unique_id("sb", &all, &BTreeSet::new())
+                    }
+                },
+                ..StoryboardFrame::default()
+            });
+            if frame.scene <= 1 && tech_scene > 0 {
+                frame.scene = tech_scene;
+            }
+            frame.scene = frame.scene.max(1);
+            frame.number = (i + 1) as u32;
+            if frame.name.trim().is_empty() {
+                frame.name = tech_name;
+            }
+            if frame.shot_size.trim().is_empty() {
+                frame.shot_size = text("shot");
+            }
+            if frame.description.trim().is_empty() {
+                frame.description = text("action");
+            }
+            if frame.dialogue.trim().is_empty() {
+                frame.dialogue = text("dialogue");
+            }
+            if frame.camera.trim().is_empty() {
+                frame.camera = text("camera");
+            }
+            if frame.sound.trim().is_empty() {
+                frame.sound = text("sound");
+            }
+            frame.duration_sec = duration;
+            frame.image = image_rel;
+            frame.source = rel.clone();
+            frame.source_frame_id = fid;
+            out_frames.push(frame);
+        }
+        let new_images: BTreeSet<String> = out_frames.iter().map(|f| f.image.clone()).collect();
+        let prefix = format!("{folder}/");
+        let stale: Vec<String> = self
+            .storyboard
+            .frames
+            .iter()
+            .map(|f| f.image.clone())
+            .filter(|p| !p.is_empty() && !new_images.contains(p) && p.starts_with(&prefix))
+            .collect();
+        self.storyboard.frames = out_frames;
+        for p in stale {
+            let _ = fs::remove_file(root.join(&p));
+        }
+        self.storyboard.source = rel.clone();
+        self.storyboard.source_mtime = mtime;
+        self.storyboard.updated = crate::datefmt::today().date().to_string();
+        if self.storyboard.project_name.trim().is_empty() {
+            self.storyboard.project_name = self.title.clone();
+        }
+        Ok(StoryboardImport {
+            frames: n,
+            images,
+            source: rel,
+            folder,
+        })
+    }
+
+    /// Cria planos para os quadros ainda sem plano e aplica o texto do
+    /// storyboard aos planos vinculados. Devolve (criados, atualizados).
+    pub fn sync_storyboard_to_shots(&mut self) -> (usize, usize) {
+        let mut created = 0usize;
+        let mut updated = 0usize;
+        let n = self.storyboard.frames.len();
+        for i in 0..n {
+            let f = self.storyboard.frames[i].clone();
+            let idx = if !f.shot_id.is_empty() {
+                self.shots.iter().position(|s| s.id == f.shot_id)
+            } else {
+                None
+            };
+            let shot_id = if let Some(idx) = idx {
+                let shot = &mut self.shots[idx];
+                shot.scene = f.scene.max(1);
+                if !f.shot_size.trim().is_empty() {
+                    shot.size = f.shot_size.trim().to_string();
+                }
+                if !f.description.trim().is_empty() {
+                    shot.description = f.description.trim().to_string();
+                }
+                if !f.sound.trim().is_empty() {
+                    shot.sound = f.sound.trim().to_string();
+                }
+                if !f.image.trim().is_empty() {
+                    shot.reference = f.image.clone();
+                }
+                if shot.notes.trim().is_empty() && !f.notes.trim().is_empty() {
+                    shot.notes = f.notes.trim().to_string();
+                }
+                shot.id.clone()
+            } else {
+                let id = self.add_shot(f.scene.max(1));
+                if let Some(shot) = self.shot_mut(&id) {
+                    shot.size = f.shot_size.trim().to_string();
+                    shot.description = if f.description.trim().is_empty() {
+                        f.name.trim().to_string()
+                    } else {
+                        f.description.trim().to_string()
+                    };
+                    shot.sound = f.sound.trim().to_string();
+                    shot.reference = f.image.clone();
+                    shot.notes = f.notes.trim().to_string();
+                }
+                created += 1;
+                id
+            };
+            self.storyboard.frames[i].shot_id = shot_id;
+            updated += 1;
+        }
+        (created, updated)
+    }
+
     // ── checklist de pré-produção (progresso real) ─────────────────────────
 
     /// Os quatro hábitos do vídeo 1, com progresso derivado dos dados do
@@ -1686,7 +3206,9 @@ impl FilmProject {
             .days
             .iter()
             .filter(|d| {
-                !d.date.trim().is_empty() && !d.location.trim().is_empty() && !d.crew.is_empty()
+                parse_iso_date(&d.date)
+                    && !d.location.trim().is_empty()
+                    && !d.crew.is_empty()
             })
             .count();
         let over = self
@@ -1753,6 +3275,9 @@ impl FilmProject {
         if fold(&self.title) == "sem titulo" && self.title != "Sem título" {
             push(AlertLevel::Warn, "o projeto ainda está sem título.".into());
         }
+        if !self.budget.is_finite() || self.budget < 0.0 {
+            push(AlertLevel::Error, "orçamento inválido (use um número finito e não negativo).".into());
+        }
         for (field, text) in [
             ("início", &self.start_date),
             ("gravação", &self.shoot_start),
@@ -1764,6 +3289,19 @@ impl FilmProject {
                     format!("data de {field} inválida ({text}); use AAAA-MM-DD."),
                 );
             }
+        }
+        if parse_iso_date(&self.shoot_start)
+            && parse_iso_date(&self.shoot_end)
+            && self.shoot_end.trim() < self.shoot_start.trim()
+        {
+            push(
+                AlertLevel::Warn,
+                format!(
+                    "fim da gravação ({}) é anterior ao início ({}).",
+                    self.shoot_end.trim(),
+                    self.shoot_start.trim()
+                ),
+            );
         }
 
         // planos
@@ -1852,17 +3390,45 @@ impl FilmProject {
         }
 
         // diárias
+        let mut day_ids_seen = BTreeSet::new();
+        let mut day_labels_seen = BTreeSet::new();
+        let shoot_start = parse_iso_date(&self.shoot_start).then(|| self.shoot_start.trim());
+        let shoot_end = parse_iso_date(&self.shoot_end).then(|| self.shoot_end.trim());
         for day in &self.days {
             let name = if day.label.trim().is_empty() {
                 day.id.as_str()
             } else {
                 day.label.as_str()
             };
+            if day.id.trim().is_empty() {
+                push(AlertLevel::Error, "há diária sem id.".into());
+            } else if !day_ids_seen.insert(day.id.clone()) {
+                push(
+                    AlertLevel::Error,
+                    format!("há diárias repetidas com o id {}.", day.id),
+                );
+            }
+            if !day.label.trim().is_empty()
+                && !day_labels_seen.insert(fold(&day.label))
+            {
+                push(
+                    AlertLevel::Warn,
+                    format!("há diárias com o mesmo rótulo \"{}\".", day.label.trim()),
+                );
+            }
             if !day.date.trim().is_empty() && !parse_iso_date(&day.date) {
                 push(
                     AlertLevel::Warn,
                     format!("{name} com data inválida ({}); use AAAA-MM-DD.", day.date),
                 );
+            } else if parse_iso_date(&day.date) {
+                let date = day.date.trim();
+                if shoot_start.is_some_and(|s| date < s) || shoot_end.is_some_and(|e| date > e) {
+                    push(
+                        AlertLevel::Warn,
+                        format!("{name} está fora do período de gravação."),
+                    );
+                }
             }
             let load = self.day_load(&day.id);
             if load.over_ten {
@@ -1929,6 +3495,185 @@ impl FilmProject {
                     format!("locação {} com avaliação acima de 5.", loc.name),
                 );
             }
+            if !loc.agreement.fee.is_finite() || !loc.agreement.deposit.is_finite() {
+                push(
+                    AlertLevel::Error,
+                    format!("acordo de locação {} com valor inválido.", loc.name),
+                );
+            }
+            if loc.status == LocationStatus::Approved && !loc.agreement.signed {
+                push(
+                    AlertLevel::Warn,
+                    format!(
+                        "locação {} aprovada mas o acordo ainda não foi assinado.",
+                        loc.name
+                    ),
+                );
+            }
+        }
+
+        // roteiro e decupagem
+        let mut scene_nums = BTreeSet::new();
+        for scene in &self.script.scenes {
+            if scene.number == 0 {
+                push(AlertLevel::Error, "há cena do roteiro sem número.".into());
+            } else if !scene_nums.insert(scene.number) {
+                push(
+                    AlertLevel::Warn,
+                    format!("há cenas repetidas com o número {}.", scene.number),
+                );
+            }
+            if scene.heading.trim().is_empty() && scene.body.trim().is_empty() {
+                push(
+                    AlertLevel::Warn,
+                    format!("cena {} sem cabeçalho nem texto.", scene.number),
+                );
+            }
+            if !scene.pages.is_finite() || scene.pages < 0.0 {
+                push(
+                    AlertLevel::Error,
+                    format!("cena {} com páginas inválidas.", scene.number),
+                );
+            }
+            if !scene.breakdown.done
+                && !scene.breakdown.has_content()
+                && (!scene.body.trim().is_empty() || !scene.heading.trim().is_empty())
+            {
+                push(
+                    AlertLevel::Info,
+                    format!("cena {} ainda sem decupagem.", scene.number),
+                );
+            }
+        }
+
+        // orçamento
+        for item in &self.budget_doc.items {
+            if !item.qty.is_finite()
+                || !item.rate.is_finite()
+                || !item.days.is_finite()
+                || !item.actual.is_finite()
+                || item.qty < 0.0
+                || item.rate < 0.0
+                || item.days < 0.0
+                || item.actual < 0.0
+            {
+                push(
+                    AlertLevel::Error,
+                    format!(
+                        "orçamento: linha \"{}\" com valor inválido.",
+                        item.description.trim()
+                    ),
+                );
+            }
+        }
+        if self.budget > 0.0 && self.budget_doc.grand_total() > self.budget + 0.005 {
+            push(
+                AlertLevel::Warn,
+                format!(
+                    "orçamento detalhado ({}) excede o teto do projeto ({}).",
+                    money_label(&self.budget_doc.currency, self.budget_doc.grand_total()),
+                    money_label(&self.budget_doc.currency, self.budget)
+                ),
+            );
+        }
+
+        // equipamentos
+        for item in &self.equipment.items {
+            if !item.rate.is_finite() || !item.days.is_finite() || item.rate < 0.0 || item.days < 0.0 {
+                push(
+                    AlertLevel::Error,
+                    format!("equipamento \"{}\" com custo inválido.", item.name.trim()),
+                );
+            }
+        }
+
+        // elenco e autorizações
+        let mut unsigned_cast = 0usize;
+        for member in &self.cast {
+            if member.name.trim().is_empty() {
+                push(AlertLevel::Warn, "há integrante do elenco sem nome.".into());
+            }
+            if member.minor && member.guardian.trim().is_empty() {
+                push(
+                    AlertLevel::Warn,
+                    format!(
+                        "{} é menor de idade e está sem responsável na autorização.",
+                        member.name.trim()
+                    ),
+                );
+            }
+            if !member.fee.is_finite() || member.fee < 0.0 {
+                push(
+                    AlertLevel::Error,
+                    format!("{} com cachê inválido.", member.name.trim()),
+                );
+            }
+            if !member.release_signed {
+                unsigned_cast += 1;
+            }
+        }
+        if unsigned_cast > 0 {
+            push(
+                AlertLevel::Warn,
+                format!("{unsigned_cast} autorização(ões) de imagem ainda não assinada(s)."),
+            );
+        }
+
+        // equipe e memorandos
+        let mut unsigned_crew = 0usize;
+        let mut crew_ids = BTreeSet::new();
+        for member in &self.crew {
+            if member.id.trim().is_empty() || !crew_ids.insert(member.id.clone()) {
+                push(
+                    AlertLevel::Error,
+                    "há membro da equipe sem id ou com id repetido.".into(),
+                );
+            }
+            if !member.rate.is_finite() || member.rate < 0.0 {
+                push(
+                    AlertLevel::Error,
+                    format!("{} com cachê inválido.", member.name.trim()),
+                );
+            }
+            if !member.signed {
+                unsigned_crew += 1;
+            }
+        }
+        if unsigned_crew > 0 {
+            push(
+                AlertLevel::Info,
+                format!("{unsigned_crew} memorando(s) de equipe ainda não assinado(s)."),
+            );
+        }
+
+        // storyboard
+        for frame in &self.storyboard.frames {
+            if frame.scene == 0 {
+                push(AlertLevel::Error, "há quadro de storyboard sem cena.".into());
+            }
+            if !frame.duration_sec.is_finite() || frame.duration_sec < 0.0 {
+                push(AlertLevel::Error, "há quadro de storyboard com duração inválida.".into());
+            }
+        }
+
+        // call sheet (diárias)
+        for day in &self.days {
+            if day.call_info.has_content()
+                && day.call_info.hospital_name.trim().is_empty()
+                && day.call_info.emergency.trim().is_empty()
+            {
+                push(
+                    AlertLevel::Warn,
+                    format!(
+                        "{}: call sheet sem hospital nem contato de emergência.",
+                        if day.label.trim().is_empty() {
+                            day.id.as_str()
+                        } else {
+                            day.label.as_str()
+                        }
+                    ),
+                );
+            }
         }
 
         // lookbook
@@ -1943,6 +3688,22 @@ impl FilmProject {
                     AlertLevel::Warn,
                     "cartão de referência sem legenda nem fonte.".into(),
                 );
+            }
+        }
+
+        // links de pesquisa
+        let mut link_ids = BTreeSet::new();
+        for link in &self.research.links {
+            if link.id.trim().is_empty() {
+                push(AlertLevel::Error, "há link de pesquisa sem id.".into());
+            } else if !link_ids.insert(link.id.clone()) {
+                push(
+                    AlertLevel::Error,
+                    format!("há links repetidos com o id {}.", link.id),
+                );
+            }
+            if link.title.trim().is_empty() && link.url.trim().is_empty() {
+                push(AlertLevel::Warn, "há link de pesquisa sem título nem URL.".into());
             }
         }
         out
@@ -2006,11 +3767,14 @@ impl FilmProject {
     /// Lista de planos em CSV (RFC 4180), na ordem estável de cena e posição.
     pub fn export_shot_list_csv(&self) -> String {
         let mut s = String::from("numero,cena,plano,tipo,lente,movimento,descricao,som,locacao,int_ext,dia_noite,paginas,paginas_oitavos,minutos,prioridade,status,referencia,notas\n");
+        let mut scene_pos: HashMap<u32, usize> = HashMap::new();
         for shot in self.ordered_shots() {
+            let pos = scene_pos.entry(shot.scene).or_insert(0);
+            *pos += 1;
             let row = [
                 self.shot_label(&shot.id),
                 shot.scene.to_string(),
-                shot.scene.to_string(),
+                pos.to_string(),
                 shot.size.clone(),
                 shot.lens.clone(),
                 shot.movement.clone(),
@@ -2055,6 +3819,7 @@ impl FilmProject {
             "avaliação",
             "custo",
             "endereço",
+            "coordenadas",
             "contato",
             "permissões",
             "estacionamento",
@@ -2072,11 +3837,12 @@ impl FilmProject {
                 loc.status.label().to_string(),
                 format!("{}/5", loc.rating.min(5)),
                 if loc.cost > 0.0 {
-                    format!("R$ {}", fmt_decimal(loc.cost as f32))
+                    format!("R$ {}", fmt_decimal_f64(loc.cost))
                 } else {
                     "—".into()
                 },
                 loc.address.clone(),
+                loc.coordinates.clone(),
                 loc.contact.clone(),
                 loc.permits.clone(),
                 loc.parking.clone(),
@@ -2175,6 +3941,9 @@ impl FilmProject {
         let strips = self.day_strips(&day.id);
         if strips.is_empty() {
             s.push_str("_Nenhum plano neste dia._\n\n");
+            if !day.notes.trim().is_empty() {
+                s.push_str(&format!("**Notas:** {}\n\n", day.notes.trim()));
+            }
             return s;
         }
         let cols = [
@@ -2187,6 +3956,7 @@ impl FilmProject {
             "min",
             "plano",
             "som",
+            "notas",
         ];
         s.push_str(&md_header(&cols));
         for (i, strip) in strips.iter().enumerate() {
@@ -2203,6 +3973,7 @@ impl FilmProject {
                 fmt_decimal(shot.minutes),
                 shot.description.clone(),
                 shot.sound.clone(),
+                shot.notes.clone(),
             ];
             s.push_str(&md_row(&row.iter().map(|c| md_cell(c)).collect::<Vec<_>>()));
         }
@@ -2277,13 +4048,679 @@ impl FilmProject {
         } else {
             &day.label
         };
+        let day_no = self.days.iter().position(|d| d.id == day.id).map(|i| i + 1).unwrap_or(1);
         let mut s = format!(
             "# Call sheet — {name}\n\n**Filme:** {}\n\n",
             self.title.trim()
         );
+        let mut head: Vec<String> = Vec::new();
+        if !day.date.trim().is_empty() {
+            head.push(format!("data: {}", day.date.trim()));
+        }
+        head.push(format!("diária {} de {}", day_no, self.days.len()));
+        if !day.call_info.version.trim().is_empty() {
+            head.push(format!("versão: {}", day.call_info.version.trim()));
+        }
+        if !day.call.trim().is_empty() {
+            head.push(format!("chamada geral: {}", day.call.trim()));
+        }
+        for (label, value) in [
+            ("chamada de filmagem", &day.call_info.shooting_call),
+            ("almoço", &day.call_info.lunch),
+            ("encerramento previsto", &day.call_info.wrap),
+        ] {
+            if !value.trim().is_empty() {
+                head.push(format!("{label}: {}", value.trim()));
+            }
+        }
+        s.push_str(&format!("{}\n\n", head.join(" · ")));
+        if !day.location.trim().is_empty() {
+            s.push_str(&format!("## Locação\n\n{}\n\n", md_cell(&day.location)));
+        }
+        for (label, value) in [
+            ("Base", &day.call_info.basecamp),
+            ("Estacionamento", &day.call_info.parking),
+        ] {
+            if !value.trim().is_empty() {
+                s.push_str(&format!("- **{label}:** {}\n", md_cell(value)));
+            }
+        }
+        if !day.call_info.contacts.trim().is_empty() {
+            s.push_str(&format!(
+                "- **Contatos-chave:** {}\n",
+                md_cell(&day.call_info.contacts)
+            ));
+        }
+        let mut wx: Vec<String> = Vec::new();
+        for (label, value) in [
+            ("previsão", &day.call_info.weather),
+            ("nascer", &day.call_info.sunrise),
+            ("pôr", &day.call_info.sunset),
+        ] {
+            if !value.trim().is_empty() {
+                wx.push(format!("{label} {}", value.trim()));
+            }
+        }
+        if !wx.is_empty() {
+            s.push_str(&format!("\n## Luz e tempo\n\n{}\n\n", wx.join(" · ")));
+        }
+        let mut safety: Vec<String> = Vec::new();
+        if !day.call_info.hospital_name.trim().is_empty() {
+            let mut h = day.call_info.hospital_name.trim().to_string();
+            if !day.call_info.hospital_address.trim().is_empty() {
+                h.push_str(&format!(" — {}", day.call_info.hospital_address.trim()));
+            }
+            if !day.call_info.hospital_phone.trim().is_empty() {
+                h.push_str(&format!(" · {}", day.call_info.hospital_phone.trim()));
+            }
+            safety.push(format!("hospital: {h}"));
+        }
+        if !day.call_info.emergency.trim().is_empty() {
+            safety.push(format!("emergência: {}", day.call_info.emergency.trim()));
+        }
+        if !day.call_info.safety.trim().is_empty() {
+            safety.push(format!("cuidados: {}", day.call_info.safety.trim()));
+        }
+        if !safety.is_empty() {
+            s.push_str(&format!("## Segurança\n\n{}\n\n", safety.join(" · ")));
+        }
         s.push_str(&self.day_body_md(day));
+        // elenco convocado neste dia (por diária marcada ou por cena dos planos)
+        let scenes_today: BTreeSet<u32> = self
+            .day_strips(&day.id)
+            .iter()
+            .filter_map(|st| self.shot(&st.shot_id))
+            .map(|sh| sh.scene)
+            .collect();
+        let called: Vec<&CastMember> = self
+            .cast
+            .iter()
+            .filter(|c| {
+                c.days.iter().any(|d| d == &day.id)
+                    || c.scenes.iter().any(|n| scenes_today.contains(n))
+            })
+            .collect();
+        if !called.is_empty() {
+            s.push_str("\n## Elenco\n\n");
+            s.push_str(&md_header(&[
+                "personagem",
+                "intérprete",
+                "contato",
+                "cenas",
+                "autorização",
+            ]));
+            for c in called {
+                let scenes: Vec<String> = c.scenes.iter().map(|n| n.to_string()).collect();
+                let row = [
+                    c.character.clone(),
+                    c.name.clone(),
+                    c.contact.clone(),
+                    scenes.join(", "),
+                    if c.release_signed {
+                        format!("assinada{}", if c.release_date.trim().is_empty() { String::new() } else { format!(" em {}", c.release_date.trim()) })
+                    } else {
+                        "pendente".into()
+                    },
+                ];
+                s.push_str(&md_row(&row.iter().map(|x| md_cell(x)).collect::<Vec<_>>()));
+            }
+            s.push('\n');
+        }
+        if !self.equipment.items.is_empty() {
+            s.push_str("\n## Equipamentos\n\n");
+            for item in &self.equipment.items {
+                let mut line = format!("- {}× {}", item.qty, md_cell(&item.name));
+                if !item.category.trim().is_empty() {
+                    line.push_str(&format!(" ({})", md_cell(&item.category)));
+                }
+                if !item.owner.trim().is_empty() {
+                    line.push_str(&format!(" · {}", md_cell(&item.owner)));
+                }
+                if !item.responsible.trim().is_empty() {
+                    line.push_str(&format!(" · resp. {}", md_cell(&item.responsible)));
+                }
+                if item.packed {
+                    line.push_str(" · ✓ conferido");
+                }
+                s.push_str(&line);
+                s.push('\n');
+            }
+            s.push('\n');
+        }
+        if !day.call_info.notes.trim().is_empty() {
+            s.push_str(&format!(
+                "## Notas do call sheet\n\n{}\n",
+                day.call_info.notes.trim()
+            ));
+        }
         Some(s)
     }
+
+    /// Roteiro (texto livre e cenas) em Markdown.
+    pub fn export_script_md(&self) -> String {
+        let mut s = format!("# Roteiro — {}\n\n", self.title.trim());
+        let mut meta: Vec<String> = Vec::new();
+        if !self.script.draft.trim().is_empty() {
+            meta.push(format!("rascunho: {}", self.script.draft.trim()));
+        }
+        if !self.script.author.trim().is_empty() {
+            meta.push(format!("autoria: {}", self.script.author.trim()));
+        }
+        if !meta.is_empty() {
+            s.push_str(&format!("{}\n\n", meta.join(" · ")));
+        }
+        if !self.script.text.trim().is_empty() {
+            s.push_str("## Texto\n\n");
+            s.push_str(self.script.text.trim());
+            s.push_str("\n\n");
+        }
+        if self.script.scenes.is_empty() {
+            if self.script.text.trim().is_empty() {
+                s.push_str("_Nenhuma cena escrita ainda._\n");
+            }
+            return s;
+        }
+        s.push_str("## Cenas\n\n");
+        for scene in &self.script.scenes {
+            let head = if scene.heading.trim().is_empty() {
+                format!("Cena {}", scene.number)
+            } else {
+                format!("Cena {} — {}", scene.number, scene.heading.trim())
+            };
+            s.push_str(&format!("### {}\n\n", md_cell(&head)));
+            let mut info: Vec<String> = Vec::new();
+            info.push(scene.int_ext.label().to_string());
+            if !scene.location.trim().is_empty() {
+                info.push(scene.location.trim().to_string());
+            }
+            info.push(scene.day_night.label().to_string());
+            if scene.pages > 0.0 {
+                info.push(pages_label(scene.pages));
+            }
+            s.push_str(&format!("_{}_\n\n", info.join(" · ")));
+            if !scene.synopsis.trim().is_empty() {
+                s.push_str(&format!("**Sinopse:** {}\n\n", scene.synopsis.trim()));
+            }
+            if !scene.body.trim().is_empty() {
+                s.push_str(scene.body.trim());
+                s.push_str("\n\n");
+            }
+            if !scene.notes.trim().is_empty() {
+                s.push_str(&format!("**Notas:** {}\n\n", scene.notes.trim()));
+            }
+        }
+        s
+    }
+
+    /// Decupagem (script breakdown) cena a cena em Markdown.
+    pub fn export_breakdown_md(&self) -> String {
+        let mut s = format!("# Decupagem — {}\n\n", self.title.trim());
+        if self.script.scenes.is_empty() {
+            s.push_str("_Nenhuma cena no roteiro ainda._\n");
+            return s;
+        }
+        let done = self
+            .script
+            .scenes
+            .iter()
+            .filter(|sc| sc.breakdown.done)
+            .count();
+        s.push_str(&format!(
+            "{} cenas · {} concluída(s)\n\n",
+            self.script.scenes.len(),
+            done
+        ));
+        for scene in &self.script.scenes {
+            let head = if scene.heading.trim().is_empty() {
+                format!("Cena {}", scene.number)
+            } else {
+                format!("Cena {} — {}", scene.number, scene.heading.trim())
+            };
+            s.push_str(&format!("## {}\n\n", md_cell(&head)));
+            let b = &scene.breakdown;
+            for (label, items) in [
+                ("Elenco", &b.cast),
+                ("Figurino", &b.wardrobe),
+                ("Maquiagem/cabelo", &b.makeup),
+                ("Extras", &b.extras),
+                ("Stunts", &b.stunts),
+                ("Veículos", &b.vehicles),
+                ("Animais", &b.animals),
+                ("Som", &b.sound),
+                ("Equipamento extra", &b.equipment),
+                ("Objetos de cena", &b.props),
+            ] {
+                if !items.is_empty() {
+                    let joined = items
+                        .iter()
+                        .map(|x| md_cell(x))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    s.push_str(&format!("- **{label}:** {joined}\n"));
+                }
+            }
+            if !b.notes.trim().is_empty() {
+                s.push_str(&format!("- **Notas:** {}\n", md_cell(&b.notes)));
+            }
+            s.push_str(&format!(
+                "- **Status:** {}\n\n",
+                if b.done { "concluída" } else { "pendente" }
+            ));
+        }
+        s
+    }
+
+    /// Orçamento em Markdown com top sheet por grupo e detalhe linha a linha.
+    pub fn export_budget_md(&self) -> String {
+        let cur = self.budget_doc.currency.trim();
+        let mut s = format!("# Orçamento — {}\n\n", self.title.trim());
+        let total_planned = self.budget_doc.total_planned();
+        let total_actual = self.budget_doc.total_actual();
+        let contingency = self.budget_doc.contingency();
+        let grand = self.budget_doc.grand_total();
+        let mut summary: Vec<String> = Vec::new();
+        summary.push(format!("previsto: {}", money_label(cur, total_planned)));
+        summary.push(format!(
+            "contingência ({:.1}%): {}",
+            self.budget_doc.contingency_pct.clamp(0.0, 100.0),
+            money_label(cur, contingency)
+        ));
+        summary.push(format!("total previsto: {}", money_label(cur, grand)));
+        summary.push(format!("gasto real: {}", money_label(cur, total_actual)));
+        if self.budget > 0.0 {
+            summary.push(format!("teto do projeto: {}", money_label(cur, self.budget)));
+        }
+        s.push_str(&format!("{}\n\n", summary.join(" · ")));
+        if self.budget_doc.items.is_empty() {
+            s.push_str("_Nenhuma linha de orçamento ainda._\n");
+            return s;
+        }
+        let mut groups: Vec<(String, Vec<&BudgetItem>)> = Vec::new();
+        for item in &self.budget_doc.items {
+            let cat = if item.category.trim().is_empty() {
+                "sem grupo".to_string()
+            } else {
+                item.category.trim().to_string()
+            };
+            if let Some(g) = groups.iter_mut().find(|(c, _)| *c == cat) {
+                g.1.push(item);
+            } else {
+                groups.push((cat, vec![item]));
+            }
+        }
+        s.push_str("## Top sheet\n\n");
+        s.push_str(&md_header(&["grupo", "previsto", "real"]));
+        for (cat, items) in &groups {
+            let planned: f64 = items.iter().map(|i| i.planned()).sum();
+            let actual: f64 = items
+                .iter()
+                .map(|i| if i.actual.is_finite() { i.actual.max(0.0) } else { 0.0 })
+                .sum();
+            let row = [
+                cat.clone(),
+                money_label(cur, planned),
+                money_label(cur, actual),
+            ];
+            s.push_str(&md_row(&row.iter().map(|x| md_cell(x)).collect::<Vec<_>>()));
+        }
+        s.push('\n');
+        s.push_str("## Detalhe\n\n");
+        for (cat, items) in &groups {
+            s.push_str(&format!("### {}\n\n", md_cell(cat)));
+            s.push_str(&md_header(&[
+                "descrição", "qtd", "unidade", "dias", "valor", "previsto", "real", "pago", "notas",
+            ]));
+            for item in items {
+                let row = [
+                    item.description.clone(),
+                    fmt_decimal(item.qty as f32),
+                    item.unit.clone(),
+                    fmt_decimal(item.days as f32),
+                    money_label(cur, item.rate),
+                    money_label(cur, item.planned()),
+                    money_label(cur, item.actual),
+                    if item.paid { "sim".into() } else { "não".into() },
+                    item.notes.clone(),
+                ];
+                s.push_str(&md_row(&row.iter().map(|x| md_cell(x)).collect::<Vec<_>>()));
+            }
+            s.push('\n');
+        }
+        if !self.budget_doc.notes.trim().is_empty() {
+            s.push_str(&format!("**Notas:** {}\n", self.budget_doc.notes.trim()));
+        }
+        s
+    }
+
+    /// Lista de equipamentos em Markdown.
+    pub fn export_equipment_md(&self) -> String {
+        let cur = self.budget_doc.currency.trim();
+        let mut s = format!("# Equipamentos — {}\n\n", self.title.trim());
+        if self.equipment.items.is_empty() {
+            s.push_str("_Nenhum equipamento na lista ainda._\n");
+            return s;
+        }
+        let total: f64 = self.equipment.items.iter().map(EquipmentItem::cost).sum();
+        let packed = self.equipment.items.iter().filter(|i| i.packed).count();
+        s.push_str(&format!(
+            "{} item(ns) · {} conferido(s) · custo estimado {}\n\n",
+            self.equipment.items.len(),
+            packed,
+            money_label(cur, total)
+        ));
+        let mut groups: Vec<(String, Vec<&EquipmentItem>)> = Vec::new();
+        for item in &self.equipment.items {
+            let cat = if item.category.trim().is_empty() {
+                "sem categoria".to_string()
+            } else {
+                item.category.trim().to_string()
+            };
+            if let Some(g) = groups.iter_mut().find(|(c, _)| *c == cat) {
+                g.1.push(item);
+            } else {
+                groups.push((cat, vec![item]));
+            }
+        }
+        for (cat, items) in &groups {
+            s.push_str(&format!("## {}\n\n", md_cell(cat)));
+            s.push_str(&md_header(&[
+                "item", "qtd", "origem", "diária", "dias", "custo", "retirada", "devolução", "responsável", "ok", "notas",
+            ]));
+            for item in items {
+                let row = [
+                    item.name.clone(),
+                    item.qty.to_string(),
+                    item.owner.clone(),
+                    money_label(cur, item.rate),
+                    fmt_decimal(item.days as f32),
+                    money_label(cur, item.cost()),
+                    item.pickup.clone(),
+                    item.return_date.clone(),
+                    item.responsible.clone(),
+                    if item.packed { "sim".into() } else { "não".into() },
+                    item.notes.clone(),
+                ];
+                s.push_str(&md_row(&row.iter().map(|x| md_cell(x)).collect::<Vec<_>>()));
+            }
+            s.push('\n');
+        }
+        if !self.equipment.notes.trim().is_empty() {
+            s.push_str(&format!("**Notas:** {}\n", self.equipment.notes.trim()));
+        }
+        s
+    }
+
+    /// Prancha do storyboard (quadros importados do Techne) em Markdown.
+    pub fn export_storyboard_md(&self) -> String {
+        let mut s = format!("# Storyboard — {}\n\n", self.title.trim());
+        if self.storyboard.frames.is_empty() {
+            s.push_str("_Nenhum quadro ainda — importe um storyboard do Techne._\n");
+            return s;
+        }
+        let mut meta: Vec<String> = Vec::new();
+        if !self.storyboard.project_name.trim().is_empty() {
+            meta.push(format!("projeto: {}", self.storyboard.project_name.trim()));
+        }
+        if !self.storyboard.source.trim().is_empty() {
+            meta.push(format!("fonte: {}", self.storyboard.source.trim()));
+        }
+        if !self.storyboard.updated.trim().is_empty() {
+            meta.push(format!("atualizado: {}", self.storyboard.updated.trim()));
+        }
+        meta.push(format!("{} quadros", self.storyboard.frames.len()));
+        s.push_str(&format!("{}\n\n", meta.join(" · ")));
+        for frame in &self.storyboard.frames {
+            let title = if frame.name.trim().is_empty() {
+                format!("Quadro {}", frame.number)
+            } else {
+                format!("Quadro {} — {}", frame.number, frame.name.trim())
+            };
+            let mut head = format!("## {}", md_cell(&title));
+            let mut sub: Vec<String> = vec![format!("cena {}", frame.scene)];
+            if !frame.shot_size.trim().is_empty() {
+                sub.push(format!("plano: {}", frame.shot_size.trim()));
+            }
+            if frame.duration_sec > 0.0 {
+                sub.push(format!("{:.1} s", frame.duration_sec));
+            }
+            if !frame.shot_id.trim().is_empty() {
+                let label = self.shot_label(&frame.shot_id);
+                if !label.is_empty() {
+                    sub.push(format!("plano {label}"));
+                }
+            }
+            head.push_str(&format!(" — {}", sub.join(" · ")));
+            s.push_str(&head);
+            s.push_str("\n\n");
+            if !frame.description.trim().is_empty() {
+                s.push_str(&format!("{}\n\n", frame.description.trim()));
+            }
+            if !frame.dialogue.trim().is_empty() {
+                s.push_str(&format!("**Diálogo:** {}\n\n", frame.dialogue.trim()));
+            }
+            for (label, value) in [
+                ("Câmera", &frame.camera),
+                ("Som", &frame.sound),
+                ("Notas", &frame.notes),
+                ("Imagem", &frame.image),
+            ] {
+                if !value.trim().is_empty() {
+                    s.push_str(&format!("- **{label}:** {}\n", md_cell(value)));
+                }
+            }
+            s.push('\n');
+        }
+        s
+    }
+
+    /// Acordos de locação (location agreements) em Markdown.
+    pub fn export_location_agreements_md(&self) -> String {
+        let mut s = format!("# Acordos de locação — {}\n\n", self.title.trim());
+        if self.locations.is_empty() {
+            s.push_str("_Nenhuma locação cadastrada ainda._\n");
+            return s;
+        }
+        let cur = self.budget_doc.currency.trim();
+        for loc in &self.locations {
+            let name = if loc.name.trim().is_empty() {
+                loc.id.as_str()
+            } else {
+                loc.name.trim()
+            };
+            s.push_str(&format!("## {}\n\n", md_cell(name)));
+            let a = &loc.agreement;
+            let mut info: Vec<String> = vec![format!("status: {}", loc.status.label())];
+            if a.signed {
+                info.push(format!(
+                    "assinado{}",
+                    if a.signed_date.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" em {}", a.signed_date.trim())
+                    }
+                ));
+            } else {
+                info.push("acordo pendente".into());
+            }
+            s.push_str(&format!("{}\n\n", info.join(" · ")));
+            for (label, value) in [
+                ("Endereço", loc.address.as_str()),
+                ("Proprietário/responsável", a.owner.as_str()),
+                ("Contato", loc.contact.as_str()),
+                ("Datas", a.start_date.as_str()),
+                ("Até", a.end_date.as_str()),
+                ("Horários", a.hours.as_str()),
+                ("Áreas permitidas", a.areas.as_str()),
+                ("Restrições", a.restrictions.as_str()),
+                ("Sinalização/nome no filme", a.signage.as_str()),
+                ("Seguro", a.insurance.as_str()),
+                ("Restauração/danos", a.restoration.as_str()),
+                ("Termos especiais", a.terms.as_str()),
+            ] {
+                if !value.trim().is_empty() {
+                    s.push_str(&format!("- **{label}:** {}\n", md_cell(value.trim())));
+                }
+            }
+            if a.fee > 0.0 {
+                s.push_str(&format!("- **Valor:** {}\n", money_label(cur, a.fee)));
+            }
+            if a.deposit > 0.0 {
+                s.push_str(&format!("- **Caução:** {}\n", money_label(cur, a.deposit)));
+            }
+            let terms = if a.terms.trim().is_empty() {
+                LOCATION_TERMS_DEFAULT
+            } else {
+                a.terms.trim()
+            };
+            s.push_str(&format!("\n{}\n\n", md_cell(terms)));
+            s.push_str("Assinatura do proprietário: ____________________  Data: __________\n\n");
+            s.push_str("Assinatura da produção: ______________________  Data: __________\n\n");
+        }
+        s
+    }
+
+    /// Autorizações de imagem (talent releases) em Markdown.
+    pub fn export_talent_md(&self) -> String {
+        let mut s = format!("# Autorizações de imagem — {}\n\n", self.title.trim());
+        if self.cast.is_empty() {
+            s.push_str("_Nenhum integrante do elenco ainda._\n");
+            return s;
+        }
+        let signed = self.cast.iter().filter(|c| c.release_signed).count();
+        let cur = self.budget_doc.currency.trim();
+        s.push_str(&format!(
+            "{} integrante(s) · {signed} autorização(ões) assinada(s)\n\n",
+            self.cast.len()
+        ));
+        for member in &self.cast {
+            let name = if member.name.trim().is_empty() {
+                "sem nome".to_string()
+            } else {
+                member.name.trim().to_string()
+            };
+            s.push_str(&format!("## {name}\n\n"));
+            let mut info: Vec<String> = Vec::new();
+            if !member.character.trim().is_empty() {
+                info.push(format!("personagem: {}", member.character.trim()));
+            }
+            info.push(if member.release_signed {
+                format!(
+                    "autorização assinada{}",
+                    if member.release_date.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" em {}", member.release_date.trim())
+                    }
+                )
+            } else {
+                "autorização pendente".into()
+            });
+            if member.minor {
+                info.push(format!(
+                    "menor de idade · responsável: {}",
+                    if member.guardian.trim().is_empty() {
+                        "(preencher)"
+                    } else {
+                        member.guardian.trim()
+                    }
+                ));
+            }
+            s.push_str(&format!("{}\n\n", info.join(" · ")));
+            for (label, value) in [
+                ("Contato", member.contact.as_str()),
+                ("Agente/representante", member.agent.as_str()),
+                ("Notas", member.notes.as_str()),
+            ] {
+                if !value.trim().is_empty() {
+                    s.push_str(&format!("- **{label}:** {}\n", md_cell(value.trim())));
+                }
+            }
+            if member.fee > 0.0 {
+                s.push_str(&format!("- **Cachê:** {}\n", money_label(cur, member.fee)));
+            }
+            if !member.scenes.is_empty() {
+                let scenes: Vec<String> = member.scenes.iter().map(|n| n.to_string()).collect();
+                s.push_str(&format!("- **Cenas:** {}\n", scenes.join(", ")));
+            }
+            let terms = if member.terms.trim().is_empty() {
+                TALENT_TERMS_DEFAULT
+            } else {
+                member.terms.trim()
+            };
+            s.push_str(&format!("\n{}\n\n", md_cell(terms)));
+            s.push_str("Assinatura do intérprete: ____________________  Data: __________\n\n");
+            if member.minor {
+                s.push_str("Assinatura do responsável: _________________  Data: __________\n\n");
+            }
+        }
+        s
+    }
+
+    /// Memorandos de equipe (crew deal memos) em Markdown.
+    pub fn export_crew_md(&self) -> String {
+        let mut s = format!("# Memorandos de equipe — {}\n\n", self.title.trim());
+        if self.crew.is_empty() {
+            s.push_str("_Nenhum membro da equipe ainda._\n");
+            return s;
+        }
+        let signed = self.crew.iter().filter(|m| m.signed).count();
+        let cur = self.budget_doc.currency.trim();
+        s.push_str(&format!(
+            "{} membro(s) · {signed} memorando(s) assinado(s)\n\n",
+            self.crew.len()
+        ));
+        for member in &self.crew {
+            let name = if member.name.trim().is_empty() {
+                "sem nome".to_string()
+            } else {
+                member.name.trim().to_string()
+            };
+            let role = if member.role.trim().is_empty() {
+                "função a definir".to_string()
+            } else {
+                member.role.trim().to_string()
+            };
+            s.push_str(&format!("## {name} — {role}\n\n"));
+            let mut info: Vec<String> = Vec::new();
+            info.push(if member.signed {
+                format!(
+                    "memorando assinado{}",
+                    if member.signed_date.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" em {}", member.signed_date.trim())
+                    }
+                )
+            } else {
+                "memorando pendente".into()
+            });
+            if member.days > 0 {
+                info.push(format!("{} dia(s)", member.days));
+            }
+            if member.rate > 0.0 {
+                info.push(format!("valor {}", money_label(cur, member.rate)));
+            }
+            s.push_str(&format!("{}\n\n", info.join(" · ")));
+            for (label, value) in [
+                ("Contato", member.contact.as_str()),
+                ("Início", member.start_date.as_str()),
+                ("Fim", member.end_date.as_str()),
+                ("Atribuições", member.duties.as_str()),
+                ("Crédito", member.credit.as_str()),
+                ("Equipamento próprio", member.kit.as_str()),
+                ("Notas", member.notes.as_str()),
+            ] {
+                if !value.trim().is_empty() {
+                    s.push_str(&format!("- **{label}:** {}\n", md_cell(value.trim())));
+                }
+            }
+            s.push_str(&format!("\n{}\n\n", md_cell(CREW_TERMS_DEFAULT)));
+            s.push_str("Assinatura do membro: ______________________  Data: __________\n\n");
+            s.push_str("Assinatura da produção: ____________________  Data: __________\n\n");
+        }
+        s
+    }
+
 
     /// Catálogo dos sete sites, links do projeto e checklist em Markdown.
     pub fn export_sources_md(&self) -> String {
@@ -2307,10 +4744,10 @@ impl FilmProject {
                 };
                 s.push_str(&format!("- **{}**", md_cell(title)));
                 if !link.category.trim().is_empty() {
-                    s.push_str(&format!(" ({})", link.category.trim()));
+                    s.push_str(&format!(" ({})", md_cell(link.category.trim())));
                 }
                 if !link.url.trim().is_empty() {
-                    s.push_str(&format!(" · {}", link.url.trim()));
+                    s.push_str(&format!(" · {}", md_cell(link.url.trim())));
                 }
                 if !link.note.trim().is_empty() {
                     s.push_str(&format!(" — {}", md_cell(&link.note)));
@@ -2347,8 +4784,10 @@ pub fn shot_letters(mut n: usize) -> String {
 }
 
 fn md_cell(s: &str) -> String {
-    s.replace('\r', "")
+    s.replace("\r\n", "\n")
+        .replace('\r', "")
         .replace('\n', " / ")
+        .replace('\\', "\\\\")
         .replace('|', "\\|")
         .trim()
         .to_string()
@@ -2390,6 +4829,7 @@ fn shot_md_row(project: &FilmProject, shot: &Shot) -> String {
         md_cell(&shot.description),
         md_cell(&shot.sound),
         md_cell(&shot.reference),
+        md_cell(&shot.notes),
     ])
 }
 
@@ -2408,6 +4848,7 @@ const SHOT_MD_COLS: &[&str] = &[
     "descrição",
     "som",
     "ref.",
+    "notas",
 ];
 
 fn clean_f32(v: f32) -> f32 {
@@ -2426,8 +4867,60 @@ fn clean_f64(v: f64) -> f64 {
     }
 }
 
+/// Apara, descarta vazios e remove repetidos (sem diferenciar caixa/acento).
+fn dedup_trim(items: &[String]) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let s = item.trim();
+        if s.is_empty() {
+            continue;
+        }
+        let key = fold(s);
+        if seen.insert(key) {
+            out.push(s.to_string());
+        }
+    }
+    out
+}
+
+/// Caminho relativo seguro dentro do cofre (sem `..`, raiz ou absolutos).
+fn safe_rel_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.starts_with('\\') {
+        return false;
+    }
+    if path.contains('\\') || path.contains(':') {
+        return false;
+    }
+    !path.split('/').any(|p| p == ".." || p.is_empty())
+}
+
+/// Dica de número de cena vinda do storyboard do Techne (`notes.scene`,
+/// ou o primeiro número do nome do quadro).
+fn parse_scene_hint(value: &serde_json::Value, name: &str) -> u32 {
+    if let Some(s) = value.as_str() {
+        if let Ok(n) = s.trim().parse::<u32>() {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
+    if let Some(n) = value.as_u64() {
+        if n > 0 && n <= u32::MAX as u64 {
+            return n as u32;
+        }
+    }
+    let digits: String = name
+        .trim()
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u32>().ok().filter(|n| *n > 0).unwrap_or(0)
+}
+
 /// Normaliza para comparação: minúsculas, sem acentos, espaços nas pontas.
-fn fold(s: &str) -> String {
+pub fn fold(s: &str) -> String {
     s.trim()
         .nfd()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
@@ -2580,12 +5073,58 @@ pub fn minutes_label(minutes: f32) -> String {
     }
 }
 
+/// Valor monetário determinístico no estilo brasileiro (`R$ 1.234,56`).
+pub fn money_label(currency: &str, value: f64) -> String {
+    let v = if value.is_finite() { value } else { 0.0 };
+    let neg = v < 0.0;
+    let cents = (v.abs() * 100.0).round() as i64;
+    let whole = cents / 100;
+    let frac = cents % 100;
+    let digits = whole.to_string();
+    let mut grouped = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(c);
+    }
+    if frac > 0 {
+        grouped.push_str(&format!(",{frac:02}"));
+    }
+    let cur = currency.trim();
+    let sign = if neg { "-" } else { "" };
+    match cur {
+        "" => format!("{sign}{grouped}"),
+        "R$" => format!("{sign}R$ {grouped}"),
+        _ => format!("{sign}{cur} {grouped}"),
+    }
+}
+
 fn fmt_decimal(v: f32) -> String {
     if !v.is_finite() {
         return "0".into();
     }
     if (v - v.round()).abs() < 0.0005 {
         format!("{}", v.round() as i64)
+    } else {
+        let mut s = format!("{v:.3}");
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+        s
+    }
+}
+
+fn fmt_decimal_f64(v: f64) -> String {
+    if !v.is_finite() {
+        return "0".into();
+    }
+    let r = v.round();
+    if (v - r).abs() < 0.0005 {
+        format!("{r:.0}")
     } else {
         let mut s = format!("{v:.3}");
         while s.ends_with('0') {
@@ -2629,6 +5168,7 @@ mod tests {
             name: "Ana".into(),
             role: "direção".into(),
             contact: "ana@ex.com".into(),
+            ..CrewMember::default()
         });
         p.budget = 12000.0;
         let s1 = p.add_shot(1);
@@ -2699,6 +5239,7 @@ mod tests {
         }
         p.assign_shot_to_day(&s1, &d1);
         p.assign_shot_to_day(&s2, &d1);
+        p.sanitize();
         p
     }
 
@@ -3108,5 +5649,206 @@ mod tests {
         let one = FilmProject::from_json("{\"title\":\"x\",\"schema\":0}").unwrap();
         assert_eq!(one.schema, SCHEMA);
         assert_eq!(one.id, "x");
+    }
+
+    #[test]
+    fn documents_progress_and_exports_are_derived_from_data() {
+        let mut p = sample();
+        assert!(!p.doc_progress(DocKind::Script).ready);
+        let sc = p.add_scene();
+        {
+            let scene = p.scene_mut(&sc).unwrap();
+            scene.heading = "INT. COZINHA - NOITE".into();
+            scene.location = "Casa".into();
+            scene.synopsis = "Ela encontra a carta.".into();
+            scene.body = "A porta range.".into();
+            scene.pages = 0.25;
+            scene.breakdown.cast.push("Ana".into());
+            scene.breakdown.props.push("carta".into());
+            scene.breakdown.props.push("carta".into());
+            scene.breakdown.done = true;
+        }
+        assert!(p.doc_progress(DocKind::Script).ready);
+        assert!(p.doc_progress(DocKind::Breakdown).ready);
+        let bi = p.add_budget_item();
+        if let Some(item) = p.budget_item_mut(&bi) {
+            item.category = "produção".into();
+            item.description = "Câmera".into();
+            item.qty = 1.0;
+            item.days = 2.0;
+            item.rate = 500.0;
+            item.actual = 400.0;
+        }
+        assert!((p.budget_doc.total_planned() - 1000.0).abs() < 1e-6);
+        p.budget_doc.contingency_pct = 10.0;
+        assert!((p.budget_doc.grand_total() - 1100.0).abs() < 1e-6);
+        assert!(p.doc_progress(DocKind::Budget).ready);
+        let eq = p.add_equipment();
+        if let Some(item) = p.equipment_mut(&eq) {
+            item.name = "Lente 35mm".into();
+            item.qty = 2;
+            item.rate = 100.0;
+            item.days = 2.0;
+            item.packed = true;
+        }
+        assert!((p.equipment.items[0].cost() - 400.0).abs() < 1e-6);
+        assert!(p.doc_progress(DocKind::Equipment).ready);
+        let cast = p.add_cast();
+        if let Some(c) = p.cast_mut(&cast) {
+            c.name = "Bia".into();
+            c.character = "Ela".into();
+            c.scenes.push(1);
+            c.release_signed = true;
+        }
+        assert!(p.doc_progress(DocKind::Talent).ready);
+        let crew = p.add_crew();
+        if let Some(m) = p.crew_mut(&crew) {
+            m.name = "Caio".into();
+            m.role = "som".into();
+            m.signed = true;
+        }
+        for m in &mut p.crew {
+            m.signed = true;
+            m.rate = 100.0;
+            m.days = 1;
+        }
+        assert!(p.doc_progress(DocKind::Crew).ready);
+        // sanitize dá ids e elimina duplicatas da decupagem
+        p.crew[0].id.clear();
+        p.cast[0].id.clear();
+        p.budget_doc.items[0].id.clear();
+        p.equipment.items[0].id.clear();
+        p.scene_mut(&sc).unwrap().id.clear();
+        p.sanitize();
+        assert!(!p.crew[0].id.is_empty());
+        assert!(!p.cast[0].id.is_empty());
+        assert!(!p.budget_doc.items[0].id.is_empty());
+        assert!(!p.equipment.items[0].id.is_empty());
+        assert!(!p.script.scenes[0].id.is_empty());
+        assert_eq!(p.script.scenes[0].breakdown.props, vec!["carta".to_string()]);
+        let script_md = p.export_script_md();
+        assert_eq!(script_md, p.export_script_md());
+        assert!(script_md.contains("INT. COZINHA - NOITE"));
+        let b_md = p.export_breakdown_md();
+        assert!(b_md.contains("**Objetos de cena:** carta"));
+        let budget_md = p.export_budget_md();
+        assert!(budget_md.contains("Top sheet"));
+        assert!(budget_md.contains("Câmera"));
+        assert!(budget_md.contains("1.100"));
+        let eq_md = p.export_equipment_md();
+        assert!(eq_md.contains("Lente 35mm"));
+        let talent_md = p.export_talent_md();
+        assert!(talent_md.contains("Bia"));
+        assert!(talent_md.contains("assinada"));
+        let crew_md = p.export_crew_md();
+        assert!(crew_md.contains("Caio"));
+        assert!(crew_md.contains("som"));
+        let loc_md = p.export_location_agreements_md();
+        assert!(loc_md.contains("Acordos de locação"));
+        assert!(loc_md.contains("Assinatura do proprietário"));
+    }
+
+    #[test]
+    fn call_sheet_export_brings_safety_cast_and_equipment() {
+        let mut p = sample();
+        let day_id = p.days[0].id.clone();
+        {
+            let day = p.day_mut(&day_id).unwrap();
+            day.call = "07:00".into();
+            day.call_info.shooting_call = "08:00".into();
+            day.call_info.hospital_name = "Hospital Central".into();
+            day.call_info.hospital_address = "Rua A, 1".into();
+            day.call_info.hospital_phone = "192".into();
+            day.call_info.emergency = "192".into();
+            day.call_info.weather = "sol".into();
+            day.call_info.version = "v2".into();
+        }
+        let cast = p.add_cast();
+        if let Some(c) = p.cast_mut(&cast) {
+            c.name = "Dora".into();
+            c.character = "Ela".into();
+            c.contact = "dora@ex.com".into();
+            c.days.push(day_id.clone());
+            c.release_signed = true;
+        }
+        let eq = p.add_equipment();
+        if let Some(i) = p.equipment_mut(&eq) {
+            i.name = "Rebelde".into();
+            i.owner = "próprio".into();
+            i.packed = true;
+        }
+        let md = p.export_call_sheet_md(&day_id).unwrap();
+        assert!(md.contains("# Call sheet — Dia 1"));
+        assert!(md.contains("chamada de filmagem: 08:00"));
+        assert!(md.contains("Hospital Central"));
+        assert!(md.contains("Dora"));
+        assert!(md.contains("Rebelde"));
+        assert!(p.doc_progress(DocKind::CallSheet).detail.contains("1/1"));
+    }
+
+    #[test]
+    fn storyboard_imports_from_techne_and_syncs_shots() {
+        let dir = tempfile::tempdir().unwrap();
+        let sb_dir = dir.path().join("Storyboards");
+        std::fs::create_dir_all(&sb_dir).unwrap();
+        let path = sb_dir.join("Cena.storyboard");
+        let mut doc = crate::board::doc::BoardDoc::new("animatic", 320, 180, "#ffffff", 12);
+        doc.board["frames"][0]["name"] = serde_json::json!("Abertura");
+        doc.board["frames"][0]["notes"]["scene"] = serde_json::json!("3");
+        doc.board["frames"][0]["notes"]["shot"] = serde_json::json!("wide shot");
+        doc.board["frames"][0]["notes"]["action"] = serde_json::json!("Ela entra na cozinha.");
+        doc.board["frames"][0]["notes"]["camera"] = serde_json::json!("fixa");
+        doc.board["frames"][0]["notes"]["sound"] = serde_json::json!("chuva");
+        doc.add_frame(1);
+        doc.board["frames"][1]["notes"]["shot"] = serde_json::json!("close-up");
+        doc.board["frames"][1]["notes"]["action"] = serde_json::json!("Ela olha a carta.");
+        doc.save(&path, |_, _| None).unwrap();
+
+        let mut p = FilmProject::new("Filme Teste");
+        let info = p
+            .import_storyboard(dir.path(), "Storyboards/Cena.storyboard")
+            .unwrap();
+        assert_eq!(info.frames, 2);
+        assert_eq!(info.images, 2);
+        assert_eq!(p.storyboard.frames.len(), 2);
+        assert_eq!(p.storyboard.frames[0].scene, 3);
+        assert_eq!(p.storyboard.frames[0].shot_size, "wide shot");
+        assert_eq!(p.storyboard.frames[0].description, "Ela entra na cozinha.");
+        assert_eq!(p.storyboard.frames[1].shot_size, "close-up");
+        assert_eq!(p.storyboard.frames[1].scene, 1);
+        assert_eq!(p.storyboard.project_name, "Filme Teste");
+        assert!(p.storyboard.frames[0].image.starts_with("Filme/filme-teste/storyboard/"));
+        assert!(dir.path().join(&p.storyboard.frames[0].image).is_file());
+        assert!(p.import_storyboard(dir.path(), "../fora.storyboard").is_err());
+
+        // escrever no filme e sincronizar com a lista de planos
+        p.storyboard.frames[0].shot_size = "close shot".into();
+        p.storyboard.frames[0].description = "Texto escrito no filme.".into();
+        let (created, updated) = p.sync_storyboard_to_shots();
+        assert_eq!(created, 2);
+        assert_eq!(updated, 2);
+        assert_eq!(p.shots.len(), 2);
+        let id0 = p.storyboard.frames[0].shot_id.clone();
+        let shot0 = p.shot(&id0).unwrap();
+        assert_eq!(shot0.scene, 3);
+        assert_eq!(shot0.size, "close shot");
+        assert_eq!(shot0.description, "Texto escrito no filme.");
+        assert_eq!(shot0.sound, "chuva");
+        assert_eq!(p.storyboard.frames[0].shot_id, id0);
+        let (created2, _) = p.sync_storyboard_to_shots();
+        assert_eq!(created2, 0, "não duplica planos já ligados");
+        assert_eq!(p.shots.len(), 2);
+        let md = p.export_storyboard_md();
+        assert!(md.contains("close shot"));
+        assert!(md.contains("Ela olha a carta."));
+
+        // reimportar preserva o texto escrito no filme e atualiza a imagem
+        let info2 = p
+            .import_storyboard(dir.path(), "Storyboards/Cena.storyboard")
+            .unwrap();
+        assert_eq!(info2.frames, 2);
+        assert_eq!(p.storyboard.frames[0].description, "Texto escrito no filme.");
+        assert_eq!(p.storyboard.frames[0].shot_size, "close shot");
+        assert_eq!(p.storyboard.frames[0].shot_id, id0);
     }
 }

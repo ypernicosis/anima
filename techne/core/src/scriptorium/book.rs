@@ -414,7 +414,20 @@ pub struct NewBook {
 /// Returns the paths written (book note first).
 pub fn create_book(root: &Path, v: &NewBook) -> Result<Vec<String>, String> {
     let title = safe_name(if v.title.trim().is_empty() { "Novo livro" } else { &v.title });
-    let base = if v.folder.trim().is_empty() { "Livros".to_string() } else { v.folder.trim().trim_matches('/').to_string() };
+    let raw_folder = v.folder.trim().replace('\\', "/");
+    let raw_folder = raw_folder.trim_matches('/');
+    let base = if raw_folder.is_empty() {
+        "Livros".to_string()
+    } else {
+        use std::path::Component;
+        if std::path::Path::new(raw_folder)
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err("pasta do livro inválida: use um caminho relativo dentro do cofre, sem '..' ou raiz absoluta".into());
+        }
+        raw_folder.to_string()
+    };
     let mut folder = join(&base, &title);
     let mut n = 2;
     while root.join(&folder).exists() {
@@ -465,10 +478,23 @@ fn chapter_note(root: &Path, manuscript: &str, n: usize, order: f64, title: &str
 
 pub fn create_chapter(root: &Path, ix: &Index, book: &Book, title: &str, part: &str, tipo: &str) -> Result<String, String> {
     let chs = chapters(ix, book);
-    let n = chs.len() + 1;
+    // O número do arquivo e o `ordem` saem do maior já existente (não da
+    // contagem): apagar um capítulo do meio não pode fazer o próximo colidir.
+    let max_n = chs
+        .iter()
+        .filter_map(|c| {
+            c.path
+                .rsplit('/')
+                .next()
+                .and_then(|f| f.split_whitespace().next())
+                .and_then(|p| p.parse::<usize>().ok())
+        })
+        .max()
+        .unwrap_or(chs.len());
+    let n = max_n.saturating_add(1).max(1);
     let max = chs.iter().filter_map(|c| c.order).fold(0.0_f64, f64::max);
     let title = if title.trim().is_empty() { format!("Capítulo {n}") } else { title.trim().to_string() };
-    chapter_note(root, &book.manuscript, n, max + 1.0, &title, part.trim(), tipo)
+    chapter_note(root, &book.manuscript, n, max.floor() + 1.0, &title, part.trim(), tipo)
 }
 
 /// `[[Name]]` when the name alone finds the note, else `[[path|Name]]`.

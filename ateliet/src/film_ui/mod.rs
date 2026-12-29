@@ -1,6 +1,7 @@
 //! Orquestração visual do modo Filme: barra do modo, abas numeradas, painel
 //! inspetor contextual, área central e modais. As telas ficam nos submódulos.
 
+pub(super) mod documents;
 pub(super) mod locations;
 pub(super) mod lookbook;
 pub(super) mod overview;
@@ -109,6 +110,7 @@ impl FilmMode {
     ) {
         let ctx = ui.ctx().clone();
         let width = ctx.input(|i| i.viewport_rect()).width();
+        let rail_visible = self.rail_open && width >= 980.0;
         let chrome_fill = if p.wallpaper {
             egui::Color32::TRANSPARENT
         } else {
@@ -123,6 +125,8 @@ impl FilmMode {
         // barra do modo (54 px)
         let mut close = false;
         let mut toggle_inspector = false;
+        let mut toggle_rail = false;
+        let mut pick_section: Option<Section> = None;
         egui::Panel::top("film-head")
             .exact_size(54.0)
             .frame(
@@ -163,7 +167,47 @@ impl FilmMode {
                             );
                         }
                     });
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
+                    let cur_section = self.section;
+                    if kit::icon_button(
+                        ui,
+                        icons::PANEL_LEFT,
+                        "Mostrar ou esconder o índice de documentos",
+                        rail_visible,
+                        p,
+                    )
+                    .clicked()
+                    {
+                        toggle_rail = true;
+                    }
+                    if !rail_visible {
+                        let nav_btn = ui.add(
+                            egui::Button::new(documents::nav_button_job(
+                                cur_section.icon(),
+                                cur_section.label(),
+                                icons::CHEVRON_DOWN,
+                                p,
+                            ))
+                            .fill(p.bg)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(7.0)
+                            .min_size(egui::vec2(0.0, 30.0)),
+                        );
+                        if nav_btn.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        egui::Popup::from_toggle_button_response(&nav_btn)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                            .show(|ui| {
+                                ui.set_min_width(264.0);
+                                if let Some(sec) =
+                                    documents::section_menu(ui, cur_section, self.project.as_ref(), p)
+                                {
+                                    pick_section = Some(sec);
+                                }
+                            });
+                    }
+                    ui.add_space(10.0);
                     let mut switch_to: Option<String> = None;
                     let mut open_new = false;
                     let title = self
@@ -291,12 +335,20 @@ impl FilmMode {
                                     w::micro(ui, "exportar para Filme/<slug>/exports", p);
                                     ui.add_space(4.0);
                                     for (label, key) in [
+                                        ("roteiro · markdown", "script-md"),
+                                        ("decupagem · markdown", "breakdown-md"),
+                                        ("orçamento · markdown", "budget-md"),
                                         ("lista de planos · markdown", "shots-md"),
                                         ("lista de planos · csv", "shots-csv"),
-                                        ("locações · markdown", "locations-md"),
-                                        ("visão e referências · markdown", "look-md"),
+                                        ("storyboard · markdown", "storyboard-md"),
                                         ("cronograma completo · markdown", "schedule-md"),
                                         ("call sheet do dia em foco · markdown", "call-md"),
+                                        ("equipamentos · markdown", "equipment-md"),
+                                        ("acordos de locação · markdown", "location-agreements-md"),
+                                        ("autorizações de imagem · markdown", "talent-md"),
+                                        ("memorandos de equipe · markdown", "crew-md"),
+                                        ("locações · markdown", "locations-md"),
+                                        ("visão e referências · markdown", "look-md"),
                                         ("fontes e checklist · markdown", "sources-md"),
                                     ] {
                                         if kit::menu_item(ui, icons::FILE_TEXT, label, p) {
@@ -356,67 +408,21 @@ impl FilmMode {
         if toggle_inspector {
             self.show_inspector = !self.show_inspector;
         }
+        if toggle_rail {
+            self.rail_open = !self.rail_open;
+        }
+        if let Some(sec) = pick_section {
+            if self.section != sec {
+                self.section = sec;
+                self.select_defaults();
+            }
+        }
         if close {
             self.confirm = None;
             self.new_project = None;
             out.push(FilmOut::Close);
             return;
         }
-
-        // abas numeradas (44 px)
-        egui::Panel::top("film-tabs")
-            .exact_size(44.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(chrome_fill)
-                    .inner_margin(egui::Margin {
-                        left: 16,
-                        right: 12,
-                        top: 4,
-                        bottom: 4,
-                    }),
-            )
-            .show(ui, |ui| {
-                let clip = ui.clip_rect();
-                ui.painter().hline(
-                    clip.x_range(),
-                    clip.bottom() - 0.5,
-                    Stroke::new(1.0_f32, p.border),
-                );
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (i, sec) in Section::ALL.iter().enumerate() {
-                        if nav_tab(
-                            ui,
-                            i + 1,
-                            sec.icon(),
-                            sec.label(),
-                            self.section == *sec,
-                            p,
-                            width < 1050.0,
-                        )
-                        .clicked()
-                        {
-                            if self.section != *sec {
-                                self.section = *sec;
-                                self.select_defaults();
-                            }
-                        }
-                    }
-                    if let Some(proj) = project.as_ref() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if width >= 1160.0 {
-                                w::badge(
-                                    ui,
-                                    proj.status.label(),
-                                    proj_status_color(proj.status),
-                                    p,
-                                );
-                            }
-                        });
-                    }
-                });
-            });
 
         // projeto inexistente: estado vazio global
         if project.is_none() {
@@ -434,13 +440,13 @@ impl FilmMode {
                             ui.add_space(6.0);
                             ui.label(RichText::new("nenhum filme ainda.").font(w::serif(42.0)).color(p.text));
                             ui.add_space(8.0);
-                            w::body(ui, "crie o primeiro filme para organizar a lista de planos, as locações, a visão e as diárias num só projeto do cofre. tudo fica em Filme/<slug>/filme.json.", p);
+                            w::body(ui, "crie o primeiro filme para organizar os doze documentos de produção — do roteiro ao call sheet — num só projeto do cofre. tudo fica em Filme/<slug>/filme.json.", p);
                             ui.add_space(18.0);
                             if kit::primary_icon(ui, icons::PLUS, "criar primeiro filme", p).clicked() {
                                 self.open_new_project_dialog();
                             }
                             ui.add_space(18.0);
-                            ui.label(RichText::new("atalhos: 1–6 seções · n novo · delete remover · ctrl+z desfazer").font(FontId::monospace(10.5)).size(10.5).color(p.faint));
+                            ui.label(RichText::new("atalhos: 1–9 documentos · [ ] anterior/próximo · n novo · delete remover · ctrl+z desfazer").font(FontId::monospace(10.5)).size(10.5).color(p.faint));
                             ui.add_space(40.0);
                         });
                     });
@@ -450,14 +456,41 @@ impl FilmMode {
             return;
         }
 
-        // inspetor contextual
-        let show_inspector = self.show_inspector && width >= 880.0;
+        // índice lateral de documentos (some em janelas estreitas; o
+        // seletor da barra superior assume)
+        if rail_visible {
+            egui::Panel::left("film-rail")
+                .exact_size(208.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin {
+                        left: 10,
+                        right: 8,
+                        top: 10,
+                        bottom: 10,
+                    }),
+                )
+                .show(ui, |ui| {
+                    let clip = ui.clip_rect();
+                    ui.painter().vline(
+                        clip.right() - 0.5,
+                        clip.y_range(),
+                        Stroke::new(1.0_f32, p.border),
+                    );
+                    self.rail_ui(ui, p);
+                });
+        }
+
+        // inspetor contextual (em janelas estreitas vira o único editor; não
+        // o escondemos abaixo de um breakpoint)
+        let show_inspector = self.show_inspector;
         if show_inspector {
             egui::Panel::right("film-inspector")
                 .exact_size(326.0)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
+                .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin {
                     left: 16,
                     right: 14,
                     top: 14,
@@ -474,13 +507,57 @@ impl FilmMode {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if let Some(proj) = project.as_mut() {
-                                match self.section {
+                                // IDs de widgets/undo de texto por projeto,
+                                // seção e item selecionado: impede que o
+                                // Undoer de um plano vaze para outro.
+                                let scope = format!(
+                                    "film-inspector|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                                    proj.id,
+                                    self.section,
+                                    self.selected_shot.as_deref().unwrap_or(""),
+                                    self.selected_location.as_deref().unwrap_or(""),
+                                    self.selected_card.as_deref().unwrap_or(""),
+                                    self.selected_day.as_deref().unwrap_or(""),
+                                    self.selected_link.as_deref().unwrap_or(""),
+                                    self.selected_scene.as_deref().unwrap_or(""),
+                                    self.selected_budget_item.as_deref().unwrap_or(""),
+                                    self.selected_equipment.as_deref().unwrap_or(""),
+                                    self.selected_cast.as_deref().unwrap_or(""),
+                                    self.selected_crew.as_deref().unwrap_or(""),
+                                    self.selected_frame.as_deref().unwrap_or(""),
+                                    proj.title,
+                                );
+                                ui.push_id(scope, |ui| match self.section {
                                     Section::Overview => {
                                         self.overview_inspector(ui, proj, p, vault, out)
                                     }
+                                    Section::Script => {
+                                        self.script_inspector(ui, proj, p, vault, out)
+                                    }
+                                    Section::Breakdown => {
+                                        self.breakdown_inspector(ui, proj, p, vault, out)
+                                    }
+                                    Section::Budget => {
+                                        self.budget_inspector(ui, proj, p, vault, out)
+                                    }
                                     Section::Shots => self.shots_inspector(ui, proj, p, vault, out),
+                                    Section::Storyboard => {
+                                        self.storyboard_inspector(ui, proj, p, vault, out)
+                                    }
+                                    Section::Equipment => {
+                                        self.equipment_inspector(ui, proj, p, vault, out)
+                                    }
                                     Section::Locations => {
                                         self.locations_inspector(ui, proj, p, vault, out)
+                                    }
+                                    Section::CallSheet => {
+                                        self.call_sheet_inspector(ui, proj, p, vault, out)
+                                    }
+                                    Section::Talent => {
+                                        self.talent_inspector(ui, proj, p, vault, out)
+                                    }
+                                    Section::Crew => {
+                                        self.crew_inspector(ui, proj, p, vault, out)
                                     }
                                     Section::Lookbook => {
                                         self.lookbook_inspector(ui, proj, p, vault, out)
@@ -491,7 +568,7 @@ impl FilmMode {
                                     Section::Sources => {
                                         self.sources_inspector(ui, proj, p, vault, out)
                                     }
-                                }
+                                });
                             }
                         });
                 });
@@ -515,8 +592,9 @@ impl FilmMode {
                         let max_w = match self.section {
                             Section::Overview => 1040.0,
                             Section::Shots | Section::Locations | Section::Lookbook => 1100.0,
-                            Section::Schedule => 1220.0,
-                            Section::Sources => 1000.0,
+                            Section::Schedule | Section::Storyboard | Section::CallSheet => 1220.0,
+                            Section::Budget | Section::Equipment => 1160.0,
+                            _ => 1080.0,
                         };
                         let margin = if avail < 900.0 { 20.0 } else { 34.0 };
                         let w_avail = (avail - margin * 2.0).max(280.0);
@@ -532,10 +610,24 @@ impl FilmMode {
                                     Section::Overview => {
                                         self.overview_ui(ui, proj, p, vault, loc, out)
                                     }
+                                    Section::Script => self.script_ui(ui, proj, p, vault, out),
+                                    Section::Breakdown => self.breakdown_ui(ui, proj, p, vault, out),
+                                    Section::Budget => self.budget_ui(ui, proj, p, vault, out),
                                     Section::Shots => self.shots_ui(ui, proj, p, vault, loc, out),
+                                    Section::Storyboard => {
+                                        self.storyboard_ui(ui, proj, p, vault, out)
+                                    }
+                                    Section::Equipment => {
+                                        self.equipment_ui(ui, proj, p, vault, out)
+                                    }
                                     Section::Locations => {
                                         self.locations_ui(ui, proj, p, vault, out)
                                     }
+                                    Section::CallSheet => {
+                                        self.call_sheet_ui(ui, proj, p, vault, out)
+                                    }
+                                    Section::Talent => self.talent_ui(ui, proj, p, vault, out),
+                                    Section::Crew => self.crew_ui(ui, proj, p, vault, out),
                                     Section::Lookbook => self.lookbook_ui(ui, proj, p, vault, out),
                                     Section::Schedule => self.schedule_ui(ui, proj, p, vault, out),
                                     Section::Sources => self.sources_ui(ui, proj, p, vault, out),
@@ -545,7 +637,7 @@ impl FilmMode {
                                 ui.add_space(8.0);
                                 ui.label(
                                     RichText::new(
-                                        "1–6 seções · n novo · delete remover · ctrl+z desfazer",
+                                        "1–9 documentos · [ ] anterior/próximo · n novo · delete remover · ctrl+z desfazer",
                                     )
                                     .font(FontId::monospace(10.5))
                                     .size(10.0)
@@ -563,6 +655,16 @@ impl FilmMode {
     pub(crate) fn run_export(&mut self, vault: &Vault, key: &str, out: &mut Vec<FilmOut>) {
         let Some(p) = &self.project else { return };
         let (name, content) = match key {
+            "script-md" => ("roteiro.md", p.export_script_md()),
+            "breakdown-md" => ("decupagem.md", p.export_breakdown_md()),
+            "budget-md" => ("orcamento.md", p.export_budget_md()),
+            "storyboard-md" => ("storyboard.md", p.export_storyboard_md()),
+            "equipment-md" => ("equipamentos.md", p.export_equipment_md()),
+            "location-agreements-md" => {
+                ("acordos-de-locacao.md", p.export_location_agreements_md())
+            }
+            "talent-md" => ("autorizacoes-de-imagem.md", p.export_talent_md()),
+            "crew-md" => ("memorandos-de-equipe.md", p.export_crew_md()),
             "shots-md" => ("lista-de-planos.md", p.export_shot_list_md()),
             "shots-csv" => ("lista-de-planos.csv", p.export_shot_list_csv()),
             "locations-md" => ("locacoes.md", p.export_locations_md()),
@@ -592,18 +694,34 @@ impl FilmMode {
     }
 
     fn keys(&mut self, ctx: &egui::Context, vault: &Vault, out: &mut Vec<FilmOut>) {
+        if !self.keys_enabled {
+            return;
+        }
         if self.confirm.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.confirm = None;
             }
-            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
-                self.undo(out);
-            }
+            // Com a confirmação aberta, o desfazer não pode mudar o modelo
+            // por trás do modal e deixar a ação pendente sobre outro estado.
+            let _ = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
             return;
         }
         if self.new_project.is_some() {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.new_project = None;
+            }
+            let _ = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
+            return;
+        }
+        if ctx.any_popup_open() {
+            return;
+        }
+        // Cmd/Ctrl+S salva mesmo com um campo de texto focado.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+            if self.flush(vault) {
+                self.notify("salvo.");
+            } else {
+                self.notify("não foi possível salvar; tente de novo.");
             }
             return;
         }
@@ -611,17 +729,15 @@ impl FilmMode {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.flush(vault);
-            out.push(FilmOut::Close);
+            if self.flush(vault) {
+                out.push(FilmOut::Close);
+            } else {
+                self.notify("não foi possível salvar; saída cancelada.");
+            }
             return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
             self.undo(out);
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
-            self.flush(vault);
-            self.notify("salvo.");
             return;
         }
         for (i, key) in [
@@ -631,15 +747,34 @@ impl FilmMode {
             egui::Key::Num4,
             egui::Key::Num5,
             egui::Key::Num6,
+            egui::Key::Num7,
+            egui::Key::Num8,
+            egui::Key::Num9,
         ]
         .into_iter()
         .enumerate()
         {
             if ctx.input_mut(|inp| inp.consume_key(egui::Modifiers::NONE, key)) {
-                self.section = Section::ALL[i];
-                self.select_defaults();
+                if let Some(sec) = Section::ALL.get(i) {
+                    self.section = *sec;
+                    self.select_defaults();
+                }
                 return;
             }
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket)) {
+            let idx = self.section.index();
+            let next = (idx + Section::ALL.len() - 1) % Section::ALL.len();
+            self.section = Section::ALL[next];
+            self.select_defaults();
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket)) {
+            let idx = self.section.index();
+            let next = (idx + 1) % Section::ALL.len();
+            self.section = Section::ALL[next];
+            self.select_defaults();
+            return;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::N)) {
             self.shortcut_new(ctx);
@@ -663,6 +798,28 @@ impl FilmMode {
             Section::Overview => {
                 self.open_new_project_dialog();
             }
+            Section::Script => {
+                if let Some(p) = self.project.as_mut() {
+                    let id = p.add_scene();
+                    self.selected_scene = Some(id);
+                }
+            }
+            Section::Breakdown => {
+                if let Some(p) = self.project.as_mut() {
+                    if p.script.scenes.is_empty() {
+                        let id = p.add_scene();
+                        self.selected_scene = Some(id);
+                    } else if self.selected_scene.is_none() {
+                        self.selected_scene = p.script.scenes.first().map(|s| s.id.clone());
+                    }
+                }
+            }
+            Section::Budget => {
+                if let Some(p) = self.project.as_mut() {
+                    let id = p.add_budget_item();
+                    self.selected_budget_item = Some(id);
+                }
+            }
             Section::Shots => {
                 if let Some(p) = self.project.as_mut() {
                     let scene = self
@@ -675,10 +832,37 @@ impl FilmMode {
                     self.selected_shot = Some(id);
                 }
             }
+            Section::Storyboard => {
+                self.storyboard_picker = true;
+            }
+            Section::Equipment => {
+                if let Some(p) = self.project.as_mut() {
+                    let id = p.add_equipment();
+                    self.selected_equipment = Some(id);
+                }
+            }
             Section::Locations => {
                 if let Some(p) = self.project.as_mut() {
                     let id = p.add_location("Nova locação");
                     self.selected_location = Some(id);
+                }
+            }
+            Section::CallSheet => {
+                if let Some(p) = self.project.as_mut() {
+                    let id = p.add_day();
+                    self.selected_day = Some(id);
+                }
+            }
+            Section::Talent => {
+                if let Some(p) = self.project.as_mut() {
+                    let id = p.add_cast();
+                    self.selected_cast = Some(id);
+                }
+            }
+            Section::Crew => {
+                if let Some(p) = self.project.as_mut() {
+                    let id = p.add_crew();
+                    self.selected_crew = Some(id);
                 }
             }
             Section::Lookbook => {
@@ -751,13 +935,104 @@ impl FilmMode {
                     }
                 }
             }
-            Section::Schedule => {
+            Section::Schedule | Section::CallSheet => {
                 if let Some(id) = self.selected_day.clone() {
                     if let Some(d) = p.day(&id) {
                         self.ask_confirm(
                             ConfirmAction::Day(id),
                             format!("excluir {}?", d.label),
                             "os planos do dia voltam para \"sem dia\"; nenhum plano é apagado.",
+                        );
+                    }
+                }
+            }
+            Section::Script | Section::Breakdown => {
+                if let Some(id) = self.selected_scene.clone() {
+                    if let Some(sc) = p.scene(&id) {
+                        let title = if sc.heading.trim().is_empty() {
+                            format!("cena {}", sc.number)
+                        } else {
+                            format!("cena {} · {}", sc.number, short(&sc.heading, 36))
+                        };
+                        self.ask_confirm(
+                            ConfirmAction::Scene(id),
+                            format!("excluir {title}?"),
+                            "a cena sai do roteiro e da decupagem. dá para desfazer com ctrl+z.",
+                        );
+                    }
+                }
+            }
+            Section::Budget => {
+                if let Some(id) = self.selected_budget_item.clone() {
+                    if let Some(item) = p.budget_doc.items.iter().find(|i| i.id == id) {
+                        let label = if item.description.trim().is_empty() {
+                            "esta linha".to_string()
+                        } else {
+                            format!("a linha \"{}\"", short(&item.description, 40))
+                        };
+                        self.ask_confirm(
+                            ConfirmAction::BudgetItem(id),
+                            format!("excluir {label}?"),
+                            "a linha sai do orçamento. dá para desfazer com ctrl+z.",
+                        );
+                    }
+                }
+            }
+            Section::Equipment => {
+                if let Some(id) = self.selected_equipment.clone() {
+                    if let Some(item) = p.equipment.items.iter().find(|i| i.id == id) {
+                        let label = if item.name.trim().is_empty() {
+                            "este equipamento".to_string()
+                        } else {
+                            format!("\"{}\"", short(&item.name, 40))
+                        };
+                        self.ask_confirm(
+                            ConfirmAction::Equipment(id),
+                            format!("excluir {label}?"),
+                            "o item sai da lista de equipamentos.",
+                        );
+                    }
+                }
+            }
+            Section::Talent => {
+                if let Some(id) = self.selected_cast.clone() {
+                    if let Some(c) = p.cast.iter().find(|c| c.id == id) {
+                        let label = if c.name.trim().is_empty() {
+                            "este integrante".to_string()
+                        } else {
+                            format!("\"{}\"", short(&c.name, 40))
+                        };
+                        self.ask_confirm(
+                            ConfirmAction::Cast(id),
+                            format!("excluir {label}?"),
+                            "o integrante sai do elenco e das autorizações.",
+                        );
+                    }
+                }
+            }
+            Section::Crew => {
+                if let Some(id) = self.selected_crew.clone() {
+                    if let Some(m) = p.crew.iter().find(|m| m.id == id) {
+                        let label = if m.name.trim().is_empty() {
+                            "este membro".to_string()
+                        } else {
+                            format!("\"{}\"", short(&m.name, 40))
+                        };
+                        self.ask_confirm(
+                            ConfirmAction::Crew(id),
+                            format!("excluir {label}?"),
+                            "o membro sai da equipe e dos memorandos.",
+                        );
+                    }
+                }
+            }
+            Section::Storyboard => {
+                if let Some(id) = self.selected_frame.clone() {
+                    if let Some(f) = p.storyboard.frames.iter().find(|f| f.id == id) {
+                        self.ask_confirm(
+                            ConfirmAction::Frame(id),
+                            format!("excluir o quadro {} do storyboard?", f.number),
+                            "o quadro sai da prancha do filme; o arquivo original do Techne não muda.",
                         );
                     }
                 }
@@ -793,16 +1068,18 @@ impl FilmMode {
         // confirmação de exclusão
         if self.confirm.is_some() {
             kit::scrim(ctx, p);
+            modal_blocker(ctx);
             let mut confirm_now = false;
             let mut cancel = false;
             if let Some(c) = &self.confirm {
                 egui::Window::new(RichText::new("confirmar").font(kit::bold(15.0)))
                     .id(egui::Id::unique("film-confirm"))
+                    .order(egui::Order::Foreground)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .collapsible(false)
                     .resizable(false)
                     .title_bar(false)
-                    .fixed_size([400.0, 0.0])
+                    .default_width(420.0)
                     .frame(
                         egui::Frame::window(&ctx.global_style())
                             .fill(p.bg)
@@ -843,18 +1120,20 @@ impl FilmMode {
         }
 
         // novo filme
-        if self.new_project.is_some() {
+        if self.new_project.is_some() && self.confirm.is_none() {
             kit::scrim(ctx, p);
+            modal_blocker(ctx);
             let mut create = false;
             let mut cancel = false;
             if let Some(mut form) = self.new_project.take() {
                 egui::Window::new(RichText::new("novo filme").font(kit::bold(15.0)))
                     .id(egui::Id::unique("film-new"))
+                    .order(egui::Order::Foreground)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .collapsible(false)
                     .resizable(false)
                     .title_bar(false)
-                    .fixed_size([460.0, 0.0])
+                    .default_width(460.0)
                     .frame(
                         egui::Frame::window(&ctx.global_style())
                             .fill(p.bg)
@@ -874,8 +1153,16 @@ impl FilmMode {
                         ui.add_space(10.0);
                         w::field_label(ui, "título", p);
                         let r = w::input(ui, &mut form.title, "ex.: cidade submersa");
-                        if !r.has_focus() && form.title.is_empty() {
+                        if !r.has_focus()
+                            && form.title.is_empty()
+                            && ctx.memory(|m| m.focused().is_none())
+                        {
                             r.request_focus();
+                        }
+                        if ui.input(|i| {
+                            i.key_pressed(egui::Key::Enter) && i.modifiers.command
+                        }) {
+                            create = true;
                         }
                         ui.add_space(6.0);
                         w::field_label(ui, "logline", p);
@@ -1024,4 +1311,18 @@ fn nav_tab(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     r.on_hover_text(format!("{label} ({number})"))
+}
+
+/// Barreira de ponteiro para os modais do Filme: cobre a tela inteira numa
+/// camada acima do modo e abaixo das janelas (ambas em Foreground, a janela
+/// é criada depois) para nenhum clique atravessar o scrim.
+fn modal_blocker(ctx: &egui::Context) {
+    let screen = ctx.input(|i| i.viewport_rect());
+    egui::Area::new(egui::Id::unique("film-modal-blocker"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+            let _ = rect;
+        });
 }

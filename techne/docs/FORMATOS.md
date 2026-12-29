@@ -179,7 +179,10 @@ tipo de interpolação (`Bezier`/`Linear`/`Hold`) atravessa — curvas puxadas,
 resposta, marcadores e o projeto unificado ficam no `.tcinema`. O `.tcinema`
 é gravado como pacote atômico (`Package::save`); `open` aceita pacote e, por
 compatibilidade, um JSON plano antigo. O `.storyboard` do visual guarda os
-desenhos e seus holds (`duration` em quadros) lidos pela animação 2D.
+desenhos e seus holds (`duration` em quadros) lidos pela animação 2D; as
+notas do plano (`notes.scene`, `shot`, `camera`, `action`, `dialogue`,
+`sound`) alimentam a prancha de apresentação e são lidas pelo modo Filme do
+Ateliet ao importar o storyboard.
 
 A área Techne EDA do dev usa a ideia do KiCad (schematic → netlist → PCB,
 pads/trilhas/vias, DRC, Gerber). A modelagem reescreve a arquitetura do

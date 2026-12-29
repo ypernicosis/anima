@@ -210,6 +210,9 @@ impl FilmMode {
                 p,
                 &mut close,
             );
+            if close {
+                self.show_inspector = false;
+            }
             w::body(ui, "clique num cartão do moodboard para editar legenda, categoria, fonte e imagem do cofre.", p);
             ui.add_space(12.0);
             if kit::primary_icon(ui, icons::PLUS, "nova referência", p).clicked() {

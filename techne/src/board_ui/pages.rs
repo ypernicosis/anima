@@ -764,7 +764,7 @@ impl BoardEditor {
             });
         });
         let w = ui.available_width();
-        for (k, label, rows) in [("shot", "Enquadramento", 1), ("camera", "Câmera", 1), ("action", "Ação", 3), ("dialogue", "Diálogo", 2), ("sound", "Som", 1)] {
+        for (k, label, rows) in [("scene", "Cena", 1), ("shot", "Enquadramento", 1), ("camera", "Câmera", 1), ("action", "Ação", 3), ("dialogue", "Diálogo", 2), ("sound", "Som", 1)] {
             ui.label(RichText::new(label).size(12.0).color(p.muted));
             let mut v = self.doc.frame(f)["notes"][k].as_str().unwrap_or("").to_string();
             let te = if rows > 1 { egui::TextEdit::multiline(&mut v).desired_rows(rows).desired_width(w) } else { egui::TextEdit::singleline(&mut v).desired_width(w) };

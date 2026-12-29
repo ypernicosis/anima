@@ -191,6 +191,9 @@ impl FilmMode {
             self.select_defaults();
         }
 
+        // os doze documentos de produção, com progresso derivado
+        self.binder_overview_ui(ui, proj, p);
+
         ui.add_space(16.0);
         // painel de números (uma faixa, sem cartões iguais)
         let totals = proj.shot_totals();
@@ -431,7 +434,13 @@ impl FilmMode {
                 .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        w::input(ui, &mut member.name, "nome");
+                        let field_w = (ui.available_width() - 34.0).max(80.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut member.name)
+                                .hint_text("nome")
+                                .desired_width(field_w)
+                                .margin(egui::Margin::symmetric(7, 4)),
+                        );
                         if kit::icon_button_sized(
                             ui,
                             icons::X,
@@ -446,9 +455,9 @@ impl FilmMode {
                             remove_crew = Some(i);
                         }
                     });
-                    ui.horizontal(|ui| {
-                        w::input(ui, &mut member.role, "papel");
-                        w::input(ui, &mut member.contact, "contato");
+                    ui.columns(2, |cols| {
+                        w::input(&mut cols[0], &mut member.role, "papel");
+                        w::input(&mut cols[1], &mut member.contact, "contato");
                     });
                 });
             ui.add_space(5.0);
@@ -456,37 +465,52 @@ impl FilmMode {
         if let Some(i) = remove_crew {
             proj.crew.remove(i);
         }
+        let mut add_crew = false;
         ui.horizontal(|ui| {
-            let w1 = (ui.available_width() - 34.0) * 0.45;
-            ui.add(
+            let total = ui.available_width();
+            let btn_w = 34.0;
+            let w1 = ((total - btn_w) * 0.4).max(54.0);
+            let w2 = (total - btn_w - w1 - 8.0).max(54.0);
+            let r1 = ui.add(
                 egui::TextEdit::singleline(&mut self.new_crew_name)
                     .hint_text("nome")
                     .desired_width(w1)
                     .margin(egui::Margin::symmetric(7, 5)),
             );
-            ui.add(
+            let r2 = ui.add(
                 egui::TextEdit::singleline(&mut self.new_crew_role)
                     .hint_text("papel")
-                    .desired_width((ui.available_width() - 8.0) * 0.5)
+                    .desired_width(w2)
                     .margin(egui::Margin::symmetric(7, 5)),
             );
+            let enter = (r1.lost_focus() || r2.lost_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if kit::icon_button_sized(ui, icons::PLUS, "adicionar à equipe", false, p, 28.0, 14.0)
                 .clicked()
+                || enter
             {
-                let name = self.new_crew_name.trim().to_string();
-                if !name.is_empty() {
-                    proj.crew.push(film::CrewMember {
-                        name,
-                        role: self.new_crew_role.trim().to_string(),
-                        contact: self.new_crew_contact.trim().to_string(),
-                    });
-                }
-                self.new_crew_name.clear();
-                self.new_crew_role.clear();
+                add_crew = true;
             }
         });
         w::field_label(ui, "contato do novo membro (opcional)", p);
-        w::input(ui, &mut self.new_crew_contact, "e-mail, telefone…");
+        let contact_r = w::input(ui, &mut self.new_crew_contact, "e-mail, telefone…");
+        if contact_r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            add_crew = true;
+        }
+        if add_crew {
+            let name = self.new_crew_name.trim().to_string();
+            if !name.is_empty() {
+                let id = proj.add_crew();
+                if let Some(m) = proj.crew_mut(&id) {
+                    m.name = name;
+                    m.role = self.new_crew_role.trim().to_string();
+                    m.contact = self.new_crew_contact.trim().to_string();
+                }
+            }
+            self.new_crew_name.clear();
+            self.new_crew_role.clear();
+            self.new_crew_contact.clear();
+        }
         ui.add_space(10.0);
         w::micro(
             ui,

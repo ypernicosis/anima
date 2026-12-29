@@ -921,14 +921,19 @@ impl App {
         }
     }
 
-    /// Sai do modo Filme gravando o projeto aberto.
-    pub fn close_film(&mut self) {
+    /// Sai do modo Filme gravando o projeto aberto. Se a gravação falhar, o
+    /// modo permanece aberto e o erro fica no toast (nada é descartado).
+    pub fn close_film(&mut self) -> bool {
         if self.film_mode {
             if let Some(v) = &self.vault {
-                self.film.flush(v);
+                if !self.film.flush(v) {
+                    self.toast("Não foi possível salvar o filme; saída cancelada.");
+                    return false;
+                }
             }
             self.film_mode = false;
         }
+        true
     }
 
     pub fn film_mode_ui(&mut self, ui: &mut egui::Ui) {
@@ -939,6 +944,12 @@ impl App {
             self.film_mode = false;
             return;
         };
+        // Modais do app (paleta, ask, configurações, templater) ficam acima
+        // do modo: nenhum atalho do Filme deve disparar por trás deles.
+        self.film.keys_enabled = self.palette_ui.is_none()
+            && self.ask.is_none()
+            && !self.settings_open
+            && self.templater.current.is_none();
         let palette = self.palette;
         let locale = self.locale.clone();
         let outs = self.film.ui(ui, v, palette, &locale);
@@ -2664,6 +2675,7 @@ impl eframe::App for App {
         let reading = !self.journal_mode
             && !self.tracker_mode
             && !self.webcanvas_mode
+            && !self.film_mode
             && self
                 .tabs
                 .get(self.active)

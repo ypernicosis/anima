@@ -527,6 +527,11 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if app.tracker_mode && ctx.egui_wants_keyboard_input() {
         return;
     }
+    // O modo Filme trata os próprios atalhos (Cmd+S, Cmd+Z, 1–6, N, delete…);
+    // os atalhos de nota do app não podem agir na aba escondida por trás.
+    if app.film_mode {
+        return;
+    }
     // no WebCanvas, campos de texto (omnibox, notas do painel) ficam com as
     // teclas; o próprio estúdio trata os atalhos do canvas.
     if app.webcanvas_mode && ctx.egui_wants_keyboard_input() {

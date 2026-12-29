@@ -1441,12 +1441,57 @@ impl BoardEditor {
         ctx.request_repaint_after(Duration::from_millis((1000.0 / fps) as u64));
     }
 
+    /// Whether the canvas-first focus/immersive mode is on.
+    pub fn immersive(&self) -> bool {
+        self.fx.on
+    }
+
+    /// Entra no modo imersivo: o App esconde o chrome do estúdio e o canvas
+    /// ocupa a janela toda.
+    pub fn enter_immersive(&mut self) {
+        self.fx.on = true;
+        self.fit = true;
+    }
+
+    pub fn leave_immersive(&mut self) {
+        self.fx.on = false;
+        self.fit = true;
+    }
+
+    pub fn toggle_immersive(&mut self) {
+        if self.fx.on {
+            self.leave_immersive();
+        } else {
+            self.enter_immersive();
+        }
+    }
+
     /// The whole editor; returns a message to show, if any.
     pub fn ui(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) -> Option<String> {
         self.tick(ui.ctx());
         // keys (when no text field takes the keyboard; Tab moving the focus
         // between buttons does not count)
         if !ui.ctx().egui_wants_keyboard_input() {
+            let toggle_fs = ui.input(|i| {
+                i.key_pressed(egui::Key::F11)
+                    || (i.modifiers.command
+                        && i.modifiers.ctrl
+                        && i.key_pressed(egui::Key::F))
+            });
+            if toggle_fs {
+                let fs = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                if fs {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                    if self.fx.on {
+                        self.leave_immersive();
+                    }
+                } else {
+                    self.enter_immersive();
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                }
+            }
             let k = |key| ui.input(|i| i.key_pressed(key) && i.modifiers.is_none());
             if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z))) {
                 self.redo();

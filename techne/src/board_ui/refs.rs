@@ -184,11 +184,7 @@ impl BoardEditor {
     /// The shared picture library (Pictogrep's), as the images settings say.
     pub(super) fn shared_home(&self) -> Option<techne_core::pictogrep::Home> {
         let st = crate::images_ui::ImagesState::settings(&self.vault_root());
-        match st["shared"].as_str().unwrap_or("auto").trim() {
-            "" => None,
-            "auto" => techne_core::pictogrep::detect(),
-            path => Some(techne_core::pictogrep::Home::new(PathBuf::from(path))).filter(|h| h.root.is_dir()),
-        }
+        techne_core::pictogrep::resolve_setting(st["shared"].as_str().unwrap_or("auto"))
     }
 
     fn add_collection(&mut self, name: &str) {

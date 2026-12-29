@@ -239,26 +239,36 @@ impl App {
     pub(crate) fn literature_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
         let act = header(self, st, ui, "letter studio", "livros, fanfics, roteiros");
         if act.back {
-            self.letter_save_workspace(st);
-            st.kind = Kind::Home;
+            if self.letter_save_workspace(st) {
+                st.kind = Kind::Home;
+            }
             return true;
         }
         if act.notes {
-            self.letter_save_workspace(st);
-            return false;
+            return !self.letter_save_workspace(st);
         }
         if st.switch_vault {
-            self.letter_save_workspace(st);
+            if !self.letter_save_workspace(st) {
+                st.switch_vault = false;
+            }
         }
         if st.kind != Kind::Literature {
             // the header's 1..5 keys switched the studio; persist before leaving
-            self.letter_save_workspace(st);
+            let _ = self.letter_save_workspace(st);
             return true;
         }
-        if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
-            self.workspace_ui(st, ui);
+        let dialog_open = st.literature.dialog.is_some();
+        let draw = |app: &mut App, st: &mut Studio, ui: &mut egui::Ui| {
+            if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
+                app.workspace_ui(st, ui);
+            } else {
+                app.shelf_ui(st, ui);
+            }
+        };
+        if dialog_open {
+            ui.add_enabled_ui(false, |ui| draw(self, st, ui));
         } else {
-            self.shelf_ui(st, ui);
+            draw(self, st, ui);
         }
         self.letter_dialogs(st, ui.ctx());
         true
@@ -359,8 +369,8 @@ impl App {
         tool: BookTool,
         prefer_last: bool,
     ) {
-        if st.literature.workspace.is_some() {
-            self.letter_save_workspace(st);
+        if st.literature.workspace.is_some() && !self.letter_save_workspace(st) {
+            return;
         }
         let Some(v) = self.vault.as_ref() else { return };
         let author = self.letter_author();
@@ -382,11 +392,16 @@ impl App {
                 }
             }
         };
-        let raw = pick
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(v.root.join(p)).ok())
-            .unwrap_or_default();
-        let (head, text) = split_body(&raw);
+        let (head, text) = match pick.as_ref() {
+            Some(p) => match std::fs::read_to_string(v.root.join(p)) {
+                Ok(raw) => split_body(&raw),
+                Err(e) => {
+                    st.toast = Some(format!("Não foi possível ler {p}: {e}"));
+                    return;
+                }
+            },
+            None => (String::new(), String::new()),
+        };
         let words = count_words(&text);
         st.literature.manuscript = Some(Manuscript {
             book: book.to_string(),
@@ -402,7 +417,9 @@ impl App {
     }
 
     pub(super) fn letter_back_to_shelf(&mut self, st: &mut Studio) {
-        self.letter_save_workspace(st);
+        if !self.letter_save_workspace(st) {
+            return;
+        }
         st.literature.manuscript = None;
         st.literature.workspace = None;
         if let Some(sc) = self.sc.as_mut() {
@@ -416,46 +433,108 @@ impl App {
             return;
         }
         if let Some(old) = old {
-            self.letter_save_tool(st, old);
+            if !self.letter_save_tool(st, old) {
+                return;
+            }
         }
         if let Some(ws) = st.literature.workspace.as_mut() {
             ws.tool = tool;
         }
     }
 
-    fn letter_save_tool(&mut self, st: &mut Studio, tool: BookTool) {
+    fn letter_tool_dirty(st: &Studio, tool: BookTool) -> bool {
+        let Some(ws) = st.literature.workspace.as_ref() else {
+            return st.literature.manuscript.as_ref().is_some_and(|m| m.dirty);
+        };
+        match tool {
+            BookTool::Manuscript => st.literature.manuscript.as_ref().is_some_and(|m| m.dirty),
+            BookTool::Cast => ws.cast.dirty,
+            BookTool::Plot => ws.plot.dirty,
+            BookTool::World => ws.world.dirty,
+            BookTool::Soundtrack => ws.soundtrack.dirty,
+            BookTool::Cover => ws.cover.dirty,
+            BookTool::Layout => ws.layout.dirty,
+            BookTool::Export => false,
+        }
+    }
+
+    fn letter_save_tool(&mut self, st: &mut Studio, tool: BookTool) -> bool {
         match tool {
             BookTool::Manuscript => self.letter_save_manuscript(st),
-            BookTool::Cast => self.letter_save_cast(st),
-            BookTool::Plot => self.letter_save_plot(st),
-            BookTool::World => self.letter_save_world(st),
-            BookTool::Soundtrack => self.letter_save_soundtrack(st),
-            BookTool::Cover => self.letter_save_cover(st),
+            BookTool::Cast => {
+                let _ = self.letter_save_cast(st);
+                !Self::letter_tool_dirty(st, tool)
+            }
+            BookTool::Plot => {
+                self.letter_save_plot(st);
+                !Self::letter_tool_dirty(st, tool)
+            }
+            BookTool::World => {
+                self.letter_save_world(st);
+                !Self::letter_tool_dirty(st, tool)
+            }
+            BookTool::Soundtrack => {
+                self.letter_save_soundtrack(st);
+                !Self::letter_tool_dirty(st, tool)
+            }
+            BookTool::Cover => {
+                self.letter_save_cover(st);
+                !Self::letter_tool_dirty(st, tool)
+            }
             BookTool::Layout => self.letter_save_layout(st),
-            BookTool::Export => {}
+            BookTool::Export => true,
         }
     }
 
     /// Save every open buffer before leaving the studio, switching tools,
     /// dropping to the shelf or closing the vault. Failures keep the buffer
-    /// dirty and show a toast.
-    pub(super) fn letter_save_workspace(&mut self, st: &mut Studio) {
+    /// dirty and show a toast; `false` means some buffer is still dirty.
+    pub(crate) fn letter_save_workspace(&mut self, st: &mut Studio) -> bool {
+        let mut ok = true;
         if st.literature.manuscript.is_some() {
-            self.letter_save_manuscript(st);
+            ok &= self.letter_save_manuscript(st);
         }
-        if st.literature.workspace.is_none() {
+        if st.literature.workspace.is_some() {
+            for tool in [
+                BookTool::Cast,
+                BookTool::Plot,
+                BookTool::World,
+                BookTool::Soundtrack,
+                BookTool::Cover,
+                BookTool::Layout,
+            ] {
+                ok &= self.letter_save_tool(st, tool);
+            }
+        }
+        ok && !Self::letter_tool_dirty(st, BookTool::Manuscript)
+            && [
+                BookTool::Cast,
+                BookTool::Plot,
+                BookTool::World,
+                BookTool::Soundtrack,
+                BookTool::Cover,
+                BookTool::Layout,
+            ]
+            .into_iter()
+            .all(|tool| !Self::letter_tool_dirty(st, tool))
+    }
+
+    /// Grava o estado de todos os estúdios (incluindo o letter studio) sem
+    /// fechar o estúdio. Usado ao sair do app/trocar de cofre.
+    pub(crate) fn flush_studio(&mut self) {
+        let Some(mut st) = self.studio.take() else {
             return;
+        };
+        if st.kind == Kind::Literature {
+            let _ = self.letter_save_workspace(&mut st);
         }
-        for tool in [
-            BookTool::Cast,
-            BookTool::Plot,
-            BookTool::World,
-            BookTool::Soundtrack,
-            BookTool::Cover,
-            BookTool::Layout,
-        ] {
-            self.letter_save_tool(st, tool);
+        if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+            st.save(&root);
         }
+        if let Some(sc) = self.sc.as_mut() {
+            sc.settings.save();
+        }
+        self.studio = Some(st);
     }
 
     // ── creation helpers (called by native dialogs and tests) ───────────────
@@ -470,6 +549,19 @@ impl App {
         if title.is_empty() {
             return Err("Dê um nome ao livro.".into());
         }
+        let folder = if form.folder.trim().is_empty() {
+            "Livros".to_string()
+        } else {
+            match letter_safe_rel(&form.folder) {
+                Some(f) => f,
+                None => {
+                    return Err(
+                        "Pasta inválida: use um caminho relativo dentro do cofre, sem '..' ou raiz absoluta."
+                            .into(),
+                    )
+                }
+            }
+        };
         let nb = book::NewBook {
             title: title.to_string(),
             subtitle: form.subtitle.trim().to_string(),
@@ -484,11 +576,7 @@ impl App {
             goal: form.goal.trim().parse().unwrap_or(80000),
             deadline: form.deadline.trim().to_string(),
             synopsis: form.synopsis.trim().to_string(),
-            folder: if form.folder.trim().is_empty() {
-                "Livros".into()
-            } else {
-                form.folder.trim().to_string()
-            },
+            folder,
         };
         let paths = book::create_book(&root, &nb)?;
         self.letter_written(&paths);
@@ -674,9 +762,26 @@ impl App {
         crate::kit::hairline(ui, p);
         ui.add_space(6.0);
 
-        // Keyboard: only when no text field, dialog or popup owns the keys.
+        // Keyboard: Cmd/Ctrl+S salva mesmo com o cursor num campo de texto;
+        // os demais atalhos só quando nenhum campo, diálogo ou popup tem o foco.
         let modal = st.literature.dialog.is_some();
-        let blocked = modal || ui.ctx().any_popup_open() || ui.ctx().egui_wants_keyboard_input();
+        let popup = ui.ctx().any_popup_open();
+        let save_hit = !modal
+            && !popup
+            && ui.input_mut(|i| {
+                let cmd = i.modifiers.command || i.modifiers.ctrl;
+                if cmd && i.key_pressed(egui::Key::S) {
+                    let _ = i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
+                        || i.consume_key(egui::Modifiers::CTRL, egui::Key::S);
+                    true
+                } else {
+                    false
+                }
+            });
+        if save_hit {
+            let _ = self.letter_save_workspace(st);
+        }
+        let blocked = modal || popup || ui.ctx().egui_wants_keyboard_input();
         if !blocked {
             let alt_tool = ui.input_mut(|i| {
                 if !i.modifiers.alt || i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift
@@ -705,19 +810,6 @@ impl App {
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 back = true;
-            }
-            let save_hit = ui.input_mut(|i| {
-                let cmd = i.modifiers.command || i.modifiers.ctrl;
-                if cmd && i.key_pressed(egui::Key::S) {
-                    let _ = i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
-                        || i.consume_key(egui::Modifiers::CTRL, egui::Key::S);
-                    true
-                } else {
-                    false
-                }
-            });
-            if save_hit {
-                self.letter_save_workspace(st);
             }
         }
 
@@ -749,15 +841,15 @@ impl App {
 
     // ── manuscript (native editor) ───────────────────────────────────────────
 
-    pub(super) fn letter_save_manuscript(&mut self, st: &mut Studio) {
+    pub(super) fn letter_save_manuscript(&mut self, st: &mut Studio) -> bool {
         let Some(m) = st.literature.manuscript.as_ref() else {
-            return;
+            return true;
         };
         if !m.dirty {
-            return;
+            return true;
         }
         let Some(ch) = m.chapter.clone() else {
-            return;
+            return false;
         };
         let head = m.head.clone();
         let body = m.text.clone();
@@ -765,7 +857,7 @@ impl App {
         let text = format!("{head}{body}");
         if let Err(e) = self.letter_write(&ch, &text) {
             st.toast = Some(e);
-            return;
+            return false;
         }
         let words = count_words(&body);
         if let Some(m) = st.literature.manuscript.as_mut() {
@@ -777,15 +869,24 @@ impl App {
         if let (Some(total), Some(sc)) = (total, self.sc.as_mut()) {
             sc.settings.record(&book, total);
         }
+        true
     }
 
     pub(super) fn letter_select_chapter(&mut self, st: &mut Studio, path: String) {
-        self.letter_save_manuscript(st);
-        let raw = self
+        if !self.letter_save_manuscript(st) {
+            return;
+        }
+        let raw = match self
             .vault
             .as_ref()
             .and_then(|v| std::fs::read_to_string(v.root.join(&path)).ok())
-            .unwrap_or_default();
+        {
+            Some(raw) => raw,
+            None => {
+                st.toast = Some(format!("Não foi possível ler o capítulo {path}."));
+                return;
+            }
+        };
         let (head, text) = split_body(&raw);
         let words = count_words(&text);
         if let Some(m) = st.literature.manuscript.as_mut() {
@@ -1285,17 +1386,35 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String, p: crate::theme::Pa
 /// Separa o frontmatter do corpo: a tela de escrita edita só o corpo e devolve
 /// o cabeçalho intacto ao salvar.
 fn split_body(text: &str) -> (String, String) {
-    if let Some(rest) = text.strip_prefix("---") {
-        if let Some(end) = rest.find("\n---") {
-            let mut cut = 3 + end + 4;
-            let bytes = text.as_bytes();
-            while cut < bytes.len() && (bytes[cut] == b'\n' || bytes[cut] == b'\r') {
-                cut += 1;
-            }
-            return (text[..cut].to_string(), text[cut..].to_string());
+    let body = techne_core::scriptorium::strip_frontmatter(text);
+    let mut cut = text.len().saturating_sub(body.len());
+    if cut > 0 {
+        let bytes = text.as_bytes();
+        while cut < bytes.len() && (bytes[cut] == b'\n' || bytes[cut] == b'\r') {
+            cut += 1;
         }
     }
-    (String::new(), text.to_string())
+    (text[..cut].to_string(), text[cut..].to_string())
+}
+
+/// Caminho relativo seguro dentro do cofre (sem absoluto, `..` ou prefixo de
+/// disco). Usado por fontes do mundo, trilha e importações para nunca ler ou
+/// gravar fora da raiz.
+pub(super) fn letter_safe_rel(raw: &str) -> Option<String> {
+    let raw = raw.trim().replace('\\', "/");
+    if raw.is_empty() || raw.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for p in raw.split('/') {
+        match p {
+            "" | "." => continue,
+            ".." => return None,
+            p if p.contains(':') => return None,
+            p => parts.push(p),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 #[cfg(test)]

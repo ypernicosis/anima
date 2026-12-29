@@ -816,7 +816,15 @@ pub fn presentation_pdf(doc: &mut BoardDoc, pics: &mut super::compose::Pictures,
             let notes = &f["notes"];
             let name = f["name"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| (i + 1).to_string());
             let shot = notes["shot"].as_str().unwrap_or("");
-            let head_line = if shot.is_empty() { name } else { format!("{name}  ·  {shot}") };
+            let scene = notes["scene"].as_str().unwrap_or("").trim();
+            let mut head_line = String::new();
+            if !scene.is_empty() {
+                head_line.push_str(&format!("Cena {scene} · "));
+            }
+            head_line.push_str(&name);
+            if !shot.is_empty() {
+                head_line.push_str(&format!("  ·  {shot}"));
+            }
             let ty = y + ih + 4.2;
             page.items.push(label(&head_line, sans_b, 8.5, x, ty, ink));
             let secs = num(&f["duration"], 24.0) / doc.fps().max(1) as f32;

@@ -175,6 +175,8 @@ pub struct ImagesState {
     pub cell: f32,
     /// The shared picture library (Pictogrep's folder) in use, if any.
     pub shared: Option<techne_core::pictogrep::Home>,
+    /// Caminho configurado em `shared` que não existe mais no disco.
+    pub shared_missing: Option<String>,
     /// A shared collection shown ("" is the whole shared library).
     pub collection: Option<String>,
     /// Shared collections: (name, members' absolute paths).
@@ -264,6 +266,7 @@ impl Default for ImagesState {
             root: PathBuf::new(),
             cell: 170.0,
             shared: None,
+            shared_missing: None,
             collection: None,
             collections: Vec::new(),
             pin: pinterest::PinState::default(),
@@ -367,10 +370,12 @@ impl ImagesState {
         }
         let root = self.root.clone();
         let st = Self::settings(&root);
-        let shared = match st["shared"].as_str().unwrap_or("auto").trim() {
-            "" => None,
-            "auto" => techne_core::pictogrep::detect(),
-            path => Some(techne_core::pictogrep::Home::new(PathBuf::from(path))).filter(|h| h.root.is_dir()),
+        let shared_setting = st["shared"].as_str().unwrap_or("auto").trim().to_string();
+        let shared = techne_core::pictogrep::resolve_setting(&shared_setting);
+        self.shared_missing = if shared.is_none() && !shared_setting.is_empty() && shared_setting != "auto" {
+            Some(shared_setting.clone())
+        } else {
+            None
         };
         // The references studio is always the vault's own library.
         self.show_vault = self.references || st["show_vault"].as_bool().unwrap_or(false);
@@ -626,6 +631,7 @@ impl ImagesState {
 
     pub fn collections_ui(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) -> Option<ImageAction> {
         let mut action = None;
+        let mut shared_new: Option<String> = None;
         self.poll(ui.ctx());
         ui.horizontal(|ui| {
             ui.label(RichText::new("biblioteca").font(kit::medium(13.5)).color(p.text));
@@ -645,6 +651,33 @@ impl ImagesState {
             self.collection = None;
             self.similar_to = None;
             self.viewer = None;
+        }
+        if let Some(path) = self.shared_missing.clone() {
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(p.bg_secondary)
+                .stroke(egui::Stroke::new(1.0_f32, p.accent_strong))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Biblioteca compartilhada não encontrada").size(11.5).color(p.text));
+                    ui.label(RichText::new(path).size(9.5).color(p.faint));
+                    ui.horizontal(|ui| {
+                        if kit::quiet(ui, Some(icons::FOLDER_OPEN), "Escolher pasta…", p).clicked() {
+                            if let Some(d) = rfd::FileDialog::new()
+                                .set_title("Biblioteca compartilhada (Pictogrep)")
+                                .pick_folder()
+                            {
+                                shared_new = Some(d.to_string_lossy().to_string());
+                            }
+                        }
+                        if kit::quiet(ui, Some(icons::X), "Desligar", p).clicked() {
+                            shared_new = Some(String::new());
+                        }
+                    });
+                });
+            ui.add_space(4.0);
         }
         if self.shared.is_some() {
             let n = self.entries.iter().filter(|e| e.origin == techne_core::images::Origin::Shared).count();
@@ -769,7 +802,7 @@ impl ImagesState {
             }
         }
         ui.add_space(10.0);
-        kit::section(ui, "Coleções", p);
+        kit::section(ui, "Pastas do cofre", p);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for (folder, n, cover) in self.folders() {
@@ -812,6 +845,15 @@ impl ImagesState {
                 }
             }
         });
+        if let Some(v) = shared_new {
+            Self::save_settings(&self.root, serde_json::json!({ "shared": v }));
+            self.rescan();
+            self.notice = Some(if v.is_empty() {
+                "Biblioteca compartilhada desligada.".into()
+            } else {
+                format!("Biblioteca compartilhada: {v}")
+            });
+        }
         action
     }
 

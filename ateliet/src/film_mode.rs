@@ -61,9 +61,12 @@
 //!
 #![allow(dead_code)]
 
+use crate::icons;
 use crate::vault::Vault;
 use ateliet_core::film::FilmSummary;
-use ateliet_core::film::{self, FilmProject, FilmStatus, LocationSort, ShotStatus};
+use ateliet_core::film::{
+    self, DocKind, FilmProject, FilmStatus, LocationSort, ShotStatus,
+};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -79,34 +82,58 @@ pub enum FilmOut {
     Close,
 }
 
-/// As seis ferramentas da pré-produção.
+/// As ferramentas e documentos do modo Filme, na ordem do índice lateral.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Overview,
-    Shots,
-    Locations,
+    Script,
+    Breakdown,
     Lookbook,
+    Budget,
+    Shots,
+    Storyboard,
     Schedule,
+    Equipment,
+    Locations,
+    CallSheet,
+    Talent,
+    Crew,
     Sources,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 14] = [
         Section::Overview,
-        Section::Shots,
-        Section::Locations,
+        Section::Script,
+        Section::Breakdown,
         Section::Lookbook,
+        Section::Budget,
+        Section::Shots,
+        Section::Storyboard,
         Section::Schedule,
+        Section::Equipment,
+        Section::Locations,
+        Section::CallSheet,
+        Section::Talent,
+        Section::Crew,
         Section::Sources,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Section::Overview => "visão geral",
-            Section::Shots => "lista de planos",
-            Section::Locations => "locações",
+            Section::Script => "roteiro",
+            Section::Breakdown => "decupagem",
             Section::Lookbook => "referências",
+            Section::Budget => "orçamento",
+            Section::Shots => "lista de planos",
+            Section::Storyboard => "storyboard",
             Section::Schedule => "cronograma",
+            Section::Equipment => "equipamentos",
+            Section::Locations => "locações & acordos",
+            Section::CallSheet => "call sheet",
+            Section::Talent => "autorizações de imagem",
+            Section::Crew => "memorandos de equipe",
             Section::Sources => "fontes",
         }
     }
@@ -114,29 +141,104 @@ impl Section {
     pub fn kicker(self) -> &'static str {
         match self {
             Section::Overview => "filme · ficha e checklist",
+            Section::Script => "desenvolvimento · roteiro",
+            Section::Breakdown => "desenvolvimento · decupagem",
+            Section::Lookbook => "desenvolvimento · visão e referências",
+            Section::Budget => "pré-produção · orçamento",
             Section::Shots => "pré-produção · lista de planos",
-            Section::Locations => "pré-produção · locações",
-            Section::Lookbook => "pré-produção · visão e referências",
+            Section::Storyboard => "pré-produção · storyboard",
             Section::Schedule => "pré-produção · diárias e stripboard",
+            Section::Equipment => "pré-produção · equipamentos",
+            Section::Locations => "pré-produção · locações e acordos",
+            Section::CallSheet => "produção · call sheet",
+            Section::Talent => "elenco · autorizações de imagem",
+            Section::Crew => "equipe · memorandos",
             Section::Sources => "pesquisa · fontes e links",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
-            Section::Overview => crate::icons::FILM,
-            Section::Shots => crate::icons::CLAPPERBOARD,
-            Section::Locations => crate::icons::MAP_PIN,
-            Section::Lookbook => crate::icons::PALETTE,
-            Section::Schedule => crate::icons::CALENDAR_RANGE,
-            Section::Sources => crate::icons::GLOBE,
+            Section::Overview => icons::FILM,
+            Section::Script => icons::BOOK_OPEN_TEXT,
+            Section::Breakdown => icons::SCISSORS,
+            Section::Lookbook => icons::PALETTE,
+            Section::Budget => icons::TABLE,
+            Section::Shots => icons::CLAPPERBOARD,
+            Section::Storyboard => icons::IMAGES,
+            Section::Schedule => icons::CALENDAR_RANGE,
+            Section::Equipment => icons::LAYERS,
+            Section::Locations => icons::MAP_PIN,
+            Section::CallSheet => icons::CLIPBOARD,
+            Section::Talent => icons::USERS,
+            Section::Crew => icons::CONTACT,
+            Section::Sources => icons::GLOBE,
         }
     }
 
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
+
+    /// Documento de produção correspondente (visão geral e fontes são apoio).
+    pub fn doc_kind(self) -> Option<DocKind> {
+        Some(match self {
+            Section::Script => DocKind::Script,
+            Section::Breakdown => DocKind::Breakdown,
+            Section::Lookbook => DocKind::Lookbook,
+            Section::Budget => DocKind::Budget,
+            Section::Shots => DocKind::Shots,
+            Section::Storyboard => DocKind::Storyboard,
+            Section::Schedule => DocKind::Schedule,
+            Section::Equipment => DocKind::Equipment,
+            Section::Locations => DocKind::Locations,
+            Section::CallSheet => DocKind::CallSheet,
+            Section::Talent => DocKind::Talent,
+            Section::Crew => DocKind::Crew,
+            Section::Overview | Section::Sources => return None,
+        })
+    }
+
+    pub fn from_doc(kind: DocKind) -> Section {
+        match kind {
+            DocKind::Script => Section::Script,
+            DocKind::Breakdown => Section::Breakdown,
+            DocKind::Lookbook => Section::Lookbook,
+            DocKind::Budget => Section::Budget,
+            DocKind::Shots => Section::Shots,
+            DocKind::Storyboard => Section::Storyboard,
+            DocKind::Schedule => Section::Schedule,
+            DocKind::Equipment => Section::Equipment,
+            DocKind::Locations => Section::Locations,
+            DocKind::CallSheet => Section::CallSheet,
+            DocKind::Talent => Section::Talent,
+            DocKind::Crew => Section::Crew,
+        }
+    }
 }
+
+/// Grupo de navegação do índice lateral.
+pub const SECTION_GROUPS: &[(&str, &[Section])] = &[
+    ("projeto", &[Section::Overview]),
+    (
+        "desenvolvimento",
+        &[Section::Script, Section::Breakdown, Section::Lookbook],
+    ),
+    (
+        "pré-produção",
+        &[
+            Section::Budget,
+            Section::Shots,
+            Section::Storyboard,
+            Section::Schedule,
+            Section::Equipment,
+            Section::Locations,
+        ],
+    ),
+    ("produção", &[Section::CallSheet]),
+    ("elenco & jurídico", &[Section::Talent, Section::Crew]),
+    ("pesquisa", &[Section::Sources]),
+];
 
 /// Ação destrutiva aguardando confirmação.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +249,12 @@ pub enum ConfirmAction {
     Day(String),
     Link(String),
     Project(String),
+    Scene(String),
+    BudgetItem(String),
+    Equipment(String),
+    Cast(String),
+    Crew(String),
+    Frame(String),
 }
 
 #[derive(Clone, Debug)]
@@ -185,17 +293,35 @@ pub struct FilmMode {
     pub selected_card: Option<String>,
     pub selected_day: Option<String>,
     pub selected_link: Option<String>,
+    pub selected_scene: Option<String>,
+    pub selected_budget_item: Option<String>,
+    pub selected_equipment: Option<String>,
+    pub selected_cast: Option<String>,
+    pub selected_crew: Option<String>,
+    pub selected_frame: Option<String>,
     pub query: String,
     pub shot_status: Option<ShotStatus>,
     pub shot_scene: Option<u32>,
     pub shot_group: bool,
     pub location_sort: LocationSort,
     pub show_inspector: bool,
+    /// Índice lateral de documentos aberto (some em janelas estreitas).
+    pub rail_open: bool,
+    /// Painel de escolha do `.storyboard` do Techne para importar.
+    pub storyboard_picker: bool,
+    /// Cache de miniaturas dos quadros (`caminho → textura`).
+    pub story_tex: std::collections::HashMap<String, Option<(eframe::egui::TextureHandle, eframe::egui::Vec2)>>,
+    /// Campo temporário da decupagem (categoria selecionada + texto).
+    pub breakdown_cat: usize,
+    pub new_breakdown_item: String,
     pub dirty: bool,
     pub saved_at: Option<Instant>,
     pub save_error: Option<String>,
     pub undo: Vec<UndoEntry>,
     pub confirm: Option<Confirm>,
+    /// False enquanto uma janela do app (paleta, configurações, ask…)
+    /// estiver por cima: o modo não deve consumir teclas.
+    pub keys_enabled: bool,
     pub new_project: Option<NewProjectForm>,
     pub new_swatch: String,
     pub new_crew_name: String,
@@ -223,17 +349,29 @@ impl Default for FilmMode {
             selected_card: None,
             selected_day: None,
             selected_link: None,
+            selected_scene: None,
+            selected_budget_item: None,
+            selected_equipment: None,
+            selected_cast: None,
+            selected_crew: None,
+            selected_frame: None,
             query: String::new(),
             shot_status: None,
             shot_scene: None,
             shot_group: true,
             location_sort: LocationSort::Rating,
             show_inspector: true,
+            rail_open: true,
+            storyboard_picker: false,
+            story_tex: std::collections::HashMap::new(),
+            breakdown_cat: 0,
+            new_breakdown_item: String::new(),
             dirty: false,
             saved_at: None,
             save_error: None,
             undo: Vec::new(),
             confirm: None,
+            keys_enabled: true,
             new_project: None,
             new_swatch: String::new(),
             new_crew_name: String::new(),
@@ -259,12 +397,10 @@ impl FilmMode {
     fn reload(&mut self, vault: &Vault) {
         let (all, errors) = FilmProject::scan(&vault.root);
         self.summaries = all.iter().map(|p| p.summary()).collect();
-        let keep = self
-            .project
-            .as_ref()
-            .map(|p| p.id.clone())
-            .or_else(|| self.summaries.first().map(|s| s.id.clone()));
-        let active = keep.and_then(|id| all.into_iter().find(|p| p.id == id));
+        let keep = self.project.as_ref().map(|p| p.id.clone());
+        let active = keep
+            .and_then(|id| all.iter().find(|p| p.id == id).cloned())
+            .or_else(|| all.first().cloned());
         if let Some(err) = errors.first() {
             self.notify(format!("Arquivo de filme ilegível: {err}"));
         }
@@ -282,6 +418,30 @@ impl FilmMode {
         self.undo.clear();
         self.confirm = None;
         self.new_project = None;
+        self.selected_shot = None;
+        self.selected_location = None;
+        self.selected_card = None;
+        self.selected_day = None;
+        self.selected_link = None;
+        self.selected_scene = None;
+        self.selected_budget_item = None;
+        self.selected_equipment = None;
+        self.selected_cast = None;
+        self.selected_crew = None;
+        self.selected_frame = None;
+        self.storyboard_picker = false;
+        self.story_tex.clear();
+        self.new_breakdown_item.clear();
+        self.query.clear();
+        self.shot_status = None;
+        self.shot_scene = None;
+        self.new_swatch.clear();
+        self.new_crew_name.clear();
+        self.new_crew_role.clear();
+        self.new_crew_contact.clear();
+        self.new_crew_ref.clear();
+        self.new_reference.clear();
+        self.new_link_ref.clear();
         self.select_defaults();
         if self.x_section_is_empty() {
             // mantém a seção; o estado vazio orienta
@@ -300,6 +460,12 @@ impl FilmMode {
             self.selected_card = None;
             self.selected_day = None;
             self.selected_link = None;
+            self.selected_scene = None;
+            self.selected_budget_item = None;
+            self.selected_equipment = None;
+            self.selected_cast = None;
+            self.selected_crew = None;
+            self.selected_frame = None;
             return;
         };
         if self
@@ -337,6 +503,48 @@ impl FilmMode {
         {
             self.selected_link = None;
         }
+        if self
+            .selected_scene
+            .as_ref()
+            .is_some_and(|id| !p.script.scenes.iter().any(|s| &s.id == id))
+        {
+            self.selected_scene = None;
+        }
+        if self
+            .selected_budget_item
+            .as_ref()
+            .is_some_and(|id| !p.budget_doc.items.iter().any(|i| &i.id == id))
+        {
+            self.selected_budget_item = None;
+        }
+        if self
+            .selected_equipment
+            .as_ref()
+            .is_some_and(|id| !p.equipment.items.iter().any(|i| &i.id == id))
+        {
+            self.selected_equipment = None;
+        }
+        if self
+            .selected_cast
+            .as_ref()
+            .is_some_and(|id| !p.cast.iter().any(|c| &c.id == id))
+        {
+            self.selected_cast = None;
+        }
+        if self
+            .selected_crew
+            .as_ref()
+            .is_some_and(|id| !p.crew.iter().any(|c| &c.id == id))
+        {
+            self.selected_crew = None;
+        }
+        if self
+            .selected_frame
+            .as_ref()
+            .is_some_and(|id| !p.storyboard.frames.iter().any(|f| &f.id == id))
+        {
+            self.selected_frame = None;
+        }
         match self.section {
             Section::Shots if self.selected_shot.is_none() => {
                 let first = p
@@ -358,6 +566,27 @@ impl FilmMode {
             Section::Sources if self.selected_link.is_none() => {
                 self.selected_link = p.research.links.first().map(|l| l.id.clone());
             }
+            Section::Script | Section::Breakdown if self.selected_scene.is_none() => {
+                self.selected_scene = p.script.scenes.first().map(|s| s.id.clone());
+            }
+            Section::Budget if self.selected_budget_item.is_none() => {
+                self.selected_budget_item = p.budget_doc.items.first().map(|i| i.id.clone());
+            }
+            Section::Equipment if self.selected_equipment.is_none() => {
+                self.selected_equipment = p.equipment.items.first().map(|i| i.id.clone());
+            }
+            Section::Talent if self.selected_cast.is_none() => {
+                self.selected_cast = p.cast.first().map(|c| c.id.clone());
+            }
+            Section::Crew if self.selected_crew.is_none() => {
+                self.selected_crew = p.crew.first().map(|c| c.id.clone());
+            }
+            Section::Storyboard if self.selected_frame.is_none() => {
+                self.selected_frame = p.storyboard.frames.first().map(|f| f.id.clone());
+            }
+            Section::CallSheet if self.selected_day.is_none() => {
+                self.selected_day = p.days.first().map(|d| d.id.clone());
+            }
             _ => {}
         }
     }
@@ -378,37 +607,44 @@ impl FilmMode {
             *slot = s;
         } else {
             self.summaries.push(s);
-            self.summaries.sort_by(|a, b| {
-                a.title
-                    .to_lowercase()
-                    .cmp(&b.title.to_lowercase())
-                    .then(a.id.cmp(&b.id))
-            });
         }
+        self.summaries.sort_by(|a, b| {
+            film::fold(&a.title)
+                .cmp(&film::fold(&b.title))
+                .then(a.id.cmp(&b.id))
+        });
     }
 
     /// Grava o projeto ativo agora; devolve true em sucesso.
     pub fn flush(&mut self, vault: &Vault) -> bool {
-        let Some(proj) = &self.project else {
-            return false;
+        let Some(original) = &self.project else {
+            // nada aberto para gravar: não há falha a relatar
+            return true;
         };
+        let mut proj = original.clone();
+        proj.sanitize();
         let json = proj.to_json();
         if json != self.seen_json {
             self.seen_json = json.clone();
             self.dirty = true;
         }
         if !self.dirty {
+            if self.project.as_ref() != Some(&proj) {
+                self.project = Some(proj);
+            }
             return true;
         }
         let rel = match proj.rel_path() {
             Ok(r) => r,
             Err(e) => {
                 self.save_error = Some(e);
+                self.last_edit = Some(Instant::now());
                 return false;
             }
         };
         match vault.write(&rel, &json) {
             Ok(()) => {
+                self.project = Some(proj);
                 self.dirty = false;
                 self.save_error = None;
                 self.saved_at = Some(Instant::now());
@@ -418,6 +654,8 @@ impl FilmMode {
             }
             Err(e) => {
                 self.save_error = Some(e.to_string());
+                // Reagenda o debounce em vez de tentar gravar a cada frame.
+                self.last_edit = Some(Instant::now());
                 false
             }
         }
@@ -428,7 +666,10 @@ impl FilmMode {
         if self.project.as_ref().is_some_and(|p| p.id == id) {
             return;
         }
-        self.flush(vault);
+        if !self.flush(vault) {
+            self.notify("Não foi possível salvar o filme atual; troca cancelada.");
+            return;
+        }
         match FilmProject::load(&vault.root, id) {
             Ok(p) => {
                 self.selected_shot = None;
@@ -443,6 +684,7 @@ impl FilmMode {
     }
 
     fn open_new_project_dialog(&mut self) {
+        self.confirm = None;
         self.new_project = Some(NewProjectForm::default());
     }
 
@@ -453,7 +695,11 @@ impl FilmMode {
             self.new_project = Some(form);
             return;
         }
-        self.flush(vault);
+        if !self.flush(vault) {
+            form.error = Some("não foi possível salvar o filme atual; tente de novo".into());
+            self.new_project = Some(form);
+            return;
+        }
         let mut p = FilmProject::new(&form.title);
         // evita colidir com um slug já existente
         let base = p.id.clone();
@@ -498,7 +744,10 @@ impl FilmMode {
     }
 
     fn duplicate_active(&mut self, vault: &Vault, out: &mut Vec<FilmOut>) {
-        self.flush(vault);
+        if !self.flush(vault) {
+            self.notify("Não foi possível salvar o filme atual; duplicação cancelada.");
+            return;
+        }
         let Some(p) = &self.project else { return };
         match p.duplicate(&vault.root, None) {
             Ok(copy) => {
@@ -579,6 +828,7 @@ impl FilmMode {
         title: impl Into<String>,
         detail: impl Into<String>,
     ) {
+        self.new_project = None;
         self.confirm = Some(Confirm {
             title: title.into(),
             detail: detail.into(),
@@ -632,6 +882,47 @@ impl FilmMode {
                     toast = Some("link excluído.");
                 }
             }
+            ConfirmAction::Scene(id) => {
+                if let Some(sc) = p.remove_scene(id) {
+                    label = Some(format!("excluir cena {}", sc.number));
+                    toast = Some("cena excluída.");
+                }
+            }
+            ConfirmAction::BudgetItem(id) => {
+                if let Some(item) = p.remove_budget_item(id) {
+                    label = Some(format!("excluir linha do orçamento {}", clip(&item.description, 32)));
+                    toast = Some("linha excluída.");
+                }
+            }
+            ConfirmAction::Equipment(id) => {
+                if let Some(item) = p.remove_equipment(id) {
+                    label = Some(format!("excluir equipamento {}", clip(&item.name, 32)));
+                    toast = Some("equipamento excluído.");
+                }
+            }
+            ConfirmAction::Cast(id) => {
+                if let Some(member) = p.remove_cast(id) {
+                    label = Some(format!("excluir {}", clip(&member.name, 32)));
+                    toast = Some("integrante do elenco excluído.");
+                }
+            }
+            ConfirmAction::Crew(id) => {
+                if let Some(member) = p.remove_crew(id) {
+                    label = Some(format!("excluir {}", clip(&member.name, 32)));
+                    toast = Some("membro da equipe excluído.");
+                }
+            }
+            ConfirmAction::Frame(id) => {
+                let pos = p.storyboard.frames.iter().position(|f| &f.id == id);
+                if let Some(i) = pos {
+                    let frame = p.storyboard.frames.remove(i);
+                    if !frame.image.is_empty() {
+                        let _ = std::fs::remove_file(vault.abs(&frame.image));
+                    }
+                    label = Some(format!("excluir quadro {}", frame.number));
+                    toast = Some("quadro excluído do storyboard.");
+                }
+            }
             ConfirmAction::Project(_) => {}
         }
         if let Some(l) = label {
@@ -640,6 +931,9 @@ impl FilmMode {
                 label: l,
                 json: snapshot.to_json(),
             });
+            if self.undo.len() > 24 {
+                self.undo.remove(0);
+            }
         }
         match confirm.action {
             ConfirmAction::Shot(_) => self.selected_shot = None,
@@ -647,6 +941,12 @@ impl FilmMode {
             ConfirmAction::Card(_) => self.selected_card = None,
             ConfirmAction::Day(_) => self.selected_day = None,
             ConfirmAction::Link(_) => self.selected_link = None,
+            ConfirmAction::Scene(_) => self.selected_scene = None,
+            ConfirmAction::BudgetItem(_) => self.selected_budget_item = None,
+            ConfirmAction::Equipment(_) => self.selected_equipment = None,
+            ConfirmAction::Cast(_) => self.selected_cast = None,
+            ConfirmAction::Crew(_) => self.selected_crew = None,
+            ConfirmAction::Frame(_) => self.selected_frame = None,
             ConfirmAction::Project(_) => {}
         }
         if let Some(t) = toast {
@@ -680,6 +980,17 @@ impl FilmMode {
     }
 
     // __MODE_MORE__
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let t = text.trim().replace('\n', " ");
+    if t.chars().count() <= max {
+        t
+    } else {
+        let mut out: String = t.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
 }
 
 #[cfg(test)]
@@ -821,6 +1132,103 @@ mod tests {
     }
 
     #[test]
+    fn draws_all_document_sections_with_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = sample();
+        let sc = project.add_scene();
+        if let Some(scene) = project.scene_mut(&sc) {
+            scene.heading = "INT. ESTÚDIO - NOITE".into();
+            scene.synopsis = "Uma cena.".into();
+            scene.body = "Ação e diálogo.".into();
+            scene.breakdown.cast.push("Ana".into());
+        }
+        let bi = project.add_budget_item();
+        if let Some(item) = project.budget_item_mut(&bi) {
+            item.category = "produção".into();
+            item.description = "Câmera".into();
+            item.rate = 500.0;
+        }
+        let eq = project.add_equipment();
+        if let Some(item) = project.equipment_mut(&eq) {
+            item.name = "Lente".into();
+            item.category = "lentes".into();
+        }
+        let cast = project.add_cast();
+        if let Some(c) = project.cast_mut(&cast) {
+            c.name = "Bia".into();
+            c.character = "Ela".into();
+            c.scenes.push(1);
+            c.minor = true;
+            c.guardian = "Mãe".into();
+        }
+        let crew = project.add_crew();
+        if let Some(m) = project.crew_mut(&crew) {
+            m.name = "Caio".into();
+            m.role = "som".into();
+            m.signed = true;
+        }
+        let day_id = project.days[0].id.clone();
+        if let Some(d) = project.day_mut(&day_id) {
+            d.call_info.hospital_name = "Hospital".into();
+            d.call_info.emergency = "192".into();
+            d.call_info.shooting_call = "08:00".into();
+            d.call_info.weather = "sol".into();
+        }
+        let img_dir = dir.path().join("Filme/teste-de-mesa/storyboard");
+        std::fs::create_dir_all(&img_dir).unwrap();
+        let png = image::RgbaImage::from_pixel(16, 9, image::Rgba([220, 210, 200, 255]));
+        let img_path = img_dir.join("quadro 001.png");
+        png.save(&img_path).unwrap();
+        project.storyboard.frames.push(atrialiet_frame(
+            "sb-teste",
+            1,
+            1,
+            "Filme/teste-de-mesa/storyboard/quadro 001.png",
+            &project.shots[0].id,
+        ));
+        project.storyboard.project_name = "Teste".into();
+        project.storyboard.source = "Storyboards/Teste.storyboard".into();
+        project.save(dir.path()).unwrap();
+        let ctx = egui::Context::default();
+        let vault = Vault::open(dir.path(), ctx);
+        let p = Palette::new(&Appearance::default());
+        let mut mode = FilmMode::default();
+        mode.open(&vault);
+        for sec in Section::ALL {
+            mode.section = sec;
+            mode.select_defaults();
+            draw(&mut mode, &vault, p, egui::vec2(1280.0, 800.0), sec, vec![]);
+            draw(&mut mode, &vault, p, egui::vec2(900.0, 700.0), sec, vec![]);
+        }
+    }
+
+    fn atrialiet_frame(
+        id: &str,
+        scene: u32,
+        number: u32,
+        image: &str,
+        shot_id: &str,
+    ) -> ateliet_core::film::StoryboardFrame {
+        ateliet_core::film::StoryboardFrame {
+            id: id.into(),
+            scene,
+            number,
+            name: "Abertura".into(),
+            shot_size: "wide shot".into(),
+            description: "Ela entra.".into(),
+            dialogue: "— oi".into(),
+            camera: "fixa".into(),
+            sound: "chuva".into(),
+            duration_sec: 2.0,
+            image: image.into(),
+            source: "Storyboards/Teste.storyboard".into(),
+            source_frame_id: "f1".into(),
+            shot_id: shot_id.into(),
+            notes: String::new(),
+        }
+    }
+
+    #[test]
     fn empty_vault_shows_empty_state_and_creates_project() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -876,7 +1284,7 @@ mod tests {
             p,
             egui::vec2(1280.0, 800.0),
             Section::Overview,
-            vec![key(egui::Key::Num2)],
+            vec![key(egui::Key::Num6)],
         );
         assert_eq!(mode.section, Section::Shots);
         let before = mode.project.as_ref().unwrap().shots.len();

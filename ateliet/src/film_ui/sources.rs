@@ -151,7 +151,7 @@ impl FilmMode {
                 } else {
                     p.bg_secondary
                 };
-                let resp = egui::Frame::new()
+                let _ = egui::Frame::new()
                     .fill(fill)
                     .stroke(Stroke::new(
                         1.0_f32,
@@ -165,9 +165,19 @@ impl FilmMode {
                                 ui.set_max_width((ui.available_width() - 110.0).max(120.0));
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
-                                    ui.label(
-                                        RichText::new(title).font(kit::medium(13.0)).color(p.text),
-                                    );
+                                    if ui
+                                        .add(
+                                            egui::Label::new(
+                                                RichText::new(title)
+                                                    .font(kit::medium(13.0))
+                                                    .color(p.text),
+                                            )
+                                            .sense(Sense::click()),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.selected_link = Some(id.clone());
+                                    }
                                     if !cat.trim().is_empty() {
                                         w::badge(ui, cat.trim(), w::VERDE, p);
                                     }
@@ -215,14 +225,6 @@ impl FilmMode {
                             );
                         });
                     });
-                let hit = ui.interact(
-                    resp.response.rect,
-                    ui.id().with(("film-link", id.as_str())),
-                    Sense::click(),
-                );
-                if hit.clicked() && !selected {
-                    self.selected_link = Some(id);
-                }
                 ui.add_space(5.0);
             }
         }

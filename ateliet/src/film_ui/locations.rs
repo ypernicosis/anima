@@ -7,7 +7,7 @@ use crate::icons;
 use crate::kit;
 use crate::theme::{mix, Palette};
 use crate::vault::Vault;
-use ateliet_core::film::{FilmProject, LocationSort, LocationStatus};
+use ateliet_core::film::{self, FilmProject, LocationSort, LocationStatus};
 use eframe::egui::{self, Align2, FontId, RichText, Sense, Stroke};
 
 impl FilmMode {
@@ -95,7 +95,7 @@ impl FilmMode {
         ui: &mut egui::Ui,
         proj: &mut FilmProject,
         p: Palette,
-        _vault: &Vault,
+        vault: &Vault,
         out: &mut Vec<FilmOut>,
     ) {
         let Some(id) = self.selected_location.clone() else {
@@ -107,13 +107,21 @@ impl FilmMode {
                 p,
                 &mut close,
             );
+            if close {
+                self.show_inspector = false;
+            }
             w::body(ui, "escolha uma locação na lista para editar contato, custo, alvarás, luz e avaliação.", p);
+            ui.add_space(12.0);
+            w::hairline(ui, p);
+            ui.add_space(10.0);
+            self.doc_help_ui(ui, ateliet_core::film::DocKind::Locations, vault, p, out);
             return;
         };
         let Some(idx) = proj.locations.iter().position(|l| l.id == id) else {
             self.selected_location = None;
             return;
         };
+        let currency = proj.budget_doc.currency.trim().to_string();
         let mut close = false;
         let name = proj.locations[idx].name.clone();
         w::inspector_head(
@@ -222,7 +230,15 @@ impl FilmMode {
             });
         }
         ui.horizontal(|ui| {
-            w::input(ui, &mut self.new_reference, "URL ou caminho no cofre");
+            ui.add_space(0.0);
+            let field_w = (ui.available_width() - 36.0).max(90.0);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.new_reference)
+                    .hint_text("URL ou caminho no cofre")
+                    .desired_width(field_w)
+                    .margin(egui::Margin::symmetric(8, 5)),
+            );
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if kit::icon_button_sized(
                 ui,
                 icons::PLUS,
@@ -233,6 +249,7 @@ impl FilmMode {
                 14.0,
             )
             .clicked()
+                || enter
             {
                 let r = self.new_reference.trim().to_string();
                 if !r.is_empty() {
@@ -246,6 +263,61 @@ impl FilmMode {
                 loc.refs.remove(i);
             }
         }
+        ui.add_space(10.0);
+        w::hairline(ui, p);
+        ui.add_space(8.0);
+        w::micro(ui, "acordo de locação", p);
+        ui.add_space(4.0);
+        w::field_label(ui, "proprietário / responsável", p);
+        w::input(ui, &mut loc.agreement.owner, "quem assina pelo imóvel");
+        ui.columns(2, |cols| {
+            w::field_label(&mut cols[0], "início do uso", p);
+            w::input(&mut cols[0], &mut loc.agreement.start_date, "AAAA-MM-DD");
+            w::field_label(&mut cols[1], "fim do uso", p);
+            w::input(&mut cols[1], &mut loc.agreement.end_date, "AAAA-MM-DD");
+            w::field_label(&mut cols[0], "horários", p);
+            w::input(&mut cols[0], &mut loc.agreement.hours, "7h–19h, preparação inclusa");
+            w::field_label(&mut cols[1], "valor", p);
+            cols[1].add(
+                egui::DragValue::new(&mut loc.agreement.fee)
+                    .range(0.0..=1_000_000_000.0)
+                    .speed(10.0)
+                    .custom_formatter(|n, _| film::money_label(&currency, n)),
+            );
+            w::field_label(&mut cols[0], "caução", p);
+            cols[0].add(
+                egui::DragValue::new(&mut loc.agreement.deposit)
+                    .range(0.0..=1_000_000_000.0)
+                    .speed(10.0)
+                    .custom_formatter(|n, _| film::money_label(&currency, n)),
+            );
+            w::field_label(&mut cols[1], "sinalização / nome no filme", p);
+            w::input(&mut cols[1], &mut loc.agreement.signage, "pode aparecer?");
+        });
+        w::field_label(ui, "áreas permitidas", p);
+        w::input(ui, &mut loc.agreement.areas, "cozinha, sala, jardim…");
+        w::field_label(ui, "restrições", p);
+        w::input(ui, &mut loc.agreement.restrictions, "quartos proibidos, horário de silêncio…");
+        w::field_label(ui, "seguro", p);
+        w::input(ui, &mut loc.agreement.insurance, "apólice / responsável");
+        w::field_label(ui, "restauração / danos", p);
+        w::input(ui, &mut loc.agreement.restoration, "como devolver o espaço");
+        w::field_label(ui, "termos especiais", p);
+        w::textarea(
+            ui,
+            &mut loc.agreement.terms,
+            "vazio = texto padrão do acordo; escreva aqui exceções",
+            3,
+        );
+        ui.add_space(4.0);
+        ui.checkbox(
+            &mut loc.agreement.signed,
+            RichText::new("acordo assinado").color(p.text),
+        );
+        if loc.agreement.signed {
+            w::field_label(ui, "data da assinatura", p);
+            w::input(ui, &mut loc.agreement.signed_date, "AAAA-MM-DD");
+        }
         ui.add_space(12.0);
         if kit::quiet(ui, Some(icons::TRASH_2), "excluir locação", p).clicked() {
             ask_delete = true;
@@ -258,6 +330,10 @@ impl FilmMode {
                 "a locação sai do scouting; os planos que citam o nome continuam iguais.",
             );
         }
+        ui.add_space(14.0);
+        w::hairline(ui, p);
+        ui.add_space(10.0);
+        self.doc_help_ui(ui, ateliet_core::film::DocKind::Locations, vault, p, out);
     }
 }
 
@@ -318,7 +394,8 @@ fn location_row(
     } else {
         p.text
     };
-    let max_w = (rect.width() - 190.0).max(80.0);
+    let text_w = (rect.width() - 190.0).max(80.0);
+    let max_w = text_w;
     let mut job = egui::text::LayoutJob::single_section(
         name.to_string(),
         egui::TextFormat {
@@ -350,7 +427,7 @@ fn location_row(
             ..Default::default()
         },
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 36.0).max(100.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
     let g = ui.fonts_mut(|f| f.layout_job(job));
     painter.galley(egui::pos2(x, rect.top() + 29.0), g, p.muted);
     // terceira linha: specs curtas
@@ -383,7 +460,7 @@ fn location_row(
             ..Default::default()
         },
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w + 40.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
     let g = ui.fonts_mut(|f| f.layout_job(job));
     painter.galley(egui::pos2(x, rect.top() + 47.0), g, p.faint);
     // direita: estrelas + custo

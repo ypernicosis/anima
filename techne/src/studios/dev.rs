@@ -79,7 +79,7 @@ impl Mode {
     pub fn label(self) -> &'static str {
         match self {
             Mode::Engine => "techne engine",
-            Mode::Ide => "ide",
+            Mode::Ide => "techne IDE",
             Mode::Pcb => "techne eda",
         }
     }
@@ -3513,7 +3513,7 @@ impl App {
         let (hdr_title, hdr_sub) = match st.dev.mode {
             Mode::Pcb => ("techne eda", "esquema, placa, montagem e fabricação"),
             Mode::Engine => ("techne engine", "mundo 3d, cidade e jogos"),
-            Mode::Ide => ("dev studio", "código, terminal e techne eda"),
+            Mode::Ide => ("techne IDE", "código, terminal, busca e LSP"),
         };
         let act = header(self, st, ui, hdr_title, hdr_sub);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
@@ -3545,7 +3545,7 @@ impl App {
             ui.add_space(2.0);
             let items = [
                 (crate::icons::PUZZLE, "techne engine"),
-                (crate::icons::CODE, "ide"),
+                (crate::icons::CODE, "techne IDE"),
                 (crate::icons::COMPONENT, "techne eda"),
             ];
             if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
@@ -4021,6 +4021,7 @@ mod tests {
         assert_eq!(Mode::from_index(2), Mode::Pcb);
         assert_eq!(Mode::Engine.key(), "engine");
         assert_eq!(Mode::Engine.label(), "techne engine");
+        assert_eq!(Mode::Ide.label(), "techne IDE");
         assert_eq!(Mode::Ide.key(), "ide");
         assert_eq!(Mode::Pcb.key(), "pcb");
         assert_eq!(Mode::from_key("engine"), Some(Mode::Engine));

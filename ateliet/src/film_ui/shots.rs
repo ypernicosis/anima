@@ -271,6 +271,9 @@ impl FilmMode {
                 p,
                 &mut close,
             );
+            if close {
+                self.show_inspector = false;
+            }
             w::body(ui, "clique num plano da lista para editar cena, enquadramento, tempo, locação e ligação com as diárias.", p);
             ui.add_space(12.0);
             if kit::primary_icon(ui, icons::PLUS, "novo plano", p).clicked() {
@@ -332,7 +335,7 @@ impl FilmMode {
             if cols[0]
                 .add(
                     egui::DragValue::new(&mut sc)
-                        .range(1..=max_scene.max(1) + 99)
+                        .range(1..=max_scene.max(1).saturating_add(99))
                         .speed(0.2),
                 )
                 .changed()
@@ -503,7 +506,7 @@ impl FilmMode {
             );
             ui.add(
                 egui::DragValue::new(&mut target_scene)
-                    .range(1..=max_scene.max(1) + 99)
+                    .range(1..=max_scene.max(1).saturating_add(99))
                     .speed(0.2),
             );
             if kit::button(ui, Some(icons::ARROW_RIGHT), "mover", p).clicked() {

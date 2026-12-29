@@ -271,47 +271,69 @@ impl App {
                         let artist = form.artist.trim().to_string();
                         let link = form.link.trim().to_string();
                         let file = form.file.trim().to_string();
-                        let mut key = tr::track_key(&artist, &name);
-                        let base = key.clone();
-                        let mut n = 2;
-                        let existing = st
-                            .literature
-                            .workspace
-                            .as_ref()
-                            .map(|w| w.soundtrack.data.clone())
-                            .unwrap_or_else(tr::blank);
-                        while tr::find(&existing, &key).is_some() {
-                            key = format!("{base}-{n}");
-                            n += 1;
-                        }
-                        let mut track = json!({
-                            "k": key,
-                            "nome": name,
-                            "artista": artist,
-                            "album": "",
-                            "ano": "",
-                            "genero": "",
-                            "dur": 0,
-                            "temas": [],
-                            "notas": ""
+                        let valid_link =
+                            link.is_empty() || link.starts_with("http://") || link.starts_with("https://");
+                        let rel_file = if file.is_empty() {
+                            None
+                        } else {
+                            super::letter_safe_rel(&file)
+                        };
+                        let file_ok = rel_file.as_ref().is_some_and(|rel| {
+                            self.vault
+                                .as_ref()
+                                .is_some_and(|v| v.root.join(rel).is_file())
                         });
-                        if !link.is_empty() {
-                            track["link"] = json!(link);
+                        if !valid_link {
+                            form.error = Some("O link precisa começar com http:// ou https://.".into());
+                        } else if link.is_empty() && file.is_empty() {
+                            form.error = Some("Informe um link ou um arquivo de áudio do cofre.".into());
+                        } else if !file.is_empty() && !file_ok {
+                            form.error = Some("Arquivo do cofre não encontrado (use um caminho relativo dentro do cofre).".into());
                         }
-                        if !file.is_empty() {
-                            track["arquivo"] = json!(file);
-                        }
-                        if let Some(ws) = st.literature.workspace.as_mut() {
-                            if !ws.soundtrack.data["faixas"].is_array() {
-                                ws.soundtrack.data["faixas"] = json!([]);
+                        if form.error.is_none() {
+                            let file = rel_file.unwrap_or_default();
+                            let mut key = tr::track_key(&artist, &name);
+                            let base = key.clone();
+                            let mut n = 2;
+                            let existing = st
+                                .literature
+                                .workspace
+                                .as_ref()
+                                .map(|w| w.soundtrack.data.clone())
+                                .unwrap_or_else(tr::blank);
+                            while tr::find(&existing, &key).is_some() {
+                                key = format!("{base}-{n}");
+                                n += 1;
                             }
-                            ws.soundtrack.data["faixas"]
-                                .as_array_mut()
-                                .unwrap()
-                                .push(track);
-                            ws.soundtrack.dirty = true;
-                            ws.soundtrack.edited = Some(Instant::now());
-                            added = true;
+                            let mut track = json!({
+                                "k": key,
+                                "nome": name,
+                                "artista": artist,
+                                "album": "",
+                                "ano": "",
+                                "genero": "",
+                                "dur": 0,
+                                "temas": [],
+                                "notas": ""
+                            });
+                            if !link.is_empty() {
+                                track["link"] = json!(link);
+                            }
+                            if !file.is_empty() {
+                                track["arquivo"] = json!(file);
+                            }
+                            if let Some(ws) = st.literature.workspace.as_mut() {
+                                if !ws.soundtrack.data["faixas"].is_array() {
+                                    ws.soundtrack.data["faixas"] = json!([]);
+                                }
+                                ws.soundtrack.data["faixas"]
+                                    .as_array_mut()
+                                    .unwrap()
+                                    .push(track);
+                                ws.soundtrack.dirty = true;
+                                ws.soundtrack.edited = Some(Instant::now());
+                                added = true;
+                            }
                         }
                     }
                 }
@@ -510,18 +532,27 @@ impl App {
         let mut save_now = false;
         match act {
             Some(Act::OpenLink(url)) => {
-                if let Err(e) = open::that(&url) {
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    st.toast = Some("O link da faixa não é http(s).".into());
+                } else if let Err(e) = open::that(&url) {
                     st.toast = Some(format!("Não foi possível abrir o link: {e}"));
                 }
             }
             Some(Act::OpenFile(rel)) => {
-                let abs = self
-                    .vault
-                    .as_ref()
-                    .map(|v| v.root.join(&rel))
-                    .unwrap_or_else(|| std::path::PathBuf::from(&rel));
-                if let Err(e) = open::that(abs) {
-                    st.toast = Some(format!("Não foi possível abrir o arquivo: {e}"));
+                let abs = super::letter_safe_rel(&rel)
+                    .and_then(|rel| self.vault.as_ref().map(|v| (rel.clone(), v.root.join(rel))));
+                match abs {
+                    Some((_, path)) if path.is_file() => {
+                        if let Err(e) = open::that(&path) {
+                            st.toast = Some(format!("Não foi possível abrir o arquivo: {e}"));
+                        }
+                    }
+                    Some(_) => {
+                        st.toast = Some(format!("Arquivo não encontrado no cofre: {rel}"));
+                    }
+                    None => {
+                        st.toast = Some(format!("Caminho de arquivo inválido: {rel}"));
+                    }
                 }
             }
             Some(Act::Confirm(k)) => {

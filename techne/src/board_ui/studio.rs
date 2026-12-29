@@ -37,6 +37,9 @@ pub(super) struct PaintWidgets {
     pub timeline: bool,
     moved: HashSet<&'static str>,
     pos: HashMap<&'static str, egui::Vec2>,
+    /// Última altura/largura medidas de cada cartão, para o clamp de arraste
+    /// nunca deixar um cartão grande sair pela borda de baixo.
+    size: HashMap<&'static str, egui::Vec2>,
 }
 
 impl PaintWidgets {
@@ -50,6 +53,7 @@ impl PaintWidgets {
             timeline: matches!(kind, "animatic" | "presentation"),
             moved: HashSet::new(),
             pos: HashMap::new(),
+            size: HashMap::new(),
         }
     }
 
@@ -61,17 +65,39 @@ impl PaintWidgets {
         }
     }
 
-    fn drag(&mut self, key: &'static str, base: egui::Vec2, delta: egui::Vec2) {
+    fn size_of(&self, key: &'static str, fallback: egui::Vec2) -> egui::Vec2 {
+        self.size.get(key).copied().unwrap_or(fallback)
+    }
+
+    fn remember_size(&mut self, key: &'static str, rect: egui::Rect) {
+        self.size.insert(key, rect.size());
+    }
+
+    fn drag(
+        &mut self,
+        key: &'static str,
+        base: egui::Vec2,
+        delta: egui::Vec2,
+        full: egui::Rect,
+        size: egui::Vec2,
+    ) {
         let p = self.pos.entry(key).or_insert(base);
-        p.x = (p.x + delta.x).max(8.0);
-        p.y = (p.y + delta.y).max(8.0);
+        let max_x = (full.width() - size.x - 8.0).max(8.0);
+        let max_y = (full.height() - size.y - 8.0).max(8.0);
+        p.x = (p.x + delta.x).clamp(8.0, max_x);
+        p.y = (p.y + delta.y).clamp(8.0, max_y);
         self.moved.insert(key);
+        self.size.insert(key, size);
     }
 }
 
-fn place(full: egui::Rect, offset: egui::Vec2, width: f32) -> egui::Pos2 {
-    let x = offset.x.clamp(8.0, (full.width() - width - 8.0).max(8.0));
-    let y = offset.y.clamp(8.0, (full.height() - 40.0).max(8.0));
+fn place(full: egui::Rect, offset: egui::Vec2, size: egui::Vec2) -> egui::Pos2 {
+    let x = offset
+        .x
+        .clamp(8.0, (full.width() - size.x - 8.0).max(8.0));
+    let y = offset
+        .y
+        .clamp(8.0, (full.height() - size.y - 8.0).max(8.0));
     full.min + egui::vec2(x, y)
 }
 
@@ -87,6 +113,7 @@ fn paint_card<R>(
     id: &str,
     pos: egui::Pos2,
     width: f32,
+    full: egui::Rect,
     p: crate::theme::Palette,
     title: &str,
     add: impl FnOnce(&mut egui::Ui) -> R,
@@ -95,6 +122,7 @@ fn paint_card<R>(
     let mut delta = egui::Vec2::ZERO;
     let response = egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
+        .constrain_to(full)
         .fixed_pos(pos)
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -182,6 +210,7 @@ impl BoardEditor {
         let top_pos = full.min + egui::vec2(TOP_INSET, TOP_INSET);
         let top = egui::Area::new(egui::Id::unique("paint-top-widget"))
             .order(egui::Order::Foreground)
+            .constrain_to(full)
             .fixed_pos(top_pos)
             .show(&ctx, |ui| {
                 egui::Frame::new()
@@ -231,7 +260,6 @@ impl BoardEditor {
         if tools_open {
             cursor_x += TOOLS_W + GAP;
         }
-        let brush_open = self.paint_widgets.brush;
         let right_start = if self.paint_widgets.colors {
             full.width() - TOP_INSET - COLORS_W
         } else if self.paint_widgets.refs {
@@ -239,33 +267,45 @@ impl BoardEditor {
         } else {
             full.width() - TOP_INSET
         };
-        let brush_w = BRUSH_W.min((right_start - TOP_INSET - cursor_x).max(190.0));
+        let brush_avail = (right_start - TOP_INSET - cursor_x).max(0.0);
+        let brush_w = BRUSH_W.min(brush_avail);
+        // Em janelas estreitas o pincel não cabe entre as ferramentas e a
+        // coluna direita: é omitido em vez de invadir/sobrepor outro cartão.
+        let brush_open = self.paint_widgets.brush && brush_w >= 160.0;
         let brush_default = egui::vec2(cursor_x, top_clear);
 
         if pages_open {
             let off = self.paint_widgets.offset("pages", pages_default);
-            let pos = place(full, off, PAGES_W);
+            let est = self
+                .paint_widgets
+                .size_of("pages", egui::vec2(PAGES_W, 170.0));
+            let pos = place(full, off, est);
             let room = body_room(full, pos, bottom_offset);
-            let (_, _, close, delta) =
-                paint_card(&ctx, "paint-card-pages", pos, PAGES_W, p, "páginas", |ui| {
+            let (_, rect, close, delta) =
+                paint_card(&ctx, "paint-card-pages", pos, PAGES_W, full, p, "páginas", |ui| {
                     self.paint_pages_body(ui, p, room);
                 });
+            self.paint_widgets.remember_size("pages", rect);
             if close {
                 self.paint_widgets.pages = false;
             }
             if delta != egui::Vec2::ZERO {
-                self.paint_widgets.drag("pages", off, delta);
+                self.paint_widgets.drag("pages", off, delta, full, rect.size());
             }
         }
         if tools_open {
             let off = self.paint_widgets.offset("tools", tools_default);
-            let pos = place(full, off, TOOLS_W);
+            let est = self
+                .paint_widgets
+                .size_of("tools", egui::vec2(TOOLS_W, 280.0));
+            let pos = place(full, off, est);
             let room = body_room(full, pos, bottom_offset);
-            let (_, _, close, delta) = paint_card(
+            let (_, rect, close, delta) = paint_card(
                 &ctx,
                 "paint-card-tools",
                 pos,
                 TOOLS_W,
+                full,
                 p,
                 "ferramentas",
                 |ui| {
@@ -276,25 +316,30 @@ impl BoardEditor {
                         .show(ui, |ui| self.paint_tools_body(ui, p));
                 },
             );
+            self.paint_widgets.remember_size("tools", rect);
             if close {
                 self.paint_widgets.tools = false;
             }
             if delta != egui::Vec2::ZERO {
-                self.paint_widgets.drag("tools", off, delta);
+                self.paint_widgets.drag("tools", off, delta, full, rect.size());
             }
         }
         if brush_open {
             let off = self.paint_widgets.offset("brush", brush_default);
-            let pos = place(full, off, brush_w);
-            let (_, _, close, delta) =
-                paint_card(&ctx, "paint-card-brush", pos, brush_w, p, "pincel", |ui| {
+            let est = self
+                .paint_widgets
+                .size_of("brush", egui::vec2(brush_w, 120.0));
+            let pos = place(full, off, est);
+            let (_, rect, close, delta) =
+                paint_card(&ctx, "paint-card-brush", pos, brush_w, full, p, "pincel", |ui| {
                     self.paint_brush_body(ui, p);
                 });
+            self.paint_widgets.remember_size("brush", rect);
             if close {
                 self.paint_widgets.brush = false;
             }
             if delta != egui::Vec2::ZERO {
-                self.paint_widgets.drag("brush", off, delta);
+                self.paint_widgets.drag("brush", off, delta, full, rect.size());
             }
         }
 
@@ -305,7 +350,10 @@ impl BoardEditor {
         let mut colors_rect: Option<egui::Rect> = None;
         if colors_open {
             let off = self.paint_widgets.offset("colors", colors_default);
-            let pos = place(full, off, COLORS_W);
+            let est = self
+                .paint_widgets
+                .size_of("colors", egui::vec2(COLORS_W, 320.0));
+            let pos = place(full, off, est);
             let base_room = body_room(full, pos, bottom_offset);
             let room = if refs_open {
                 // Two cards share the right column: leave room for the second
@@ -319,6 +367,7 @@ impl BoardEditor {
                 "paint-card-colors",
                 pos,
                 COLORS_W,
+                full,
                 p,
                 "cor & camadas",
                 |ui| {
@@ -335,35 +384,45 @@ impl BoardEditor {
                         });
                 },
             );
+            self.paint_widgets.remember_size("colors", rect);
             colors_rect = Some(rect);
             if close {
                 self.paint_widgets.colors = false;
             }
             if delta != egui::Vec2::ZERO {
-                self.paint_widgets.drag("colors", off, delta);
+                self.paint_widgets.drag("colors", off, delta, full, rect.size());
             }
         }
         if refs_open {
-            let refs_default_y = match colors_rect {
+            let refs_default = match colors_rect {
                 Some(r) => {
                     let below = r.bottom() + GAP - full.min.y;
-                    if below + 70.0 <= bottom_offset {
-                        below
+                    if below + 90.0 <= bottom_offset {
+                        egui::vec2(full.width() - TOP_INSET - REFS_W, below)
                     } else {
-                        top_clear
+                        // Sem altura embaixo de cor&camadas: fica à esquerda
+                        // dela em vez de sobrepor no mesmo canto.
+                        egui::vec2(
+                            (full.width() - TOP_INSET - COLORS_W - GAP - REFS_W)
+                                .max(TOP_INSET),
+                            top_clear,
+                        )
                     }
                 }
-                None => top_clear,
+                None => egui::vec2(full.width() - TOP_INSET - REFS_W, top_clear),
             };
-            let refs_default = egui::vec2(full.width() - TOP_INSET - REFS_W, refs_default_y);
             let off = self.paint_widgets.offset("refs", refs_default);
-            let pos = place(full, off, REFS_W);
+            let est = self
+                .paint_widgets
+                .size_of("refs", egui::vec2(REFS_W, 200.0));
+            let pos = place(full, off, est);
             let room = body_room(full, pos, bottom_offset);
-            let (_, _, close, delta) = paint_card(
+            let (_, rect, close, delta) = paint_card(
                 &ctx,
                 "paint-card-refs",
                 pos,
                 REFS_W,
+                full,
                 p,
                 "referências",
                 |ui| {
@@ -374,28 +433,33 @@ impl BoardEditor {
                         .show(ui, |ui| self.refs_ui(ui, p));
                 },
             );
+            self.paint_widgets.remember_size("refs", rect);
             if close {
                 self.paint_widgets.refs = false;
             }
             if delta != egui::Vec2::ZERO {
-                self.paint_widgets.drag("refs", off, delta);
+                self.paint_widgets.drag("refs", off, delta, full, rect.size());
             }
         }
 
         // 5. Timeline: a floating bottom card for animatics/presentations.
         if timeline_open {
+            let tw = (full.width() - TOP_INSET * 2.0).max(130.0);
             let timeline_default = egui::vec2(
                 TOP_INSET,
                 full.height() - TOP_INSET - LAUNCHER_H - GAP - TIMELINE_H,
             );
             let off = self.paint_widgets.offset("timeline", timeline_default);
-            let tw = (full.width() - TOP_INSET * 2.0).max(130.0);
-            let pos = place(full, off, tw);
-            let (_, _, close, delta) = paint_card(
+            let est = self
+                .paint_widgets
+                .size_of("timeline", egui::vec2(tw, TIMELINE_H));
+            let pos = place(full, off, est);
+            let (_, rect, close, delta) = paint_card(
                 &ctx,
                 "paint-card-timeline",
                 pos,
                 tw,
+                full,
                 p,
                 "linha do tempo",
                 |ui| {
@@ -407,11 +471,12 @@ impl BoardEditor {
                     );
                 },
             );
+            self.paint_widgets.remember_size("timeline", rect);
             if close {
                 self.paint_widgets.timeline = false;
             }
             if delta != egui::Vec2::ZERO {
-                self.paint_widgets.drag("timeline", off, delta);
+                self.paint_widgets.drag("timeline", off, delta, full, rect.size());
             }
         }
 
@@ -419,6 +484,7 @@ impl BoardEditor {
         let launch_pos = full.min + egui::vec2(TOP_INSET, full.height() - TOP_INSET - LAUNCHER_H);
         egui::Area::new(egui::Id::unique("paint-launcher-widget"))
             .order(egui::Order::Foreground)
+            .constrain_to(full)
             .fixed_pos(launch_pos)
             .show(&ctx, |ui| {
                 egui::Frame::new()
@@ -664,10 +730,28 @@ impl BoardEditor {
                     self.schedule_save();
                 }
             }
+            let fs = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            if crate::kit::icon_button_sized(
+                ui,
+                icons::MAXIMIZE_2,
+                "Tela cheia imersiva (F11): só o desenho, sem chrome do app",
+                fs,
+                p,
+                28.0,
+                13.0,
+            )
+            .clicked()
+            {
+                self.enter_immersive();
+                if !fs {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                }
+            }
             if crate::kit::icon_button_sized(
                 ui,
                 icons::FOCUS,
-                "Modo foco (Tab): só o desenho e a referência",
+                "Modo imersivo (Tab): só o desenho e a referência",
                 false,
                 p,
                 28.0,
@@ -675,8 +759,7 @@ impl BoardEditor {
             )
             .clicked()
             {
-                self.fx.on = true;
-                self.fit = true;
+                self.enter_immersive();
             }
             ui.separator();
             if crate::kit::icon_button_sized(

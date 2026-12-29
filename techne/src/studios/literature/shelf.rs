@@ -573,7 +573,7 @@ impl App {
                     });
                     ui.add_space(30.0);
                 });
-            if !query_focused(ui) {
+            if st.literature.dialog.is_none() && !query_focused(ui) {
                 let (esc, enter) = ui.input(|i| {
                     (
                         i.key_pressed(egui::Key::Escape),

@@ -1985,6 +1985,48 @@ impl eframe::App for App {
                         st.model.pending_leave = Some(crate::studios::model::Leave::Close);
                     }
                 }
+            } else if self.studio.as_ref().is_some_and(|st| {
+                st.kind == crate::studios::Kind::Literature
+                    && (st
+                        .literature
+                        .manuscript
+                        .as_ref()
+                        .is_some_and(|m| m.dirty)
+                        || st.literature.workspace.as_ref().is_some_and(|ws| {
+                            ws.cast.dirty
+                                || ws.plot.dirty
+                                || ws.world.dirty
+                                || ws.soundtrack.dirty
+                                || ws.cover.dirty
+                                || ws.layout.dirty
+                        }))
+            }) {
+                // Há texto/edição do letter studio ainda não gravada: tenta
+                // salvar agora e só fecha se o disco confirmar.
+                if let Some(mut st) = self.studio.take() {
+                    let _ = self.letter_save_workspace(&mut st);
+                    let still = st
+                        .literature
+                        .manuscript
+                        .as_ref()
+                        .is_some_and(|m| m.dirty)
+                        || st.literature.workspace.as_ref().is_some_and(|ws| {
+                            ws.cast.dirty
+                                || ws.plot.dirty
+                                || ws.world.dirty
+                                || ws.soundtrack.dirty
+                                || ws.cover.dirty
+                                || ws.layout.dirty
+                        });
+                    if still {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                        st.toast = Some(
+                            "Não foi possível salvar o letter studio; o fechamento foi cancelado."
+                                .into(),
+                        );
+                    }
+                    self.studio = Some(st);
+                }
             }
         }
         self.screenshot_if_requested(ctx);
@@ -2002,7 +2044,14 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         {
             // The native traffic lights need a little air above the cards.
-            egui::Panel::top("native-top-margin").show_separator_line(false).exact_size(20.0).frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT).inner_margin(egui::Margin::ZERO)).show(ui, |_| {});
+            // No modo imersivo da pintura o canvas ocupa a janela toda.
+            let paint_immersive = self
+                .studio
+                .as_ref()
+                .is_some_and(|st| st.paint_immersive());
+            if !paint_immersive {
+                egui::Panel::top("native-top-margin").show_separator_line(false).exact_size(20.0).frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT).inner_margin(egui::Margin::ZERO)).show(ui, |_| {});
+            }
         }
         if self.vault.is_some() {
             if !self.tracker_mode && self.tracker.timer_active() {
@@ -2177,8 +2226,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.images.flush_moodboards();
-        if let (Some(st), Some(root)) = (self.studio.as_mut(), self.vault.as_ref().map(|v| v.root.clone())) {
-            st.save(&root);
+        self.flush_studio();
+        if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
             // The live undo stacks die with the process; the journal on disk
             // must not point the anima at steps that no longer exist.
             crate::studios::history::clear_log(&root);
@@ -2219,11 +2268,7 @@ impl App {
     /// Sai do estúdio aceso guardando o estado dele no cofre aberto (o mesmo
     /// que a saída pelo caminho do dock, `on_exit` e a troca de cofre fazem).
     fn leave_studio(&mut self) {
-        if let Some(st) = self.studio.as_mut() {
-            if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
-                st.save(&root);
-            }
-        }
+        self.flush_studio();
         self.images.flush_moodboards();
         self.studio = None;
         self.images.references = false;
@@ -2239,6 +2284,9 @@ impl App {
         // `Studio::new` already refreshes every studio; refreshing again here on
         // the first entry only repeated the same disk walks at boot.
         let created = self.studio.is_none();
+        // Antes de montar/abrir o estúdio, grava abas sujas que possam apontar
+        // para os mesmos capítulos/notas do cofre.
+        self.save_all();
         if created {
             self.studio = Some(crate::studios::Studio::new(&root));
         }
@@ -2295,36 +2343,52 @@ impl App {
             crate::studios::history::handle_shortcuts(&mut st, history_root.as_deref(), ui.ctx());
         // The studios are sheets of paper laid on the desk: a margin of the
         // desk shows around them, and every screen happens inside the sheet.
-        let card = ui.available_rect_before_wrap().shrink2(egui::vec2(14.0, 10.0));
-        let page = egui::Frame::new()
-            .fill(p.bg)
-            .stroke(egui::Stroke::new(1.0_f32, p.border))
-            .corner_radius(egui::CornerRadius::same(14))
-            .shadow(egui::epaint::Shadow { offset: [0, 1], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 80 } else { 18 }) })
-            .inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 0 });
+        // O modo imersivo da pintura é a exceção: sem folha, dock nem header.
         let mut keep = true;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
-            ui.set_clip_rect(card.expand(20.0));
-            page.show(ui, |ui| {
-                // The sheet is the window's paper: never let a child's size
-                // (or an open dialog) shrink it to the content.
-                ui.set_min_height((card.height() - 2.0).max(0.0));
-                // The shared dock sits at the foot of every studio sheet.
-                self.dock_shell(&mut st, ui);
-                keep = match st.kind {
-                    crate::studios::Kind::Home => self.techne_ui(&mut st, ui),
-                    crate::studios::Kind::Literature => self.literature_ui(&mut st, ui),
-                    crate::studios::Kind::Visual => self.visual_ui(&mut st, ui),
-                    crate::studios::Kind::Cinema => self.cinema_ui(&mut st, ui),
-                    crate::studios::Kind::Audio => self.audio_ui(&mut st, ui),
-                    crate::studios::Kind::Dev => self.dev_ui(&mut st, ui),
-                };
+        let paint_immersive = st.paint_immersive();
+        if paint_immersive {
+            let rect = ui.available_rect_before_wrap();
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(rect);
+                keep = self.visual_ui(&mut st, ui);
             });
-        });
+        } else {
+            let card = ui.available_rect_before_wrap().shrink2(egui::vec2(14.0, 10.0));
+            let page = egui::Frame::new()
+                .fill(p.bg)
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .corner_radius(egui::CornerRadius::same(14))
+                .shadow(egui::epaint::Shadow { offset: [0, 1], blur: 18, spread: 0, color: egui::Color32::from_black_alpha(if p.dark { 80 } else { 18 }) })
+                .inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 0 });
+            ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
+                ui.set_clip_rect(card.expand(20.0));
+                page.show(ui, |ui| {
+                    // The sheet is the window's paper: never let a child's size
+                    // (or an open dialog) shrink it to the content.
+                    ui.set_min_height((card.height() - 2.0).max(0.0));
+                    // The shared dock sits at the foot of every studio sheet.
+                    self.dock_shell(&mut st, ui);
+                    keep = match st.kind {
+                        crate::studios::Kind::Home => self.techne_ui(&mut st, ui),
+                        crate::studios::Kind::Literature => self.literature_ui(&mut st, ui),
+                        crate::studios::Kind::Visual => self.visual_ui(&mut st, ui),
+                        crate::studios::Kind::Cinema => self.cinema_ui(&mut st, ui),
+                        crate::studios::Kind::Audio => self.audio_ui(&mut st, ui),
+                        crate::studios::Kind::Dev => self.dev_ui(&mut st, ui),
+                    };
+                });
+            });
+        }
         if keep {
             if let Some(rel) = st.dock.open_note.take() {
+                if st.kind == crate::studios::Kind::Literature {
+                    let _ = self.letter_save_workspace(&mut st);
+                }
                 if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
                     st.save(&root);
+                }
+                if let Some(sc) = self.sc.as_mut() {
+                    sc.settings.save();
                 }
                 self.open(&rel, false);
                 return;
@@ -2332,9 +2396,15 @@ impl App {
         }
         if keep && st.switch_vault {
             st.switch_vault = false;
+            if st.kind == crate::studios::Kind::Literature {
+                let _ = self.letter_save_workspace(&mut st);
+            }
             if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
                 st.save(&root);
                 crate::studios::history::clear_log(&root);
+            }
+            if let Some(sc) = self.sc.as_mut() {
+                sc.settings.save();
             }
             self.vault = None;
             self.tabs.clear();
@@ -2344,18 +2414,24 @@ impl App {
         }
         if keep {
             // Pull what the studios did this frame into the unified stack,
-            // draw the shared history panel, then reconcile once more.
+            // draw the shared history panel, then reconcile once more. No
+            // modo imersivo da pintura o painel global e os diálogos ficam
+            // fora da tela.
             history_dirty |= st.sync_history();
-            history_dirty |=
-                crate::studios::history::panel(&mut st, history_root.as_deref(), ui.ctx(), p);
-            history_dirty |= st.sync_history();
+            if !paint_immersive {
+                history_dirty |=
+                    crate::studios::history::panel(&mut st, history_root.as_deref(), ui.ctx(), p);
+                history_dirty |= st.sync_history();
+            }
             if history_dirty {
                 if let Some(root) = history_root.as_deref() {
                     st.history.save_log(root);
                 }
             }
             st.save_works_if_dirty(self.vault.as_ref().map(|v| v.root.as_path()));
-            self.studio_dialogs(&mut st, ui.ctx());
+            if !paint_immersive {
+                self.studio_dialogs(&mut st, ui.ctx());
+            }
             self.studio = Some(st);
         } else if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
             st.save(&root);

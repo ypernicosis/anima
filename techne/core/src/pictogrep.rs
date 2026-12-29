@@ -154,7 +154,28 @@ pub struct Home {
 
 impl Home {
     pub fn new(root: PathBuf) -> Self {
-        Home { root: clean(&root) }
+        let root = clean(&root);
+        // `Application Support/anima/library` pode ser tanto um lar do
+        // Pictogrep (com `library/` dentro) quanto a própria pasta de imagens.
+        // Se for uma pasta `library` que contém imagens direto (sem as
+        // subpastas de um lar), o pai vira a raiz e `library()` resolve de
+        // volta para ela.
+        let is_library_leaf = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("library"))
+            && root.is_dir()
+            && !root.join("library").exists()
+            && !root.join("data").exists()
+            && !root.join("collections").exists();
+        if is_library_leaf {
+            if let Some(parent) = root.parent().filter(|p| !p.as_os_str().is_empty()) {
+                return Home {
+                    root: clean(parent),
+                };
+            }
+        }
+        Home { root }
     }
     pub fn library(&self) -> PathBuf {
         self.root.join("library")
@@ -182,7 +203,7 @@ impl Home {
         dirs::config_dir().unwrap_or_else(|| self.root.clone()).join("pictogrep").join("config.json")
     }
     fn looks_valid(&self) -> bool {
-        self.state_path().is_file() || (self.library().is_dir() && self.collections().is_dir())
+        self.state_path().is_file() || self.library().is_dir()
     }
 }
 
@@ -221,6 +242,12 @@ fn candidates() -> Vec<PathBuf> {
         // Pictogrep's own spelling first: ids hash the path as written
         out.push(home.join("Library").join("Application Support").join("pictogrep"));
         out.push(home.join("Library").join("Application Support").join("Pictogrep"));
+    }
+    if let Some(data) = dirs::data_dir() {
+        // O Techne/Anima é o dono atual do diretório de dados; o antigo
+        // `ateliet/library` continua aceito para quem copiou a biblioteca antes.
+        out.push(data.join("anima").join("library"));
+        out.push(data.join("ateliet").join("library"));
     }
     if let Ok(p) = std::env::var("LOCALAPPDATA") {
         out.push(PathBuf::from(p).join("Pictogrep"));
@@ -956,9 +983,40 @@ pub fn copied_from(home: &Home) -> Option<String> {
     v["copiedFrom"].as_str().map(String::from)
 }
 
-/// Where Ateliet keeps a library of its own by default.
+/// Where the app keeps a library of its own by default.
 pub fn own_library_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("ateliet").join("library")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("anima").join("library")
+}
+
+/// Resolve o valor de `shared` do `images.json` (`"auto"`, vazio ou caminho).
+///
+/// Um caminho configurado que não existe mais em `.../ateliet/library` é
+/// migrado de forma transparente para `.../anima/library` quando esta pasta
+/// existe. Caminhos ausentes retornam `None` para a UI poder avisar em vez de
+/// esconder a biblioteca compartilhada em silêncio.
+pub fn resolve_setting(value: &str) -> Option<Home> {
+    let value = value.trim();
+    match value {
+        "" => None,
+        "auto" => detect(),
+        path => {
+            let p = clean(Path::new(path));
+            if p.is_dir() {
+                return Some(Home::new(p));
+            }
+            let lower = p.to_string_lossy().to_ascii_lowercase();
+            let is_legacy = lower.ends_with("/ateliet/library") || lower.ends_with("\\ateliet\\library");
+            if is_legacy {
+                if let Some(data) = dirs::data_dir() {
+                    let migrated = data.join("anima").join("library");
+                    if migrated.is_dir() {
+                        return Some(Home::new(migrated));
+                    }
+                }
+            }
+            None
+        }
+    }
 }
 
 // ── plugins ───────────────────────────────────────────────────────────────
@@ -1061,6 +1119,27 @@ mod tests {
         fs::create_dir_all(dir.join("collections")).unwrap();
         fs::create_dir_all(dir.join("data")).unwrap();
         Home::new(dir)
+    }
+
+    #[test]
+    fn library_leaf_and_legacy_paths_are_recognized() {
+        let base = std::env::temp_dir().join(format!("anima-pg-leaf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let leaf = base.join("anima").join("library");
+        fs::create_dir_all(&leaf).unwrap();
+        fs::write(leaf.join("foto.jpg"), b"x").unwrap();
+        let home = Home::new(leaf.clone());
+        assert_eq!(home.library(), clean(&leaf));
+        assert!(home.looks_valid());
+        // O lar com `library/` dentro continua sendo a própria raiz.
+        let nested = temp_home("nested-check");
+        assert_eq!(nested.library(), nested.root.join("library"));
+        assert!(resolve_setting("").is_none());
+        let missing = base.join("nao-existe");
+        assert!(resolve_setting(&missing.to_string_lossy()).is_none());
+        assert!(resolve_setting(&leaf.to_string_lossy()).is_some());
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&nested.root);
     }
 
     #[test]
