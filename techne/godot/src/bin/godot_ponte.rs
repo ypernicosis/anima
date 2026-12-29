@@ -1,6 +1,6 @@
 //! CLI da ponte Godot 4 <-> Anima.
 
-use godot_ponte::{exportar_anima, importar_godot, Relatorio};
+use godot_ponte::{assar_cena_godot, exportar_anima, importar_godot, Relatorio};
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,6 +11,7 @@ godot-ponte — ponte de compatibilidade Godot 4 <-> Anima
 uso:
   godot-ponte importar <origem_godot> <destino_anima>
   godot-ponte exportar <origem_anima> <destino_godot>
+  godot-ponte assar <origem_godot> <destino_anima> <cena_res://...tscn>
   godot-ponte ajuda | --help | --version
 ";
 
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
         }
         "importar" => executar(&args, true),
         "exportar" => executar(&args, false),
+        "assar" => assar(&args),
         outro => {
             eprintln!("comando desconhecido: {outro}");
             eprint!("{USO}");
@@ -63,6 +65,32 @@ fn executar(args: &[OsString], importar: bool) -> ExitCode {
                 },
                 &relatorio,
             );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("erro: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn assar(args: &[OsString]) -> ExitCode {
+    if args.len() != 4 {
+        eprintln!("uso: godot-ponte assar <origem_godot> <destino_anima> <cena_res://...tscn>");
+        return ExitCode::from(2);
+    }
+    let origem = Path::new(&args[1]);
+    let destino = Path::new(&args[2]);
+    let cena = args[3].to_string_lossy().to_string();
+    match assar_cena_godot(origem, destino, &cena) {
+        Ok(rel) => {
+            println!("{}", rel.resumo());
+            if !rel.avisos.is_empty() {
+                println!("avisos:");
+                for aviso in &rel.avisos {
+                    println!("  - {aviso}");
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

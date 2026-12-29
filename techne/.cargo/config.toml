@@ -7,3 +7,10 @@
 # daqui; por isso o mesmo 13.4 também está em tauri.conf.json.
 [env]
 MACOSX_DEPLOYMENT_TARGET = { value = "13.4", force = false }
+
+# Mac de 16 GB / 8 núcleos: o padrão do Cargo (1 job por núcleo) compilava
+# kelvin-engine, cinematica, wgpu etc. em paralelo e enchia a RAM/swap no
+# rustc e no linker, travando o sistema. Dois jobs mantêm o build paralelo
+# sem estourar a memória; para sobrescrever: `cargo -j N` ou CARGO_BUILD_JOBS.
+[build]
+jobs = 2

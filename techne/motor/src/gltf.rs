@@ -46,6 +46,40 @@ impl Tex {
             .copied()
             .unwrap_or([1.0, 1.0, 1.0, 1.0])
     }
+
+    /// Amostragem bilinear com repetição (a textura ladrilha sem costura).
+    pub fn sample_bilinear(&self, u: f32, v: f32) -> [f32; 4] {
+        if self.w == 0 || self.h == 0 {
+            return [1.0, 1.0, 1.0, 1.0];
+        }
+        let u = u - u.floor();
+        let v = v - v.floor();
+        let fx = u * self.w as f32 - 0.5;
+        let fy = v * self.h as f32 - 0.5;
+        let x0 = fx.floor() as i64;
+        let y0 = fy.floor() as i64;
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+        let get = |x: i64, y: i64| -> [f32; 4] {
+            let x = x.rem_euclid(self.w as i64) as usize;
+            let y = y.rem_euclid(self.h as i64) as usize;
+            self.px
+                .get(y * self.w + x)
+                .copied()
+                .unwrap_or([1.0, 1.0, 1.0, 1.0])
+        };
+        let c00 = get(x0, y0);
+        let c10 = get(x0 + 1, y0);
+        let c01 = get(x0, y0 + 1);
+        let c11 = get(x0 + 1, y0 + 1);
+        let mut out = [0.0f32; 4];
+        for k in 0..4 {
+            let a = c00[k] * (1.0 - tx) + c10[k] * tx;
+            let b = c01[k] * (1.0 - tx) + c11[k] * tx;
+            out[k] = a * (1.0 - ty) + b * ty;
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +89,8 @@ pub struct Prim {
     pub pos: Vec<V3>,
     pub nrm: Vec<V3>,
     pub uv: Vec<[f32; 2]>,
+    /// Cor por vértice (`COLOR_0`), vazia quando o glTF não traz.
+    pub vcol: Vec<[f32; 4]>,
     pub joints: Vec<[u16; 4]>,
     pub weights: Vec<[f32; 4]>,
     pub idx: Vec<u32>,
@@ -573,6 +609,23 @@ impl Glb {
                     }
                     None => vec![[0.0, 0.0]; npos],
                 };
+                let vcol: Vec<[f32; 4]> = match at.get("COLOR_0").filter(|v| !v.is_null()) {
+                    Some(v) => {
+                        let ci = as_usize(v)?;
+                        let (cf, nc, ncc) = acc_f32(&j, bin, ci)?;
+                        if (ncc == 3 || ncc == 4) && nc == npos {
+                            (0..npos)
+                                .map(|i| {
+                                    let a = if ncc == 4 { cf[i * ncc + 3] } else { 1.0 };
+                                    [cf[i * ncc], cf[i * ncc + 1], cf[i * ncc + 2], a]
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    None => Vec::new(),
+                };
                 let skin_attrs = match (
                     at.get("JOINTS_0").filter(|v| !v.is_null()),
                     at.get("WEIGHTS_0").filter(|v| !v.is_null()),
@@ -722,6 +775,7 @@ impl Glb {
                     pos,
                     nrm,
                     uv,
+                    vcol,
                     joints: joints_v,
                     weights: weights_v,
                     idx,

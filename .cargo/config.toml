@@ -1,0 +1,5 @@
+# Limita o paralelismo do Cargo neste repositório (Mac de 16 GB): builds com
+# um job por núcleo enchem a RAM/swap e travam o sistema. Para sobrescrever:
+# `cargo -j N` ou CARGO_BUILD_JOBS.
+[build]
+jobs = 2

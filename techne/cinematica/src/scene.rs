@@ -13,6 +13,13 @@ use crate::project::{Project, SceneEntry};
 use std::path::Path;
 use std::sync::Arc;
 
+/// Saída de um gerador de entrada: o contrato `Vec<Part>` ou uma [`Collection`] compacta com
+/// malhas `Arc` compartilhadas e `InstanceSet` (ex.: vila/floresta e árvores).
+enum Built {
+    Parts(Vec<Part>),
+    Coll(Collection),
+}
+
 #[derive(Clone)]
 pub struct Object {
     pub name: String,
@@ -88,13 +95,16 @@ pub struct EntrySpan {
 /// Build the whole scene: each visible entry is a generator (`params`, `seed`) or a `.tmodel`
 /// file; the entry's location / rotation (degrees, XYZ) / scale wraps every part it produces.
 ///
-/// Generator ids are first dispatched through [`assets::build`] (the faithful ports: `backdrop`,
-/// `blockout`, `casters`, `kit_roof`, `harbour`, `mid`, `r1`/`r1_roof`, `r2`/`r2_roof`, `signs`,
-/// `street`, `tower`/`tower_roof`, `traffic`, `trees`, `triple`, `vehicles`, `village` and their
-/// aliases, including `veiculos`/`vehicles` and `trafego`); the built-in generators `cidade`,
-/// `quarteirao`/`example_block` and `pessoas` are the fallback. Unknown generators and models
-/// that fail to load go to `Scene::errors`; the remaining entries still build. Returning `Err`
-/// from one entry never discards the others.
+/// Generator ids are first dispatched through [`assets::build_collection`] (compact `Collection`
+/// generators preserving `InstanceSet`/shared `Arc<Mesh>`: `village`/`vila` with the full real
+/// forest (~28k instances) and `arvores`/`vegetacao` urban planting), then through
+/// [`assets::build`] (the faithful `Vec<Part>` ports: `backdrop`, `blockout`, `casters`,
+/// `kit_roof`, `harbour`, `mid`, `r1`/`r1_roof`, `r2`/`r2_roof`, `signs`, `street`, `tower`/
+/// `tower_roof`, `traffic`, `trees`, `triple`, `vehicles` and their aliases, including
+/// `veiculos`/`vehicles` and `trafego`); the built-in generators `cidade` (via
+/// [`city::cidade_collection`]), `quarteirao`/`example_block` and `pessoas` are the fallback.
+/// Unknown generators and models that fail to load go to `Scene::errors`; the remaining entries
+/// still build. Returning `Err` from one entry never discards the others.
 pub fn build(project: &Project, root: &Path, progress: &(dyn Fn(f32, &str) + Sync)) -> Scene {
     build_grouped(project, root, progress).0
 }
@@ -136,25 +146,27 @@ pub fn build_grouped(
             .map(str::trim)
             .filter(|g| !g.is_empty());
         let mdl = e.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
-        let mut parts: Result<Vec<Part>, String> = if let Some(g) = gen {
+        let mut built: Result<Built, String> = if let Some(g) = gen {
             let id = g.to_ascii_lowercase();
-            // Registry first: this is where the faithful asset ports live, including
-            // `veiculos`/`vehicles` (assets::vehicles, legacy lane params from the UI) and
-            // `traffic`/`trafego` (assets::traffic). The old city::veiculos is never used here.
-            if let Some(parts) = assets::build(&id, &e.params, e.seed) {
-                Ok(parts)
+            // Coleções compactas primeiro: `village`/`arvores` preservam as instâncias reais;
+            // depois o registry `Vec<Part>` (módulos fiéis, incluindo o kit `trees`); por fim os
+            // geradores embutidos (`cidade` usa a coleção para compartilhar as árvores).
+            if let Some(coll) = assets::build_collection(&id, &e.params, e.seed) {
+                Ok(Built::Coll(coll))
+            } else if let Some(parts) = assets::build(&id, &e.params, e.seed) {
+                Ok(Built::Parts(parts))
             } else {
                 match id.as_str() {
-                    "cidade" => Ok(city::cidade(&e.params, e.seed)),
-                    "quarteirao" | "example_block" => Ok(city::example_block(e.seed)),
-                    "pessoas" => Ok(city::pessoas(&e.params, e.seed)),
+                    "cidade" => Ok(Built::Coll(city::cidade_collection(&e.params, e.seed))),
+                    "quarteirao" | "example_block" => Ok(Built::Parts(city::example_block(e.seed))),
+                    "pessoas" => Ok(Built::Parts(city::pessoas(&e.params, e.seed))),
                     other => Err(format!("gerador desconhecido: {other}")),
                 }
             }
         } else {
             Err("entrada sem generator nem model".into())
         };
-        if parts.is_err() {
+        if built.is_err() {
             if let Some(m) = mdl {
                 let p = Path::new(m);
                 let full = if p.is_absolute() {
@@ -162,11 +174,11 @@ pub fn build_grouped(
                 } else {
                     root.join(p)
                 };
-                parts = io::import_tmodel(&full, e.seed);
+                built = io::import_tmodel(&full, e.seed).map(Built::Parts);
             }
         }
-        match parts {
-            Ok(parts) => {
+        match built {
+            Ok(Built::Parts(parts)) => {
                 for (k, p) in parts.into_iter().enumerate() {
                     let mut r = Rng::from_str(&format!("{}_{}_{}", label, e.seed, k));
                     scene.objects.push(Object {
@@ -176,16 +188,27 @@ pub fn build_grouped(
                         obj_rnd: r.f32(),
                     });
                 }
-                let end = scene.objects.len();
-                if end > start {
-                    spans.push(EntrySpan {
-                        entry: *entry_idx,
-                        start,
-                        end,
+            }
+            Ok(Built::Coll(coll)) => {
+                for (k, p) in coll.flatten().into_iter().enumerate() {
+                    let mut r = Rng::from_str(&format!("{}_{}_{}", label, e.seed, k));
+                    scene.objects.push(Object {
+                        name: p.name,
+                        mesh: p.mesh,
+                        matrix: m_entry.mul(p.matrix),
+                        obj_rnd: r.f32(),
                     });
                 }
             }
             Err(err) => scene.errors.push(format!("{label}: {err}")),
+        }
+        let end = scene.objects.len();
+        if end > start {
+            spans.push(EntrySpan {
+                entry: *entry_idx,
+                start,
+                end,
+            });
         }
     }
     progress(1.0, "cena pronta");
@@ -262,13 +285,17 @@ mod tests {
             .any(|e| e.contains("gerador desconhecido: nao_existe")));
         assert!(sc.errors.iter().any(|e| e.contains("modelo_faltando")));
         assert!(sc.errors.iter().any(|e| e.contains("vazio")));
-        // objetos: 1 cidade (ruas) + quarteirão pequeno (ruas + 1 quarteirão) + 1 modelo
-        let names: Vec<&str> = sc.objects.iter().map(|o| o.name.as_str()).collect();
+        // objetos: cidade 1×1 (ruas + quarteirão + 8 árvores de rua) + quarteirão pequeno
+        // (ruas + 1 quarteirão) + 1 modelo = 10 + 8 + 1 = 19; a entrada escondida não entra.
+        let names: Vec<String> = sc.objects.iter().map(|o| o.name.clone()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         assert!(names.contains(&"ruas"), "{names:?}");
         assert!(names.contains(&"caixa"), "{names:?}");
-        // 2 (cidade 1×1: ruas + quarteirao_0_0) + 8 (quarteirão: chao + 7 blocos) + 1 (modelo) = 11;
-        // a entrada escondida (example_block) não entra
-        assert_eq!(sc.objects.len(), 11, "{names:?}");
+        assert!(
+            names.iter().any(|n| n.starts_with("arvores_cidade_")),
+            "{names:?}"
+        );
+        assert_eq!(sc.objects.len(), 19, "{names:?}");
         assert_eq!(
             names.iter().filter(|n| **n == "bloco_1").count(),
             1,
@@ -333,13 +360,14 @@ mod tests {
 
     #[test]
     fn geradores_conhecidos_constroem_pelo_registry_sem_gerador_desconhecido() {
-        // Todos os ids canônicos do registry + built-ins atuais. `village` ainda pode ser stub
-        // vazio (Some(vec![])) enquanto o port fiel é escrito em paralelo.
+        // Todos os ids canônicos do registry + built-ins atuais (village agora vem da Collection
+        // real com as instâncias da floresta; `arvores` é o plantio urbano novo).
         let ids = [
             "cidade",
             "quarteirao",
             "pessoas",
             "veiculos",
+            "arvores",
             "backdrop",
             "blockout",
             "casters",
@@ -366,6 +394,9 @@ mod tests {
                     "colunas": 1, "filas": 1, "quarteirao": 40,
                     "andares_min": 2, "andares_max": 3, "rua": 12
                 });
+            }
+            if id == "arvores" {
+                e.params = serde_json::json!({"modo": "area", "quantidade": 1});
             }
             let sc = build_single(e);
             assert!(
@@ -473,6 +504,138 @@ mod tests {
         let mut proj = Project::default();
         proj.scene = SceneSpec { objects: vec![e] };
         build(&proj, dir, &|_, _| {})
+    }
+
+    #[test]
+    fn arvores_tem_precedencia_sobre_alias_do_kit_e_roundtrip_tcena() {
+        let params = serde_json::json!({
+            "modo": "area", "area_x": 30.0, "area_y": 20.0,
+            "quantidade": 2, "especie": "alta", "escala": 1.1
+        });
+        let mut e = entry("meu_arvoredo", Some("arvores"), None, 21);
+        e.params = params.clone();
+        // precedência: não cai no módulo fixo de kit `trees`/`tree_wood`
+        let sc = build_single(e.clone());
+        assert!(sc.errors.is_empty(), "{:?}", sc.errors);
+        let names: Vec<&str> = sc.objects.iter().map(|o| o.name.as_str()).collect();
+        assert!(
+            names.contains(&"arvores_wood"),
+            "{:?}",
+            &names[..names.len().min(8)]
+        );
+        assert!(
+            names.iter().any(|n| n.starts_with("arvores_leaves_")),
+            "faltaram cachos de folhas"
+        );
+        assert!(!names.iter().any(|n| *n == "tree_wood"));
+        // distribuição no retângulo 30×20 (não no layout fixo TREES, que vai de y -84 a 200)
+        let (lo, hi) = sc.bounds();
+        assert!(lo[1] > -30.0 && hi[1] < 30.0, "bounds y {lo:?}..{hi:?}");
+        assert!(lo[0] > -30.0 && hi[0] < 30.0, "bounds x {lo:?}..{hi:?}");
+        assert!(hi[2] > 5.0 && hi[2] < 25.0, "altura {lo:?}..{hi:?}");
+        // malhas compartilhadas por Arc (4 madeiras + 5 cachos), não clonadas por folha
+        let ptrs: std::collections::HashSet<usize> = sc
+            .objects
+            .iter()
+            .map(|o| Arc::as_ptr(&o.mesh) as usize)
+            .collect();
+        assert!(
+            ptrs.len() <= 9 && ptrs.len() < sc.objects.len() / 10,
+            "objetos {} com {} malhas distintas",
+            sc.objects.len(),
+            ptrs.len()
+        );
+        // determinismo pela seed da entrada
+        let sc2 = build_single(e.clone());
+        assert_eq!(sc.objects.len(), sc2.objects.len());
+        assert_eq!(sc.ntris(), sc2.ntris());
+        assert_eq!(sc.bounds(), sc2.bounds());
+        for (a, b) in sc.objects.iter().zip(sc2.objects.iter()) {
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.matrix.0, b.matrix.0);
+            assert_eq!(a.obj_rnd, b.obj_rnd);
+        }
+        let mut e_other = e.clone();
+        e_other.seed = 22;
+        let sc3 = build_single(e_other);
+        assert!(sc3.errors.is_empty());
+        assert!(
+            sc.objects
+                .iter()
+                .zip(sc3.objects.iter())
+                .any(|(a, b)| a.matrix.0 != b.matrix.0),
+            "seed diferente deveria mudar o plantio"
+        );
+        // alias "vegetacao" também é o plantio novo, não o kit fixo
+        let mut ev = entry("veg", Some("vegetacao"), None, 21);
+        ev.params = serde_json::json!({"modo": "area", "quantidade": 1, "especie": 0});
+        let scv = build_single(ev);
+        assert!(scv.errors.is_empty(), "{:?}", scv.errors);
+        assert!(scv.objects.iter().any(|o| o.name == "arvores_wood"));
+        assert!(!scv.objects.iter().any(|o| o.name == "tree_wood"));
+
+        // roundtrip .tcena preserva generator/seed/params e reabre a mesma cena
+        let dir = temp_scene_dir("arvores_tcena");
+        let mut proj = Project::default();
+        e.location = [3.0, -4.0, 0.5];
+        e.rotation = [0.0, 0.0, 15.0];
+        proj.scene = SceneSpec {
+            objects: vec![e.clone()],
+        };
+        let path = dir.join("arvores.tcena");
+        proj.save(&path).unwrap();
+        let back = Project::load(&path).unwrap();
+        let be = &back.scene.objects[0];
+        assert_eq!(be.name, e.name);
+        assert_eq!(be.generator.as_deref(), Some("arvores"));
+        assert_eq!(be.seed, e.seed);
+        assert_eq!(be.params, params);
+        assert_eq!(be.location, e.location);
+        assert_eq!(be.rotation, e.rotation);
+        let sc_back = build(&back, &dir, &|_, _| {});
+        assert!(sc_back.errors.is_empty(), "{:?}", sc_back.errors);
+        let sc_orig = build_single(e);
+        assert_eq!(sc_back.objects.len(), sc_orig.objects.len());
+        assert_eq!(sc_back.ntris(), sc_orig.ntris());
+        assert_eq!(sc_back.bounds(), sc_orig.bounds());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn village_usa_instancias_da_floresta_com_span_completo() {
+        let mut e = entry("vila", Some("village"), None, 7);
+        e.params = serde_json::json!({"module": "forest"});
+        let mut proj = Project::default();
+        proj.scene = SceneSpec { objects: vec![e] };
+        let (sc, spans) = build_grouped(&proj, Path::new("."), &|_, _| {});
+        assert!(sc.errors.is_empty(), "{:?}", sc.errors);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].entry, 0);
+        assert_eq!(spans[0].start, 0);
+        assert_eq!(spans[0].end, sc.objects.len());
+        assert!(
+            sc.objects.len() > 20_000,
+            "floresta deveria expandir ~28 mil instâncias, veio {} objetos",
+            sc.objects.len()
+        );
+        assert!(sc.objects.len() < 60_000);
+        assert!(sc.objects.iter().any(|o| o.name.starts_with("spruce_far_")));
+        assert!(sc
+            .objects
+            .iter()
+            .any(|o| o.name.starts_with("spruce_near_")));
+        assert!(sc.objects.iter().any(|o| o.name.starts_with("bare_trees_")));
+        let ptrs: std::collections::HashSet<usize> = sc
+            .objects
+            .iter()
+            .map(|o| Arc::as_ptr(&o.mesh) as usize)
+            .collect();
+        assert!(
+            ptrs.len() <= 14,
+            "as ~28 mil árvores devem compartilhar as 14 malhas-fonte, vieram {}",
+            ptrs.len()
+        );
+        assert!(sc.ntris() > 1_000_000);
     }
 
     #[test]

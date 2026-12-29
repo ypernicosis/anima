@@ -584,6 +584,14 @@ pub struct MaterialAnima {
     pub albedo: [f32; 4],
     #[serde(default)]
     pub albedo_texture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_texture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness_texture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ao_texture: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_texture: Option<String>,
     #[serde(default)]
     pub metallic: f32,
     #[serde(default = "roughness_padrao")]
@@ -610,6 +618,10 @@ impl Default for MaterialAnima {
             name: String::new(),
             albedo: albedo_branco(),
             albedo_texture: None,
+            normal_texture: None,
+            roughness_texture: None,
+            ao_texture: None,
+            height_texture: None,
             metallic: 0.0,
             roughness: roughness_padrao(),
             emission: [0.0, 0.0, 0.0],
@@ -925,6 +937,27 @@ mod tests {
         assert_eq!(v["metallic"], 0.0);
         assert_eq!(v["roughness"], 0.8);
         assert_eq!(v["emission"], serde_json::json!([0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn material_com_mapas_pbr_faz_roundtrip() {
+        let mut m = MaterialAnima::novo("pedra");
+        m.albedo_texture = Some("assets/texturas/pedra.png".into());
+        m.normal_texture = Some("assets/texturas/pedra_normal.png".into());
+        m.roughness_texture = Some("assets/texturas/pedra_roughness.png".into());
+        m.ao_texture = Some("assets/texturas/pedra_ao.png".into());
+        m.height_texture = Some("assets/texturas/pedra_height.png".into());
+        let texto = serde_json::to_string(&m).unwrap();
+        let lido: MaterialAnima = serde_json::from_str(&texto).unwrap();
+        assert_eq!(lido, m);
+
+        let minimo = r#"{"format":"anima.material","version":1,"name":"m"}"#;
+        let sem_mapas: MaterialAnima = serde_json::from_str(minimo).unwrap();
+        assert!(sem_mapas.normal_texture.is_none());
+        let v: Value = serde_json::to_value(&sem_mapas).unwrap();
+        let obj = v.as_object().unwrap();
+        assert!(!obj.contains_key("normal_texture"));
+        assert!(!obj.contains_key("height_texture"));
     }
 
     #[test]

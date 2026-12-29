@@ -17,12 +17,14 @@
 //! cofre (`Dev/godot/...`), e exportar escreve o projeto atual numa pasta
 //! Godot nova, sem sobrescrever a origem.
 
+use super::peel;
+use super::synth;
 use crate::icons;
 use crate::kit;
 use crate::studios::chrome;
 use crate::theme::Palette;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
-use godot_ponte::{exportar_anima_de, importar_godot};
+use godot_ponte::{assar_cena_godot, exportar_anima_de, importar_godot, ProjetoGodot};
 use motor::cena::{
     BodyDef, CameraDef, Cena, CollisionDef, CollisionShape, LightDef, Node, NodeKind, PrimitiveDef,
 };
@@ -34,13 +36,17 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-/// As duas abas do workspace Jogo 3D: a cena editável e a antiga prévia de
-/// filme/personagem (fluidos do `motor`).
+/// As quatro abas do workspace Jogo 3D: a cena editável, a antiga prévia de
+/// filme/personagem (fluidos do `motor`), a aba **peel**, que tira texturas
+/// de fotos, e a aba **mapsynth**, que cresce materiais procedurais e as
+/// assenta nos materiais do modelo.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum JogoTab {
     #[default]
     Cena,
     Filme,
+    Peel,
+    Synth,
 }
 
 impl JogoTab {
@@ -48,14 +54,17 @@ impl JogoTab {
         match self {
             JogoTab::Cena => 0,
             JogoTab::Filme => 1,
+            JogoTab::Peel => 2,
+            JogoTab::Synth => 3,
         }
     }
 
     pub fn from_index(i: usize) -> JogoTab {
-        if i == 1 {
-            JogoTab::Filme
-        } else {
-            JogoTab::Cena
+        match i {
+            1 => JogoTab::Filme,
+            2 => JogoTab::Peel,
+            3 => JogoTab::Synth,
+            _ => JogoTab::Cena,
         }
     }
 
@@ -64,14 +73,24 @@ impl JogoTab {
         match self {
             JogoTab::Cena => "cena",
             JogoTab::Filme => "filme",
+            JogoTab::Peel => "peel",
+            JogoTab::Synth => "mapsynth",
         }
     }
 
     #[allow(dead_code)]
     pub fn from_key(s: &str) -> Option<JogoTab> {
-        match s.trim().to_ascii_lowercase().replace('é', "e").as_str() {
+        match s
+            .trim()
+            .to_ascii_lowercase()
+            .replace('é', "e")
+            .replace('í', "i")
+            .as_str()
+        {
             "cena" | "cena3d" | "jogo3d" => Some(JogoTab::Cena),
             "filme" | "previa" | "prévia" | "movie" => Some(JogoTab::Filme),
+            "peel" | "textura" | "texturas" | "foto" => Some(JogoTab::Peel),
+            "mapsynth" | "synth" | "superficies" => Some(JogoTab::Synth),
             _ => None,
         }
     }
@@ -328,6 +347,20 @@ pub struct Jogo3D {
     confirm_delete: Option<String>,
     /// Antigo preview de filme/personagem (`motor_ui`).
     pub motor: Motor,
+    /// Aba peel: extração de texturas de fotos para os materiais.
+    pub peel: peel::Peel,
+    /// Aba mapsynth: materiais procedurais gerados em CPU.
+    pub synth: synth::Synth,
+    /// Pedido de abrir as ferramentas de cidade dentro da techne engine (lido pelo Dev).
+    pub open_city_tool: bool,
+    /// Widget flutuante da árvore de cena aberto (fechado = viewport limpo).
+    pub show_tree: bool,
+    /// Widget flutuante do inspetor aberto.
+    pub show_inspector: bool,
+    /// Pasta do projeto Godot de origem, lembrada para assar cenas de runtime.
+    godot_origem: Option<PathBuf>,
+    /// Bake de cena Godot rodando em segundo plano.
+    godot_bake_rx: Option<mpsc::Receiver<Result<godot_ponte::RelatorioAssado, String>>>,
     scene_undo: Vec<Cena>,
     scene_redo: Vec<Cena>,
     pub(crate) scene_history: crate::studios::history::Feed,
@@ -436,6 +469,13 @@ impl Jogo3D {
             play_log: Vec::new(),
             confirm_delete: None,
             motor: Motor::default(),
+            peel: peel::Peel::default(),
+            synth: synth::Synth::default(),
+            open_city_tool: false,
+            show_tree: false,
+            show_inspector: false,
+            godot_origem: None,
+            godot_bake_rx: None,
             scene_undo: Vec::new(),
             scene_redo: Vec::new(),
             scene_history: crate::studios::history::Feed::fresh(),
@@ -513,10 +553,18 @@ impl Jogo3D {
         Ok(state)
     }
 
-    /// Substitui o workspace pelo estado carregado, preservando a prévia de filme.
+    /// Substitui o workspace pelo estado carregado, preservando a prévia de
+    /// filme e o trabalho das abas peel e mapsynth (o trabalho de textura não
+    /// some ao trocar de projeto).
     fn replace_with(&mut self, mut loaded: Jogo3D) {
         let motor = std::mem::take(&mut self.motor);
+        let peel = std::mem::take(&mut self.peel);
+        let synth = std::mem::take(&mut self.synth);
+        let godot_origem = self.godot_origem.clone();
         loaded.motor = motor;
+        loaded.peel = peel;
+        loaded.synth = synth;
+        loaded.godot_origem = godot_origem;
         *self = loaded;
     }
 
@@ -684,13 +732,13 @@ impl Jogo3D {
         }
         for rel in &materials {
             if let Some(edit) = self.materials.get(rel) {
-                if let Some(tex) = &edit.material.albedo_texture {
-                    assets.insert(tex.clone());
+                for tex in edit.material.texture_paths() {
+                    assets.insert(tex.to_string());
                 }
             } else if let Some(src) = resolve_existing(old_root, assets_dir, rel) {
                 if let Ok(mat) = Material::load(&src) {
-                    if let Some(tex) = mat.albedo_texture {
-                        assets.insert(tex);
+                    for tex in mat.texture_paths() {
+                        assets.insert(tex.to_string());
                     }
                 }
             }
@@ -1425,9 +1473,34 @@ impl Jogo3D {
 
     // ── UI ────────────────────────────────────────────────────────────────
 
+    /// Abas do editor 3D + botão da ferramenta de cidade. Devolve `true`
+    /// quando o usuário pediu para abrir as ferramentas de construção de
+    /// cidade (que vivem dentro da techne engine, não são outra área).
+    fn tool_tabs_ui(&mut self, ui: &mut egui::Ui, p: Palette) -> bool {
+        let mut city = false;
+        let items = [
+            ("", "cena 3d"),
+            ("", "filme"),
+            ("", "peel"),
+            ("", "mapsynth"),
+        ];
+        if let Some(i) = kit::tabs(ui, &items, self.tab.index(), p) {
+            self.tab = JogoTab::from_index(i);
+        }
+        ui.add_space(4.0);
+        if kit::quiet(ui, Some(icons::LANDMARK), "cidade", p)
+            .on_hover_text("ferramentas de construção de cidade: quarteirões, ruas, trânsito, pessoas, luz e render")
+            .clicked()
+        {
+            city = true;
+        }
+        city
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         let ctx = ui.ctx().clone();
         self.poll_preview(&ctx);
+        self.poll_godot_bake(root, &ctx);
         if self.tab == JogoTab::Cena {
             self.advance_play(&ctx);
         }
@@ -1461,12 +1534,34 @@ impl Jogo3D {
             }
         }
 
+        // A cena 3D é um palco de tela cheia: o viewport ocupa toda a área útil
+        // e as barras viram widgets flutuantes desenhados por `cena_ui`.
+        if self.tab == JogoTab::Cena {
+            // O inspetor agora é um widget fechável; ainda assim o material do
+            // nó selecionado é sincronizado para que caminhos inseguros sejam
+            // reportados na status mesmo com o widget fechado.
+            if let Some(id) = self.selected_or_first() {
+                let rel = self.cena.node(&id).and_then(|n| n.material.clone());
+                if let Some(rel) = rel {
+                    if !self.materials.contains_key(&rel) {
+                        if let Err(e) = self.sync_material(root, &id) {
+                            self.status = e;
+                        }
+                    }
+                }
+            }
+            self.cena_ui(ui, root, p);
+            self.request_preview(root);
+            if self.preview_in_flight {
+                ctx.request_repaint_after(Duration::from_millis(30));
+            }
+            return;
+        }
+
+        let mut city = false;
         ui.horizontal(|ui| {
             ui.add_space(2.0);
-            let items = [("", "cena 3d"), ("", "prévia de filme")];
-            if let Some(i) = kit::tabs(ui, &items, self.tab.index(), p) {
-                self.tab = JogoTab::from_index(i);
-            }
+            city = self.tool_tabs_ui(ui, p);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !self.status.is_empty() {
                     ui.add_space(4.0);
@@ -1474,12 +1569,17 @@ impl Jogo3D {
                 }
             });
         });
+        if city {
+            self.open_city_tool = true;
+        }
         kit::hairline(ui, p);
         ui.add_space(2.0);
 
         match self.tab {
             JogoTab::Filme => self.motor_ui(ui, root, p),
-            JogoTab::Cena => self.cena_ui(ui, root, p),
+            JogoTab::Peel => self.peel_ui(ui, root, p),
+            JogoTab::Synth => self.synth_ui(ui, root, p),
+            JogoTab::Cena => {}
         }
         self.request_preview(root);
         if self.preview_in_flight {
@@ -1489,46 +1589,110 @@ impl Jogo3D {
 
     fn cena_ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         self.scene_pushed = false;
-        self.project_bar(ui, root, p);
-        ui.add_space(2.0);
-        self.scene_bar(ui, root, p);
-        ui.add_space(2.0);
-        kit::hairline(ui, p);
-        ui.add_space(2.0);
-        // Recaptura depois das barras: abrir/trocar/criar projeto ou cena
-        // substitui `self.cena`; a cena antiga não pode entrar no undo da nova.
+        let ctx = ui.ctx().clone();
         let before = self.cena.clone();
-
         let full = fill_rect(ui);
-        let tree_w = 246.0;
-        let side_w = 306.0;
-        let tree = egui::Rect::from_min_max(full.min, egui::pos2(full.min.x + tree_w, full.max.y));
-        let side = egui::Rect::from_min_max(egui::pos2(full.max.x - side_w, full.min.y), full.max);
-        let center = egui::Rect::from_min_max(
-            egui::pos2(tree.max.x + 1.0, full.min.y),
-            egui::pos2(side.min.x - 1.0, full.max.y),
-        );
-        ui.painter().vline(
-            tree.max.x,
-            full.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.painter().vline(
-            side.min.x,
-            full.y_range(),
-            egui::Stroke::new(1.0_f32, p.border),
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(tree.shrink2(egui::vec2(8.0, 5.0))),
-            |ui| self.tree_ui(ui, p),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(center), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
             self.viewport_ui(ui, p)
         });
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(side.shrink2(egui::vec2(10.0, 5.0))),
-            |ui| self.inspector_ui(ui, root, p),
+
+        let narrow = full.width() < 1240.0;
+        let top_w = if narrow {
+            (full.width() - 24.0).max(320.0)
+        } else {
+            840.0_f32.min(full.width() - 24.0)
+        };
+        floating_area(
+            &ctx,
+            "jogo3d-top-widget",
+            full.min + egui::vec2(12.0, 12.0),
+            top_w,
+            p,
+            |ui| {
+                self.project_bar(ui, root, p);
+                ui.add_space(2.0);
+                self.scene_bar(ui, root, p);
+            },
         );
+        let dock_w = 350.0_f32.min(full.width() - 24.0);
+        let dock_pos = if narrow {
+            egui::pos2(full.left() + 12.0, full.top() + 104.0)
+        } else {
+            egui::pos2(full.right() - dock_w - 12.0, full.top() + 12.0)
+        };
+        let mut city = false;
+        floating_area(&ctx, "jogo3d-tool-dock", dock_pos, dock_w, p, |ui| {
+            city = self.tool_tabs_ui(ui, p);
+        });
+        if city {
+            self.open_city_tool = true;
+        }
+
+        let top_clear = if narrow {
+            full.top() + 164.0
+        } else {
+            full.top() + 106.0
+        };
+        let tools_pos = egui::pos2(
+            full.left() + 12.0,
+            (full.bottom() - 46.0).max(full.top() + 12.0),
+        );
+        floating_area(&ctx, "jogo3d-view-tools", tools_pos, 270.0, p, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let tree_label = format!("árvore · {}", self.cena.nodes.len());
+                if kit::quiet(ui, Some(icons::LIST_TREE), &tree_label, p)
+                    .on_hover_text("abrir/fechar a árvore da cena como widget flutuante")
+                    .clicked()
+                {
+                    self.show_tree = !self.show_tree;
+                }
+                if kit::quiet(ui, Some(icons::TARGET), "inspetor", p)
+                    .on_hover_text("abrir/fechar o inspetor como widget flutuante")
+                    .clicked()
+                {
+                    self.show_inspector = !self.show_inspector;
+                }
+            });
+        });
+
+        let panel_top = top_clear.max(full.top() + 96.0);
+        let panel_max_h = (full.bottom() - panel_top - 58.0).max(150.0);
+        if self.show_tree {
+            egui::Area::new(egui::Id::new("jogo3d-tree-widget"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(full.left() + 12.0, panel_top))
+                .show(&ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .stroke(Stroke::new(1.0_f32, p.border_strong))
+                        .corner_radius(10.0)
+                        .inner_margin(10.0)
+                        .show(ui, |ui| {
+                            ui.set_width(278.0);
+                            ui.set_max_height(panel_max_h - 20.0);
+                            self.tree_ui(ui, p);
+                        });
+                });
+        }
+        if self.show_inspector {
+            let x = (full.right() - 12.0 - 326.0).max(full.left() + 12.0);
+            egui::Area::new(egui::Id::new("jogo3d-inspector-widget"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(x, panel_top))
+                .show(&ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .stroke(Stroke::new(1.0_f32, p.border_strong))
+                        .corner_radius(10.0)
+                        .inner_margin(10.0)
+                        .show(ui, |ui| {
+                            ui.set_width(306.0);
+                            ui.set_max_height(panel_max_h - 20.0);
+                            self.inspector_ui(ui, root, p);
+                        });
+                });
+        }
 
         self.scene_changed(&before);
     }
@@ -1830,15 +1994,22 @@ impl Jogo3D {
     }
 
     /// Ações Godot via `godot_ponte`: importar um projeto Godot 4 para o
-    /// cofre (`Dev/godot/<nome>`) ou exportar o projeto Anima atual para uma
-    /// pasta Godot nova (`<pai escolhido>/<slug>-godot`). Nada é sobrescrito:
-    /// a ponte recusa destino existente/igual à origem e cria pasta nova.
+    /// cofre (`Dev/godot/<nome>`), assar em runtime a cena ativa (mundo
+    /// gerado por GDScript vira `.tcena`/`.tmat`/GLB) ou exportar o projeto
+    /// Anima atual para uma pasta Godot nova (`<pai escolhido>/<slug>-godot`).
+    /// Nada é sobrescrito: a ponte recusa destino existente/igual à origem e
+    /// cria pasta nova.
     fn godot_actions(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         let mut import = false;
+        let mut assar = false;
         let mut export = false;
         glyph_menu(ui, icons::GLOBE, "Godot", p, |ui| {
             if kit::menu_item(ui, icons::DOWNLOAD, "importar projeto Godot…", p) {
                 import = true;
+                ui.close();
+            }
+            if kit::menu_item(ui, icons::SPARKLES, "assar cena em runtime…", p) {
+                assar = true;
                 ui.close();
             }
             if kit::menu_item(ui, icons::UPLOAD, "exportar para Godot…", p) {
@@ -1849,8 +2020,131 @@ impl Jogo3D {
         if import {
             self.importar_godot_ui(root);
         }
+        if assar {
+            self.assar_godot_ui(root);
+        }
         if export {
             self.exportar_godot_ui(root);
+        }
+    }
+
+    /// Roda o projeto Godot original em cópia temporária e assa a cena ativa
+    /// (gerada por GDScript) em `.tcena`/`.tmat`/GLB. O trabalho pesado roda
+    /// numa thread; `poll_godot_bake` traz o resultado e abre a cena assada.
+    fn assar_godot_ui(&mut self, root: &Path) {
+        if self.godot_bake_rx.is_some() {
+            self.status = "já há um bake Godot em andamento…".into();
+            return;
+        }
+        let Some(_projeto) = self.project_path.clone() else {
+            self.status = "salve o projeto (.tanima) antes de assar uma cena Godot.".into();
+            return;
+        };
+        let cena_res = self
+            .cena
+            .meta
+            .get("godot_assado")
+            .and_then(|v| v.get("origem"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                self.cena
+                    .meta
+                    .get("godot")
+                    .and_then(|v| v.get("path"))
+                    .and_then(|v| v.as_str())
+                    .filter(|p| p.ends_with(".tscn"))
+                    .map(str::to_string)
+            });
+        let Some(cena_res) = cena_res else {
+            self.status =
+                "abra uma cena importada do Godot (shell .tcena) antes de assar em runtime.".into();
+            return;
+        };
+        let origem = match self
+            .godot_origem
+            .clone()
+            .filter(|p| p.join("project.godot").is_file())
+        {
+            Some(p) => p,
+            None => {
+                let candidato = root.join("godot");
+                let start = if candidato.join("project.godot").is_file() {
+                    candidato
+                } else {
+                    root.to_path_buf()
+                };
+                let Some(p) = rfd::FileDialog::new()
+                    .set_title("Pasta do projeto Godot original (com project.godot)")
+                    .set_directory(start)
+                    .pick_folder()
+                else {
+                    return;
+                };
+                if !p.join("project.godot").is_file() {
+                    self.status = format!("não há project.godot em {}", p.display());
+                    return;
+                }
+                self.godot_origem = Some(p.clone());
+                p
+            }
+        };
+        if self.has_unsaved() {
+            if let Err(e) = self.save(root) {
+                self.status = format!("não consegui salvar antes de assar: {e}");
+                return;
+            }
+        }
+        let destino = self.project_dir(root);
+        let (tx, rx) = mpsc::channel();
+        self.godot_bake_rx = Some(rx);
+        self.status =
+            format!("assando {cena_res} no Godot (cópia temporária)… a interface continua livre.");
+        std::thread::spawn(move || {
+            let r = assar_cena_godot(&origem, &destino, &cena_res).map_err(|e| e.to_string());
+            let _ = tx.send(r);
+        });
+    }
+
+    fn poll_godot_bake(&mut self, root: &Path, ctx: &egui::Context) {
+        let Some(rx) = &self.godot_bake_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(rel)) => {
+                self.godot_bake_rx = None;
+                if !self.project.scenes.contains(&rel.cena) {
+                    self.project.scenes.push(rel.cena.clone());
+                    self.project.scenes.sort();
+                }
+                self.dirty_project = false;
+                let avisos = if rel.avisos.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {} aviso(s): {}", rel.avisos.len(), rel.avisos[0])
+                };
+                match self.load_scene(&rel.cena, root) {
+                    Ok(()) => {
+                        self.status = format!("{} · cena aberta{avisos}", rel.resumo());
+                    }
+                    Err(e) => {
+                        self.status =
+                            format!("cena assada em {}, mas não consegui abrir: {e}", rel.cena);
+                    }
+                }
+                self.preview_dirty = true;
+            }
+            Ok(Err(e)) => {
+                self.godot_bake_rx = None;
+                self.status = format!("bake Godot falhou: {e}");
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.godot_bake_rx = None;
+                self.status = "o bake Godot terminou sem resposta.".into();
+            }
         }
     }
 
@@ -1883,24 +2177,46 @@ impl Jogo3D {
             self.status = format!("não consegui criar {}: {e}", base.display());
             return;
         }
-        let nome = src.file_name().and_then(|n| n.to_str()).unwrap_or("godot");
-        let destino = unique_dir(&base, &slug_arquivo(nome));
+        let nome = std::fs::read_to_string(src.join("project.godot"))
+            .ok()
+            .and_then(|texto| ProjetoGodot::analisar(&texto).ok())
+            .and_then(|pg| pg.nome())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| {
+                src.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("godot")
+                    .to_string()
+            });
+        let destino = unique_dir(&base, &slug_arquivo(&nome));
+        self.godot_origem = Some(src.clone());
         match importar_godot(&src, &destino) {
             Ok(rel) => {
                 let projeto = destino.join("projeto.tanima");
                 match Jogo3D::load_project(&projeto) {
                     Ok(loaded) => {
+                        let shell = loaded.cena.nodes.len() == 1
+                            && loaded.cena.nodes[0].script.is_some()
+                            && loaded.cena.nodes[0].mesh.is_none()
+                            && loaded.cena.nodes[0].primitive.is_none();
                         self.replace_with(loaded);
+                        self.godot_origem = Some(src.clone());
                         let avisos = if rel.avisos.is_empty() {
                             String::new()
                         } else {
                             format!(" · {} aviso(s)", rel.avisos.len())
                         };
+                        let dica = if shell {
+                            " · cena shell gerada por GDScript: abra a cena desejada e use Godot… → assar cena em runtime…"
+                        } else {
+                            ""
+                        };
                         self.status = format!(
-                            "Godot importado em {}{} · {}",
+                            "Godot importado em {}{} · {}{}",
                             short_path(root, &destino),
                             avisos,
-                            rel.resumo("importação")
+                            rel.resumo("importação"),
+                            dica
                         );
                     }
                     Err(e) => {
@@ -1955,9 +2271,15 @@ impl Jogo3D {
 
     fn tree_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
         let mut add_kind: Option<NodeKind> = None;
+        let mut close = false;
         ui.horizontal(|ui| {
             chrome::panel_head(ui, Some(icons::LIST_TREE), "árvore da cena", p);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::icon_button_sized(ui, icons::X, "fechar árvore", false, p, 28.0, 14.0)
+                    .clicked()
+                {
+                    close = true;
+                }
                 glyph_menu(ui, icons::PLUS, "adicionar nó", p, |ui| {
                     for kind in NodeKind::ALL {
                         if kit::menu_item(ui, kind_icon(kind), kind_label(kind), p) {
@@ -1968,6 +2290,9 @@ impl Jogo3D {
                 });
             });
         });
+        if close {
+            self.show_tree = false;
+        }
         ui.label(
             RichText::new(format!(
                 "{} nós · {} cenas no projeto",
@@ -2157,7 +2482,20 @@ impl Jogo3D {
     }
 
     fn inspector_ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        chrome::panel_head(ui, Some(icons::TARGET), "inspetor", p);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            chrome::panel_head(ui, Some(icons::TARGET), "inspetor", p);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::icon_button_sized(ui, icons::X, "fechar inspetor", false, p, 28.0, 14.0)
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            self.show_inspector = false;
+        }
         egui::ScrollArea::vertical()
             .id_salt("jogo3d-inspector")
             .auto_shrink([false, false])
@@ -2539,6 +2877,24 @@ impl Jogo3D {
             ) {
                 changed = true;
             }
+            for (label, field) in [
+                ("normal", &mut m.normal_texture),
+                ("rugos.", &mut m.roughness_texture),
+                ("oclusão", &mut m.ao_texture),
+                ("altura", &mut m.height_texture),
+            ] {
+                if asset_field(
+                    ui,
+                    label,
+                    field,
+                    "mapa",
+                    &["png", "jpg", "jpeg", "webp"],
+                    &root_dir,
+                    p,
+                ) {
+                    changed = true;
+                }
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("metal").size(10.0).color(p.faint));
                 if drag_f32(ui, &mut m.metallic, 0.01, 0.0..=1.0) {
@@ -2771,6 +3127,174 @@ impl Jogo3D {
                 p.faint,
             );
         }
+    }
+
+    // ── aba peel: texturas de fotos ───────────────────────────────────────
+
+    fn peel_ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let project_dir = self.project_dir(root);
+        let assets_dir = self.project.assets_dir.clone();
+        let targets: Vec<(String, String, Option<String>)> = self
+            .cena
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.primitive.is_some() || n.mesh.is_some() || n.kind == NodeKind::MeshInstance
+            })
+            .map(|n| (n.id.clone(), n.name.clone(), n.material.clone()))
+            .collect();
+        let selected = self.selected.clone();
+        let ctx = peel::PeelCtx {
+            project_dir: &project_dir,
+            assets_dir: &assets_dir,
+            targets: &targets,
+            selected: selected.as_deref(),
+        };
+        let action = self.peel.ui(ui, &ctx, p);
+        if let Some(peel::PeelAction::Apply {
+            target,
+            material_rel,
+            textures,
+            name,
+        }) = action
+        {
+            match self.apply_peel(root, target.as_deref(), &material_rel, &textures, &name) {
+                Ok(msg) => {
+                    self.status = msg.clone();
+                    self.peel.set_status(msg);
+                }
+                Err(e) => {
+                    let msg = format!("não consegui aplicar a textura: {e}");
+                    self.status = msg.clone();
+                    self.peel.set_status(msg);
+                }
+            }
+        }
+    }
+
+    // ── aba mapsynth: materiais procedurais ───────────────────────────────
+
+    fn synth_ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let project_dir = self.project_dir(root);
+        let assets_dir = self.project.assets_dir.clone();
+        let targets: Vec<(String, String, Option<String>)> = self
+            .cena
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.primitive.is_some() || n.mesh.is_some() || n.kind == NodeKind::MeshInstance
+            })
+            .map(|n| (n.id.clone(), n.name.clone(), n.material.clone()))
+            .collect();
+        let selected = self.selected.clone();
+        let ctx = synth::SynthCtx {
+            project_dir: &project_dir,
+            assets_dir: &assets_dir,
+            targets: &targets,
+            selected: selected.as_deref(),
+        };
+        let action = self.synth.ui(ui, &ctx, p);
+        if let Some(synth::SynthAction::Apply {
+            target,
+            material_rel,
+            textures,
+            name,
+        }) = action
+        {
+            match self.apply_texture_set(root, target.as_deref(), &material_rel, &textures, &name) {
+                Ok(msg) => {
+                    self.status = msg.clone();
+                    self.synth.set_status(msg);
+                }
+                Err(e) => {
+                    let msg = format!("não consegui aplicar a textura: {e}");
+                    self.status = msg.clone();
+                    self.synth.set_status(msg);
+                }
+            }
+        }
+    }
+
+    /// Liga as texturas gravadas ao `.tmat` (cria se não existir), grava o
+    /// material e aponta o nó alvo para ele. A prévia 3D recarrega em seguida.
+    fn apply_peel(
+        &mut self,
+        root: &Path,
+        target: Option<&str>,
+        material_rel: &str,
+        textures: &peel::TextureSet,
+        name: &str,
+    ) -> Result<String, String> {
+        self.apply_texture_set(root, target, material_rel, textures, name)
+    }
+
+    /// Generalização de `apply_peel`: assenta um `TextureSet` (do peel ou do
+    /// mapsynth) no `.tmat` e no nó alvo, marcando a cena e a prévia como sujas.
+    fn apply_texture_set(
+        &mut self,
+        root: &Path,
+        target: Option<&str>,
+        material_rel: &str,
+        textures: &peel::TextureSet,
+        name: &str,
+    ) -> Result<String, String> {
+        let rel = material_rel.trim();
+        let _ = safe_relative_path(rel, "material")?;
+        if let Some(id) = target {
+            if self.cena.node(id).is_none() {
+                return Err(format!("nó alvo não encontrado na cena: {id}"));
+            }
+        }
+        let root_dir = self.project_dir(root);
+        if !self.materials.contains_key(rel) {
+            let (material, missing) =
+                match resolve_existing(&root_dir, &self.project.assets_dir, rel) {
+                    Some(path) => match Material::load(&path) {
+                        Ok(m) => (m, false),
+                        Err(e) => return Err(format!("material existente inválido ({rel}): {e}")),
+                    },
+                    None => (Material::new(name, [1.0, 1.0, 1.0, 1.0]), true),
+                };
+            self.materials.insert(
+                rel.to_string(),
+                MaterialEdit {
+                    material,
+                    dirty: false,
+                    missing,
+                },
+            );
+        }
+        {
+            let edit = self
+                .materials
+                .get_mut(rel)
+                .ok_or_else(|| format!("material não carregado: {rel}"))?;
+            let m = &mut edit.material;
+            if edit.missing || m.name.trim().is_empty() {
+                m.name = name.to_string();
+            }
+            m.albedo = [1.0, 1.0, 1.0, 1.0];
+            m.albedo_texture = Some(textures.albedo.clone());
+            m.normal_texture = textures.normal.clone();
+            m.roughness_texture = textures.roughness.clone();
+            m.ao_texture = textures.ao.clone();
+            m.height_texture = textures.height.clone();
+            edit.dirty = true;
+            edit.missing = false;
+        }
+        self.save_material(root, rel)?;
+        if let Some(id) = target {
+            if let Some(node) = self.cena.nodes.iter_mut().find(|n| n.id == id) {
+                node.material = Some(rel.to_string());
+                self.dirty_scene = true;
+            }
+        }
+        self.preview_dirty = true;
+        let target_msg = target
+            .and_then(|id| self.cena.node(id).map(|n| n.name.clone()))
+            .map(|n| format!(" no nó {n}"))
+            .unwrap_or_default();
+        Ok(format!("textura aplicada{target_msg} · material {rel}"))
     }
 }
 
@@ -3069,6 +3593,35 @@ fn fill_rect(ui: &egui::Ui) -> egui::Rect {
         r.max.y = bottom;
     }
     r
+}
+
+/// Widget flutuante sobre o viewport (camada de primeiro plano, sem consumir
+/// layout do palco). O fundo é opaco para o texto continuar legível sobre a cena.
+fn floating_area<R>(
+    ctx: &egui::Context,
+    id: &str,
+    pos: egui::Pos2,
+    width: f32,
+    p: Palette,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let width = width.max(120.0);
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(p.bg)
+                .stroke(Stroke::new(1.0_f32, p.border_strong))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width((width - 16.0).max(80.0));
+                    add(ui)
+                })
+                .inner
+        })
+        .inner
 }
 
 fn drag_f32(
@@ -4154,6 +4707,26 @@ mod tests {
     }
 
     #[test]
+    fn os_widgets_flutuantes_de_cena_e_inspetor_desenham_sem_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let p = Palette::new(&Default::default());
+        let mut jogo = Jogo3D::new_starter("ui widgets");
+        jogo.show_tree = true;
+        jogo.show_inspector = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            jogo.ui(ui, d.path(), p);
+        });
+    }
+
+    #[test]
     fn material_com_caminho_inseguro_mostra_erro_na_status_sem_panico() {
         let d = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -4188,6 +4761,15 @@ mod tests {
         }
         assert_eq!(JogoTab::from_index(0), JogoTab::Cena);
         assert_eq!(JogoTab::from_key("prévia"), Some(JogoTab::Filme));
+        assert_eq!(JogoTab::from_index(2), JogoTab::Peel);
+        assert_eq!(JogoTab::from_key("peel"), Some(JogoTab::Peel));
+        assert_eq!(JogoTab::from_key("texturas"), Some(JogoTab::Peel));
+        assert_eq!(JogoTab::Peel.key(), "peel");
+        assert_eq!(JogoTab::from_index(3), JogoTab::Synth);
+        assert_eq!(JogoTab::from_key("mapsynth"), Some(JogoTab::Synth));
+        assert_eq!(JogoTab::from_key("synth"), Some(JogoTab::Synth));
+        assert_eq!(JogoTab::from_key("superficies"), Some(JogoTab::Synth));
+        assert_eq!(JogoTab::Synth.key(), "mapsynth");
     }
 
     #[test]
@@ -4207,5 +4789,283 @@ mod tests {
             bundle_dir_for(d.path(), "Meu Jogo"),
             d.path().join("meu-jogo-anima-game-2")
         );
+    }
+
+    #[test]
+    fn peel_aplica_textura_e_salva_material_no_projeto() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut jogo = Jogo3D::new_starter("peel");
+        jogo.project_path = Some(root.join("projeto.tanima"));
+        jogo.selected = Some("chao".into());
+
+        let photo_path = root.join("foto-parede.png");
+        let mut photo = techne_core::peel::Bitmap::new(64, 64, [120, 80, 50, 255]);
+        for y in 0..64 {
+            for x in 0..64 {
+                if ((x / 8) + (y / 8)) % 2 == 0 {
+                    photo.set(x, y, [200, 140, 80, 255]);
+                }
+            }
+        }
+        photo.save_png(&photo_path).unwrap();
+
+        let ctx = egui::Context::default();
+        jogo.peel.open_photo(&ctx, photo_path).unwrap();
+        assert_eq!(jogo.peel.texture_name, "foto-parede");
+        jogo.peel.stitch = false;
+        jogo.peel.relief = true;
+        jogo.peel.extract();
+        assert!(jogo.peel.result.is_some());
+
+        let textures = jogo
+            .peel
+            .write_project_textures(root, "assets", "parede")
+            .unwrap();
+        assert_eq!(textures.albedo, "assets/texturas/parede.png");
+        assert_eq!(
+            textures.normal.as_deref(),
+            Some("assets/texturas/parede_normal.png")
+        );
+        let msg = jogo
+            .apply_peel(
+                root,
+                Some("chao"),
+                "assets/materiais/parede.tmat",
+                &textures,
+                "Parede",
+            )
+            .unwrap();
+        assert!(msg.contains("Chão") || msg.contains("chao"), "{msg}");
+
+        let chao = jogo.cena.node("chao").unwrap();
+        assert_eq!(
+            chao.material.as_deref(),
+            Some("assets/materiais/parede.tmat")
+        );
+        assert!(jogo.materials.contains_key("assets/materiais/parede.tmat"));
+        assert!(jogo.dirty_scene);
+
+        let tmat = root.join("assets/materiais/parede.tmat");
+        assert!(tmat.is_file());
+        let mat = Material::load(&tmat).unwrap();
+        assert_eq!(mat.name, "Parede");
+        assert_eq!(mat.albedo, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(
+            mat.albedo_texture.as_deref(),
+            Some("assets/texturas/parede.png")
+        );
+        assert_eq!(
+            mat.normal_texture.as_deref(),
+            Some("assets/texturas/parede_normal.png")
+        );
+        assert_eq!(
+            mat.roughness_texture.as_deref(),
+            Some("assets/texturas/parede_roughness.png")
+        );
+        assert_eq!(
+            mat.ao_texture.as_deref(),
+            Some("assets/texturas/parede_ao.png")
+        );
+        assert_eq!(
+            mat.height_texture.as_deref(),
+            Some("assets/texturas/parede_height.png")
+        );
+        for rel in [
+            "assets/texturas/parede.png",
+            "assets/texturas/parede_normal.png",
+            "assets/texturas/parede_roughness.png",
+            "assets/texturas/parede_ao.png",
+            "assets/texturas/parede_height.png",
+        ] {
+            assert!(root.join(rel).is_file(), "faltou {rel}");
+        }
+    }
+
+    #[test]
+    fn a_tela_do_peel_desenha_sem_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let p = Palette::new(&Default::default());
+        let mut jogo = Jogo3D::new_starter("ui peel");
+        jogo.tab = JogoTab::Peel;
+        jogo.selected = Some("chao".into());
+        let photo_path = d.path().join("foto.png");
+        let mut photo = techne_core::peel::Bitmap::new(48, 48, [90, 90, 90, 255]);
+        for x in 0..48 {
+            for y in 0..48 {
+                if (x + y) % 10 < 5 {
+                    photo.set(x, y, [180, 140, 100, 255]);
+                }
+            }
+        }
+        photo.save_png(&photo_path).unwrap();
+        jogo.peel.open_photo(&ctx, photo_path).unwrap();
+        jogo.peel.relief = true;
+        for view in [
+            peel::PeelView::Foto,
+            peel::PeelView::Textura,
+            peel::PeelView::Telha,
+        ] {
+            jogo.peel.view = view;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                jogo.ui(ui, d.path(), p);
+            });
+        }
+        assert!(jogo.peel.result.is_some());
+    }
+
+    #[test]
+    fn synth_aplica_textura_e_salva_material_no_projeto() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut jogo = Jogo3D::new_starter("mapsynth");
+        jogo.project_path = Some(root.join("projeto.tanima"));
+        jogo.selected = Some("chao".into());
+        jogo.preview_dirty = false;
+
+        let maps = techne_core::synth::grow_maps("forest_floor", 64, 7).unwrap();
+        let set = techne_core::synth::save_synth_textures(root, "assets", "musgo", &maps).unwrap();
+        assert_eq!(set.albedo, "assets/texturas/musgo.png");
+        let textures = peel::TextureSet {
+            albedo: set.albedo,
+            normal: set.normal,
+            roughness: set.roughness,
+            ao: set.ao,
+            height: set.height,
+        };
+        let msg = jogo
+            .apply_texture_set(
+                root,
+                Some("chao"),
+                "assets/materiais/musgo.tmat",
+                &textures,
+                "Musgo",
+            )
+            .unwrap();
+        assert!(msg.contains("Chão") || msg.contains("chao"), "{msg}");
+        assert!(jogo.dirty_scene);
+        assert!(jogo.preview_dirty);
+        let chao = jogo.cena.node("chao").unwrap();
+        assert_eq!(
+            chao.material.as_deref(),
+            Some("assets/materiais/musgo.tmat")
+        );
+        let tmat = root.join("assets/materiais/musgo.tmat");
+        assert!(tmat.is_file());
+        let mat = Material::load(&tmat).unwrap();
+        assert_eq!(mat.name, "Musgo");
+        assert_eq!(mat.albedo, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(
+            mat.albedo_texture.as_deref(),
+            Some("assets/texturas/musgo.png")
+        );
+        assert_eq!(
+            mat.normal_texture.as_deref(),
+            Some("assets/texturas/musgo_normal.png")
+        );
+        assert_eq!(
+            mat.roughness_texture.as_deref(),
+            Some("assets/texturas/musgo_roughness.png")
+        );
+        assert_eq!(
+            mat.ao_texture.as_deref(),
+            Some("assets/texturas/musgo_ao.png")
+        );
+        assert_eq!(
+            mat.height_texture.as_deref(),
+            Some("assets/texturas/musgo_height.png")
+        );
+        for rel in [
+            "assets/texturas/musgo.png",
+            "assets/texturas/musgo_normal.png",
+            "assets/texturas/musgo_roughness.png",
+            "assets/texturas/musgo_ao.png",
+            "assets/texturas/musgo_height.png",
+        ] {
+            assert!(root.join(rel).is_file(), "faltou {rel}");
+        }
+
+        // O trabalho da aba mapsynth é preservado ao trocar de projeto.
+        jogo.synth.seed = 42;
+        jogo.synth.texture_name = "Pedra".into();
+        jogo.replace_with(Jogo3D::new_starter("outro"));
+        assert_eq!(jogo.synth.seed, 42);
+        assert_eq!(jogo.synth.texture_name, "Pedra");
+    }
+
+    #[test]
+    fn poll_bake_abre_a_cena_assada_e_registra_no_projeto() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut jogo = Jogo3D::new_starter("bake");
+        jogo.project_path = Some(root.join("projeto.tanima"));
+        jogo.project.scenes = vec!["cenas/main.tcena".into()];
+        std::fs::create_dir_all(root.join("cenas")).unwrap();
+        Cena::new("Assada")
+            .save(&root.join("cenas/ferradura_assado.tcena"))
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        jogo.godot_bake_rx = Some(rx);
+        tx.send(Ok(godot_ponte::RelatorioAssado {
+            cena: "cenas/ferradura_assado.tcena".into(),
+            nome: "Assada".into(),
+            nos: 3,
+            ..Default::default()
+        }))
+        .unwrap();
+        let ctx = egui::Context::default();
+        jogo.poll_godot_bake(root, &ctx);
+        assert_eq!(jogo.active_scene, "cenas/ferradura_assado.tcena");
+        assert!(jogo
+            .project
+            .scenes
+            .iter()
+            .any(|s| s == "cenas/ferradura_assado.tcena"));
+        assert!(jogo.godot_bake_rx.is_none());
+        assert!(jogo.status.contains("cena assada"), "{}", jogo.status);
+    }
+
+    #[test]
+    fn a_tela_do_synth_desenha_sem_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let p = Palette::new(&Default::default());
+        let mut jogo = Jogo3D::new_starter("ui synth");
+        jogo.tab = JogoTab::Synth;
+        jogo.selected = Some("chao".into());
+        jogo.synth.preset = "forest_floor".into();
+        jogo.synth.size = 64;
+        jogo.synth.seed = 7;
+        jogo.synth.start_generation(&ctx);
+        let started = std::time::Instant::now();
+        while jogo.synth.generating && started.elapsed() < Duration::from_secs(30) {
+            jogo.synth.poll_generation();
+            if jogo.synth.generating {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert!(jogo.synth.result.is_some(), "{}", jogo.synth.status);
+        for view in [synth::SynthView::Textura, synth::SynthView::Telha] {
+            jogo.synth.view = view;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                jogo.ui(ui, d.path(), p);
+            });
+        }
+        assert_eq!(jogo.tab, JogoTab::Synth);
     }
 }

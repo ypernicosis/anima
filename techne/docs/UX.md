@@ -110,12 +110,23 @@ observações honestas:
   `kit::group`; «excluir a obra» afastada, em `danger_quiet`, com dois
   cliques; «nova obra» cancela com `esc`; «enviar para obra» ordena por
   `updated` e aceita `esc`/`enter`; trilho 32 px e olho 28 px.
-- **dev** (`studios/dev.rs`, `studios/dev/jogo3d.rs`): três áreas no
-  seletor superior — `engine` (workspaces `jogo 3d` e `cidade cinemática`),
-  `ide` e `pcb`; paleta com `↑/↓`/PgUp/PgDn e `enter` sobre o item
-  selecionado; consulta vazia com 5 comandos fixos + até 7 + «mais N»;
+- **dev** (`studios/dev.rs`, `studios/dev/jogo3d.rs`,
+  `studios/dev/cine.rs`): três áreas no seletor superior — **techne engine**
+  (abre direto na engine de jogo 3D), **ide** e **techne eda**; a antiga
+  divisão `jogo 3d | cidade cinemática` saiu do topo. A **cidade** é uma
+  ferramenta de construção de mapas dentro da techne engine, aberta pelo
+  botão `cidade` nos widgets flutuantes do editor 3D (e fechada por
+  `← jogo 3d`); o palco 3D é tela cheia e projeto, abas, cenário, inspetor,
+  câmera, transporte e ferramentas são widgets flutuantes que podem ser
+  fechados sem encolher a prévia (o `viewport` rasteriza em paralelo por
+  faixas e reduz a resolução interna só durante arrasto/play). A doca de
+  ferramentas da cidade tem `cena · câmera & luz · look · texturas · cycles ·
+  mantaflow · exportar`; `cycles` expõe amostragem adaptativa, denoise
+  nativo, AgX e névoa/grau; `mantaflow` assa fumaça/vapor em thread com
+  preview e exporta `.tsteam`. Paleta com `↑/↓`/PgUp/PgDn e `enter` sobre o
+  item selecionado; consulta vazia com 5 comandos fixos + até 7 + «mais N»;
   `⌘P`/`⇧⌘P` abrem a paleta; `exit_dialog` salva com `enter`; `esc` sai da
-  ferramenta e limpa a seleção; no Jogo 3D o `play` fica na barra da cena
+  ferramenta e limpa a seleção; no Jogo 3D o `play` fica nos widgets
   (`f5` jogar, `f6` pausar/seguir, `f8` parar) e «apagar nó e filhos» usa
   confirmação em dois cliques. O diálogo de saída inclui o projeto 3D
   ("projeto 3D") quando sujo; salvar um projeto novo sem caminho grava em
@@ -123,6 +134,9 @@ observações honestas:
   starter limpo). Exportar bundle escolhe a pasta-pai e cria uma subpasta
   única `<slug>-anima-game`; o starter do play usa a câmera de acompanhamento
   (`camera.active = false`), com a câmera ativa de nó tendo prioridade.
+  `dev.json` continua aceitando as chaves antigas (`jogo`, `motor`,
+  `cinematica`, `cidade`), mas abrir a techne engine sempre cai no jogo 3D;
+  `TECHNE_DEV_TAB=cidade` abre a ferramenta de cidade para capturas/testes.
 - **cinema** (`studios/cinema.rs`): um só botão de exportar preenchido (barra
   × fila conforme a aba); faixa `done_row` «filme exportado» com «abrir» e
   «mostrar na pasta»; transporte 32/28, timeline 28, olho 24; composição nova

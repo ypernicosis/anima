@@ -27,7 +27,7 @@ members = [
 ]
 # `character-cli` and `character-test` are local work, outside the repository
 # (see .gitignore); excluding them keeps a fresh clone loading.
-exclude = ["character-cli", "character-test"]
+exclude = ["character-cli", "character-test", "vendor/mapsynth"]
 
 [workspace.package]
 version = "0.2.5"
@@ -176,6 +176,16 @@ objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString"] }
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
 
+# Mac de 16 GB: DWARF completo dos crates gigantes (kelvin-engine,
+# techne_core, wgpu, objc2...) inflava target/ e o pico de RAM no rustc e no
+# linker. line-tables-only mantém backtrace com arquivo:linha; dependências
+# externas ficam sem DWARF (nomes de função ainda aparecem no backtrace).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The drawing engine and image decoding are too slow unoptimised to draw with.
 [profile.dev.package.techne_core]
 opt-level = 2
@@ -188,6 +198,10 @@ opt-level = 2
 # The interactive city viewport and scene generators are too slow unoptimised;
 # tests also build city scenes, so this keeps the editor responsive in dev.
 [profile.dev.package.cinematica]
+opt-level = 2
+# MapSynth grows textures in pure Rust; unoptimised 1024² takes minutes instead
+# of seconds, so its simulation math is optimised even in dev/test builds.
+[profile.dev.package.mapsynth]
 opt-level = 2
 
 # The self-updater rebuilds in this profile on the user's machine, so it is

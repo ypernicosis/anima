@@ -99,6 +99,22 @@ exemplo novo `cinematica/exemplos/cidade_viva.tcena` combinando `cidade` + `pess
   no quadro pedido (`frame`/`quadro` 0..=241, padrão 120) com caminhos/IDM, faróis/lanternas e
   estacionados (`estacionados`, padrão true; `quantidade` limita os móveis). É o módulo
   **tráfego** da UI.
+- `arvores` (`SceneEntry.generator = "arvores"`, alias `"vegetacao"`): plantio urbano
+  determinístico pela `seed` da entrada, usando as árvores detalhadas de `assets/trees.rs`
+  (`variant`/`plant`: galhos `st_bark` + cachos de folhas `st_leaf` em `InstanceSet`, malhas
+  compartilhadas; `trees::planting_collection`, `trees::build_planting`,
+  `city::arvores_spots`/`city::arvores_collection`). O despacho de `scene::build_grouped` dá
+  precedência a esse gerador sobre o antigo alias `"arvores"` do kit fixo `trees` (que continua
+  sendo `trees::build` com `TREES`/sebes). Params JSON (números ou strings numéricas):
+  `modo` `"calcadas"` (padrão) ou `"area"`/`"área"`; `quantidade` (omitido/0 calcula ~24 em
+  área 60×60 ou ~1 árvore a cada 11 m nas calçadas, teto 64; explícito tem teto 200 e é limitado
+  pelo espaçamento mínimo de ~4 m nas calçadas / ~3,5 m na área); `especie` `"mista"` (padrão),
+  `0..=3` ou `"pequena"`/`"media"`/`"alta"`/`"grande"`; `escala` (padrão 1,0; clamp 0,4..=2,5);
+  `area_x`/`area_y` (padrão 60×60 m, retângulo centrado na origem); `colunas`, `filas`,
+  `quarteirao`, `rua`, `avenida`, `praca` (em `calcadas`, `colunas`/`filas` omitidos = 1×1,
+  quarteirão 70 m/rua 16 m; os demais seguem os defaults/clamps de `cidade`). Em `calcadas` as
+  árvores ficam no anel de calçada de 3 m, 1,25 m para dentro da borda, sem invadir lote/prédio/
+  praça nem o leito da rua.
 
 ## Módulos de assets portados (`cinematica/src/assets/`) e UI manual
 
@@ -124,10 +140,19 @@ seed) -> Option<Vec<Part>>` despacha por id (aliases PT aceitos):
 | `tower` | `tower.py` | — |
 | `tower_roof` | `tower_roof.py` | — |
 | `traffic` | `traffic.py` | `frame`/`quadro` (0..=241, padrão 120), `quantidade`, `estacionados` (bool) |
-| `trees` | `trees.py` | `trees`/`hedges` (bool, padrão true) |
+| `trees` | `trees.py` | `trees`/`hedges` (bool, padrão true); módulo de kit fixo (o id de cena `arvores` é o plantio urbano novo, acima) |
 | `triple` | `triple.py` | — |
 | `veiculos`/`vehicles` | `vehicles.py` | faixas legadas (`quantidade`, `comprimento`, `faixas`, `largura_faixa`) ou `kind` único (`kind`/`tipo`, `variant`, `x`/`y`/`z`/`rot`/`escala`) ou `preview` |
 | `village` | `examples/village` | `module`/`modules`/`only`/`apenas`, flags por módulo, `greybox` |
+
+`assets/mod.rs::build_collection(id, &params, seed)` entrega geradores com malhas `Arc`
+compartilhadas e `InstanceSet` antes do registry `Vec<Part>`: `village`/`vila` usa
+`village::build_collection` (a floresta real com ~28 mil instâncias em 3 `InstanceSet`/14
+malhas-fonte, além de terreno/casas/igreja/figurino/céu — não as 14 peças de `village::build`) e
+`arvores`/`vegetacao` usa `city::arvores_collection`. O gerador embutido `cidade` também usa
+`city::cidade_collection`: `ruas`/quarteirões em `Arc<Mesh>` e as árvores de rua detalhadas
+(galhos + cachos de `trees.rs`, variantes compactas compartilhadas) num `InstanceSet`; a API
+`city::cidade(...) -> Vec<Part>` continua existindo e estampa as mesmas árvores em `ruas`.
 
 ### UI: *adicionar peça → módulos do kit*
 
@@ -206,7 +231,10 @@ prévia).
 - `scene.rs`: `build(&Project, root: &Path, progress) -> Scene`, `build_grouped(...) -> (Scene,
   Vec<EntrySpan>)`; `Scene { objects, errors }`; `Object { name, mesh: Arc<Mesh>, matrix, obj_rnd }`.
   Cada `Part` de um gerador/importação é um `Object` com a matriz da entrada (`trs(location,
-  rotation, scale)`).
+  rotation, scale)`). Geradores que devolvem `Collection` (`assets::build_collection`) seguem o
+  mesmo contrato: cada `Placed`/instância expandida vira um `Object` com `matriz da entrada ×
+  matriz da instância` e `Arc<Mesh>` compartilhado; `EntrySpan` cobre todos os objetos/instâncias
+  da entrada e bounds/picking/exportação `.tmodel`/`.obj` funcionam igual.
 - `io.rs`: `import_tmodel(path, seed) -> Result<Vec<Part>, String>`,
   `export_tmodel(&Scene, path) -> Result<(), String>`, `export_obj(&Scene, path) -> Result<(), String>`,
   `yup_to_zup/zup_to_yup`.

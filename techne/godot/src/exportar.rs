@@ -378,12 +378,22 @@ impl Exportador {
     }
 
     fn copiar_assets_referenciados(&mut self) -> Resultado<()> {
-        let albedos: Vec<String> = self
-            .materiais
-            .values()
-            .filter_map(|m| m.albedo_texture.clone())
-            .collect();
-        for tex in albedos {
+        let mut texturas = Vec::new();
+        for m in self.materiais.values() {
+            for tex in [
+                &m.albedo_texture,
+                &m.normal_texture,
+                &m.roughness_texture,
+                &m.ao_texture,
+                &m.height_texture,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                texturas.push(tex.clone());
+            }
+        }
+        for tex in texturas {
             let res = self.resolver_ativo(&tex);
             self.copiar_ativo(&tex, &res)?;
         }
@@ -1348,6 +1358,30 @@ fn campos_material(
         );
     } else {
         remove_prop(&mut props, "albedo_texture");
+    }
+    for (nome, valor, flag) in [
+        (
+            "normal_texture",
+            &mat.normal_texture,
+            Some("normal_enabled"),
+        ),
+        ("roughness_texture", &mat.roughness_texture, None),
+        ("ao_texture", &mat.ao_texture, Some("ao_enabled")),
+        ("height_texture", &mat.height_texture, None),
+    ] {
+        if let Some(tex) = valor {
+            let res = resolver(tex);
+            let id = pool.id_para("Texture2D", &res);
+            set_prop(&mut props, nome, Variant::ExtResource(id).to_godot());
+            if let Some(flag) = flag {
+                set_prop(&mut props, flag, "true".to_string());
+            }
+        } else {
+            remove_prop(&mut props, nome);
+            if let Some(flag) = flag {
+                remove_prop(&mut props, flag);
+            }
+        }
     }
     set_prop(&mut props, "metallic", formatar_f32(mat.metallic));
     set_prop(&mut props, "roughness", formatar_f32(mat.roughness));

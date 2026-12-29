@@ -19,6 +19,8 @@ pub struct Vertex3d {
     pub pos: V3,
     pub normal: V3,
     pub color: [f32; 4],
+    /// Coordenada de textura (u para a direita, v para baixo, como no glTF).
+    pub uv: [f32; 2],
 }
 
 /// Malha de triângulos.
@@ -32,7 +34,7 @@ impl Mesh3d {
         self.tris.is_empty()
     }
 
-    fn push_flat(&mut self, a: V3, b: V3, c: V3, color: [f32; 4]) {
+    fn push_flat_uv(&mut self, a: V3, b: V3, c: V3, uv: [[f32; 2]; 3], color: [f32; 4]) {
         let n = (b - a).cross(c - a);
         let len = n.len();
         if len < 1e-9 {
@@ -43,23 +45,37 @@ impl Mesh3d {
             pos: a,
             normal: n,
             color,
+            uv: uv[0],
         };
         let vb = Vertex3d {
             pos: b,
             normal: n,
             color,
+            uv: uv[1],
         };
         let vc = Vertex3d {
             pos: c,
             normal: n,
             color,
+            uv: uv[2],
         };
         self.tris.push([va, vb, vc]);
     }
 
+    fn push_quad_uv(&mut self, a: V3, b: V3, c: V3, d: V3, uv: [[f32; 2]; 4], color: [f32; 4]) {
+        self.push_flat_uv(a, b, c, [uv[0], uv[1], uv[2]], color);
+        self.push_flat_uv(a, c, d, [uv[0], uv[2], uv[3]], color);
+    }
+
     fn push_quad(&mut self, a: V3, b: V3, c: V3, d: V3, color: [f32; 4]) {
-        self.push_flat(a, b, c, color);
-        self.push_flat(a, c, d, color);
+        self.push_quad_uv(
+            a,
+            b,
+            c,
+            d,
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            color,
+        );
     }
 
     /// Nova malha com todas as posições/normais transformadas por `m`.
@@ -72,6 +88,7 @@ impl Mesh3d {
                 pos: V3::default(),
                 normal: V3::default(),
                 color: [0.0; 4],
+                uv: [0.0, 0.0],
             }; 3];
             for (i, v) in tri.iter().enumerate() {
                 let n = m.dir(v.normal);
@@ -80,6 +97,7 @@ impl Mesh3d {
                     pos: m.point(v.pos),
                     normal: if nl > 1e-9 { n * (1.0 / nl) } else { v.normal },
                     color: v.color,
+                    uv: v.uv,
                 };
             }
             out.tris.push(nt);
@@ -132,16 +150,20 @@ pub fn box_mesh(size: [f32; 3], color: [f32; 4]) -> Mesh3d {
         v3(-hx, hy, hz),
     ];
     let mut m = Mesh3d::default();
-    // +Z, -Z, +X, -X, +Y, -Y (a ordem escolhe a normal para fora)
-    for (a, b, cc, d) in [
-        (4, 5, 6, 7),
-        (1, 0, 3, 2),
-        (5, 1, 2, 6),
-        (0, 4, 7, 3),
-        (7, 6, 2, 3),
-        (0, 1, 5, 4),
+    // +Z, -Z, +X, -X, +Y, -Y (a ordem escolhe a normal para fora).
+    // Nas laterais os vértices vão de baixo para cima; o v=0 fica no topo
+    // para a textura não sair de cabeça para baixo.
+    let side_uv = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    let top_uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    for (a, b, cc, d, uv) in [
+        (4, 5, 6, 7, side_uv),
+        (1, 0, 3, 2, side_uv),
+        (5, 1, 2, 6, side_uv),
+        (0, 4, 7, 3, side_uv),
+        (7, 6, 2, 3, top_uv),
+        (0, 1, 5, 4, side_uv),
     ] {
-        m.push_quad(c[a], c[b], c[cc], c[d], color);
+        m.push_quad_uv(c[a], c[b], c[cc], c[d], uv, color);
     }
     m
 }
@@ -151,11 +173,12 @@ pub fn plane_mesh(size: [f32; 2], color: [f32; 4]) -> Mesh3d {
     let hx = size[0].abs() * 0.5;
     let hz = size[1].abs() * 0.5;
     let mut m = Mesh3d::default();
-    m.push_quad(
+    m.push_quad_uv(
         v3(-hx, 0.0, -hz),
         v3(-hx, 0.0, hz),
         v3(hx, 0.0, hz),
         v3(hx, 0.0, -hz),
+        [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
         color,
     );
     m
@@ -206,6 +229,7 @@ pub fn sphere_mesh(radius: f32, color: [f32; 4], segs: usize, rings: usize) -> M
                 pos: n * r,
                 normal: n,
                 color,
+                uv: [j as f32 / segs as f32, i as f32 / rings as f32],
             });
         }
     }
@@ -263,6 +287,7 @@ pub fn capsule_mesh(
                 pos: v3(ring_r * ct, y, ring_r * st),
                 normal,
                 color,
+                uv: [j as f32 / segs as f32, s as f32 / total_stacks as f32],
             });
         }
     }
@@ -392,13 +417,42 @@ fn load_tmodel_mesh(path: &Path) -> Result<Mesh3d, String> {
     Ok(out)
 }
 
+/// UV planar por eixo dominante (triplanar), em metros: o `.tmodel` não
+/// guarda UV e a textura repetível assenta sem esticar demais.
+fn planar_uv(p: V3, n: V3) -> [f32; 2] {
+    let ax = n.x.abs();
+    let ay = n.y.abs();
+    let az = n.z.abs();
+    if ax >= ay && ax >= az {
+        [p.z, p.y]
+    } else if ay >= ax && ay >= az {
+        [p.x, p.z]
+    } else {
+        [p.x, p.y]
+    }
+}
+
 fn the_fan(out: &mut Mesh3d, pos: &[V3], id: &[usize], color: [f32; 4]) {
     if id.iter().any(|i| *i >= pos.len()) {
         return;
     }
     let a = pos[id[0]];
     for k in 1..id.len() - 1 {
-        out.push_flat(a, pos[id[k]], pos[id[k + 1]], color);
+        let b = pos[id[k]];
+        let c = pos[id[k + 1]];
+        let n = (b - a).cross(c - a);
+        let nl = n.len();
+        if nl < 1e-9 {
+            continue;
+        }
+        let n = n * (1.0 / nl);
+        out.push_flat_uv(
+            a,
+            b,
+            c,
+            [planar_uv(a, n), planar_uv(b, n), planar_uv(c, n)],
+            color,
+        );
     }
 }
 
@@ -419,6 +473,7 @@ fn load_glb_mesh(path: &Path) -> Result<Mesh3d, String> {
                     pos: v3(0.0, 0.0, 0.0),
                     normal: v3(0.0, 1.0, 0.0),
                     color,
+                    uv: [0.0, 0.0],
                 }; 3];
                 let mut valid = true;
                 for (k, &ii) in tri.iter().enumerate() {
@@ -429,6 +484,15 @@ fn load_glb_mesh(path: &Path) -> Result<Mesh3d, String> {
                     };
                     let nw = xform.dir(n);
                     let nl = nw.len();
+                    let cor = match prim.vcol.get(i) {
+                        Some(vc) => [
+                            color[0] * vc[0],
+                            color[1] * vc[1],
+                            color[2] * vc[2],
+                            color[3] * vc[3],
+                        ],
+                        None => color,
+                    };
                     verts[k] = Vertex3d {
                         pos: xform.point(p),
                         normal: if nl > 1e-9 {
@@ -436,7 +500,8 @@ fn load_glb_mesh(path: &Path) -> Result<Mesh3d, String> {
                         } else {
                             v3(0.0, 1.0, 0.0)
                         },
-                        color,
+                        color: cor,
+                        uv: prim.uv.get(i).copied().unwrap_or([0.0, 0.0]),
                     };
                 }
                 if valid {

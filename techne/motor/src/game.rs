@@ -364,11 +364,12 @@ pub fn export_game(project_path: &Path, out_dir: &Path) -> Result<GameManifest, 
         else {
             continue;
         };
-        if let Some(tex) = resolve_existing(&root_canon, &project.assets_dir, rel)
+        if let Some(mat) = resolve_existing(&root_canon, &project.assets_dir, rel)
             .and_then(|src| Material::load(&src).ok())
-            .and_then(|mat| mat.albedo_texture)
         {
-            asset_refs.insert(tex);
+            for tex in mat.texture_paths() {
+                asset_refs.insert(tex.to_string());
+            }
         }
         material_paths.push(dest_rel);
     }

@@ -27,6 +27,8 @@ mod code_terminal;
 mod jogo3d;
 mod pcb_preview;
 mod pcb_ui;
+mod peel;
+mod synth;
 mod text;
 
 use crate::app::App;
@@ -53,7 +55,8 @@ use text::{Buffer, Lang};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
-    /// Engine própria: jogos 3D (`.tanima`/`.tcena`/`.tmat`) + cidade cinemática.
+    /// techne engine: motor de jogos 3D (`.tanima`/`.tcena`/`.tmat`) com as
+    /// ferramentas de construção de cidade dentro do mesmo editor.
     #[default]
     Engine,
     /// IDE: código, terminal, busca e LSP.
@@ -74,7 +77,7 @@ impl Mode {
     #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Engine => "engine",
+            Mode::Engine => "techne engine",
             Mode::Ide => "ide",
             Mode::Pcb => "techne eda",
         }
@@ -959,21 +962,18 @@ impl Dev {
         }
         // Chave nova (`engine`/`ide`/`pcb`) ou antiga (`jogo`/`motor`/
         // `codigo`/`placa`) — a antiga pode trazer o workspace implícito.
-        // Um `mode: "engine"` antigo, sem `engine_workspace`, era a cidade
-        // cinemática (o antigo valor de `from_key("engine")`); o formato novo
-        // sempre grava `engine_workspace`, então não há ambiguidade.
+        // A techne engine sempre abre na engine de jogo 3D. O antigo
+        // `engine_workspace` e as chaves legadas de cidade continuam sendo
+        // lidos sem erro, mas não sequestram mais a tela inicial: as
+        // ferramentas de cidade são abertas como ferramenta dentro da engine
+        // (ou por TECHNE_DEV_TAB=cidade, usado em capturas/testes).
         let env_mode = std::env::var("TECHNE_DEV_MODE")
             .ok()
             .and_then(|s| Mode::decode_key(&s));
-        let cfg_ws = EngineWorkspace::from_key(&cfg.engine_workspace);
-        let cfg_mode = if normalize_key(&cfg.mode) == "engine" && cfg_ws.is_none() {
-            Some((Mode::Engine, Some(EngineWorkspace::Cidade)))
-        } else {
-            Mode::decode_key(&cfg.mode)
-        };
-        let (mode, ws_override) = env_mode.or(cfg_mode).unwrap_or((Mode::Engine, None));
+        let cfg_mode = Mode::decode_key(&cfg.mode);
+        let (mode, _) = env_mode.or(cfg_mode).unwrap_or((Mode::Engine, None));
         self.mode = mode;
-        self.engine_ws = ws_override.or(cfg_ws).unwrap_or_default();
+        self.engine_ws = EngineWorkspace::Jogo3D;
         self.jogo3d = jogo3d::Jogo3D::default();
         if !cfg.jogo3d_project.trim().is_empty() {
             let path = PathBuf::from(&cfg.jogo3d_project);
@@ -1062,6 +1062,16 @@ impl Dev {
                 self.engine_ws = EngineWorkspace::Jogo3D;
                 self.jogo3d.tab = jogo3d::JogoTab::Filme;
             }
+            "peel" | "textura" | "texturas" | "foto" => {
+                self.mode = Mode::Engine;
+                self.engine_ws = EngineWorkspace::Jogo3D;
+                self.jogo3d.tab = jogo3d::JogoTab::Peel;
+            }
+            "mapsynth" | "synth" | "superficies" | "materiais-procedurais" => {
+                self.mode = Mode::Engine;
+                self.engine_ws = EngineWorkspace::Jogo3D;
+                self.jogo3d.tab = jogo3d::JogoTab::Synth;
+            }
             "jogo3d" | "jogo" | "game" | "godot" | "3d" | "cena3d" | "engine" | "luz" | "light"
             | "assetlib" | "assets" | "2d" => {
                 self.mode = Mode::Engine;
@@ -1141,15 +1151,23 @@ impl Dev {
             if path.is_file() {
                 if let Ok(mut loaded) = jogo3d::Jogo3D::load_project(&path) {
                     let motor = std::mem::take(&mut self.jogo3d.motor);
+                    let peel = std::mem::take(&mut self.jogo3d.peel);
+                    let synth = std::mem::take(&mut self.jogo3d.synth);
                     loaded.motor = motor;
+                    loaded.peel = peel;
+                    loaded.synth = synth;
                     self.jogo3d = loaded;
                     return;
                 }
             }
         }
         let motor = std::mem::take(&mut self.jogo3d.motor);
+        let peel = std::mem::take(&mut self.jogo3d.peel);
+        let synth = std::mem::take(&mut self.jogo3d.synth);
         self.jogo3d = jogo3d::Jogo3D::default();
         self.jogo3d.motor = motor;
+        self.jogo3d.peel = peel;
+        self.jogo3d.synth = synth;
     }
 
     /// Writes every open buffer that differs from its file; returns how many
@@ -2974,16 +2992,13 @@ impl Dev {
             ("fechar a aba".into(), Act::CloseTab),
             ("busca global no projeto".into(), Act::Search),
             ("terminal integrado".into(), Act::Terminal),
+            ("ir para techne engine".into(), Act::Mode(Mode::Engine)),
             (
-                "ir para engine · jogo 3d".into(),
-                Act::Workspace(EngineWorkspace::Jogo3D),
-            ),
-            (
-                "ir para engine · cidade cinemática".into(),
+                "abrir construtor de cidade".into(),
                 Act::Workspace(EngineWorkspace::Cidade),
             ),
             ("ir para a ide".into(), Act::Mode(Mode::Ide)),
-            ("ir para o pcb".into(), Act::Mode(Mode::Pcb)),
+            ("ir para techne eda".into(), Act::Mode(Mode::Pcb)),
         ];
         for f in self.files.iter().take(120) {
             entries.push((format!("abrir · {f}"), Act::Open(f.clone())));
@@ -3177,15 +3192,34 @@ impl Dev {
 
     // ── placa ───────────────────────────────────────────────────────────
 
-    /// Área **Engine**: despacha para o Jogo 3D ou a Cidade cinemática. O seletor de workspace
-    /// fica na mesma linha do seletor de área (`dev_ui`) para poupar altura de tela.
+    /// Área **techne engine**: abre na engine de jogo 3D. O construtor de
+    /// cidade é uma ferramenta interna (botão «cidade» no editor 3D), não uma
+    /// aba/divisão no topo; a volta também é só um botão dentro da ferramenta.
     fn engine(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<cine::CineAct> {
+        if self.jogo3d.open_city_tool {
+            self.jogo3d.open_city_tool = false;
+            self.engine_ws = EngineWorkspace::Cidade;
+        }
         match self.engine_ws {
             EngineWorkspace::Jogo3D => {
                 self.jogo3d.ui(ui, root, p);
+                if self.jogo3d.open_city_tool {
+                    self.jogo3d.open_city_tool = false;
+                    self.engine_ws = EngineWorkspace::Cidade;
+                    ui.ctx().request_repaint();
+                }
                 None
             }
-            EngineWorkspace::Cidade => self.cine.ui(ui, root, p),
+            EngineWorkspace::Cidade => {
+                self.cine.back_requested = false;
+                let act = self.cine.ui(ui, root, p);
+                if self.cine.back_requested {
+                    self.cine.back_requested = false;
+                    self.engine_ws = EngineWorkspace::Jogo3D;
+                    ui.ctx().request_repaint();
+                }
+                act
+            }
         }
     }
 }
@@ -3205,10 +3239,10 @@ impl App {
                 st.dev.exit_ask = Some(ExitAsk::Close);
             }
         }
-        let (hdr_title, hdr_sub) = if st.dev.mode == Mode::Pcb {
-            ("techne eda", "esquema, placa, montagem e fabricação")
-        } else {
-            ("dev studio", "engine, ide e techne eda")
+        let (hdr_title, hdr_sub) = match st.dev.mode {
+            Mode::Pcb => ("techne eda", "esquema, placa, montagem e fabricação"),
+            Mode::Engine => ("techne engine", "mundo 3d, cidade e jogos"),
+            Mode::Ide => ("dev studio", "código, terminal e techne eda"),
         };
         let act = header(self, st, ui, hdr_title, hdr_sub);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
@@ -3239,29 +3273,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             let items = [
-                (crate::icons::PUZZLE, "engine"),
+                (crate::icons::PUZZLE, "techne engine"),
                 (crate::icons::CODE, "ide"),
                 (crate::icons::COMPONENT, "techne eda"),
             ];
             if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
                 st.dev.mode = Mode::from_index(i);
-            }
-            if st.dev.mode == Mode::Engine {
-                ui.add_space(8.0);
-                let (sep, _) =
-                    ui.allocate_exact_size(egui::vec2(1.0, 20.0), egui::Sense::hover());
-                ui.painter()
-                    .vline(sep.center().x, sep.y_range(), egui::Stroke::new(1.0_f32, p.border));
-                ui.add_space(4.0);
-                let ws_items = [("", "jogo 3d"), ("", "cidade cinemática")];
-                if let Some(i) = crate::kit::segmented(
-                    ui,
-                    &ws_items,
-                    st.dev.engine_ws.index(),
-                    p,
-                ) {
-                    st.dev.engine_ws = EngineWorkspace::from_index(i);
-                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(2.0);
@@ -3731,6 +3748,7 @@ mod tests {
         assert_eq!(Mode::from_index(1), Mode::Ide);
         assert_eq!(Mode::from_index(2), Mode::Pcb);
         assert_eq!(Mode::Engine.key(), "engine");
+        assert_eq!(Mode::Engine.label(), "techne engine");
         assert_eq!(Mode::Ide.key(), "ide");
         assert_eq!(Mode::Pcb.key(), "pcb");
         assert_eq!(Mode::from_key("engine"), Some(Mode::Engine));
@@ -3786,7 +3804,7 @@ mod tests {
     }
 
     #[test]
-    fn a_config_do_dev_grava_os_tres_modos_e_os_workspaces() {
+    fn a_config_do_dev_grava_os_tres_modos_e_a_engine_abre_no_jogo_3d() {
         let d = tempfile::tempdir().unwrap();
         let mut dev = Dev {
             mode: Mode::Engine,
@@ -3797,11 +3815,13 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(cfg_path(d.path())).unwrap()).unwrap();
         assert_eq!(raw["mode"], "engine");
+        // a ferramenta interna ainda é lembrada no arquivo...
         assert_eq!(raw["engine_workspace"], "cidade");
+        // ...mas abrir a techne engine sempre cai na engine de jogo 3D.
         let mut back = Dev::default();
         back.refresh(d.path());
         assert_eq!(back.mode, Mode::Engine);
-        assert_eq!(back.engine_ws, EngineWorkspace::Cidade);
+        assert_eq!(back.engine_ws, EngineWorkspace::Jogo3D);
 
         dev.mode = Mode::Ide;
         dev.save(d.path());
@@ -3815,43 +3835,43 @@ mod tests {
         back.refresh(d.path());
         assert_eq!(back.mode, Mode::Pcb);
 
-        // config antiga: "jogo" -> Engine/Jogo 3D; "motor"/"cinematica" ->
-        // Engine/Cidade; "codigo" -> IDE; "placa" -> PCB.
-        for (old, mode, ws) in [
-            ("jogo", Mode::Engine, EngineWorkspace::Jogo3D),
-            ("motor", Mode::Engine, EngineWorkspace::Cidade),
-            ("cinematica", Mode::Engine, EngineWorkspace::Cidade),
-            ("codigo", Mode::Ide, EngineWorkspace::Jogo3D),
-            ("placa", Mode::Pcb, EngineWorkspace::Jogo3D),
+        // chaves antigas de jogo/motor/cidade continuam abrindo a techne
+        // engine no jogo 3D; "codigo" -> IDE e "placa" -> PCB.
+        for (old, mode) in [
+            ("jogo", Mode::Engine),
+            ("motor", Mode::Engine),
+            ("cinematica", Mode::Engine),
+            ("codigo", Mode::Ide),
+            ("placa", Mode::Pcb),
         ] {
             grava_cfg(d.path(), serde_json::json!({ "mode": old }));
             let mut back = Dev::default();
             back.refresh(d.path());
             assert_eq!(back.mode, mode, "chave antiga {old}");
             if mode == Mode::Engine {
-                assert_eq!(back.engine_ws, ws, "workspace antigo {old}");
+                assert_eq!(
+                    back.engine_ws,
+                    EngineWorkspace::Jogo3D,
+                    "a engine abre no jogo 3d ({old})"
+                );
             }
         }
-        grava_cfg(
-            d.path(),
+        for cfg in [
             serde_json::json!({ "mode": "engine", "engine_workspace": "cidade" }),
-        );
-        let mut back = Dev::default();
-        back.refresh(d.path());
-        assert_eq!(back.mode, Mode::Engine);
-        assert_eq!(back.engine_ws, EngineWorkspace::Cidade);
-        grava_cfg(
-            d.path(),
             serde_json::json!({ "mode": "engine", "engine_workspace": "jogo3d" }),
-        );
+            serde_json::json!({ "mode": "engine" }),
+        ] {
+            grava_cfg(d.path(), cfg);
+            let mut back = Dev::default();
+            back.refresh(d.path());
+            assert_eq!(back.mode, Mode::Engine);
+            assert_eq!(back.engine_ws, EngineWorkspace::Jogo3D);
+        }
+        // A ferramenta de cidade continua acessível (TECHNE_DEV_TAB=cidade /
+        // paleta / botão «cidade» no editor 3D), mas não é uma aba fixa.
         let mut back = Dev::default();
         back.refresh(d.path());
-        assert_eq!(back.mode, Mode::Engine);
-        assert_eq!(back.engine_ws, EngineWorkspace::Jogo3D);
-        // um "engine" antigo sem engine_workspace era a cidade cinemática
-        grava_cfg(d.path(), serde_json::json!({ "mode": "engine" }));
-        let mut back = Dev::default();
-        back.refresh(d.path());
+        back.apply_legacy_tab("cidade");
         assert_eq!(back.mode, Mode::Engine);
         assert_eq!(back.engine_ws, EngineWorkspace::Cidade);
     }
@@ -4434,6 +4454,7 @@ mod tests {
             jogo3d: j,
             ..Dev::default()
         };
+        dev.jogo3d.synth.seed = 99;
         assert!(dev.has_unsaved_work());
         dev.discard_jogo3d();
         assert!(!dev.has_unsaved_work());
@@ -4441,15 +4462,18 @@ mod tests {
             dev.jogo3d.cena.node(&id).is_none(),
             "descartar recarrega o arquivo salvo"
         );
+        assert_eq!(dev.jogo3d.synth.seed, 99, "a aba mapsynth é preservada");
 
         let mut dev2 = Dev {
             jogo3d: jogo3d::Jogo3D::new_starter("Sujo"),
             ..Dev::default()
         };
+        dev2.jogo3d.synth.texture_name = "Pedra".into();
         assert!(dev2.has_unsaved_work());
         dev2.discard_jogo3d();
         assert!(!dev2.has_unsaved_work());
         assert!(dev2.jogo3d.project_path.is_none());
+        assert_eq!(dev2.jogo3d.synth.texture_name, "Pedra");
     }
 
     #[test]

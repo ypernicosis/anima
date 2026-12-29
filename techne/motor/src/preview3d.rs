@@ -6,11 +6,15 @@
 //! para corpos sem malha (o personagem aparece em laranja).
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
 
 use super::cena::{CollisionShape, NodeKind, PrimitiveDef};
+use super::gltf::Tex;
 use super::material::Material;
 use super::math::{v3, M4, V3};
 use super::mesh3d::{self, Mesh3d};
+use super::project::resolve_existing;
 use super::world::{Shape, World};
 use super::Frame;
 
@@ -85,11 +89,68 @@ fn primitive_lift(prim: &PrimitiveDef) -> f32 {
     }
 }
 
-fn collect_draws(world: &World) -> Vec<Mesh3d> {
-    let mut draws: Vec<Mesh3d> = Vec::new();
+struct DrawCall {
+    mesh: Mesh3d,
+    tex: Option<Arc<Tex>>,
+}
+
+struct TextureCache<'a> {
+    root: &'a Path,
+    assets_dir: &'a str,
+    loaded: HashMap<String, Option<Arc<Tex>>>,
+}
+
+impl<'a> TextureCache<'a> {
+    fn new(world: &'a World) -> TextureCache<'a> {
+        TextureCache {
+            root: &world.root,
+            assets_dir: &world.project.assets_dir,
+            loaded: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, rel: &str) -> Option<Arc<Tex>> {
+        if let Some(hit) = self.loaded.get(rel) {
+            return hit.clone();
+        }
+        let tex = resolve_existing(self.root, self.assets_dir, rel)
+            .and_then(|path| load_preview_texture(&path));
+        self.loaded.insert(rel.to_string(), tex.clone());
+        tex
+    }
+}
+
+/// Decodifica a textura para o preview: sRGB 0..1 (o preview compõe direto
+/// em sRGB, como as cores dos materiais).
+fn load_preview_texture(path: &Path) -> Option<Arc<Tex>> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut px = Vec::with_capacity(w * h);
+    for p in img.pixels() {
+        px.push([
+            p[0] as f32 / 255.0,
+            p[1] as f32 / 255.0,
+            p[2] as f32 / 255.0,
+            p[3] as f32 / 255.0,
+        ]);
+    }
+    Some(Arc::new(Tex { w, h, px }))
+}
+
+fn collect_draws(world: &World) -> Vec<DrawCall> {
+    let mut draws: Vec<DrawCall> = Vec::new();
+    let mut textures = TextureCache::new(world);
+    let mut push = |mesh: Mesh3d, tex: Option<Arc<Tex>>| {
+        if !mesh.is_empty() {
+            draws.push(DrawCall { mesh, tex });
+        }
+    };
 
     // piso padrão e eixos do mundo
-    draws.push(mesh3d::ground_grid_mesh(8, 2.5, -0.02));
+    push(mesh3d::ground_grid_mesh(8, 2.5, -0.02), None);
     let axis_len = 1.6f32;
     let axis_thick = 0.035f32;
     let axes = [
@@ -111,7 +172,7 @@ fn collect_draws(world: &World) -> Vec<Mesh3d> {
     ];
     for (size, at, color) in axes {
         let m = M4::trs(at, [0.0, 0.0, 0.0, 1.0], v3(1.0, 1.0, 1.0));
-        draws.push(mesh3d::box_mesh(size, color).transformed(&m));
+        push(mesh3d::box_mesh(size, color).transformed(&m), None);
     }
 
     let visible = node_visibility(world);
@@ -121,6 +182,11 @@ fn collect_draws(world: &World) -> Vec<Mesh3d> {
         }
         let kind = state.node.kind;
         let mut drew = false;
+        let mat_tex = state
+            .material
+            .as_ref()
+            .and_then(|m| m.albedo_texture.as_deref())
+            .and_then(|rel| textures.get(rel));
 
         if let Some(mesh) = state.mesh.and_then(|mi| world.meshes.get(mi)) {
             let mut wm = mesh.transformed(&state.world);
@@ -128,7 +194,7 @@ fn collect_draws(world: &World) -> Vec<Mesh3d> {
                 wm = wm.tinted(material_color(Some(mat), [1.0; 4]));
             }
             if !wm.tris.is_empty() {
-                draws.push(wm);
+                push(wm, mat_tex.clone());
                 drew = true;
             }
         }
@@ -150,7 +216,10 @@ fn collect_draws(world: &World) -> Vec<Mesh3d> {
             } else {
                 state.world
             };
-            draws.push(mesh3d::primitive_mesh(prim, color).transformed(&xform));
+            push(
+                mesh3d::primitive_mesh(prim, color).transformed(&xform),
+                mat_tex.clone(),
+            );
             drew = true;
         }
 
@@ -177,7 +246,7 @@ fn collect_draws(world: &World) -> Vec<Mesh3d> {
                 [0.0, 0.0, 0.0, 1.0],
                 v3(1.0, 1.0, 1.0),
             );
-            draws.push(local_mesh.transformed(&state.world.mul(&lift)));
+            push(local_mesh.transformed(&state.world.mul(&lift)), None);
             drew = true;
         }
 
@@ -187,13 +256,13 @@ fn collect_draws(world: &World) -> Vec<Mesh3d> {
                 NodeKind::RigidBody => {
                     if let Some(rb) = world.rigid_bodies.iter().find(|r| r.node == idx) {
                         let m = M4::trs(rb.pos, [0.0, 0.0, 0.0, 1.0], v3(1.0, 1.0, 1.0));
-                        draws.push(shape_debug_mesh(rb.shape, color).transformed(&m));
+                        push(shape_debug_mesh(rb.shape, color).transformed(&m), None);
                     }
                 }
                 NodeKind::StaticBody | NodeKind::CollisionShape => {
                     if let Some(c) = world.static_colliders.iter().find(|c| c.node == idx) {
                         let m = M4::trs(c.center, [0.0, 0.0, 0.0, 1.0], v3(1.0, 1.0, 1.0));
-                        draws.push(shape_debug_mesh(c.shape, color).transformed(&m));
+                        push(shape_debug_mesh(c.shape, color).transformed(&m), None);
                     }
                 }
                 _ => {}
@@ -208,6 +277,7 @@ struct ClipVert {
     world: V3,
     normal: V3,
     color: [f32; 4],
+    uv: [f32; 2],
 }
 
 fn near_dist(v: &ClipVert, view: &M4, near: f32) -> f32 {
@@ -224,6 +294,10 @@ fn lerp_clip(a: ClipVert, b: ClipVert, t: f32) -> ClipVert {
             a.color[1] + (b.color[1] - a.color[1]) * t,
             a.color[2] + (b.color[2] - a.color[2]) * t,
             a.color[3] + (b.color[3] - a.color[3]) * t,
+        ],
+        uv: [
+            a.uv[0] + (b.uv[0] - a.uv[0]) * t,
+            a.uv[1] + (b.uv[1] - a.uv[1]) * t,
         ],
     }
 }
@@ -260,6 +334,7 @@ struct ScreenVert {
     depth: f32,
     normal: V3,
     color: [f32; 4],
+    uv: [f32; 2],
 }
 
 fn project_vert(v: &ClipVert, view: &M4, proj: &M4, w: usize, h: usize) -> Option<ScreenVert> {
@@ -278,6 +353,7 @@ fn project_vert(v: &ClipVert, view: &M4, proj: &M4, w: usize, h: usize) -> Optio
         depth: ndc_z,
         normal: v.normal,
         color: v.color,
+        uv: v.uv,
     })
 }
 
@@ -321,6 +397,7 @@ impl Canvas {
         c: ScreenVert,
         light_dir: V3,
         light_color: [f32; 3],
+        tex: Option<&Tex>,
     ) {
         let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if !area.is_finite() || area.abs() < 1e-6 {
@@ -365,9 +442,17 @@ impl Canvas {
                 };
                 let diffuse = n.dot(light_dir).abs();
                 let shade = 0.30 + 0.78 * diffuse;
-                let cr = a.color[0] * w0 + b.color[0] * w1 + c.color[0] * w2;
-                let cg = a.color[1] * w0 + b.color[1] * w1 + c.color[1] * w2;
-                let cb = a.color[2] * w0 + b.color[2] * w1 + c.color[2] * w2;
+                let mut cr = a.color[0] * w0 + b.color[0] * w1 + c.color[0] * w2;
+                let mut cg = a.color[1] * w0 + b.color[1] * w1 + c.color[1] * w2;
+                let mut cb = a.color[2] * w0 + b.color[2] * w1 + c.color[2] * w2;
+                if let Some(tex) = tex {
+                    let u = a.uv[0] * w0 + b.uv[0] * w1 + c.uv[0] * w2;
+                    let v = a.uv[1] * w0 + b.uv[1] * w1 + c.uv[1] * w2;
+                    let t = tex.sample_bilinear(u, v);
+                    cr *= t[0];
+                    cg *= t[1];
+                    cb *= t[2];
+                }
                 let p = idx * 4;
                 self.pixels[p] = ((cr * light_color[0] * shade).clamp(0.0, 1.0) * 255.0) as u8;
                 self.pixels[p + 1] = ((cg * light_color[1] * shade).clamp(0.0, 1.0) * 255.0) as u8;
@@ -416,23 +501,27 @@ pub fn render_preview(world: &World, w: usize, h: usize) -> Frame {
     let (light_dir, light_color) = light_rig(world);
     let draws = collect_draws(world);
 
-    for mesh in &draws {
-        for tri in &mesh.tris {
+    for draw in &draws {
+        let tex = draw.tex.as_deref();
+        for tri in &draw.mesh.tris {
             let poly = [
                 ClipVert {
                     world: tri[0].pos,
                     normal: tri[0].normal,
                     color: tri[0].color,
+                    uv: tri[0].uv,
                 },
                 ClipVert {
                     world: tri[1].pos,
                     normal: tri[1].normal,
                     color: tri[1].color,
+                    uv: tri[1].uv,
                 },
                 ClipVert {
                     world: tri[2].pos,
                     normal: tri[2].normal,
                     color: tri[2].color,
+                    uv: tri[2].uv,
                 },
             ];
             let clipped = clip_near(&poly, &view, near);
@@ -448,7 +537,7 @@ pub fn render_preview(world: &World, w: usize, h: usize) -> Frame {
                 ) else {
                     continue;
                 };
-                canvas.draw_triangle(a, b, c, light_dir, light_color);
+                canvas.draw_triangle(a, b, c, light_dir, light_color, tex);
             }
         }
     }

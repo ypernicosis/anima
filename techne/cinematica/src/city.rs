@@ -6,10 +6,12 @@
 //!
 //! OWNER: artista GEOMETRIA. Stay Z-up (+Z up, the kit's axes), 1 unit = 1 metre.
 
+use crate::assets::trees;
 use crate::math::*;
-use crate::mesh::{Builder, Mesh, Part};
+use crate::mesh::{collection, Builder, Collection, Mesh, Part, Placed};
 use serde_json::Value;
 use std::f32::consts::PI;
+use std::sync::Arc;
 
 // =====================================================================================
 // Small local geometry helpers shared by the props and the city
@@ -4603,7 +4605,14 @@ fn build_quarteirao(
 
 /// Ground-level plaza instead of the center block (praca): paved square, crossing paths, a round
 /// planter with soil and trees, benches and lamps.
-fn build_praca(b: &mut Builder, bx0: f32, by0: f32, q: f32, rr: &mut Rng) {
+fn build_praca(
+    b: &mut Builder,
+    bx0: f32,
+    by0: f32,
+    q: f32,
+    rr: &mut Rng,
+    tree_spots: &mut Vec<trees::PlantSpot>,
+) {
     let c = CALADA;
     let (x0, y0, x1, y1) = (bx0 + c, by0 + c, bx0 + q - c, by0 + q - c);
     let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
@@ -4669,6 +4678,20 @@ fn build_praca(b: &mut Builder, bx0: f32, by0: f32, q: f32, rr: &mut Rng) {
             Some(rr.f32()),
         );
     }
+    // árvore central do canteiro (detalhada, via `trees`)
+    {
+        let v = rr.usize(4);
+        let base_h = [5.2f32, 6.3, 7.4, 8.8][v];
+        let th = rr.range(7.0, 9.0);
+        tree_spots.push((
+            cx,
+            cy,
+            0.62,
+            v,
+            (th / base_h).clamp(0.75, 1.35),
+            rr.range(0.0, 360.0),
+        ));
+    }
     // ring of trees, benches and lamps around the square
     let nr = 12usize;
     for k in 0..nr {
@@ -4713,8 +4736,17 @@ fn build_praca(b: &mut Builder, bx0: f32, by0: f32, q: f32, rr: &mut Rng) {
             street_lamp(b, [px, py, 0.172], [-a.cos(), -a.sin(), 0.0]);
         } else {
             let th = rr.range(7.0, 10.0);
-            let tr = rr.range(2.8, 3.8);
-            street_tree(b, rr, [px, py, 0.172], th, tr);
+            let v = rr.usize(4);
+            let base_h = [5.2f32, 6.3, 7.4, 8.8][v];
+            tree_pit(b, [px, py, 0.172]);
+            tree_spots.push((
+                px,
+                py,
+                0.172,
+                v,
+                (th / base_h).clamp(0.75, 1.35),
+                rr.range(0.0, 360.0),
+            ));
         }
     }
     // four beds in the corners left free
@@ -4826,10 +4858,10 @@ fn street_lamp(b: &mut Builder, p: V3, dir: V3) {
     );
 }
 
-/// Street tree: square soil pit, short trunk and 3–4 jittered canopy lobes (low-poly blobs).
-fn street_tree(b: &mut Builder, rr: &mut Rng, p: V3, h: f32, r: f32) {
+/// Soil pit under a street tree (the tree itself is detailed geometry from `trees.rs`, planted
+/// separately as a shared `Arc<Mesh>` / `InstanceSet`).
+fn tree_pit(b: &mut Builder, p: V3) {
     let z = p[2];
-    let rl: Option<f32> = Some(b.rnd());
     b.boxm(
         [p[0] - 0.7, p[1] - 0.7, z],
         [p[0] + 0.7, p[1] + 0.7, z + 0.012],
@@ -4839,49 +4871,6 @@ fn street_tree(b: &mut Builder, rr: &mut Rng, p: V3, h: f32, r: f32) {
         None,
         "",
     );
-    let th = h * rr.range(0.48, 0.56);
-    let tx = p[0] + rr.range(-0.12, 0.12);
-    let ty = p[1] + rr.range(-0.12, 0.12);
-    b.cyl(
-        [p[0], p[1], z],
-        [tx, ty, z + th],
-        0.15 + r * 0.02,
-        "wood_plank",
-        6,
-        Some(0.1),
-        false,
-        rl,
-        true,
-    );
-    let lobes = 3 + rr.usize(2);
-    for k in 0..lobes {
-        let ang = rr.range(0.0, 2.0 * PI);
-        let d = if k == 0 {
-            0.0
-        } else {
-            r * rr.range(0.35, 0.62)
-        };
-        let q = r * if k == 0 {
-            rr.range(0.62, 0.8)
-        } else {
-            rr.range(0.46, 0.66)
-        };
-        let zc = z
-            + th
-            + (h - th)
-                * if k == 0 {
-                    rr.range(0.42, 0.58)
-                } else {
-                    rr.range(0.15, 0.55)
-                };
-        blob(
-            b,
-            [tx + d * ang.cos(), ty + d * ang.sin(), zc],
-            [q, q, q * 0.82],
-            "kit_leaf",
-            Some(rr.f32()),
-        );
-    }
 }
 
 /// White dashed lane line along Y at x = `xc` between `ya` and `yb`.
@@ -4937,15 +4926,64 @@ fn solid_line(b: &mut Builder, xa: f32, ya: f32, xb: f32, yb: f32, w: f32, mat: 
     );
 }
 
+/// Geometry produced by the city layout before choosing `Vec<Part>` (baked trees in `ruas`) or
+/// `Collection` (shared tree `InstanceSet`).
+struct CidadeGeom {
+    rb: Builder,
+    block_parts: Vec<Part>,
+    tree_spots: Vec<trees::PlantSpot>,
+    rnd_ruas: f32,
+}
+
 /// Parametric city — "criar uma cidade cinemática". `params` (all optional, PT names; numbers or
 /// numeric strings): `colunas` (blocks in X, 4), `filas` (blocks in Y, 4), `quarteirao` (block side
 /// in m, 70), `rua` (street width, 16), `andares_min` (4), `andares_max` (18), `andar` (floor
 /// height, 3.6), `recuo` (setback from the lot line, 0.4), `predios_por_lado` (lots per block
 /// side, 2), `avenida` (central avenue width, 0 = none), `praca` (0/1: plaza in the central
 /// block). Returns the parts: `ruas` (asphalt, sidewalks, curbs, lane paint, zebra crossings,
-/// street lamps and trees), one `quarteirao_r_c` per block (or `praca_r_c`) with its buildings,
-/// windows, parapets, roofs and roof props.
+/// street lamps and detailed trees from `assets::trees`), one `quarteirao_r_c` per block (or
+/// `praca_r_c`) with its buildings, windows, parapets, roofs and roof props.
 pub fn cidade(params: &Value, seed: i64) -> Vec<Part> {
+    let mut built = build_cidade_geom(params, seed);
+    for &(x, y, z, v, s, yaw) in &built.tree_spots {
+        let mesh = &trees::street_variants()[v.min(3)];
+        let m = trees::tree_matrix(x, y, z, s, yaw);
+        built.rb.stamp(mesh, &[m]);
+    }
+    let mut parts = Vec::with_capacity(1 + built.block_parts.len());
+    parts.push(Part {
+        name: "ruas".into(),
+        mesh: built.rb.build(),
+        rnd: built.rnd_ruas,
+    });
+    parts.extend(built.block_parts);
+    parts
+}
+
+/// Versão em [`Collection`] da cidade: `ruas`/quarteirões como malhas `Arc` e as árvores de rua
+/// como um `InstanceSet` compartilhando as 4 variantes compactas (sem clonar malha por árvore).
+pub fn cidade_collection(params: &Value, seed: i64) -> Collection {
+    let mut built = build_cidade_geom(params, seed);
+    let mut coll = collection("cidade");
+    coll.add_placed(Placed {
+        name: "ruas".into(),
+        mesh: Arc::new(built.rb.build()),
+        matrix: Mat4::IDENTITY,
+        obj_rnd: built.rnd_ruas,
+    });
+    for p in built.block_parts {
+        coll.add_placed(Placed {
+            name: p.name,
+            mesh: Arc::new(p.mesh),
+            matrix: Mat4::IDENTITY,
+            obj_rnd: p.rnd,
+        });
+    }
+    trees::add_street_trees("arvores_cidade", &built.tree_spots, &mut coll);
+    coll
+}
+
+fn build_cidade_geom(params: &Value, seed: i64) -> CidadeGeom {
     let p = parse_params(params);
     let av_gap = if p.avenida > p.rua && p.colunas >= 2 {
         Some((p.colunas / 2 - 1, p.avenida))
@@ -4961,7 +4999,7 @@ pub fn cidade(params: &Value, seed: i64) -> Vec<Part> {
     } else {
         None
     };
-    let mut parts: Vec<Part> = Vec::new();
+    let mut tree_spots: Vec<trees::PlantSpot> = Vec::new();
 
     // ============================================================ streets part
     let mut rb = Builder::new(&format!("ruas_{seed}"));
@@ -5163,30 +5201,43 @@ pub fn cidade(params: &Value, seed: i64) -> Vec<Part> {
                     let px = bx + t[0] * d + rf.range(-0.3, 0.3);
                     let py = by + t[1] * d + rf.range(-0.3, 0.3);
                     let th = rf.range(6.5, 9.5);
-                    let tr = rf.range(2.6, 3.6);
-                    street_tree(&mut rb, &mut rf, [px, py, zsw], th, tr);
+                    let v = rf.usize(4);
+                    let base_h = [5.2f32, 6.3, 7.4, 8.8][v];
+                    tree_pit(&mut rb, [px, py, zsw]);
+                    tree_spots.push((
+                        px,
+                        py,
+                        zsw,
+                        v,
+                        (th / base_h).clamp(0.75, 1.35),
+                        rf.range(0.0, 360.0),
+                    ));
                 }
             }
         }
     }
-    parts.push(Part {
-        name: "ruas".into(),
-        mesh: rb.build(),
-        rnd: frac(Rng::from_str(&format!("ruas_{seed}")).f32()),
-    });
+    let rnd_ruas = frac(Rng::from_str(&format!("ruas_{seed}")).f32());
 
     // ============================================================ block parts
     let wins = Wins {
         masonry: [city_window_mesh(false), city_window_mesh(true)],
         shop: city_shop_mesh(),
     };
+    let mut block_parts: Vec<Part> = Vec::new();
     for r in 0..p.filas {
         for c in 0..p.colunas {
             let mut bb = Builder::new(&format!("qrt_{seed}_{r}_{c}"));
             let mut rr = Rng::from_str(&format!("qrt_{seed}_{r}_{c}"));
             let is_praca = praca_rc == Some((r, c));
             if is_praca {
-                build_praca(&mut bb, xs[c].0, ys[r].0, p.quarteirao, &mut rr);
+                build_praca(
+                    &mut bb,
+                    xs[c].0,
+                    ys[r].0,
+                    p.quarteirao,
+                    &mut rr,
+                    &mut tree_spots,
+                );
             } else {
                 build_quarteirao(
                     &mut bb, xs[c].0, ys[r].0, &p, &mut rr, seed, &wins, spacing, big_city,
@@ -5202,14 +5253,208 @@ pub fn cidade(params: &Value, seed: i64) -> Vec<Part> {
                 format!("quarteirao_{r}_{c}")
             };
             let rv = Rng::from_str(&format!("parte_{seed}_{r}_{c}")).f32();
-            parts.push(Part {
+            block_parts.push(Part {
                 name,
                 mesh,
                 rnd: rv,
             });
         }
     }
-    parts
+    CidadeGeom {
+        rb,
+        block_parts,
+        tree_spots,
+        rnd_ruas,
+    }
+}
+
+// =====================================================================================
+// Urban tree planting generator ("arvores")
+// =====================================================================================
+
+fn parse_modo_area(params: &Value) -> bool {
+    let Some(v) = params.get("modo") else {
+        return false;
+    };
+    let low = match v {
+        Value::String(s) => s.trim().to_ascii_lowercase(),
+        other => other.to_string().trim().to_ascii_lowercase(),
+    };
+    matches!(
+        low.as_str(),
+        "area" | "área" | "aretangulo" | "retangulo" | "retângulo"
+    )
+}
+
+fn parse_especie(v: Option<&Value>) -> Option<usize> {
+    let v = v?;
+    match v {
+        Value::Number(n) => n.as_f64().map(|x| (x.round() as i64).clamp(0, 3) as usize),
+        Value::String(s) => {
+            let low = s.trim().to_ascii_lowercase();
+            if low.is_empty()
+                || matches!(
+                    low.as_str(),
+                    "mista" | "misto" | "mix" | "variada" | "aleatoria" | "aleatória" | "random"
+                )
+            {
+                return None;
+            }
+            if let Ok(n) = low.parse::<f32>() {
+                return Some((n.round() as i64).clamp(0, 3) as usize);
+            }
+            match low.as_str() {
+                "pequena" | "pequeno" | "jovem" | "baixa" | "small" | "arvore_0" | "v0" => Some(0),
+                "media" | "média" | "medio" | "médio" | "medium" | "arvore_1" | "v1" => Some(1),
+                "alta" | "alto" | "tall" | "arvore_2" | "v2" => Some(2),
+                "grande" | "frondosa" | "large" | "arvore_3" | "v3" => Some(3),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn safe_param(v: Option<f32>, default: f32, lo: f32, hi: f32) -> f32 {
+    let x = v.filter(|x| x.is_finite()).unwrap_or(default);
+    x.clamp(lo, hi)
+}
+
+fn tree_spot(
+    x: f32,
+    y: f32,
+    z: f32,
+    escala: f32,
+    fixed: Option<usize>,
+    r: &mut Rng,
+) -> trees::PlantSpot {
+    let v = fixed.unwrap_or_else(|| r.usize(4));
+    let s = escala * r.range(0.88, 1.12);
+    let yaw = r.range(0.0, 360.0);
+    (x, y, z, v.min(3), s, yaw)
+}
+
+/// Spots determinísticos do gerador `"arvores"`. Parâmetros JSON (números ou strings numéricas):
+/// - `modo`: `"calcadas"` (padrão) ou `"area"`/`"área"`;
+/// - `quantidade`: inteiro > 0; omitido/0 calcula pela área (`area`) ou pelo perímetro das
+///   calçadas (`calcadas`; ~1 árvore a cada 11 m, teto 64);
+/// - `especie`: `"mista"` (padrão) ou `0..=3`/nomes `"pequena"`, `"media"`, `"alta"`, `"grande"`;
+/// - `escala`: multiplicador global (padrão 1,0; clamp 0,4..=2,5);
+/// - `area_x`, `area_y`: retângulo centrado na origem para `modo = "area"` (padrão 60×60 m);
+/// - `colunas`, `filas`, `quarteirao`, `rua`, `avenida`, `praca`: layout da cidade para
+///   `calcadas`; se `colunas`/`filas` forem omitidos usa 1×1 quarteirão padrão de 70 m e rua de
+///   16 m (os demais campos seguem os defaults/clamps de [`cidade`]). As árvores ficam só no
+///   anel de calçada (1,25 m para dentro da borda, nunca no leito da rua nem no lote/prédio/
+///   praça), com espaçamento mínimo ~4 m.
+pub fn arvores_spots(params: &Value, seed: i64) -> Vec<trees::PlantSpot> {
+    let mut r = Rng::from_str(&format!("arvores_layout_{seed}"));
+    let fixed = parse_especie(params.get("especie"));
+    let escala = safe_param(pget(params, "escala"), 1.0, 0.4, 2.5);
+    let qty_spec = pget(params, "quantidade")
+        .filter(|x| x.is_finite())
+        .map(|x| x.round() as i64)
+        .filter(|&n| n > 0)
+        .map(|n| n as usize);
+
+    if parse_modo_area(params) {
+        let ax = safe_param(pget(params, "area_x"), 60.0, 2.0, 2000.0);
+        let ay = safe_param(pget(params, "area_y"), 60.0, 2.0, 2000.0);
+        let auto = ((ax * ay) / 150.0).round().max(1.0) as usize;
+        let n = qty_spec.unwrap_or(auto).min(200);
+        let margin_x = 1.5f32.min(ax * 0.25);
+        let margin_y = 1.5f32.min(ay * 0.25);
+        let uw = (ax - 2.0 * margin_x).max(0.1);
+        let uh = (ay - 2.0 * margin_y).max(0.1);
+        let cap = ((uw * uh) / (3.5 * 3.5)).floor().max(1.0) as usize;
+        let n = n.min(cap).max(1);
+        let cols = (((n as f32 * ax / ay).sqrt().ceil() as usize).max(1)).min(n);
+        let rows = ((n + cols - 1) / cols).max(1);
+        let cw = uw / cols as f32;
+        let ch = uh / rows as f32;
+        let mut spots = Vec::with_capacity(n);
+        for k in 0..n {
+            let ci = k % cols;
+            let ri = k / cols;
+            let cx = -ax * 0.5 + margin_x + (ci as f32 + 0.5) * cw;
+            let cy = -ay * 0.5 + margin_y + (ri as f32 + 0.5) * ch;
+            let x =
+                (cx + r.range(-0.20, 0.20) * cw).clamp(-ax * 0.5 + margin_x, ax * 0.5 - margin_x);
+            let y =
+                (cy + r.range(-0.20, 0.20) * ch).clamp(-ay * 0.5 + margin_y, ay * 0.5 - margin_y);
+            spots.push(tree_spot(x, y, 0.0, escala, fixed, &mut r));
+        }
+        return spots;
+    }
+
+    // modo calcadas: mesmo grid de ruas/quarteirões da cidade; defaults 1×1 quando omitidos
+    let mut p = parse_params(params);
+    if params.get("colunas").is_none() {
+        p.colunas = 1;
+    }
+    if params.get("filas").is_none() {
+        p.filas = 1;
+    }
+    let av_gap = if p.avenida > p.rua && p.colunas >= 2 {
+        Some((p.colunas / 2 - 1, p.avenida))
+    } else {
+        None
+    };
+    let (xs, _) = spans(p.colunas, p.quarteirao, p.rua, av_gap);
+    let (ys, _) = spans(p.filas, p.quarteirao, p.rua, None);
+    let mut segs: Vec<(V3, V3, V3)> = Vec::new();
+    for r_i in 0..p.filas {
+        for c_i in 0..p.colunas {
+            let (x0, y0, x1, y1) = (xs[c_i].0, ys[r_i].0, xs[c_i].1, ys[r_i].1);
+            segs.push(([x0, y0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]));
+            segs.push(([x1, y0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]));
+            segs.push(([x1, y1, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+            segs.push(([x0, y1, 0.0], [0.0, -1.0, 0.0], [-1.0, 0.0, 0.0]));
+        }
+    }
+    let along_margin = 2.4f32.min((p.quarteirao * 0.5 - 0.5).max(1.0));
+    let usable = (p.quarteirao - 2.0 * along_margin).max(0.5);
+    let total_len = usable * segs.len() as f32;
+    let auto = ((total_len / 11.0).round().max(1.0) as usize).clamp(1, 64);
+    let cap = ((total_len / 4.0).floor().max(1.0) as usize).max(1);
+    let n = qty_spec.unwrap_or(auto).min(cap).min(200).max(1);
+    let offset = 1.25f32;
+    let mut spots = Vec::with_capacity(n);
+    let mut k = 0usize;
+    let mut acc = 0.0f32;
+    for &(o, t, nrm) in &segs {
+        let seg_start = acc;
+        let seg_end = acc + usable;
+        acc = seg_end;
+        while k < n {
+            let target = (k as f32 + 0.5) * total_len / n as f32;
+            if target >= seg_end {
+                break;
+            }
+            let d = along_margin + (target - seg_start).clamp(0.0, usable);
+            let bx = o[0] - nrm[0] * offset;
+            let by = o[1] - nrm[1] * offset;
+            let x = bx + t[0] * d;
+            let y = by + t[1] * d;
+            spots.push(tree_spot(x, y, 0.15, escala, fixed, &mut r));
+            k += 1;
+        }
+    }
+    while k < n && !segs.is_empty() {
+        let (o, t, nrm) = segs[k % segs.len()];
+        let d = along_margin + usable * 0.5;
+        let x = o[0] - nrm[0] * offset + t[0] * d;
+        let y = o[1] - nrm[1] * offset + t[1] * d;
+        spots.push(tree_spot(x, y, 0.15, escala, fixed, &mut r));
+        k += 1;
+    }
+    spots
+}
+
+/// Gerador de cena `"arvores"`/`"vegetacao"`: plantio detalhado determinístico (madeira +
+/// cachos de folhas de `assets::trees`, malhas compartilhadas via `Collection`/`InstanceSet`).
+pub fn arvores_collection(params: &Value, seed: i64) -> Collection {
+    let spots = arvores_spots(params, seed);
+    trees::planting_collection("arvores", &spots, seed)
 }
 
 /// Midpoint of the street gap between block span `i` and `i + 1` in a span list.
@@ -12919,7 +13164,8 @@ mod tests {
             "concrete_sidewalk",
             "curb_stone",
             "paint_white_worn",
-            "kit_leaf",
+            "st_bark",
+            "st_leaf",
             "metal_dark",
         ] {
             assert!(rmat.contains(m), "ruas sem {m}: {rmat:?}");
@@ -13013,6 +13259,234 @@ mod tests {
                 .count(),
             4
         );
+    }
+
+    #[test]
+    fn arvores_calcadas_area_especie_escala_e_determinismo() {
+        let base = json!({
+            "colunas": 1, "filas": 1, "quarteirao": 70, "rua": 16, "quantidade": 16
+        });
+        let a = arvores_spots(&base, 7);
+        assert_eq!(a, arvores_spots(&base, 7));
+        assert_ne!(a, arvores_spots(&base, 8));
+        assert_eq!(a.len(), 16);
+        // sem quantidade: 1×1 padrão (70 m / rua 16) ≈ 1 árvore a cada 11 m = 24 árvores
+        let defaults = arvores_spots(&json!({}), 1);
+        assert_eq!(defaults.len(), 24);
+
+        // Posições nas calçadas (anel de 3 m), fora do lote/prédio e do leito da rua.
+        let cases = [
+            base.clone(),
+            json!({"colunas": 2, "filas": 1, "quarteirao": 50, "rua": 12, "quantidade": 30, "praca": 1}),
+            json!({"quantidade": 64}),
+            json!({}),
+        ];
+        for params in cases {
+            let spots = arvores_spots(&params, 13);
+            assert!(!spots.is_empty());
+            let mut cp = parse_params(&params);
+            // o gerador "arvores" usa 1×1 quando colunas/filas são omitidos
+            if params.get("colunas").is_none() {
+                cp.colunas = 1;
+            }
+            if params.get("filas").is_none() {
+                cp.filas = 1;
+            }
+            let av_gap = if cp.avenida > cp.rua && cp.colunas >= 2 {
+                Some((cp.colunas / 2 - 1, cp.avenida))
+            } else {
+                None
+            };
+            let (xs, _) = spans(cp.colunas, cp.quarteirao, cp.rua, av_gap);
+            let (ys, _) = spans(cp.filas, cp.quarteirao, cp.rua, None);
+            for &(x, y, z, v, s, yaw) in &spots {
+                assert!(
+                    [x, y, z, s, yaw].iter().all(|v| v.is_finite()),
+                    "spot não finito"
+                );
+                assert!(v <= 3);
+                assert!(s > 0.3 && s < 3.0);
+                assert!((z - 0.15).abs() < 1e-6);
+                let mut in_block = false;
+                for &(x0, x1) in &xs {
+                    for &(y0, y1) in &ys {
+                        if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
+                            in_block = true;
+                            let in_ring = x <= x0 + CALADA
+                                || x >= x1 - CALADA
+                                || y <= y0 + CALADA
+                                || y >= y1 - CALADA;
+                            assert!(in_ring, "árvore ({x},{y}) dentro do lote/praça em {params}");
+                            assert!(
+                                !(x > x0 + CALADA
+                                    && x < x1 - CALADA
+                                    && y > y0 + CALADA
+                                    && y < y1 - CALADA),
+                                "árvore ({x},{y}) invadiu o interior do quarteirão"
+                            );
+                        }
+                    }
+                }
+                assert!(in_block, "árvore ({x},{y}) fora das calçadas/ruas");
+            }
+            // espaçamento mínimo razoável entre troncos
+            for i in 0..spots.len() {
+                for j in i + 1..spots.len() {
+                    let dx = spots[i].0 - spots[j].0;
+                    let dy = spots[i].1 - spots[j].1;
+                    assert!(
+                        (dx * dx + dy * dy).sqrt() > 2.5,
+                        "árvores sobrepostas: {:?} {:?}",
+                        spots[i],
+                        spots[j]
+                    );
+                }
+            }
+        }
+
+        // espécie fixa e escala global
+        let e0 = arvores_spots(
+            &json!({"modo": "area", "quantidade": 6, "especie": 0, "escala": 1.0}),
+            3,
+        );
+        let e3 = arvores_spots(
+            &json!({"modo": "area", "quantidade": 6, "especie": "grande", "escala": 2.0}),
+            3,
+        );
+        assert_eq!(e0.len(), 6);
+        assert!(e0.iter().all(|s| s.3 == 0));
+        assert!(e3.iter().all(|s| s.3 == 3));
+        let avg0 = e0.iter().map(|s| s.4).sum::<f32>() / 6.0;
+        let avg3 = e3.iter().map(|s| s.4).sum::<f32>() / 6.0;
+        assert!((avg3 / avg0 - 2.0).abs() < 0.06, "{avg0} {avg3}");
+
+        // modo area: distribuição dentro do retângulo (centrado), determinística
+        let area = json!({
+            "modo": "area", "area_x": 40.0, "area_y": 30.0,
+            "quantidade": 12, "especie": "media", "escala": 1.5
+        });
+        let ar = arvores_spots(&area, 9);
+        assert_eq!(ar.len(), 12);
+        assert_eq!(ar, arvores_spots(&area, 9));
+        for &(x, y, z, v, s, _) in &ar {
+            assert!(x >= -20.0 && x <= 20.0, "x {x}");
+            assert!(y >= -15.0 && y <= 15.0, "y {y}");
+            assert_eq!(z, 0.0);
+            assert_eq!(v, 1);
+            assert!((1.32..=1.68).contains(&s), "escala {s}");
+        }
+        let auto_area = arvores_spots(&json!({"modo": "area"}), 2);
+        assert_eq!(auto_area.len(), 24);
+
+        // parâmetros inválidos são limitados sem panic
+        let bad = arvores_spots(
+            &json!({
+                "modo": "area", "quantidade": "x", "escala": -10,
+                "area_x": 0, "area_y": "?", "especie": "desconhecida"
+            }),
+            1,
+        );
+        assert!(!bad.is_empty());
+        assert!(bad.iter().all(|s| s.0.is_finite() && s.1.is_finite()));
+
+        // Collection compartilha malhas (sem clonar por folha) e é determinística
+        let cp = json!({"modo": "area", "quantidade": 2});
+        let c1 = arvores_collection(&cp, 11);
+        let c2 = arvores_collection(&cp, 11);
+        let f1 = c1.flatten();
+        let f2 = c2.flatten();
+        assert_eq!(f1.len(), f2.len());
+        assert_eq!(f1.iter().filter(|p| p.name == "arvores_wood").count(), 2);
+        let leaves: Vec<_> = f1
+            .iter()
+            .filter(|p| p.name.starts_with("arvores_leaves_"))
+            .collect();
+        assert!(leaves.len() > 50, "folhas: {}", leaves.len());
+        let ptrs: HashSet<usize> = leaves
+            .iter()
+            .map(|p| Arc::as_ptr(&p.mesh) as usize)
+            .collect();
+        assert!(
+            ptrs.len() <= 5,
+            "cachos deveriam compartilhar 5 malhas: {}",
+            ptrs.len()
+        );
+        for (pa, pb) in f1.iter().zip(f2.iter()) {
+            assert_eq!(pa.name, pb.name);
+            assert_eq!(pa.matrix.0, pb.matrix.0);
+        }
+    }
+
+    #[test]
+    fn cidade_collection_usa_arvores_detalhadas_compartilhadas() {
+        let params = json!({
+            "colunas": 1, "filas": 1, "quarteirao": 70, "rua": 16,
+            "andares_min": 2, "andares_max": 3
+        });
+        let c = cidade_collection(&params, 4);
+        let trees = c
+            .items
+            .iter()
+            .find_map(|it| match it {
+                crate::mesh::CollectionItem::Instances(s) if s.name == "arvores_cidade" => {
+                    Some(s.clone())
+                }
+                _ => None,
+            })
+            .expect("lote arvores_cidade");
+        assert_eq!(trees.mats.len(), 8);
+        assert_eq!(trees.sources.len(), 4);
+        let src_tris: Vec<usize> = trees.sources.iter().map(|m| m.ntris()).collect();
+        assert!(
+            src_tris.iter().all(|&t| t > 300 && t < 5000),
+            "{src_tris:?}"
+        );
+        assert!(trees.sources.iter().all(|m| {
+            m.slots.iter().any(|s| s == "st_bark") && m.slots.iter().any(|s| s == "st_leaf")
+        }));
+        let flat = c.flatten();
+        let tree_objs: Vec<_> = flat
+            .iter()
+            .filter(|p| p.name.starts_with("arvores_cidade_"))
+            .collect();
+        assert_eq!(tree_objs.len(), 8);
+        let src_ptrs: HashSet<usize> = trees
+            .sources
+            .iter()
+            .map(|m| Arc::as_ptr(m) as usize)
+            .collect();
+        for p in &tree_objs {
+            assert!(src_ptrs.contains(&(Arc::as_ptr(&p.mesh) as usize)));
+        }
+        // Vec<Part> continua funcionando com as árvores detalhadas estampadas em `ruas`
+        let parts = cidade(&params, 4);
+        assert_eq!(parts[0].name, "ruas");
+        let rmat: HashSet<&str> = parts[0].mesh.slots.iter().map(String::as_str).collect();
+        assert!(
+            rmat.contains("st_bark") && rmat.contains("st_leaf"),
+            "{rmat:?}"
+        );
+        assert!(!rmat.contains("kit_leaf"), "{rmat:?}");
+        // determinismo por seed
+        let c2 = cidade_collection(&params, 4);
+        let f2 = c2.flatten();
+        assert_eq!(flat.len(), f2.len());
+        for (a, b) in flat.iter().zip(f2.iter()) {
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.matrix.0, b.matrix.0);
+        }
+        let c3 = cidade_collection(&params, 5);
+        let mats3 = c3
+            .items
+            .iter()
+            .find_map(|it| match it {
+                crate::mesh::CollectionItem::Instances(s) if s.name == "arvores_cidade" => {
+                    Some(s.mats.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(trees.mats, mats3);
     }
 
     #[test]
@@ -13536,7 +14010,12 @@ mod tests {
             "{names:?}"
         );
         // O port fiel de vehicles.py rende 4 partes por veículo (corpo + 2 rodas dianteiras + traseira/axle).
-        assert_eq!(sc.objects.len(), 2 + 12 + 4 * 4);
+        // A cidade 1×1 agora vem como Collection: ruas + quarteirão + 8 árvores de rua (InstanceSet).
+        assert!(
+            names.iter().any(|n| n.starts_with("arvores_cidade_")),
+            "{names:?}"
+        );
+        assert_eq!(sc.objects.len(), 2 + 8 + 12 + 4 * 4);
         let (lo, hi) = sc.bounds();
         assert!(
             lo.iter()

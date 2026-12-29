@@ -28,7 +28,7 @@ arquivo pode ser aberto por qualquer versão futura que entenda o `kind`; o
 | `.tmodel` | 3D | a cena da modelagem: objetos, transforms, pilha de modificadores, materiais, arrays de vértices/faces e chaves de transform (`interp` linear/ease/constant/bezier com `ease` Bézier opcional) (JSON legível) |
 | `.tanima` | projeto 3D | projeto da Engine de jogos (`anima.projeto` v1): nome, cena principal, cenas, `assets_dir`, gravidade e `meta` |
 | `.tcena` | cena 3D | cena da Engine de jogos (`anima.cena` v1): nós, transform, primitivas, câmera, luzes, colisão, corpo e `meta`. Também é a extensão do documento de cidade cinemática (`techne.tcena`); o `format` distingue os dois |
-| `.tmat` | material 3D | material da Engine (`anima.material` v1): `albedo` RGBA, textura, `metallic`, `roughness`, `emission` e `meta` |
+| `.tmat` | material 3D | material da Engine (`anima.material` v1): `albedo` RGBA, `albedo_texture`, mapas opcionais `normal_texture`/`roughness_texture`/`ao_texture`/`height_texture`, `metallic`, `roughness`, `emission` e `meta` |
 | `.tsch` | esquema | pacote snapshot (`manifest.json` + `content.json`) de componentes, fios, rótulos e pegadas atribuídas |
 | `.tpcb` | placa | pacote snapshot de pegadas, pads, trilhas, vias, contorno e dados preservados |
 | `.twork` | obra | produtos ligados (reservado) |
@@ -117,6 +117,11 @@ O projeto é uma pasta com um `.tanima` (`anima.projeto`), cenas `.tcena`
 scripts copiados sem execução). O `motor` lê e grava esses arquivos, resolve
 caminhos confinados à raiz do projeto (`assets_dir` incluído), roda física 3D
 determinística em passo de 1/60 s e gera prévia em CPU sem janela/GPU.
+Os materiais `.tmat` aceitam `albedo_texture` e os mapas opcionais
+`normal_texture` (OpenGL), `roughness_texture`, `ao_texture` e
+`height_texture`; a aba **peel** e a aba **mapsynth** gravam esses PNGs em
+`assets/texturas/` e atualizam o `.tmat` do nó alvo (veja `docs/PEEL.md` e
+`docs/MAPSYNTH.md`).
 
 O bundle de distribuição é uma pasta `anima.game` v2 com `manifest.json`
 (`format: "anima.game"`, `version: 2`, `engine: "anima-engine-3d"`, projeto,

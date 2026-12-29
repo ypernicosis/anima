@@ -104,6 +104,7 @@ fn main() {
         haze: !flag("--no-haze"),
         grade: !flag("--no-grade"),
         bits,
+        ..Default::default()
     };
 
     let project = match Project::load(&proj_path) {

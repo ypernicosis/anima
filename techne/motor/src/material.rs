@@ -41,6 +41,18 @@ pub struct Material {
     pub albedo: [f32; 4],
     #[serde(default)]
     pub albedo_texture: Option<String>,
+    /// Mapa normal (OpenGL, verde para cima), opcional.
+    #[serde(default)]
+    pub normal_texture: Option<String>,
+    /// Mapa de rugosidade em tons de cinza, opcional.
+    #[serde(default)]
+    pub roughness_texture: Option<String>,
+    /// Mapa de oclusão ambiente em tons de cinza, opcional.
+    #[serde(default)]
+    pub ao_texture: Option<String>,
+    /// Mapa de altura em tons de cinza, opcional.
+    #[serde(default)]
+    pub height_texture: Option<String>,
     #[serde(default)]
     pub metallic: f32,
     #[serde(default = "default_roughness")]
@@ -59,6 +71,10 @@ impl Default for Material {
             name: String::new(),
             albedo: default_albedo(),
             albedo_texture: None,
+            normal_texture: None,
+            roughness_texture: None,
+            ao_texture: None,
+            height_texture: None,
             metallic: 0.0,
             roughness: default_roughness(),
             emission: default_emission(),
@@ -74,6 +90,20 @@ impl Material {
             albedo,
             ..Material::default()
         }
+    }
+
+    /// Caminhos de todas as texturas ligadas ao material (albedo + mapas).
+    pub fn texture_paths(&self) -> Vec<&str> {
+        [
+            self.albedo_texture.as_deref(),
+            self.normal_texture.as_deref(),
+            self.roughness_texture.as_deref(),
+            self.ao_texture.as_deref(),
+            self.height_texture.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     pub fn normalize(&mut self) {
@@ -110,12 +140,21 @@ impl Material {
                 self.name
             ));
         }
-        if let Some(tex) = self.albedo_texture.as_deref() {
-            if safe_relative(tex).is_none() {
-                return Err(format!(
-                    "albedo_texture inválido no material \"{}\" (use caminho relativo seguro): {tex:?}",
-                    self.name
-                ));
+        let maps = [
+            ("albedo_texture", self.albedo_texture.as_deref()),
+            ("normal_texture", self.normal_texture.as_deref()),
+            ("roughness_texture", self.roughness_texture.as_deref()),
+            ("ao_texture", self.ao_texture.as_deref()),
+            ("height_texture", self.height_texture.as_deref()),
+        ];
+        for (field, tex) in maps {
+            if let Some(tex) = tex {
+                if safe_relative(tex).is_none() {
+                    return Err(format!(
+                        "{field} inválido no material \"{}\" (use caminho relativo seguro): {tex:?}",
+                        self.name
+                    ));
+                }
             }
         }
         Ok(())

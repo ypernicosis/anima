@@ -31,7 +31,68 @@ Na CLI:
 cd techne
 cargo run -p godot_ponte --bin godot-ponte -- importar <origem_godot> <destino_anima>
 cargo run -p godot_ponte --bin godot-ponte -- exportar <origem_anima> <destino_godot>
+cargo run -p godot_ponte --bin godot-ponte -- assar <origem_godot> <destino_anima> res://cena.tscn
 ```
+
+## Assar cena de runtime (bake) — mundos gerados por GDScript
+
+Muitos projetos Godot têm `.tscn` shells de um nó só e constroem o mundo em
+`_ready()` (o caso do Lady of Steel: ~16 mil linhas de GDScript geram terreno,
+casas, estações, vegetação, jogador, câmera e HUD). O `importar_godot` comum
+não executa GDScript, então a cena importada abre vazia. Para esses casos,
+`assar_cena_godot(origem_godot, destino_anima, "res://cena.tscn")` executa o
+projeto **em uma cópia temporária** (nunca no original) e grava o mundo
+resultante nos formatos nativos:
+
+1. copia o projeto para `${TMPDIR}/opencode/anima-assar-*` (no macOS usa
+   `cp -Rc`, clonefile do APFS; se não houver cache `.godot`, roda
+   `Godot --headless --path <copia> --import` antes);
+2. roda `Godot --headless --path <copia> -s res://.anima_bake.gd -- <cena>`
+   (script embutido em `src/bake_anima.gd`): instancia a cena, espera 10
+   frames + 2 de física, percorre a árvore e grava `.anima_bake/out.json`,
+   exportando malhas procedurais (`ArrayMesh`, primitivas não suportadas,
+   `.res`) em GLB via `GLTFDocument.append_from_scene` e texturas de runtime
+   (`ImageTexture`) em PNG;
+3. converte o JSON para `cenas/<stem>_assado.tcena` (`anima.cena`):
+   - `Node3D`/`Node` → `node3d`;
+   - `MeshInstance3D` → `mesh_instance` com `primitive` (`BoxMesh`,
+     `PlaneMesh`, `SphereMesh`, `CapsuleMesh`), `mesh` GLB de instância (casas,
+     estações, `Andromeda_Kid.glb`, etc.) ou GLB assado em
+     `<assets_dir>/assados/<stem>/glb/`;
+   - `Camera3D` → `camera` (`fov/near/far/current/projection/size`);
+   - `DirectionalLight3D`/`OmniLight3D`/`SpotLight3D` → luzes com cor, energia,
+     sombra, alcance/ângulo;
+   - `StaticBody3D`/`CharacterBody3D`/`RigidBody3D`/`Area3D`/`CollisionShape3D`
+     → corpos/colisões (box, sphere, capsule, cylinder; trimesh/convex viram
+     `concave_polygon`/`convex_polygon` e o motor aproxima);
+   - `WorldEnvironment` → `environment`; `Marker3D`/`Label3D` → `marker` (texto
+     em `meta.godot_assado.extra`);
+   - `MultiMeshInstance3D` (vegetação/LOD) vira `node3d` com
+     `meta.godot_assado.multimesh` (instâncias e malha), fora do preview;
+     HUD/`CanvasLayer`/`Control`/`SubViewport` são contados como ignorados;
+   - materiais viram `assets/materiais/assados/<stem>_<id>.tmat`: `BaseMaterial3D`
+     leva albedo, textura, normal, rugosidade, oclusão, metálica, emissão e
+     `meta.godot_assado` (triplanar, vertex color, transparência, shader);
+     `ShaderMaterial` gera um `.tmat` de fallback com a cor de um uniforme
+     comum e preserva shader + parâmetros em `meta.godot_assado`;
+4. registra a cena nova em `projeto.tanima` (`scenes`), sem alterar a cena
+   original nem o `project.godot`.
+
+No dev studio (Engine → Jogo 3D), depois de `importar projeto Godot…`, o menu
+**Godot… → assar cena em runtime…** executa o bake da cena ativa (que precisa
+ter `meta.godot.path`) em segundo plano e abre a cena assada; o caminho do
+projeto Godot original é lembrado da importação na sessão (ou pedido de novo).
+A CLI `godot-ponte assar <origem_godot> <destino_anima> <res://cena.tscn>`
+faz o mesmo.
+
+Limites honestos do bake: GDScript não roda no motor (lógica, input, HUD,
+mapa e animações de script ficam de fora), MultiMesh/LOD não são desenhados
+no preview, `ShaderMaterial` não é traduzido (fallback de cor), skinning/
+animação de GLB não é reproduzida no `.tcena` e o preview CPU continua com
+uma luz direcional e sem névoa volumétrica. O original Godot continua sendo a
+fonte da verdade; o bake é um retrato navegável/editável do mundo gerado.
+O `projeto.tanima` gerado mantém a `main_scene` original; a cena assada entra
+como cena extra selecionável no combo de cenas.
 
 Exemplo:
 
@@ -332,6 +393,10 @@ Regras de propriedades na exportação:
 ## O que NÃO é suportado
 
 - **GDScript não é executado** nem interpretado: `.gd` é copiado byte a byte.
+  Para mundos gerados em runtime, use o bake (`assar_cena_godot` / CLI `assar`
+  / menu Godot do Jogo 3D), que roda o Godot headless em cópia temporária e
+  converte o resultado em `.tcena`/`.tmat`/GLB; a lógica GDScript em si continua
+  sem rodar no motor.
 - **`.res` binário é opaco**: copiado, contado e avisado; sem decodificação.
 - **Shaders e plugins** (`addons/`, `.gdshader`) são copiados sem conversão.
 - **`ShaderMaterial` e outros `.tres`** não viram `.tmat` (copiados como

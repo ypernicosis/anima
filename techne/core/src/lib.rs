@@ -71,6 +71,8 @@ pub mod anim3d;
 pub mod nle;
 pub mod model;
 pub mod lace;
+pub mod peel;
+pub mod synth;
 pub mod raster;
 pub mod sprite_light;
 pub mod fetch;

@@ -18,6 +18,7 @@ use crate::project::Project;
 use crate::render::SkyModel;
 use crate::scene::{self, EntrySpan};
 use crate::texture::Maps;
+use rayon::prelude::*;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -89,6 +90,54 @@ struct VTri {
     entry: u32,
 }
 
+/// Triângulo já transformado, recortado contra o plano próximo e projetado em
+/// coordenadas de tela. A rasterização paralela por faixas lê estes dados sem
+/// repetir matriz/clipping por faixa.
+#[derive(Clone, Copy)]
+struct ScreenTri {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    iz0: f32,
+    iz1: f32,
+    iz2: f32,
+    inv_area: f32,
+    n: [f32; 3],
+    entry: u32,
+    tri: u32,
+    minx: i32,
+    maxx: i32,
+    miny: i32,
+    maxy: i32,
+}
+
+/// Buffer de uma faixa horizontal de pixels durante a rasterização paralela.
+struct BandBuf {
+    start_y: usize,
+    rows: usize,
+    invz: Vec<f32>,
+    ids: Vec<u32>,
+    tri_idx: Vec<u32>,
+    pix_n: Vec<[f32; 3]>,
+}
+
+/// Triângulo projetado no espaço da shadow map (profundidade normalizada),
+/// usado para preencher o mapa de sombra em paralelo por faixas.
+#[derive(Clone, Copy)]
+struct ShadowTri {
+    a: [f32; 3],
+    b: [f32; 3],
+    c: [f32; 3],
+    inv_area: f32,
+    minx: i32,
+    maxx: i32,
+    miny: i32,
+    maxy: i32,
+}
+
 /// Flattened, render-ready preview scene. Built once per scene structure; entry transforms are
 /// read again on every [`ViewportScene::render`] so moving/rotating pieces is free of rebuilds.
 #[derive(Clone, Default)]
@@ -122,7 +171,25 @@ impl ViewportScene {
     /// `maps` is used to resolve materials; `Maps::default()` keeps startup instant.
     pub fn build(project: &Project, root: &Path, maps: &Maps) -> ViewportScene {
         let (sc, spans) = scene::build_grouped(project, root, &|_, _| {});
-        Self::from_scene(&sc, &spans, project.scene.objects.len(), maps)
+        let entry_mats: Vec<Option<Mat4>> = project
+            .scene
+            .objects
+            .iter()
+            .map(|e| {
+                if e.visible() {
+                    Some(trs(e.location, e.rotation, e.scale))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Self::from_scene_with_entries(
+            &sc,
+            &spans,
+            project.scene.objects.len(),
+            Some(&entry_mats),
+            maps,
+        )
     }
 
     /// Same as [`Self::build`] from an already built scene and its entry spans.
@@ -130,6 +197,22 @@ impl ViewportScene {
         scene: &scene::Scene,
         spans: &[EntrySpan],
         entry_count: usize,
+        maps: &Maps,
+    ) -> ViewportScene {
+        Self::from_scene_with_entries(scene, spans, entry_count, None, maps)
+    }
+
+    /// Shared implementation: when `entry_mats` (the build-time entry transforms from the
+    /// project) is available, each object matrix is converted to entry-local space
+    /// (`inverse(entry) * object.matrix`) so `Collection`/`InstanceSet` placements render at
+    /// their real positions while moving the entry at render time still works. Without it,
+    /// objects that share one matrix (the `Vec<Part>` contract) keep the old behavior, and
+    /// varying object matrices are treated as entry-local placements.
+    fn from_scene_with_entries(
+        scene: &scene::Scene,
+        spans: &[EntrySpan],
+        entry_count: usize,
+        entry_mats: Option<&[Option<Mat4>]>,
         maps: &Maps,
     ) -> ViewportScene {
         let mut out = ViewportScene {
@@ -148,10 +231,23 @@ impl ViewportScene {
                 continue;
             }
             let end = span.end.min(scene.objects.len());
+            let objs = &scene.objects[span.start..end];
+            let project_base = entry_mats.and_then(|m| m.get(span.entry).copied().flatten());
+            let uniform = objs
+                .first()
+                .map(|o| o.matrix)
+                .filter(|&m| objs.iter().all(|o| o.matrix.0 == m.0));
+            let base = project_base.or(uniform);
+            let inv_base = base.map(inv_affine);
             let mut lo = [f32::INFINITY; 3];
             let mut hi = [f32::NEG_INFINITY; 3];
-            for o in &scene.objects[span.start..end] {
+            for o in objs {
                 let mesh = &o.mesh;
+                let local = match (base, inv_base) {
+                    (Some(_), Some(inv)) => inv.mul(o.matrix),
+                    (None, _) => o.matrix,
+                    (Some(_), None) => Mat4::IDENTITY,
+                };
                 // One representative preview colour per material slot of this object.
                 let mut cols: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(mesh.slots.len());
                 for slot in &mesh.slots {
@@ -168,10 +264,10 @@ impl ViewportScene {
                     if vs.len() < 3 {
                         continue;
                     }
-                    let p0 = mesh.verts[vs[0] as usize];
+                    let p0 = local.point(mesh.verts[vs[0] as usize]);
                     for k in 1..vs.len() - 1 {
-                        let p1 = mesh.verts[vs[k] as usize];
-                        let p2 = mesh.verts[vs[k + 1] as usize];
+                        let p1 = local.point(mesh.verts[vs[k] as usize]);
+                        let p2 = local.point(mesh.verts[vs[k + 1] as usize]);
                         for p in [p0, p1, p2] {
                             for c in 0..3 {
                                 if p[c] < lo[c] {
@@ -254,18 +350,6 @@ impl ViewportScene {
         ];
         let bounce_k = 0.13 * (0.35 + 0.65 * sun_day) * (0.5 + 0.5 * (sky_s * 3.0).clamp(0.0, 1.0));
         let sky_model = SkyModel::new(shot);
-        let mut rgb = vec![[0.0f32; 3]; w * h];
-        let mut invz = vec![0.0f32; w * h];
-        let mut ids = vec![u32::MAX; w * h];
-        for y in 0..h {
-            let py = y as f32 + 0.5;
-            let ay = (center[1] - py) / focal;
-            for x in 0..w {
-                let ax = (x as f32 + 0.5 - center[0]) / focal;
-                let dir = norm(add(fwd, add(mul(right, ax), mul(up, ay))));
-                rgb[y * w + x] = sanitize3(sky_model.radiance(dir));
-            }
-        }
 
         // ── camera-space matrix per entry (entry transform applied at render time) ──
         let cam_mat = Mat4([
@@ -309,145 +393,23 @@ impl ViewportScene {
         let shadow_ok = el > 0.0 && sun_w[2] > 0.005 && sun_k > 0.0 && !self.tris.is_empty();
         let mut cache = self.shadow_cache.lock().unwrap_or_else(|e| e.into_inner());
         let stale = !matches!(cache.as_ref(), Some(c) if c.ready && c.key == shadow_key);
-        let mut build_shadow = false;
-        let mut shadow_mats: Vec<Option<Mat4>> = Vec::new();
         if stale {
-            let map = if shadow_ok {
+            let mut map = if shadow_ok {
                 build_shadow_map(&world_bounds, sun_w, shadow_resolution(self.tris.len()))
             } else {
                 None
             };
-            if let Some(sh) = &map {
+            if let Some(sh) = map.as_mut() {
                 let proj = sh.proj_mat();
-                shadow_mats = world_mats.iter().map(|m| m.map(|m| proj.mul(m))).collect();
-                build_shadow = true;
+                let shadow_mats: Vec<Option<Mat4>> =
+                    world_mats.iter().map(|m| m.map(|m| proj.mul(m))).collect();
+                fill_shadow_map(sh, &self.tris, &shadow_mats);
             }
             *cache = Some(ShadowCache {
                 key: shadow_key,
-                ready: !build_shadow,
+                ready: true,
                 map,
             });
-        }
-        let mut shadow_build_ref = if build_shadow {
-            cache.as_mut().and_then(|c| c.map.as_mut())
-        } else {
-            None
-        };
-
-        // ── rasterize every triangle into the depth buffer ──
-        let mut tri_idx = vec![0u32; w * h];
-        let mut pix_n = vec![[0.0f32; 3]; w * h];
-        const NEAR: f32 = 0.25;
-        let mut poly = [[0.0f32; 3]; 4];
-        for (ti, tri) in self.tris.iter().enumerate() {
-            let ei = tri.entry as usize;
-            let Some(Some(m)) = cam_mats.get(ei) else {
-                continue;
-            };
-            // Shadow map casters are rasterized from every visible entry, even for triangles
-            // that are behind the camera or clipped out of the picture.
-            if let Some(sh) = shadow_build_ref.as_deref_mut() {
-                if let Some(Some(sm)) = shadow_mats.get(ei) {
-                    let sa = sm.point(tri.p[0]);
-                    let sb = sm.point(tri.p[1]);
-                    let sc2 = sm.point(tri.p[2]);
-                    rasterize_shadow(sh, sa, sb, sc2);
-                }
-            }
-            let a = m.point(tri.p[0]);
-            let b = m.point(tri.p[1]);
-            let c = m.point(tri.p[2]);
-            if a[2] <= NEAR && b[2] <= NEAR && c[2] <= NEAR {
-                continue;
-            }
-            // face normal in camera space, flipped toward the camera
-            let mut n = cross(sub(b, a), sub(c, a));
-            let nl = dot(n, n);
-            if nl < 1e-14 {
-                continue;
-            }
-            n = mul(n, 1.0 / nl.sqrt());
-            if dot(n, a) > 0.0 {
-                n = neg(n);
-            }
-            // near-plane clip (Sutherland–Hodgman into at most 4 vertices)
-            let src = [a, b, c];
-            let mut np = 0usize;
-            for i in 0..3 {
-                let p = src[i];
-                let q = src[(i + 1) % 3];
-                let pin = p[2] > NEAR;
-                let qin = q[2] > NEAR;
-                if pin && np < 4 {
-                    poly[np] = p;
-                    np += 1;
-                }
-                if pin != qin {
-                    let t = (NEAR - p[2]) / (q[2] - p[2]);
-                    if np < 4 {
-                        poly[np] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, NEAR];
-                        np += 1;
-                    }
-                }
-            }
-            if np < 3 {
-                continue;
-            }
-            let tri_count = np - 2;
-            for k in 1..=tri_count {
-                let q0 = poly[0];
-                let q1 = poly[k];
-                let q2 = poly[k + 1];
-                let x0 = center[0] + q0[0] / q0[2] * focal;
-                let y0 = center[1] - q0[1] / q0[2] * focal;
-                let x1 = center[0] + q1[0] / q1[2] * focal;
-                let y1 = center[1] - q1[1] / q1[2] * focal;
-                let x2 = center[0] + q2[0] / q2[2] * focal;
-                let y2 = center[1] - q2[1] / q2[2] * focal;
-                let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
-                if area.abs() < 1e-8 {
-                    continue;
-                }
-                let minx = x0.min(x1).min(x2).floor().max(0.0) as i32;
-                let maxx = x0.max(x1).max(x2).ceil().min((w - 1) as f32) as i32;
-                let miny = y0.min(y1).min(y2).floor().max(0.0) as i32;
-                let maxy = y0.max(y1).max(y2).ceil().min((h - 1) as f32) as i32;
-                if minx > maxx || miny > maxy {
-                    continue;
-                }
-                let inv_area = 1.0 / area;
-                let iz0 = 1.0 / q0[2];
-                let iz1 = 1.0 / q1[2];
-                let iz2 = 1.0 / q2[2];
-                for py in miny..=maxy {
-                    let fy = py as f32 + 0.5;
-                    for px in minx..=maxx {
-                        let fx = px as f32 + 0.5;
-                        // barycentric weights (edge functions)
-                        let w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv_area;
-                        let w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv_area;
-                        let w2 = 1.0 - w0 - w1;
-                        if w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5 {
-                            continue;
-                        }
-                        // perspective-correct interpolation of 1/z
-                        let iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
-                        let idx = py as usize * w + px as usize;
-                        if iz > invz[idx] {
-                            invz[idx] = iz;
-                            ids[idx] = tri.entry;
-                            tri_idx[idx] = ti as u32;
-                            pix_n[idx] = n;
-                        }
-                    }
-                }
-            }
-        }
-        drop(shadow_build_ref);
-        if build_shadow {
-            if let Some(c) = cache.as_mut() {
-                c.ready = true;
-            }
         }
         let shadow = cache.as_ref().and_then(|c| {
             if c.ready && c.key == shadow_key {
@@ -458,25 +420,198 @@ impl ViewportScene {
         });
         let shadows_on = el > 0.0 && sun_w[2] > 0.005 && sun_k > 0.0;
 
+        // ── parallel screen-space clipping/projection, then band rasterization ──
+        const NEAR: f32 = 0.25;
+        let chunk_outs: Vec<Vec<ScreenTri>> = self
+            .tris
+            .par_chunks(4096)
+            .enumerate()
+            .map(|(ci, chunk)| {
+                let base = ci * 4096;
+                let mut out = Vec::with_capacity(chunk.len());
+                let mut poly = [[0.0f32; 3]; 4];
+                for (off, tri) in chunk.iter().enumerate() {
+                    let ti = base + off;
+                    let ei = tri.entry as usize;
+                    let Some(Some(m)) = cam_mats.get(ei) else {
+                        continue;
+                    };
+                    let a = m.point(tri.p[0]);
+                    let b = m.point(tri.p[1]);
+                    let c = m.point(tri.p[2]);
+                    if a[2] <= NEAR && b[2] <= NEAR && c[2] <= NEAR {
+                        continue;
+                    }
+                    // face normal in camera space, flipped toward the camera
+                    let mut n = cross(sub(b, a), sub(c, a));
+                    let nl = dot(n, n);
+                    if nl < 1e-14 {
+                        continue;
+                    }
+                    n = mul(n, 1.0 / nl.sqrt());
+                    if dot(n, a) > 0.0 {
+                        n = neg(n);
+                    }
+                    // near-plane clip (Sutherland–Hodgman into at most 4 vertices)
+                    let src = [a, b, c];
+                    let mut np = 0usize;
+                    for i in 0..3 {
+                        let p = src[i];
+                        let q = src[(i + 1) % 3];
+                        let pin = p[2] > NEAR;
+                        let qin = q[2] > NEAR;
+                        if pin && np < 4 {
+                            poly[np] = p;
+                            np += 1;
+                        }
+                        if pin != qin {
+                            let t = (NEAR - p[2]) / (q[2] - p[2]);
+                            if np < 4 {
+                                poly[np] =
+                                    [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, NEAR];
+                                np += 1;
+                            }
+                        }
+                    }
+                    if np < 3 {
+                        continue;
+                    }
+                    for k in 1..=(np - 2) {
+                        let q0 = poly[0];
+                        let q1 = poly[k];
+                        let q2 = poly[k + 1];
+                        let x0 = center[0] + q0[0] / q0[2] * focal;
+                        let y0 = center[1] - q0[1] / q0[2] * focal;
+                        let x1 = center[0] + q1[0] / q1[2] * focal;
+                        let y1 = center[1] - q1[1] / q1[2] * focal;
+                        let x2 = center[0] + q2[0] / q2[2] * focal;
+                        let y2 = center[1] - q2[1] / q2[2] * focal;
+                        let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+                        if area.abs() < 1e-8 {
+                            continue;
+                        }
+                        let minx = x0.min(x1).min(x2).floor().max(0.0) as i32;
+                        let maxx = x0.max(x1).max(x2).ceil().min((w - 1) as f32) as i32;
+                        let miny = y0.min(y1).min(y2).floor().max(0.0) as i32;
+                        let maxy = y0.max(y1).max(y2).ceil().min((h - 1) as f32) as i32;
+                        if minx > maxx || miny > maxy {
+                            continue;
+                        }
+                        out.push(ScreenTri {
+                            x0,
+                            y0,
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            iz0: 1.0 / q0[2],
+                            iz1: 1.0 / q1[2],
+                            iz2: 1.0 / q2[2],
+                            inv_area: 1.0 / area,
+                            n,
+                            entry: tri.entry,
+                            tri: ti as u32,
+                            minx,
+                            maxx,
+                            miny,
+                            maxy,
+                        });
+                    }
+                }
+                out
+            })
+            .collect();
+        let screen_tris: Vec<ScreenTri> = chunk_outs.into_iter().flatten().collect();
+
+        let threads = rayon::current_num_threads().max(1);
+        let target_bands = (threads * 2).max(1);
+        let band_h = ((h + target_bands - 1) / target_bands).max(16);
+        let band_count = h.div_ceil(band_h);
+        let mut bands: Vec<BandBuf> = (0..band_count)
+            .map(|bi| {
+                let start_y = bi * band_h;
+                let rows = (h - start_y).min(band_h);
+                let n = rows * w;
+                BandBuf {
+                    start_y,
+                    rows,
+                    invz: vec![0.0; n],
+                    ids: vec![u32::MAX; n],
+                    tri_idx: vec![0; n],
+                    pix_n: vec![[0.0; 3]; n],
+                }
+            })
+            .collect();
+
+        bands.par_iter_mut().for_each(|band| {
+            let y_lo = band.start_y as i32;
+            let y_hi = (band.start_y + band.rows - 1) as i32;
+            for st in &screen_tris {
+                if st.maxy < y_lo || st.miny > y_hi {
+                    continue;
+                }
+                let miny = st.miny.max(y_lo);
+                let maxy = st.maxy.min(y_hi);
+                let inv_area = st.inv_area;
+                let iz0 = st.iz0;
+                let iz1 = st.iz1;
+                let iz2 = st.iz2;
+                let (x0, y0, x1, y1, x2, y2) = (st.x0, st.y0, st.x1, st.y1, st.x2, st.y2);
+                let dw0 = (y1 - y2) * inv_area;
+                let dw1 = (y2 - y0) * inv_area;
+                for py in miny..=maxy {
+                    let fy = py as f32 + 0.5;
+                    let fx0 = st.minx as f32 + 0.5;
+                    let b0 = x1 * (y2 - fy) - x2 * (y1 - fy);
+                    let b1 = x2 * (y0 - fy) - x0 * (y2 - fy);
+                    let mut w0 = (b0 + fx0 * (y1 - y2)) * inv_area;
+                    let mut w1 = (b1 + fx0 * (y2 - y0)) * inv_area;
+                    let row = (py - y_lo) as usize * w;
+                    for px in st.minx..=st.maxx {
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 >= -1e-5 && w1 >= -1e-5 && w2 >= -1e-5 {
+                            // perspective-correct interpolation of 1/z
+                            let iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+                            let idx = row + px as usize;
+                            if iz > band.invz[idx] {
+                                band.invz[idx] = iz;
+                                band.ids[idx] = st.entry;
+                                band.tri_idx[idx] = st.tri;
+                                band.pix_n[idx] = st.n;
+                            }
+                        }
+                        w0 += dw0;
+                        w1 += dw1;
+                    }
+                }
+            }
+        });
+
         // ── deferred per-pixel lighting (hemisphere ambient, soft two-tone sun, PCF shadows)
-        //    followed by the approximate haze from the depth buffer ──
+        //    followed by the approximate haze from the depth buffer; céu só onde não há hit ──
         let haze = &look.haze;
         let haze_scale = 1.25;
         let near = haze.near.max(0.0);
         let far = haze.far.max(near + 1.0);
         let inv_dens = 1.0 / (far - near);
         let inv_hs = 1.0 / haze.hs.max(1.0);
-        for y in 0..h {
+        let bands_ref = &bands;
+        let mut rgb = vec![[0.0f32; 3]; w * h];
+        rgb.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
             let py = y as f32 + 0.5;
             let ay = (center[1] - py) / focal;
+            let band = &bands_ref[y / band_h];
+            let row_off = (y - band.start_y) * w;
             for x in 0..w {
-                let idx = y * w + x;
-                let iz = invz[idx];
-                if iz <= 0.0 || ids[idx] == u32::MAX {
+                let ax = (x as f32 + 0.5 - center[0]) / focal;
+                let off = row_off + x;
+                let iz = band.invz[off];
+                if iz <= 0.0 || band.ids[off] == u32::MAX {
+                    let dir = norm(add(fwd, add(mul(right, ax), mul(up, ay))));
+                    row[x] = sanitize3(sky_model.radiance(dir));
                     continue;
                 }
                 let z = 1.0 / iz;
-                let ax = (x as f32 + 0.5 - center[0]) / focal;
                 // unnormalised camera ray (forward component is 1)
                 let ux = fwd[0] + right[0] * ax + up[0] * ay;
                 let uy = fwd[1] + right[1] * ax + up[1] * ay;
@@ -490,9 +625,8 @@ impl ViewportScene {
                     cam.loc[1] + uy * z,
                     cam.loc[2] + uz * z,
                 ];
-                let ti = tri_idx[idx] as usize;
-                let tri = &self.tris[ti];
-                let nc = pix_n[idx];
+                let tri = &self.tris[band.tri_idx[off] as usize];
+                let nc = band.pix_n[off];
                 let mut wn = [
                     right[0] * nc[0] + up[0] * nc[1] + fwd[0] * nc[2],
                     right[1] * nc[0] + up[1] * nc[1] + fwd[1] * nc[2],
@@ -523,9 +657,10 @@ impl ViewportScene {
                         light[c] += direct * sun_tint[c];
                     }
                 }
+                let mut px = [0.0f32; 3];
                 for c in 0..3 {
                     let v = tri.col[c] * light[c] + tri.emit[c];
-                    rgb[idx][c] = if v.is_finite() { v.max(0.0) } else { 0.0 };
+                    px[c] = if v.is_finite() { v.max(0.0) } else { 0.0 };
                 }
                 let hfall = (-((wp[2] - haze.h0).max(0.0)) * inv_hs)
                     .exp()
@@ -541,21 +676,33 @@ impl ViewportScene {
                         let fog_light = haze.sky[c] * (1.0 - sun_side) + haze.sun[c] * sun_side;
                         // keep the haze modest in the preview; the final render has the full froxels
                         let fog = fog_light * 0.20;
-                        rgb[idx][c] = rgb[idx][c] * (1.0 - f) + fog * f;
+                        px[c] = px[c] * (1.0 - f) + fog * f;
                     }
                 }
+                row[x] = px;
             }
-        }
+        });
+        let mut ids = vec![u32::MAX; w * h];
+        ids.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            let band = &bands_ref[y / band_h];
+            let base = (y - band.start_y) * w;
+            row.copy_from_slice(&band.ids[base..base + w]);
+        });
         drop(cache);
         apply_grade_fast(&mut rgb, w, h, &look.grade, frame);
 
-        let mut rgba = Vec::with_capacity(w * h * 4);
-        for p in &rgb {
-            rgba.push(f2u8(p[0]));
-            rgba.push(f2u8(p[1]));
-            rgba.push(f2u8(p[2]));
-            rgba.push(255);
-        }
+        let mut rgba = vec![0u8; w * h * 4];
+        rgba.par_chunks_mut(w * 4)
+            .zip(rgb.par_chunks(w))
+            .for_each(|(orow, rrow)| {
+                for (x, p) in rrow.iter().enumerate() {
+                    let o = x * 4;
+                    orow[o] = f2u8(p[0]);
+                    orow[o + 1] = f2u8(p[1]);
+                    orow[o + 2] = f2u8(p[2]);
+                    orow[o + 3] = 255;
+                }
+            });
         ViewFrame {
             w,
             h,
@@ -752,46 +899,106 @@ fn build_shadow_map(world_bounds: &[Option<(V3, V3)>], sun_w: V3, res: usize) ->
     })
 }
 
-/// Rasterize one projected triangle into the shadow map depth buffer (max depth toward sun).
-fn rasterize_shadow(sh: &mut ShadowMap, a: V3, b: V3, c: V3) {
-    let finite = |p: V3| p[0].is_finite() && p[1].is_finite() && p[2].is_finite();
-    if !(finite(a) && finite(b) && finite(c)) {
+/// Preenche a shadow map inteira em paralelo: projeta os triângulos visíveis
+/// uma vez (em chunks paralelos, preservando a ordem) e rasteriza faixas de
+/// linhas independentes com o mesmo teste de profundidade (máximo).
+fn fill_shadow_map(sh: &mut ShadowMap, tris: &[VTri], shadow_mats: &[Option<Mat4>]) {
+    if sh.res == 0 || sh.depth.len() < sh.res * sh.res || tris.is_empty() {
         return;
     }
     let res = sh.res;
     let maxf = (res - 1) as f32;
-    let minx = a[0].min(b[0]).min(c[0]).floor().max(0.0);
-    let maxx = a[0].max(b[0]).max(c[0]).ceil().min(maxf);
-    let miny = a[1].min(b[1]).min(c[1]).floor().max(0.0);
-    let maxy = a[1].max(b[1]).max(c[1]).ceil().min(maxf);
-    if minx > maxx || miny > maxy {
+    let chunks: Vec<Vec<ShadowTri>> = tris
+        .par_chunks(4096)
+        .map(|chunk| {
+            let mut out = Vec::new();
+            for tri in chunk {
+                let Some(Some(sm)) = shadow_mats.get(tri.entry as usize) else {
+                    continue;
+                };
+                let a = sm.point(tri.p[0]);
+                let b = sm.point(tri.p[1]);
+                let c = sm.point(tri.p[2]);
+                let finite = |p: V3| p[0].is_finite() && p[1].is_finite() && p[2].is_finite();
+                if !(finite(a) && finite(b) && finite(c)) {
+                    continue;
+                }
+                let minx = a[0].min(b[0]).min(c[0]).floor().max(0.0) as i32;
+                let maxx = a[0].max(b[0]).max(c[0]).ceil().min(maxf) as i32;
+                let miny = a[1].min(b[1]).min(c[1]).floor().max(0.0) as i32;
+                let maxy = a[1].max(b[1]).max(c[1]).ceil().min(maxf) as i32;
+                if minx > maxx || miny > maxy {
+                    continue;
+                }
+                let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                if !(area.abs() > 1e-9) {
+                    continue;
+                }
+                out.push(ShadowTri {
+                    a,
+                    b,
+                    c,
+                    inv_area: 1.0 / area,
+                    minx,
+                    maxx,
+                    miny,
+                    maxy,
+                });
+            }
+            out
+        })
+        .collect();
+    let proj_tris: Vec<ShadowTri> = chunks.into_iter().flatten().collect();
+    if proj_tris.is_empty() {
         return;
     }
-    let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-    if !(area.abs() > 1e-9) {
-        return;
-    }
-    let inv_area = 1.0 / area;
-    let (minx, maxx, miny, maxy) = (minx as i32, maxx as i32, miny as i32, maxy as i32);
-    let depth = &mut sh.depth;
-    for py in miny..=maxy {
-        let fy = py as f32 + 0.5;
-        let row = py as usize * res;
-        for px in minx..=maxx {
-            let fx = px as f32 + 0.5;
-            let w0 = ((b[0] - fx) * (c[1] - fy) - (c[0] - fx) * (b[1] - fy)) * inv_area;
-            let w1 = ((c[0] - fx) * (a[1] - fy) - (a[0] - fx) * (c[1] - fy)) * inv_area;
-            let w2 = 1.0 - w0 - w1;
-            if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
-                continue;
+    let threads = rayon::current_num_threads().max(1);
+    let band_h = (res / (threads * 2).max(1)).max(16);
+    sh.depth
+        .par_chunks_mut(res * band_h)
+        .enumerate()
+        .for_each(|(bi, band_depth)| {
+            let start_y = bi * band_h;
+            let rows = band_depth.len() / res;
+            if rows == 0 {
+                return;
             }
-            let d = w0 * a[2] + w1 * b[2] + w2 * c[2];
-            let idx = row + px as usize;
-            if d > depth[idx] {
-                depth[idx] = d;
+            let y_lo = start_y as i32;
+            let y_hi = (start_y + rows - 1) as i32;
+            let start_y = y_lo;
+            for st in &proj_tris {
+                if st.maxy < y_lo || st.miny > y_hi {
+                    continue;
+                }
+                let miny = st.miny.max(y_lo);
+                let maxy = st.maxy.min(y_hi);
+                let (a, b, c) = (st.a, st.b, st.c);
+                let inv_area = st.inv_area;
+                let dw0 = (b[1] - c[1]) * inv_area;
+                let dw1 = (c[1] - a[1]) * inv_area;
+                for py in miny..=maxy {
+                    let fy = py as f32 + 0.5;
+                    let fx0 = st.minx as f32 + 0.5;
+                    let b0 = b[0] * (c[1] - fy) - c[0] * (b[1] - fy);
+                    let b1 = c[0] * (a[1] - fy) - a[0] * (c[1] - fy);
+                    let mut w0 = (b0 + fx0 * (b[1] - c[1])) * inv_area;
+                    let mut w1 = (b1 + fx0 * (c[1] - a[1])) * inv_area;
+                    let row = (py - start_y) as usize * res;
+                    for px in st.minx..=st.maxx {
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                            let d = w0 * a[2] + w1 * b[2] + w2 * c[2];
+                            let idx = row + px as usize;
+                            if d > band_depth[idx] {
+                                band_depth[idx] = d;
+                            }
+                        }
+                        w0 += dw0;
+                        w1 += dw1;
+                    }
+                }
             }
-        }
-    }
+        });
 }
 
 /// Soft 3x3 PCF shadow visibility (1 = fully lit, ~0.12 = deep shadow) with normal bias and a
@@ -891,6 +1098,37 @@ fn sanitize3(c: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+/// Inverse of an affine matrix (rotation/scale/translation; row-major like [`Mat4`]). Singular
+/// matrices fall back to identity.
+fn inv_affine(m: Mat4) -> Mat4 {
+    let a = m.0;
+    let (m00, m01, m02) = (a[0], a[1], a[2]);
+    let (m10, m11, m12) = (a[4], a[5], a[6]);
+    let (m20, m21, m22) = (a[8], a[9], a[10]);
+    let det = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20)
+        + m02 * (m10 * m21 - m11 * m20);
+    if det.abs() < 1e-12 || !det.is_finite() {
+        return Mat4::IDENTITY;
+    }
+    let inv_det = 1.0 / det;
+    let i00 = (m11 * m22 - m12 * m21) * inv_det;
+    let i01 = (m02 * m21 - m01 * m22) * inv_det;
+    let i02 = (m01 * m12 - m02 * m11) * inv_det;
+    let i10 = (m12 * m20 - m10 * m22) * inv_det;
+    let i11 = (m00 * m22 - m02 * m20) * inv_det;
+    let i12 = (m02 * m10 - m00 * m12) * inv_det;
+    let i20 = (m10 * m21 - m11 * m20) * inv_det;
+    let i21 = (m01 * m20 - m00 * m21) * inv_det;
+    let i22 = (m00 * m11 - m01 * m10) * inv_det;
+    let (tx0, ty0, tz0) = (a[3], a[7], a[11]);
+    let tx = -(i00 * tx0 + i01 * ty0 + i02 * tz0);
+    let ty = -(i10 * tx0 + i11 * ty0 + i12 * tz0);
+    let tz = -(i20 * tx0 + i21 * ty0 + i22 * tz0);
+    Mat4([
+        i00, i01, i02, tx, i10, i11, i12, ty, i20, i21, i22, tz, 0.0, 0.0, 0.0, 1.0,
+    ])
+}
+
 fn transform_bounds(lo: V3, hi: V3, m: Mat4) -> (V3, V3) {
     let mut a = [f32::INFINITY; 3];
     let mut b = [f32::NEG_INFINITY; 3];
@@ -933,11 +1171,10 @@ fn apply_grade_fast(
         let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    for y in 0..h {
+    rgb.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         let v = (y as f32 / h as f32 - 0.5) * 2.0;
-        for x in 0..w {
+        for (x, p) in row.iter_mut().enumerate() {
             let u = (x as f32 / w as f32 - 0.5) * 2.0;
-            let p = &mut rgb[y * w + x];
             let r2 = ((u - 0.02) / 1.0).powi(2) * 0.92 + (v / 1.0).powi(2) * 0.42;
             let mut vv = 1.0 / (1.0 + vig * r2).powf(2.6);
             if burn != 0.0 {
@@ -967,7 +1204,7 @@ fn apply_grade_fast(
                 p[c] = s.clamp(0.0, 1.0);
             }
         }
-    }
+    });
 }
 
 fn f2u8(v: f32) -> u8 {
@@ -1328,5 +1565,71 @@ mod tests {
         let f2 = vs2.render(&proj, &cam, 80, 48, 3.0);
         assert_eq!(f2.rgba, frame.rgba);
         assert_eq!(f2.ids, frame.ids);
+    }
+
+    #[test]
+    fn viewport_instancias_de_collection_respeitam_matriz_por_objeto() {
+        // dois objetos na mesma entrada (contrato Collection): um em x=0, outro em x=10,
+        // com a transformação da entrada em x=100 — as matrizes dos objetos já incluem a entrada
+        let mut b = Builder::new("caixa");
+        b.boxx([0.0, 0.0, 0.0], [2.0, 2.0, 2.0], "brick_red");
+        let mesh = Arc::new(b.build());
+        let m_entry = trs([100.0, 0.0, 0.0], [0.0; 3], [1.0; 3]);
+        let mut proj = Project::default();
+        let mut e = entry("duas");
+        e.location = [100.0, 0.0, 0.0];
+        proj.scene.objects = vec![e];
+        let sc = scene::Scene {
+            objects: vec![
+                Object {
+                    name: "a".into(),
+                    mesh: mesh.clone(),
+                    matrix: m_entry,
+                    obj_rnd: 0.3,
+                },
+                Object {
+                    name: "b".into(),
+                    mesh,
+                    matrix: m_entry.mul(Mat4::t(10.0, 0.0, 0.0)),
+                    obj_rnd: 0.4,
+                },
+            ],
+            errors: vec![],
+        };
+        let spans = vec![EntrySpan {
+            entry: 0,
+            start: 0,
+            end: 2,
+        }];
+        let emats = vec![Some(m_entry)];
+        let vs =
+            ViewportScene::from_scene_with_entries(&sc, &spans, 1, Some(&emats), &Maps::default());
+        let (lo, hi) = vs.entry_bounds[0].unwrap();
+        assert!(
+            (lo[0] - 0.0).abs() < 1e-4 && (hi[0] - 12.0).abs() < 1e-4,
+            "{lo:?} {hi:?}"
+        );
+        assert!((lo[1] - 0.0).abs() < 1e-4 && (hi[1] - 2.0).abs() < 1e-4);
+        let cam = ViewCamera {
+            loc: [106.0, 1.0, 40.0],
+            look: [106.0, 1.0, 0.0],
+            lens: 32.0,
+            aspect: 1.0,
+        };
+        let frame = vs.render(&proj, &cam, 160, 120, 1.0);
+        assert!(frame.ids.contains(&0));
+        let (wlo, whi) = frame.bounds[0].unwrap();
+        assert!(
+            (wlo[0] - 100.0).abs() < 1e-4 && (whi[0] - 112.0).abs() < 1e-4,
+            "{wlo:?} {whi:?}"
+        );
+        // mover a entrada continua aplicando no render (sem rebuild)
+        proj.scene.objects[0].location = [200.0, 0.0, 0.0];
+        let moved = vs.render(&proj, &cam, 160, 120, 1.0);
+        let (mlo, mhi) = moved.bounds[0].unwrap();
+        assert!(
+            (mlo[0] - 200.0).abs() < 1e-4 && (mhi[0] - 212.0).abs() < 1e-4,
+            "{mlo:?} {mhi:?}"
+        );
     }
 }

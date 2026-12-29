@@ -41,6 +41,16 @@ pub const TREES: [(f32, f32, f32, usize, f32, f32); 23] = [
 ];
 
 // ================================================================= leaves
+/// Um pé de árvore detalhado: `(x, y, z do chão, variante 0..=3, escala, yaw em graus)`.
+pub type PlantSpot = (f32, f32, f32, usize, f32, f32);
+
+/// Matriz de plantio de uma árvore (mesma convenção de [`plant`]: base 2 cm abaixo do chão).
+pub fn tree_matrix(x: f32, y: f32, z: f32, scale: f32, yaw: f32) -> Mat4 {
+    Mat4::t(x, y, z - 0.02)
+        .mul(Mat4::r(yaw, 2))
+        .mul(Mat4::s(scale, scale, scale))
+}
+
 /// `_leaf_cluster(seed, mat_name, n, leaf, spread)`: raminho com `n` folhas pontudas.
 pub fn leaf_cluster(seed: &str, mat_name: &str, n: usize, leaf: f32, spread: f32) -> Mesh {
     let mut r = rng(seed);
@@ -421,9 +431,7 @@ pub fn plant(
     let mut m_all: Vec<Mat4> = Vec::new();
     for &(x, y, z, v, s, yaw) in spots {
         let (wood, lv) = variant(v);
-        let m = Mat4::t(x, y, z - 0.02)
-            .mul(Mat4::r(yaw, 2))
-            .mul(Mat4::s(s, s, s));
+        let m = tree_matrix(x, y, z, s, yaw);
         place(&wood, m, coll, Some(&format!("{name}_wood")));
         for lm in &lv {
             if r.random() < 0.96 {
@@ -433,6 +441,132 @@ pub fn plant(
     }
     let cl = tree_cluster_meshes();
     instances(&format!("{name}_leaves"), cl, &m_all, coll, None);
+}
+
+/// Plantio detalhado determinístico a partir de spots explícitos: cria uma [`Collection`]
+/// compartilhando as malhas de madeira (`Arc<Mesh>`) e um único lote `InstanceSet` para todos os
+/// cachos de folhas (sem clonar malha por árvore/folha). Reutiliza [`plant`] / [`variant`].
+pub fn planting_collection(name: &str, spots: &[PlantSpot], seed: i64) -> Collection {
+    let mut c = collection(name);
+    plant(name, spots, &mut c, seed);
+    c
+}
+
+/// API de alto nível do plantio urbano determinístico (gerador de cena `"arvores"`): o layout
+/// (modo `calcadas`/`area`, espécie, escala, quantidade) é resolvido em
+/// [`crate::city::arvores_collection`], que reutiliza [`planting_collection`].
+pub fn build_planting(params: &Value, seed: i64) -> Collection {
+    crate::city::arvores_collection(params, seed)
+}
+
+fn add_limb_mesh(b: &mut Builder, p: &[V3], r0: f32, r1: f32, seg: usize) {
+    let n = p.len();
+    if n < 2 || seg < 3 {
+        return;
+    }
+    let d = gradient3(p);
+    let mut rad = linspace(r0, r1, n);
+    if p[0][2] < 0.01 {
+        rad[0] *= 1.45;
+    }
+    let mut u = cross(d[0], [0.2, 0.97, 0.1]);
+    let mut verts: Vec<V3> = Vec::with_capacity(n * seg);
+    for k in 0..n {
+        let ud = dot(u, d[k]);
+        u = sub(u, mul(d[k], ud));
+        let ul = len(u);
+        if ul > 1e-12 {
+            u = mul(u, 1.0 / ul);
+        }
+        let w = cross(d[k], u);
+        for j in 0..seg {
+            let a = j as f32 * 2.0 * PI / seg as f32;
+            let off = add(mul(u, a.cos()), mul(w, a.sin()));
+            verts.push(add(p[k], mul(off, rad[k])));
+        }
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::with_capacity((n - 1) * seg);
+    for k in 0..n - 1 {
+        for j in 0..seg {
+            let jj = (j + 1) % seg;
+            faces.push(vec![
+                (j + k * seg) as u32,
+                (jj + k * seg) as u32,
+                (jj + (k + 1) * seg) as u32,
+                (j + (k + 1) * seg) as u32,
+            ]);
+        }
+    }
+    b.add(verts, faces, "st_bark", None, None, true);
+}
+
+/// Variante compacta mas detalhada (galhos de `skeleton` + cachos de `tree_cluster_meshes`,
+/// sem blobs) para as árvores de rua da `cidade`: uma malha combinada por variante, compartilhada
+/// por `Arc` entre todas as cópias.
+fn build_street_variant(i: usize) -> Arc<Mesh> {
+    let i = i.min(3);
+    let (h, cr, cl) = [
+        (5.2f32, 1.75f32, 1.9f32),
+        (6.3, 2.5, 2.1),
+        (7.4, 3.0, 2.4),
+        (8.8, 3.5, 2.8),
+    ][i];
+    let (limbs, _) = skeleton(&format!("tree{i}"), h, cr, cl);
+    let mut b = Builder::new(&format!("street_tree_{i}"));
+    let mut li = 0usize;
+    for (p, r0, r1) in limbs {
+        li += 1;
+        // tronco + galhos primários (r0 >= 0.05) e alguns galhos secundários (amostra 1 em 7);
+        // os galhos finos de ponta (r0 < 0.022) ficam de fora para controlar o custo da cidade.
+        let keep = if r0 >= 0.05 {
+            true
+        } else if r0 >= 0.022 {
+            li % 13 == 0
+        } else {
+            false
+        };
+        if !keep {
+            continue;
+        }
+        let seg = if r0 > 0.09 { 5 } else { 3 };
+        add_limb_mesh(&mut b, &p, r0, r1, seg);
+    }
+    // Reutiliza as matrizes de folhas da variante detalhada, pegando uma amostra espaçada para
+    // manter o custo da cidade sob controle (galhos + cachos reais, sem virar milhões de tris).
+    let (_, lv) = variant(i);
+    let target = [4usize, 5, 5, 6][i];
+    let clusters = tree_cluster_meshes();
+    if !lv.is_empty() && target > 0 {
+        for k in 0..target {
+            let idx =
+                (((k as f32 + 0.5) * lv.len() as f32 / target as f32) as usize).min(lv.len() - 1);
+            b.stamp(&clusters[(k + i) % clusters.len()], &[lv[idx]]);
+        }
+    }
+    Arc::new(b.mesh(&format!("street_tree_{i}")))
+}
+
+/// Malhas-fonte compactas das árvores de rua da cidade (4 variantes, compartilhadas por `Arc`).
+pub fn street_variants() -> &'static [Arc<Mesh>] {
+    static S: OnceLock<Vec<Arc<Mesh>>> = OnceLock::new();
+    S.get_or_init(|| (0..4).map(build_street_variant).collect())
+        .as_slice()
+}
+
+/// Adiciona as árvores de rua compactas como um lote `InstanceSet` (malhas `Arc` compartilhadas).
+pub fn add_street_trees(name: &str, spots: &[PlantSpot], coll: &mut Collection) {
+    if spots.is_empty() {
+        return;
+    }
+    let mats: Vec<Mat4> = spots
+        .iter()
+        .map(|&(x, y, z, _, s, yaw)| tree_matrix(x, y, z, s, yaw))
+        .collect();
+    let which: Vec<usize> = spots
+        .iter()
+        .map(|&(_, _, _, v, _, _)| v.min(street_variants().len() - 1))
+        .collect();
+    instances(name, street_variants(), &mats, coll, Some(&which));
 }
 
 /// `hedge(name, shrubs, coll, seed=0)` — núcleo de folhas + folhas instanciadas.
@@ -741,6 +875,54 @@ mod tests {
         assert!(only_trees.iter().all(|p| !p.name.starts_with("hedge")));
         let only_hedges = build(&json!({"trees": false}), 0);
         assert!(only_hedges.iter().all(|p| !p.name.starts_with("tree")));
+    }
+
+    #[test]
+    fn street_variants_e_planting_compartilham_malhas() {
+        let sv = street_variants();
+        assert_eq!(sv.len(), 4);
+        for (i, m) in sv.iter().enumerate() {
+            assert!(
+                m.ntris() > 500 && m.ntris() < 4000,
+                "variante de rua {i}: {} tris",
+                m.ntris()
+            );
+            assert!(m.slots.iter().any(|s| s == "st_bark"));
+            assert!(m.slots.iter().any(|s| s == "st_leaf"));
+            let (lo, hi) = m.bounds();
+            assert!(lo.iter().chain(hi.iter()).all(|v| v.is_finite()));
+        }
+        assert!(Arc::ptr_eq(&sv[1], &street_variants()[1]));
+
+        let spots = [
+            (0.0f32, 0.0f32, 0.15f32, 0usize, 1.0f32, 0.0f32),
+            (4.0, 2.0, 0.15, 2, 1.2, 90.0),
+        ];
+        let a = planting_collection("p", &spots, 5);
+        let b = planting_collection("p", &spots, 5);
+        let fa = a.flatten();
+        let fb = b.flatten();
+        assert_eq!(fa.len(), fb.len());
+        assert_eq!(fa.iter().filter(|p| p.name == "p_wood").count(), 2);
+        let leaves: Vec<_> = fa
+            .iter()
+            .filter(|p| p.name.starts_with("p_leaves_"))
+            .collect();
+        assert!(!leaves.is_empty());
+        let ptrs: HashSet<usize> = leaves
+            .iter()
+            .map(|p| Arc::as_ptr(&p.mesh) as usize)
+            .collect();
+        assert!(ptrs.len() <= 5);
+        for (pa, pb) in fa.iter().zip(fb.iter()) {
+            assert_eq!(pa.name, pb.name);
+            assert_eq!(pa.matrix.0, pb.matrix.0);
+        }
+
+        let c = build_planting(&json!({"modo": "area", "quantidade": 1}), 1);
+        let f = c.flatten();
+        assert!(f.iter().any(|p| p.name == "arvores_wood"));
+        assert!(f.iter().any(|p| p.name.starts_with("arvores_leaves_")));
     }
 
     #[test]

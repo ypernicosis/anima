@@ -58,6 +58,8 @@ The audio plugin host (`core/src/daw/plugin.rs`) uses the truce-rack crates (htt
 
 The script engine embeds QuickJS (https://bellard.org/quickjs/, MIT License, Copyright (c) 2017-2021 Fabrice Bellard and Charlie Gordon) through the rquickjs crate (MIT License).
 
+The procedural PBR material generator **MapSynth** (https://github.com/xirtus/Mapsynth) is vendored under `techne/vendor/mapsynth` at revision `8b407c5f54c63415d3c180255ff3d35b8b10f9b9` and distributed under the Mozilla Public License 2.0 (MPL-2.0). The vendored copy keeps `Cargo.toml`, `build.rs`, `src/`, `presets/`, `fits/`, `LICENSE` and `README.md`; `docs/`, `examples/`, `tests/` and `scripts/` were left out, and `Cargo.toml` was trimmed to drop the references to those omitted examples/tests (the Rust source files themselves are unmodified). The full license text is in `techne/vendor/mapsynth/LICENSE` and at https://mozilla.org/MPL/2.0/. The integration (`techne/core/src/synth.rs` and the mapsynth tab in `techne/src/studios/dev/synth.rs`) uses MapSynth as a library; the `gpu` feature is not enabled.
+
 ## Portuguese hyphenation patterns
 
 `core/assets/hyph-pt.txt` holds the patterns of `hyph-pt.tex` from the hyph-utf8 package (Copyright (C) 1987, 1994, 1996, 2015 Pedro J. de Rezende, 1996, 2015 J. Joao Dias Almeida, 2024 Leonardo Araujo and Aline Benevides), under the BSD 3-clause licence reproduced at the top of that file.

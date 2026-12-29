@@ -779,9 +779,15 @@ fn bundle_exporta_e_importa_ida_e_volta() {
 
     let mut mat = Material::new("parede", [0.2, 0.3, 0.8, 1.0]);
     mat.albedo_texture = Some("texturas/ladrilho.png".into());
+    mat.normal_texture = Some("texturas/ladrilho_normal.png".into());
     mat.save(&root.join("assets/materiais/parede.tmat"))
         .unwrap();
     fs::write(root.join("assets/texturas/ladrilho.png"), b"png-de-teste").unwrap();
+    fs::write(
+        root.join("assets/texturas/ladrilho_normal.png"),
+        b"png-normal",
+    )
+    .unwrap();
     fs::write(root.join("assets/modelos/caixa.glb"), minimal_glb_bytes()).unwrap();
     fs::write(
         root.join("assets/scripts/player.gd"),
@@ -831,7 +837,8 @@ fn bundle_exporta_e_importa_ida_e_volta() {
         manifest.assets,
         vec![
             "assets/modelos/caixa.glb".to_string(),
-            "assets/texturas/ladrilho.png".to_string()
+            "assets/texturas/ladrilho.png".to_string(),
+            "assets/texturas/ladrilho_normal.png".to_string()
         ]
     );
     assert_eq!(
@@ -848,6 +855,7 @@ fn bundle_exporta_e_importa_ida_e_volta() {
         "assets/materiais/parede.tmat",
         "assets/modelos/caixa.glb",
         "assets/texturas/ladrilho.png",
+        "assets/texturas/ladrilho_normal.png",
         "assets/scripts/player.gd",
     ] {
         assert!(bundle.path().join(rel).exists(), "faltou no bundle: {rel}");
@@ -1876,4 +1884,64 @@ fn export_game_recusa_destino_existente_nao_vazio_e_aceita_novo_ou_vazio() {
     assert_eq!(manifest.name, "Destino");
     assert!(novo.join("manifest.json").is_file());
     assert!(novo.join("jogo.tanima").is_file());
+}
+
+#[test]
+fn material_com_mapas_de_relevo_valida_e_faz_roundtrip() {
+    let minimo = r#"{"format":"anima.material","version":1,"name":"m"}"#;
+    let m = Material::from_json(minimo).unwrap();
+    assert!(m.normal_texture.is_none());
+    assert!(m.roughness_texture.is_none());
+    assert!(m.ao_texture.is_none());
+    assert!(m.height_texture.is_none());
+
+    let mut mat = Material::new("pedra", [1.0, 1.0, 1.0, 1.0]);
+    mat.albedo_texture = Some("texturas/pedra.png".into());
+    mat.normal_texture = Some("texturas/pedra_normal.png".into());
+    mat.roughness_texture = Some("texturas/pedra_roughness.png".into());
+    mat.ao_texture = Some("texturas/pedra_ao.png".into());
+    mat.height_texture = Some("texturas/pedra_height.png".into());
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("pedra.tmat");
+    mat.save(&path).unwrap();
+    assert_eq!(Material::load(&path).unwrap(), mat);
+    assert_eq!(mat.texture_paths().len(), 5);
+
+    let mut inseguro = mat.clone();
+    inseguro.normal_texture = Some("../fora.png".into());
+    let err = inseguro.validate().unwrap_err();
+    assert!(err.contains("normal_texture"), "{err}");
+}
+
+#[test]
+fn preview_mostra_a_textura_do_material_no_modelo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("assets/materiais")).unwrap();
+    fs::create_dir_all(root.join("assets/texturas")).unwrap();
+    let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 220, 30, 255]));
+    img.save(root.join("assets/texturas/grama.png")).unwrap();
+
+    let mut mat = Material::new("grama", [1.0, 1.0, 1.0, 1.0]);
+    mat.albedo_texture = Some("assets/texturas/grama.png".into());
+    mat.save(&root.join("assets/materiais/grama.tmat")).unwrap();
+
+    let mut cena = Cena::new("textura");
+    let mut cam = Node::new("cam", "Cam", NodeKind::Camera).at(0.0, 0.5, 4.0);
+    cam.camera = Some(CameraDef::default());
+    let mut caixa = Node::new("caixa", "Caixa", NodeKind::MeshInstance).at(0.0, 0.5, 0.0);
+    caixa.primitive = Some(PrimitiveDef::Box {
+        size: [2.0, 1.0, 0.2],
+    });
+    caixa.material = Some("assets/materiais/grama.tmat".into());
+    cena.nodes.push(cam);
+    cena.nodes.push(caixa);
+    let world = World::from_project_and_scene(Project::new("tex"), cena, root).unwrap();
+    let f = render_preview(&world, 100, 80);
+    let p = ((40 * 100) + 50) * 4;
+    let px = &f.rgba[p..p + 4];
+    assert!(
+        px[1] > 90 && px[1] > px[0] + 50 && px[1] > px[2] + 50,
+        "centro deveria ser verde da textura: {px:?}"
+    );
 }

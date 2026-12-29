@@ -1,0 +1,31 @@
+[package]
+name = "mapsynth"
+description = "MapSynth: photoreal PBR materials grown by simulating how they form (bark, forest floor, rock, mud), A/B-judged against photo scans"
+version = "0.1.0"
+edition = "2024"
+default-run = "mapsynth"
+rust-version = "1.95"
+license = "MPL-2.0"
+repository = "https://github.com/xirtus/mapsynth"
+readme = "README.md"
+keywords = ["pbr", "procedural", "texture", "material", "gamedev"]
+categories = ["graphics", "game-development", "multimedia::images"]
+exclude = ["docs/"]
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+wgpu = { version = "30.0.2", optional = true }
+bytemuck = { version = "1.25.2", features = ["derive"], optional = true }
+
+[features]
+# Light memory baked on the graphics card (`horizon_gpu`). Off by default: the generators need no GPU.
+gpu = ["dep:wgpu", "dep:bytemuck"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "warn"
+todo = "warn"

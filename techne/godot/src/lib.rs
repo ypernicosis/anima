@@ -39,6 +39,7 @@ pub mod fs_util;
 pub mod importar;
 pub mod projeto_godot;
 pub mod recurso;
+pub mod runtime;
 pub mod transform;
 pub mod variant;
 
@@ -55,4 +56,5 @@ pub use formato::{
 pub use importar::importar_godot;
 pub use projeto_godot::{LinhaProjeto, ProjetoGodot, SecaoProjeto};
 pub use recurso::{eh_material_convertivel, RecursoTexto};
+pub use runtime::{assar_cena_godot, detectar_godot, RelatorioAssado};
 pub use variant::Variant;

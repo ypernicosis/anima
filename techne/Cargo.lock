@@ -3836,6 +3836,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mapsynth"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "wgpu 30.0.2",
+]
+
+[[package]]
 name = "matext4cgmath"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7170,6 +7179,7 @@ dependencies = [
  "hayro",
  "image",
  "libc",
+ "mapsynth",
  "motor",
  "once_cell",
  "ort",

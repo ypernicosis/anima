@@ -415,32 +415,39 @@ obra como **renda 3D** pelo `.obj` salvo em `Modelos/Renda/`.
 
 ## Dev: três áreas, três referências
 
-O dev studio tem três áreas explícitas no seletor superior: **Engine**,
-**IDE** e **Techne EDA**. O estado fica em `.anima/techne/dev.json` com
+O dev studio tem três áreas explícitas no seletor superior: **techne engine**,
+**ide** e **techne eda**. O estado fica em `.anima/techne/dev.json` com
 `mode: "engine" | "ide" | "pcb"`, `engine_workspace: "jogo3d" | "cidade"` e
 `jogo3d_project` (último `.tanima` aberto). `TECHNE_DEV_MODE` aceita as chaves
-novas e as antigas; `TECHNE_DEV_TAB` continua abrindo a aba/workspace certo e
+novas e as antigas; `TECHNE_DEV_TAB` continua abrindo a aba/ferramenta certa e
 `TECHNE_DEV_PLAY` inicia o play do Jogo 3D para captura/QA.
 
-Compatibilidade das chaves antigas de `dev.json`: `"jogo"`/`"game"`/`"godot"`
-→ Engine/Jogo 3D; `"motor"`/`"cinematica"`/`"cine"`/`"cidade"`, e o antigo
-`"engine"` sem `engine_workspace`, → Engine/Cidade cinemática;
+A antiga divisão `jogo 3d | cidade cinemática` **não existe mais no topo**:
+abrir a techne engine (`mode: "engine"`) cai sempre na engine de jogo 3D; a
+cidade virou um conjunto de ferramentas de construção de mapas dentro do
+mesmo editor, aberto pelo botão `cidade` nos widgets flutuantes do Jogo 3D e
+fechado por `← jogo 3d`. Compatibilidade das chaves antigas de `dev.json`:
+`"jogo"`/`"game"`/`"godot"`/`"motor"`/`"cinematica"`/`"cine"`/`"cidade"` e o
+antigo `"engine"` sem `engine_workspace` → techne engine (Jogo 3D);
 `"codigo"`/`"code"`/`"zed"` → IDE; `"placa"`/`"board"`/`"kicad"`/`"pcb"` →
-Techne EDA. A chave nova `"engine"` é genérica e usa `engine_workspace` (o formato
-novo sempre grava `engine_workspace`; padrão Jogo 3D quando ausente). Ao
-salvar, o dev escreve sempre o formato novo. O antigo
-`Dev/jogo.json` **não é mais carregado**: se existir no cofre, fica preservado
-intocado no disco e a barra da Engine mostra um aviso discreto de que o projeto
-2D foi aposentado. O modelo 2D antigo (`dev/game.rs`), sua física 2D, o export
-`anima.game` v1, o runner 2D e o depurador GDScript foram removidos junto com
-o fluxo 2D; não sobrou ferramenta desse fluxo fora da Engine.
+Techne EDA. O arquivo ainda grava `engine_workspace` para compatibilidade,
+mas ele não sequestra mais a tela inicial; `TECHNE_DEV_TAB=cidade` / o botão
+`cidade` abrem a ferramenta de cidade. Ao salvar, o dev escreve sempre o
+formato novo. O antigo `Dev/jogo.json` **não é mais carregado**: se existir no
+cofre, fica preservado intocado no disco e a barra da Engine mostra um aviso
+discreto de que o projeto 2D foi aposentado. O modelo 2D antigo
+(`dev/game.rs`), sua física 2D, o export `anima.game` v1, o runner 2D e o
+depurador GDScript foram removidos junto com o fluxo 2D.
 
 As referências continuam as mesmas: Engine é a engine própria (`motor` +
 `cinematica`), IDE é o Zed, Techne EDA é o KiCad.
 
 ### Engine → Jogo 3D × motor
 
-`src/studios/dev/jogo3d.rs` é o workspace **Jogo 3D** da Engine. O projeto é um
+`src/studios/dev/jogo3d.rs` é o editor 3D que abre na **techne engine**. O palco
+ocupa toda a área útil; projeto/cena, abas (`cena 3d · filme · peel · mapsynth ·
+cidade`), árvore da cena e inspetor são widgets flutuantes que podem ser
+fechados sem encolher o viewport. O projeto é um
 `.tanima` (`anima.projeto`: nome, cena principal, lista de cenas, `assets_dir`,
 gravidade e `meta`), as cenas são `.tcena` (`anima.cena`: nós `node3d`,
 `mesh_instance`, `camera`, luzes, corpos, `area`, `collision_shape`,
@@ -485,17 +492,39 @@ preservado.
   mensagem na status, sem pânico.
 - **material `.tmat`**: ao selecionar um nó com `material`, o inspetor lê o
   arquivo (ou cria um padrão em memória se ainda não existe) e edita `albedo`
-  RGBA, `albedo_texture` (com seletor), `metallic`, `roughness` e `emission`;
-  **salvar material** grava o `.tmat` (e o salvar do projeto também grava
-  materiais sujos).
+  RGBA, `albedo_texture` e os mapas opcionais `normal_texture`,
+  `roughness_texture`, `ao_texture` e `height_texture` (todos com seletor),
+  `metallic`, `roughness` e `emission`; **salvar material** grava o `.tmat` (e
+  o salvar do projeto também grava materiais sujos).
 - **viewport**: `motor::render_preview(&World, 640, 360)` em CPU, numa thread
   de fundo com pedido sob demanda (uma renderização em voo; novo pedido só
   depois de editar/andar), então a interface não bloqueia. A textura egui é
   atualizada por `ColorImage::from_rgba_unmultiplied`; a seleção aparece no
-  rodapé do viewport. Limitações honestas do preview: é opaco e simples, sem
-  transparência, sem texturas, sem skinning/animação de `.glb`, sem sombras e
-  só a primeira luz direcional importa (as demais luzes são ignoradas); o piso
-  quadriculado e os eixos são auxiliares fixos.
+  rodapé do viewport. O preview amostra `albedo_texture` nos modelos e
+  primitivas (UVs de caixa/plano/esfera/cápsula, UVs do `.glb` e projeção
+  planar do `.tmodel`). Limitações honestas do preview: é opaco e simples, sem
+  transparência, sem skinning/animação de `.glb`, sem sombras e só a primeira
+  luz direcional importa (as demais luzes são ignoradas); normal/rugosidade/
+  oclusão/altura ficam no `.tmat` mas não mudam o sombreamento do preview; o
+  piso quadriculado e os eixos são auxiliares fixos.
+- **aba peel**: a terceira aba do Jogo 3D tira texturas de fotos e assenta no
+  modelo (`techne/docs/PEEL.md`). Abre a foto, retifica o quadrilátero de
+  quatro cantos por homografia com proporção real estimada pela perspectiva,
+  fecha a emenda com **stitch** (busca o período e mistura a sobreposição),
+  gera **relevo** do brilho (normal OpenGL, rugosidade, oclusão, altura) e
+  grava os PNGs em `assets/texturas/`, criando/atualizando o `.tmat` do nó
+  alvo. Vistas foto/textura/telha 2×2; atalhos `1`/`2`/`3`; exporta os PNGs
+  para qualquer pasta.
+- **aba mapsynth**: a quarta aba do Jogo 3D gera materiais PBR procedurais
+  com o MapSynth vendorizado (MPL-2.0, sem `gpu`) e assenta no modelo
+  (`techne/docs/MAPSYNTH.md`). Seletor com busca entre os ~120 presets, seed
+  (com botão aleatório), resolução 256/512/1024/2048 (padrão 1024, aviso de
+  custo em 2048), geração em **thread de fundo + mpsc** sem bloquear a UI,
+  prévia nos mapas cor/normal/rugos./oclusão/altura e vistas textura/telha
+  2×2 (`1`/`2`). **aplicar no nó selecionado** grava os cinco PNGs em
+  `assets/texturas/`, cria/atualiza o `.tmat` (albedo branco + texturas),
+  marca a cena suja e recarrega a prévia pelo mesmo `apply_texture_set` do
+  peel; **exportar PNGs…** salva os mapas numa pasta.
 - **play** (`f5` jogar, `f6` pausar/seguir, `f8` parar): monta
   `motor::World::from_project_and_scene` a partir de uma cópia do projeto/cena
   em memória (então parar descarta o mundo e a cena editada continua intacta),
@@ -521,38 +550,49 @@ preservado.
   (`techne/docs/GODOT.md`). **importar projeto Godot…** pede a pasta com
   `project.godot`, cria o projeto Anima em `<cofre>/Dev/godot/<slug>` e o abre
   já editável (cenas shell/estáticas viram `.tcena`, materiais viram `.tmat`,
-  scripts/assets são copiados; GDScript não executa); **exportar para
-  Godot…** salva o projeto atual e escreve um projeto Godot 4 novo em
-  `<pasta escolhida>/<slug>-godot`, sem sobrescrever a origem, usando
+  scripts/assets são copiados; GDScript não executa); **assar cena em
+  runtime…** roda o projeto Godot original em cópia temporária (nunca o
+  original), executa o `_ready()`/módulos em `Godot --headless` e converte a
+  árvore resultante em `cenas/<stem>_assado.tcena` + `.tmat` + GLBs/PNGs em
+  `<assets_dir>/assados/<stem>/` (terreno/casas/estações/câmera/luzes/
+  colisões; MultiMesh/LOD e HUD ficam em `meta.godot_assado`/fora do preview;
+  `ShaderMaterial` vira `.tmat` de fallback com shader preservado em meta);
+  o bake roda em thread de fundo e abre a cena assada. É o caminho para o
+  mundo real do Lady of Steel, cujas `.tscn` são shells geradas por GDScript.
+  **exportar para Godot…** salva o projeto atual e escreve um projeto Godot 4
+  novo em `<pasta escolhida>/<slug>-godot`, sem sobrescrever a origem, usando
   exatamente o `.tanima` aberto (`exportar_anima_de` com `project_path`, em
   vez de preferir `projeto.tanima`/varrer a pasta) e mostrando no status o
   relatório de cenas/nós/materiais/assets/opacos. O original nunca é tocado;
-  `${TMPDIR}` não é usado nesse fluxo (tudo fica no cofre e na pasta
-  escolhida). A lib também tem CLI `godot-ponte importar|exportar`.
+  o fluxo de importação não usa `${TMPDIR}` (tudo fica no cofre e na pasta
+  escolhida); o bake usa um temp descartável. A lib também tem CLI
+  `godot-ponte importar|exportar|assar`.
 - **saída/salvamento**: o `Dev::save` salva o projeto 3D novo (sem `.tanima`
   e sujo) em `<cofre>/Dev/jogo3d/projeto.tanima` antes de trocar de
   modo/workspace ou sair; os guardas de voltar/notas/fechar e o diálogo de
   alterações não salvas incluem o Jogo 3D ("projeto 3D"). No diálogo,
   **salvar** grava buffers e o projeto 3D (inclusive o novo no caminho
   padrão) e **descartar** recarrega o `.tanima` salvo (ou volta ao starter).
-- **prévia de filme**: a segunda aba do Jogo 3D (`prévia de filme`) carrega o
-  antigo visualizador de filme/personagem (`techne_core::engine`): abrir
-  `.glb`, cenas de fluido, tocar/pausar e exportar MP4. O antigo modo `motor`
-  da cidade não some nem muda: ele é o outro workspace da Engine, abaixo.
+- **prévia de filme**: a segunda aba do Jogo 3D (`filme`) carrega o antigo
+  visualizador de filme/personagem (`techne_core::engine`): abrir `.glb`,
+  cenas de fluido, tocar/pausar e exportar MP4. A cidade não é outro workspace:
+  são as ferramentas de construção abertas pelo botão `cidade`, abaixo.
 
 Limitações de formato/runtime a ter em mente: não há runtime de GDScript (o
-campo `script` é só um caminho relativo copiado no bundle); `.tmodel` é lido de
-forma mínima (sem modificadores/UV/animação) e `.gltf` separado não é lido;
-`albedo_texture` é preservado no material mas o preview não amostra texturas;
+campo `script` é só um caminho relativo copiado no bundle; para mundos gerados
+por GDScript use o bake de runtime, que gera um retrato estático editável);
+`.tmodel` é lido de forma mínima (sem modificadores/animação; recebe UV planar
+para textura) e `.gltf` separado não é lido; o preview amostra a textura de
+albedo e cores de vértice de GLB, mas os mapas de relevo ficam só no `.tmat`;
 corpos com colisão `box` viram cápsula equivalente só para o personagem, e
 `cylinder`/`world_boundary`/`convex_polygon`/`concave_polygon`/`unknown` são
 aproximados na física própria (a forma original fica preservada no `.tcena`).
 
-### Engine → Cidade cinemática × `cinematica`
+### techne engine → ferramentas de cidade × `cinematica`
 
-O segundo workspace da Engine (`cidade`, `TECHNE_DEV_MODE=motor`/`cidade`, ou
-`mode: "engine"` + `engine_workspace: "cidade"` no `dev.json`) é a cidade
-cinemática do crate `cinematica` — CPU, sem Blender: o mesmo motor do CLI
+As ferramentas de construção de cidade (botão `cidade` ou
+`TECHNE_DEV_TAB=cidade`; `engine_workspace: "cidade"`) usam o crate
+`cinematica` — CPU, sem Blender: o mesmo motor do CLI
 `cargo run -p cinematica --release --example still -- --project cena.tcena --out saida.png`.
 O projeto é um `.tcena` **de filme** (JSON `techne.tcena`: `shot`, `look`,
 `scene`, distinto do `.tcena` `anima.cena` da Engine de jogos) em
@@ -573,33 +613,52 @@ via `assets::build(id, &params, seed)`) no painel *adicionar gerador → módulo
 do kit* e o tráfego fiel (`traffic`) ao lado do card de veículos (ver
 [CINEMATICA.md](CINEMATICA.md)).
 
-`src/studios/dev/cine.rs` desenha seis abas: **cena** (entradas com olho, nome,
-posição/rotação/escala, geradores `cidade`, `quarteirao`, `pessoas` e
-`veiculos` — os dois últimos são ports fiéis de `people.py`/`vehicles.py`, com
-formulários próprios de quantidade, área ou comprimento/faixas/largura e
-semente, posicionados em z=0 em torno da origem — e o segmento *módulos do
-kit*, um `ComboBox` com todos os geradores de assets portados (`backdrop`,
-`blockout`, `casters`, `kit_roof`, `harbour`, `mid`, `r1`, `r1_roof`, `r2`,
-`r2_roof`, `signs`, `street`, `tower`, `tower_roof`, `traffic`, `veiculos`,
-`trees`, `triple`, `village`), semente padrão 7 e params JSON opcional validado
-— vazio/inválido vira `Value::Null` com aviso no status, sem panic; a lista de
-cenário mostra resumo de `kind`/`módulo`/`quadro`/params e mantém
-posição/rotação/escala editáveis —, importar `.tmodel` do modelagem — copiado
-para `modelos/` ao lado do `.tcena` — e a construção da cena com erros e
-triângulos), **câmera & luz** (lente,
-aspecto, chaves, sol, céu, presets dia / hora azul), **look** (todos os dials
-de névoa e grau), **texturas** (os 15 mapas procedurais gerados em thread, com
-miniaturas e exportação PNG), **render** (prévia e final em thread com barra de
-progresso e PNG 16-bit) e **exportar** (`.tmodel` e `.obj` + `.mtl` em
-`Modelos/`, mapas, `.tcena` e *enviar para obra*). *abrir no modelagem* leva o
-`.tmodel` exportado direto para o visual → modelagem.
+`src/studios/dev/cine.rs` usa o mesmo palco de tela cheia com widgets
+flutuantes: projeto e doca de ferramentas no topo, ferramentas de visão no
+canto inferior esquerdo e câmera/medidas no canto inferior direito. A doca tem
+**cena**, **câmera & luz**, **look**, **texturas**, **cycles**, **mantaflow** e
+**exportar**. Em **cena**, o viewport 3D ocupa toda a área e os painéis de
+cenário (olho, nome, posição/rotação/escala), inspetor e «adicionar peça» são
+widgets flutuantes fecháveis; o rasterizador do viewport (`viewport.rs`) agora
+é paralelo por faixas (`rayon`) com sky/shading/grade por linhas, sombra
+paralela cacheada e resolução interna adaptativa (alta em repouso, reduzida
+durante arrasto/play). O catálogo de peças mantém `cidade`, `quarteirao`,
+`pessoas` e `veiculos` — os dois últimos são ports fiéis de
+`people.py`/`vehicles.py`, com formulários próprios de quantidade, área ou
+comprimento/faixas/largura e semente, posicionados em z=0 em torno da origem —
+e o segmento *módulos do kit*, um `ComboBox` com todos os geradores de assets
+portados (`backdrop`, `blockout`, `casters`, `kit_roof`, `harbour`, `mid`,
+`r1`, `r1_roof`, `r2`, `r2_roof`, `signs`, `street`, `tower`, `tower_roof`,
+`traffic`, `veiculos`, `trees`, `triple`, `village`), semente padrão 7 e
+params JSON opcional validado — vazio/inválido vira `Value::Null` com aviso no
+status, sem panic. O widget de ferramentas também abre o plantio de árvores
+(`árvores`: gerador `arvores`, semente, quantidade, espécie/variante, escala e
+modo calçadas/área — as árvores detalhadas de `assets/trees.rs`, com galhos e
+cachos de folhas compartilhados por `InstanceSet`, substituem os antigos blobs
+low-poly de `city.rs`; o módulo de kit `trees` continua intacto). O inspetor
+mantém posição/rotação/escala e params editáveis; importar `.tmodel` do
+modelagem copia o modelo para `modelos/` ao lado do `.tcena`. O construtor de
+cena passou a consumir `Collection`/`InstanceSet` antes do registry `Vec<Part>`,
+então `village`/floresta mostra a floresta real (~28 mil instâncias em 14
+malhas-fonte compartilhadas) em vez de 14 peças. **câmera & luz** cobre lente, aspecto, chaves, sol, céu e presets
+dia / hora azul; **look** cobre os dials de névoa e grau; **texturas** gera e
+exporta os 15 mapas procedurais em thread; **cycles** é o render final em path
+tracing (Cycles-Rust) com largura, spp, quadro, névoa, grau de filme ou view
+transform **AgX**, amostragem adaptativa (erro 2%) e denoise nativo À-Trous,
+em thread com barra de progresso e PNG 16-bit; **mantaflow** assa
+fumaça/vapor com o solver Mantaflow-Rust (presets exaustor grande / chaminé /
+vazamento largo, resolução em voxels, quadros, quadro alvo, spp, semente,
+estilo `steam.py`) em thread, mostra a prévia volumétrica e exporta o cache
+`.tsteam`; **exportar** grava `.tmodel` e `.obj` + `.mtl` em `Modelos/`,
+mapas, `.tcena` e *enviar para obra*. *abrir no modelagem* leva o `.tmodel`
+exportado direto para o visual → modelagem.
 
 Os produtos circulam pelo cofre: `.tcena` de filme em `Dev/cenas/`, PNGs em
 `Dev/cenas/saidas/` e mapas em `Dev/cenas/texturas/` (mídia compartilhada,
 visível no cinema e nas referências do visual); `.tmodel` e `.obj` em
-`Modelos/` (modelagem, jogo e obra). A cidade cinemática continua exatamente
-onde estava, agora como ferramenta de primeira classe da Engine ao lado do
-Jogo 3D.
+`Modelos/` (modelagem, jogo e obra). As ferramentas de cidade continuam
+produzindo os mesmos artefatos, agora dentro da techne engine ao lado do
+Jogo 3D e sem uma aba/divisão fixa no topo.
 
 ### IDE × Zed
 

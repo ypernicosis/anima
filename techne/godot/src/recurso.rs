@@ -156,13 +156,16 @@ pub fn extrair_material(
         [0.0, 0.0, 0.0]
     };
 
-    if let Some(campo_textura) = campo(propriedades, "albedo_texture") {
-        if let Some(id) = campo_textura.ext_id() {
-            if let Some(ext) = ext_resources.iter().find(|e| e.id == id) {
-                material.albedo_texture = resolver(&ext.path);
-            }
-        }
-    }
+    let textura = |nome: &str| -> Option<String> {
+        let campo_textura = campo(propriedades, nome)?;
+        let id = campo_textura.ext_id()?;
+        let ext = ext_resources.iter().find(|e| e.id == id)?;
+        resolver(&ext.path)
+    };
+    material.albedo_texture = textura("albedo_texture");
+    material.normal_texture = textura("normal_texture");
+    material.roughness_texture = textura("roughness_texture");
+    material.ao_texture = textura("ao_texture");
 
     let mut meta = meta_godot;
     meta.resource_type = tipo.to_string();

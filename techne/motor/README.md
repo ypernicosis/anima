@@ -199,15 +199,25 @@ Defaults: `name: "projeto"`, `main_scene: "cenas/main.tcena"`,
 {
   "format": "anima.material", "version": 1, "name": "parede",
   "albedo": [0.8, 0.8, 0.8, 1.0], "albedo_texture": null,
+  "normal_texture": null, "roughness_texture": null,
+  "ao_texture": null, "height_texture": null,
   "metallic": 0.0, "roughness": 0.8, "emission": [0, 0, 0], "meta": {}
 }
 ```
+
+Os quatro mapas além de `albedo_texture` são opcionais (o padrão é `null`):
+são os mapas que a aba **peel** do dev studio grava ao lado da textura
+(`_normal`, `_roughness`, `_ao`, `_height`). O preview software amostra o
+albedo com filtragem bilinear; os demais mapas ficam no `.tmat` e são
+copiados pelo bundle `anima.game`.
 
 **Assets**: `.glb` (glTF 2.0, via `gltf.rs`) e `.tmodel` (leitura mínima do
 JSON `techne.tmodel`: objetos com `verts`, `faces`, `location`, `rotation`
 Euler em graus, `scale`, `color`, `visible`). A cena referencia
 `"mesh": "modelos/caixa.glb"` ou `"modelos/peca.tmodel"`; o caminho é
-procurado na raiz do projeto e depois em `assets_dir`.
+procurado na raiz do projeto e depois em `assets_dir`. As malhas carregam UV:
+primitivas (caixa, plano, esfera, cápsula), `TEXCOORD_0` do `.glb` e projeção
+planar por eixo dominante no `.tmodel`.
 
 **Bundle `anima.game` v2** (`src/game.rs`): pasta com `manifest.json`:
 

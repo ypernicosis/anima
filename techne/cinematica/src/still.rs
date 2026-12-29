@@ -24,6 +24,14 @@ pub struct StillOpts {
     pub grade: bool,
     /// 16 or 8
     pub bits: u8,
+    /// Amostragem adaptativa do Cycles-Rust (para quando o erro relativo estimado
+    /// fica abaixo de 2%); `false` mantém o orçamento fixo de `spp`.
+    pub adaptive: bool,
+    /// Denoiser nativo À-Trous do Cycles-Rust, aplicado depois da amostragem.
+    pub denoise: bool,
+    /// Usa o view transform AgX (equivalente ao OCIO do Blender) no lugar do
+    /// grau de filme `grade`. A névoa/atmosfera continua sendo aplicada antes.
+    pub agx: bool,
 }
 
 impl Default for StillOpts {
@@ -35,6 +43,9 @@ impl Default for StillOpts {
             haze: true,
             grade: true,
             bits: 16,
+            adaptive: false,
+            denoise: false,
+            agx: false,
         }
     }
 }
@@ -73,16 +84,43 @@ pub fn render_still(
     progress(0.05, "cena");
     let sc = scene::build(project, root, &|f, s| progress(0.05 + 0.10 * f, s));
     progress(0.15, "render");
-    let mut fr = render::render(
-        &sc,
-        &project.shot,
-        project,
-        &maps,
-        frame,
-        opts.width,
-        opts.spp,
-        &|f| progress(0.15 + 0.75 * f, "render"),
-    );
+    let mut fr = if opts.adaptive || opts.denoise {
+        let adaptive = render::AdaptiveOpts {
+            enabled: opts.adaptive,
+            threshold: 0.02,
+            min_spp: opts.spp.clamp(1, 4).min(opts.spp.max(1)),
+            max_spp: opts.spp.max(1),
+            check_every: 4,
+        };
+        let denoise = if opts.denoise {
+            render::DenoiseOpts::new(2, 0.65)
+        } else {
+            render::DenoiseOpts::default()
+        };
+        render::render_adaptive(
+            &sc,
+            &project.shot,
+            project,
+            &maps,
+            frame,
+            opts.width,
+            adaptive,
+            denoise,
+            &|f| progress(0.15 + 0.75 * f, "cycles adaptativo"),
+        )
+        .frame
+    } else {
+        render::render(
+            &sc,
+            &project.shot,
+            project,
+            &maps,
+            frame,
+            opts.width,
+            opts.spp,
+            &|f| progress(0.15 + 0.75 * f, "cycles"),
+        )
+    };
     if opts.haze {
         progress(0.90, "névoa");
         atmos::apply(
@@ -94,7 +132,10 @@ pub fn render_still(
             &maps,
         );
     }
-    if opts.grade {
+    if opts.agx {
+        progress(0.95, "AgX");
+        crate::agx::agx_display_slice(&mut fr.rgb, fr.w, fr.h, 0.0, crate::agx::AgxLook::None);
+    } else if opts.grade {
         progress(0.95, "grau");
         grade::grade(
             &mut fr.rgb,
@@ -110,4 +151,35 @@ pub fn render_still(
         h: fr.h,
         rgb: fr.rgb,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn still_cycles_aceita_adaptativo_denoise_e_agx() {
+        let project = Project::default();
+        let opts = StillOpts {
+            width: 48,
+            spp: 2,
+            frame: Some(1.0),
+            haze: false,
+            grade: false,
+            bits: 8,
+            adaptive: true,
+            denoise: true,
+            agx: true,
+        };
+        let still = render_still(&project, Path::new("."), &opts, &|_, _| {})
+            .expect("still mínimo com Cycles adaptativo/denoise/AgX");
+        assert_eq!(still.w, 48);
+        assert!(still.h > 0);
+        assert_eq!(still.rgb.len(), still.w * still.h);
+        assert!(still
+            .rgb
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+    }
 }
