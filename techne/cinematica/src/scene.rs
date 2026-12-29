@@ -574,15 +574,15 @@ mod tests {
         assert!(scv.objects.iter().any(|o| o.name == "arvores_wood"));
         assert!(!scv.objects.iter().any(|o| o.name == "tree_wood"));
 
-        // roundtrip .tcena preserva generator/seed/params e reabre a mesma cena
-        let dir = temp_scene_dir("arvores_tcena");
+        // roundtrip .tcidade preserva generator/seed/params e reabre a mesma cena
+        let dir = temp_scene_dir("arvores_tcidade");
         let mut proj = Project::default();
         e.location = [3.0, -4.0, 0.5];
         e.rotation = [0.0, 0.0, 15.0];
         proj.scene = SceneSpec {
             objects: vec![e.clone()],
         };
-        let path = dir.join("arvores.tcena");
+        let path = dir.join("arvores.tcidade");
         proj.save(&path).unwrap();
         let back = Project::load(&path).unwrap();
         let be = &back.scene.objects[0];

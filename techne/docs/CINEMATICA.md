@@ -1,12 +1,9 @@
-# Cinemática — a engine de cidade cinemática no estúdio dev
+# Construção de cidades e cenários — engine de cenários do Techne (crate `cinematica`)
 
-Port nativo em **Rust** (CPU, sem Blender, sem Python em tempo de execução) do kit
-**cinematic-blender-shots** — o repositório que o dono mandou. O objetivo é que ele mesmo crie
-uma cidade cinemática pelo estúdio **dev**, importe modelos do modo **modelagem** do estúdio
-**visual**, renderize, exporte, e use o que criou em **jogos, filmes e artes 2D**.
+Ferramenta nativa em **Rust** (CPU, sem Blender, sem Python em tempo de execução) de **construção de cidades e cenários** dentro da techne engine no estúdio **dev**. A origem é o kit **cinematic-blender-shots** (skill/repositório de referência); a ideia de "cidade cinematográfica" pertence só à skill — no produto ela é um **construtor de mapas/cenários para jogos**: gera quarteirões, cidade, ruas, árvores (plantio `arvores`), pessoas, trânsito e módulos, importa modelos do modo **modelagem** do estúdio **visual**, pré-visualiza/renderiza e exporta `.tmodel`/`.obj` para usar nos jogos.
 
 - Crate novo: `cinematica/` (membro do workspace, dependência do app `techne`).
-- Documento de projeto: **`.tcena`** (JSON, `format: "techne.tcena"`): `shot` (câmera, sol, céu),
+- Documento de projeto: **`.tcidade`** (JSON, `format: "techne.tcidade"`): `shot` (câmera, sol, céu),
   `look` (névoa + grau) e `scene` (geradores + modelos `.tmodel` importados).
 - Eixos da engine: **+Z para cima**, +X direita, +Y para longe, 1 unidade = 1 metro (os eixos do
   kit). O modo modelagem do visual é **Y-up**: `cinematica::io` converte na fronteira.
@@ -21,7 +18,7 @@ uma cidade cinemática pelo estúdio **dev**, importe modelos do modo **modelage
 | `templates/shot.json`, `templates/look.json`, `templates/shot.py` | `project.rs` (lead + `from_kit`/`apply_kit`/`save_kit`), `render.rs: sky/Camera` |
 | `templates/assets/example_block.py`, `assets/kit_roof.py` | `city.rs` (`quarteirao`, `cidade`), `assets/kit_roof*.rs` (kit de telhado) |
 | `source/assets/{backdrop,blockout,casters,mid,r1,r1_roof,r2,r2_roof,signs,street,tower,tower_roof,traffic,trees,triple}.py` + `lib/mats/*.py` | `assets/*.rs` (um arquivo por módulo; `assets/mod.rs::build(id, &params, seed)`), expostos na UI *módulos do kit* |
-| `examples/harbour/**`, `examples/village/**` | `assets/harbour*.rs`, `assets/village*.rs` (ports completos); presets `shot`/`look` em `cinematica/exemplos/kit/` e exemplos `.tcena` em `cinematica/exemplos/` |
+| `examples/harbour/**`, `examples/village/**` | `assets/harbour*.rs`, `assets/village*.rs` (ports completos); presets `shot`/`look` em `cinematica/exemplos/kit/` e exemplos `.tcidade` em `cinematica/exemplos/` |
 | `source/assets/people.py` + `lib/mats/people.py` | `city.rs` (`pessoas` — port fiel: CAST/poses/acessórios/crowd/aves/papel, materiais `ppl_*`/`bird_*`/`litter_*`; `street.py` também em `assets/street.rs`) |
 | `source/assets/vehicles.py` + `lib/mats/vehicles.py` | `assets/vehicles.rs` (`veiculos`/`vehicles` — port fiel: biblioteca, faixas legadas e `kind`; card `veículos` e módulo `veiculos` na UI) |
 | `source/assets/traffic.py` | `assets/traffic.rs` (`traffic`/`trafego` — snapshot por quadro com caminhos/IDM; módulo `tráfego` na UI) |
@@ -44,7 +41,9 @@ O `cinematica` é um port independente em Rust: os arquivos de exemplo `harbour`
 ## Compatibilidade direta com `shot.json` / `look.json` do kit
 
 `cinematica::Project` ganhou o campo público `meta: serde_json::Value` (padrão `{}`, omitido ao
-salvar quando vazio; `.tcena` antigos sem `meta` continuam carregando). As funções em
+salvar quando vazio; `.tcidade` antigos sem `meta` e antigos `.tcena` de cidade com
+`"format": "techne.tcena"` continuam carregando e migram ao salvar — `.tcena` é
+hoje exclusivo das cenas nativas da engine 3D, `anima.cena`). As funções em
 `project.rs`:
 
 - `Project::from_kit(shot_path, look_path) -> Result<Project, String>` — lê o par do kit no
@@ -57,10 +56,11 @@ salvar quando vazio; `.tcena` antigos sem `meta` continuam carregando). As funç
 - `Project::save_kit(dir) -> Result<(PathBuf, PathBuf), String>` — cria `dir` e grava
   `dir/shot.json` e `dir/look.json` com os campos conhecidos de `Shot`/`Look` + extras
   reinseridos de `meta["kit"]`; escrita atômica por arquivo (temporário + rename).
-- `Project::load`/`save` continuam lendo/gravando `.tcena` (com ou sem `meta`).
+- `Project::load`/`save` leem `.tcidade` e o `.tcena` legado (pelo campo `format`), normalizam
+  `format` para `"techne.tcidade"` e gravam o formato novo (com ou sem `meta`).
 
 Presets reais em `cinematica/exemplos/kit/harbour/` e `cinematica/exemplos/kit/village/`, e um
-exemplo novo `cinematica/exemplos/cidade_viva.tcena` combinando `cidade` + `pessoas` + `veiculos`
+exemplo novo `cinematica/exemplos/cidade_viva.tcidade` combinando `cidade` + `pessoas` + `veiculos`
 (dois fluxos de veículos, leste-oeste e norte-sul, e pessoas na praça).
 
 ## Geradores novos em `city.rs`
@@ -186,7 +186,7 @@ O card **veículos** mantém quantidade/comprimento/faixas/largura da faixa e ap
 fiel `assets/vehicles.rs` via `scene.rs`; o módulo **tráfego** (`traffic`) usa o snapshot fiel de
 `traffic.py` por quadro. `pessoas` segue o port fiel de `city.rs`. Modelos `.tmodel` do modo
 modelagem continuam entrando por **importar .tmodel…** no painel *cenário* (copiados para
-`modelos/` ao lado do `.tcena`; posição/rotação/escala editáveis no inspetor ou arrastando na
+`modelos/` ao lado do `.tcidade`; posição/rotação/escala editáveis no inspetor ou arrastando na
 prévia).
 
 ## Donos (um dono por arquivo; ninguém edita arquivo de outro)
@@ -197,7 +197,7 @@ prévia).
 | **GEOMETRIA** | `cinematica/src/{mesh,scene,city,io}.rs` | MB completo, cena, kit da cidade, importa/exporta `.tmodel` e `.obj` |
 | **SUPERFÍCIES** | `cinematica/src/{texture,material}.rs` | 15 mapas procedurais, 337 materiais procedurais |
 | **IMAGEM** | `cinematica/src/{render,atmos,grade,still}.rs` | renderizador BVH em CPU, céu analítico, névoa, grau, still |
-| **ESTÚDIO** | `src/studios/dev/cine.rs`, `cinematica/src/viewport.rs` (viewport 3D interativo), edições mínimas em `src/studios/dev.rs`, `cinematica/examples/*.rs` | modo **motor** no estúdio dev (UI, threads, prévia 3D ao vivo), CLI, exemplos `.tcena` |
+| **ESTÚDIO** | `src/studios/dev/cine.rs`, `cinematica/src/viewport.rs` (viewport 3D interativo), edições mínimas em `src/studios/dev.rs`, `cinematica/examples/*.rs` | modo **motor** no estúdio dev (UI, threads, prévia 3D ao vivo), CLI, exemplos `.tcidade` |
 | **FAXINEIRO** | — (só apaga `target/` e temporários) | limpeza das pastas `target` de build ao final |
 
 ## Regras (todas valem)
@@ -293,14 +293,14 @@ prévia).
   h, rgb, bits)`.
 - `still.rs`: `StillOpts { width, spp, frame, haze, grade, bits }`, `Still { w, h, rgb }` (`save_png`),
   `render_still(&Project, root, &StillOpts, progress) -> Result<Still, String>`.
-- `examples/still.rs`: `--project cena.tcena --out saida.png [--width 1280] [--spp 16] [--frame 120]
+- `examples/still.rs`: `--project cena.tcidade --out saida.png [--width 1280] [--spp 16] [--frame 120]
   [--no-haze] [--no-grade] [--bits 16] [--maps DIR] [--progress]`.
 - `project.rs` (do lead): `Project { format, version, name, shot, look, scene, meta }`, `Shot`,
   `Look`, `CameraKey`, `Sun`, `Sky`, `Sunmap`, `Haze`, `Grade`, `SceneEntry { name, generator,
   model, seed, location, rotation, scale, visible, params }`; `Project::{from_kit, apply_kit,
   save_kit}` para o par `shot.json`/`look.json` do kit.
 
-## O workspace "cidade cinemática" na Engine do estúdio dev (ESTÚDIO)
+## A ferramenta de construção de cidade na Engine do estúdio dev
 
 Workspace da área **Engine** do estúdio dev (ao lado de *jogo 3d*, dentro do seletor
 `engine | ide | techne eda`): `TECHNE_DEV_MODE=cidade` (ou a chave antiga `TECHNE_DEV_MODE=motor`),
@@ -353,11 +353,11 @@ liga/desliga, lixeira remove), com os botões **adicionar peça…** e **importa
 
 ### Abas e barra do projeto
 
-**Layout (redesenho de UX, leis aplicadas):** a área **Engine** (Jogo 3D e Cidade cinemática)
+**Layout (redesenho de UX, leis aplicadas):** a área **Engine** (Jogo 3D e Construção de cidade)
 trabalha em tela inteira — o dock inferior de obras/cofre/notas/atalhos fica **oculto por
 padrão** e só aparece pelo botão **painéis** (ou pelo menu de painéis do topo, que o reabre).
-O seletor `engine | ide | techne eda` e o seletor `jogo 3d | cidade cinemática` dividem a mesma linha.
-Na Cidade cinemática: barra do projeto enxuta (nome + estado de salvamento à esquerda; menus
+O seletor `engine | ide | techne eda` e o seletor `jogo 3d | construção de cidade` dividem a mesma linha.
+Na Construção de cidade: barra do projeto enxuta (nome + estado de salvamento à esquerda; menus
 `arquivo ▾` e `kit ▾` + um único botão primário **salvar** à direita); cartões laterais com
 fundo próprio; tipografia 11–13 px (nada de parágrafos em 8–9 px); alvos de clique 28–32 px;
 um primário por tela (salvar quando sujo, adicionar no diálogo, renderizar final na aba render,
@@ -369,14 +369,14 @@ corrido; o diálogo *adicionar peça* é centralizado, com cabeçalho, cancelar/
 
 Barra do projeto: nome editável + `não salvo`/caminho curto; menu **arquivo ▾** (*novo
 quarteirão*, *abrir cena…*, *salvar como…*, *importar .tmodel…*); menu **kit ▾** (exemplos
-`.tcena` do kit, presets `shot.json`+`look.json` de `cinematica/exemplos/kit/` ou
+`.tcidade` do kit, presets `shot.json`+`look.json` de `cinematica/exemplos/kit/` ou
 `TECHNE_CINE_KIT`, *aplicar shot+look do kit…*, *abrir projeto do kit (shot+look)…*, *exportar
 shot+look do kit…*, *usar camera.json do kit…*); botão **salvar** (preenchido só quando há
 mudanças). Aplicar um preset troca só câmera/sol/céu/névoa/grau preservando nome/cena; abrir
 com mudanças não salvas mostra uma faixa de confirmação acima das abas (nunca descarta sozinho).
 O menu **kit** pede o `shot.json` e usa o `look.json` irmão; sem o irmão, status de erro claro e
 nada muda. *exportar shot+look do kit…* escolhe uma pasta e chama `Project::save_kit` (funciona
-sem `.tcena` salvo).
+sem `.tcidade` salvo).
 
 1. **cena** — descrita acima (cenário + prévia 3D + inspetor).
 2. **câmera & luz** — à esquerda: lente, aspecto (proporções), quadros/fps, float, ease, chaves
@@ -397,7 +397,7 @@ sem `.tcena` salvo).
    mapas PNG; *abrir no modelagem*; projeto/obra e *enviar para obra*.
 
 Variáveis de desenvolvimento da UI: `TECHNE_CINE_TAB` (`cena`, `camera`, `look`, `texturas`,
-`render`, `exportar`), `TECHNE_CINE_OPEN` (`.tcena` a abrir), `TECHNE_CINE_SELECT` (índice da
+`render`, `exportar`), `TECHNE_CINE_OPEN` (`.tcidade` a abrir), `TECHNE_CINE_SELECT` (índice da
 entrada a selecionar), `TECHNE_CINE_ADD=1` (abre o diálogo *adicionar peça*),
 `TECHNE_CINE_SHOT=1` (abre na câmera do shot) e `TECHNE_CINE_FRAME=N` (quadro inicial).
 
@@ -430,7 +430,7 @@ Tudo em Rust puro no crate `cinematica` + modo **motor** no estúdio dev
 
 | módulo | linhas | estado |
 |---|---|---|
-| `math.rs`, `project.rs` | 1248 | matrizes/RNG/ruído; `.tcena` (shot/look/scene/`meta`) com defaults do kit; `from_kit`/`apply_kit`/`save_kit` para `shot.json`/`look.json` |
+| `math.rs`, `project.rs` | 1248 | matrizes/RNG/ruído; `.tcidade` (shot/look/scene/`meta`) com defaults do kit e leitura/migração de `.tcena` antigo; `from_kit`/`apply_kit`/`save_kit` para `shot.json`/`look.json` |
 | `mesh.rs` | 1463 | MB completo: bevel `_chamfer`, ibeam, angle, cyl, ring, tube `_round`, prism, quad, grid c/ deslocamento, stamp |
 | `texture.rs` | 2169 | 15 mapas procedurais (1024²/512², streaks 512×1024); geração 1,0–1,6 s em release |
 | `material.rs` | 2226 | materiais completos do kit + exemplos (337 nomes `@material`), `__const`, stub cinza; `shade` ~418 ns |
@@ -442,13 +442,13 @@ Tudo em Rust puro no crate `cinematica` + modo **motor** no estúdio dev
 | `grade.rs` | 663 | grau de 8 passos fiel ao `comp.py` + PNG 16/8-bit |
 | `still.rs` | 113 | cadeia mapas→cena→render→névoa→grau→PNG |
 
-**Exemplos** (`cinematica/exemplos/`): `quarteirao.tcena` (quarteirão inicial, dia — parecido com a
-primeira foto do kit), `cidade.tcena` (cidade 4×4 de dia), `cidade_hora_azul.tcena` (a mesma cidade
-no crepúsculo, sol a oeste, céu azul profundo), `cidade_viva.tcena` (cidade 2×2 com praça, 100
+**Exemplos** (`cinematica/exemplos/`): `quarteirao.tcidade` (quarteirão inicial, dia — parecido com a
+primeira foto do kit), `cidade.tcidade` (cidade 4×4 de dia), `cidade_hora_azul.tcidade` (a mesma cidade
+no crepúsculo, sol a oeste, céu azul profundo), `cidade_viva.tcidade` (cidade 2×2 com praça, 100
 pessoas e dois fluxos de veículos) e os presets reais do kit em `kit/harbour/` e `kit/village/`
 (apenas `shot.json` + `look.json`, com atribuição MIT em `kit/LEIA-ME.md`). Prévias em
 `previa_*.png` (1280×536, 16-bit, 32 spp; ~6–10 s cada em release). CLI:
-`cargo run -p cinematica --release --example still -- --project cinematica/exemplos/cidade_hora_azul.tcena --out saida.png --width 1280 --spp 32`.
+`cargo run -p cinematica --release --example still -- --project cinematica/exemplos/cidade_hora_azul.tcidade --out saida.png --width 1280 --spp 32`.
 
 **Limites conhecidos (honestos):** o céu é analítico (aproxima o Nishita da Blender; não há
 nuvens), ambiente por SH L2 (ganho 1,9 no crepúsculo), sem refração/inter-reflexão (vidros são
@@ -470,8 +470,8 @@ a quadro e edição NLE, reaproveitando os motores existentes:
   + inverse bind) e **shape keys** (morph targets), mantém trilhas de objeto,
   câmera, luz, ossos e pesos, actions selecionáveis, e renderiza com o
   rasterizador do `model` (`StageRenderer`) aplicando skinning CPU e morphs.
-  O crate `cinematica` (cidade cinemática em CPU, `.tcena`, `still`) continua
-  independente: o palco 3D do cinema **não** lê `.tcena` hoje; a ponte é
+  O crate `cinematica` (construção de cidade em CPU, `.tcidade`, `still`) continua
+  independente: o palco 3D do cinema **não** lê `.tcidade` hoje; a ponte é
   exportar `.tmodel`/`.obj` do gerador ou usar o modelo direto no visual.
 - **2D**: `core/src/anim2d.rs` lê `.storyboard`, `.clip`, PSD/PSB e imagens
   como folha de exposição (holds, loop A/B, papéis de camada, onion/light

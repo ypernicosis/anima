@@ -30,16 +30,90 @@ impl Owner {
 pub fn classify(path: &str) -> Owner {
     let low = path.to_lowercase();
     let ext = low.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    if matches!(ext, "ttext" | "tbook" | "timage" | "tboard" | "tcinema" | "taudio" | "tmodel" | "tsch" | "tpcb" | "twork" | "tlight" | "storyboard" | "ecproj" | "forma" | "cinema") || low.ends_with(".comp.json") || low.ends_with(".pcb.json") || low.ends_with(".kicad_pcb") || low.ends_with(".kicad_sch") {
+    if matches!(
+        ext,
+        "ttext"
+            | "tbook"
+            | "timage"
+            | "tboard"
+            | "tcinema"
+            | "taudio"
+            | "tmodel"
+            | "tsch"
+            | "tpcb"
+            | "twork"
+            | "tlight"
+            | "tanima"
+            | "tcena"
+            | "tcidade"
+            | "trec"
+            | "tmat"
+            | "tscript"
+            | "timport"
+            | "storyboard"
+            | "ecproj"
+            | "forma"
+            | "cinema"
+    ) || low.ends_with(".comp.json")
+        || low.ends_with(".pcb.json")
+        || low.ends_with(".kicad_pcb")
+        || low.ends_with(".kicad_sch")
+    {
         return Owner::Techne;
     }
-    if matches!(ext, "glb" | "gltf" | "obj" | "stl" | "3mf" | "step" | "stp" | "gbr" | "drl" | "sch" | "pcb" | "svg" | "dxf" | "dwg") {
+    if matches!(
+        ext,
+        "glb"
+            | "gltf"
+            | "obj"
+            | "stl"
+            | "3mf"
+            | "step"
+            | "stp"
+            | "gbr"
+            | "drl"
+            | "sch"
+            | "pcb"
+            | "svg"
+            | "dxf"
+            | "dwg"
+    ) {
         return Owner::Techne;
     }
-    if matches!(ext, "md" | "canvas" | "base" | "pdf" | "epub" | "docx" | "odt" | "rtf" | "txt") {
+    if matches!(
+        ext,
+        "md" | "canvas" | "base" | "pdf" | "epub" | "docx" | "odt" | "rtf" | "txt"
+    ) {
         return Owner::Notes;
     }
-    if matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "psd" | "clip" | "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" | "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "opus" | "aiff" | "aif") {
+    if matches!(
+        ext,
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "tif"
+            | "tiff"
+            | "bmp"
+            | "psd"
+            | "clip"
+            | "mp4"
+            | "mov"
+            | "mkv"
+            | "webm"
+            | "avi"
+            | "m4v"
+            | "mp3"
+            | "wav"
+            | "flac"
+            | "ogg"
+            | "m4a"
+            | "aac"
+            | "opus"
+            | "aiff"
+            | "aif"
+    ) {
         return Owner::Shared;
     }
     Owner::Other
@@ -62,7 +136,9 @@ impl Summary {
 pub fn summarize(files: &[crate::vault::Entry]) -> Summary {
     let mut s = Summary::default();
     for e in files {
-        if e.folder { continue; }
+        if e.folder {
+            continue;
+        }
         match classify(&e.path) {
             Owner::Notes => s.notes += 1,
             Owner::Techne => s.techne += 1,
@@ -90,6 +166,13 @@ mod tests {
         assert_eq!(classify("Notas/ideia.md"), Owner::Notes);
         assert_eq!(classify("Filmes/curta.tcinema"), Owner::Techne);
         assert_eq!(classify("Modelos/peça.tmodel"), Owner::Techne);
+        assert_eq!(classify("Jogos/jogo.tanima"), Owner::Techne);
+        assert_eq!(classify("Jogos/cenas/main.tcena"), Owner::Techne);
+        assert_eq!(classify("Cenas/curta.tcidade"), Owner::Techne);
+        assert_eq!(classify("Materiais/parede.tmat"), Owner::Techne);
+        assert_eq!(classify("Materiais/parede.trec"), Owner::Techne);
+        assert_eq!(classify("Scripts/player.tscript"), Owner::Techne);
+        assert_eq!(classify("Assets/hero.timport"), Owner::Techne);
         assert_eq!(classify("Dev/placa.kicad_pcb"), Owner::Techne);
         assert_eq!(classify("Imagens/capa.png"), Owner::Shared);
         assert_eq!(classify("Audio/tema.wav"), Owner::Shared);
@@ -133,7 +216,12 @@ mod tests {
         let s = summarize(&files);
         assert_eq!(
             s,
-            Summary { notes: 2, techne: 2, shared: 2, other: 1 }
+            Summary {
+                notes: 2,
+                techne: 2,
+                shared: 2,
+                other: 1
+            }
         );
         assert_eq!(s.total(), 7);
     }

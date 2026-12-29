@@ -11,41 +11,74 @@ sync, telemetria ou servidor. O único motor de página é a WKWebView do
 sistema no macOS — o mesmo caminho do vídeo do YouTube. Nenhum pixel de
 página atravessa a FFI.
 
+## Redesenho atual: estúdio de tela cheia (não é mais aba)
+
+A tese, a crítica e a arquitetura desta rodada estão em
+[`WEBCANVAS_TESE.md`](WEBCANVAS_TESE.md). Em resumo:
+
+- O webcanvas é um **modo de tela cheia** do Ateliet (`webcanvas_mode` +
+  `WebCanvasWorkspace`), aberto pelo botão **na ribbon ao lado do Ateliê**
+  (não mais no cabeçalho de arquivos) e pelos comandos `webcanvas:*`.
+  `Tab.webcanvas` deixou de existir; sessões antigas com
+  `webcanvas:<nome>` são migradas para o modo no restore, sem criar aba de
+  nota no topo.
+- Cromo próprio: barra de comando com **omnibox multi-URL** (cole vários
+  endereços separados por vírgula, espaço ou linha; sem URL, busca no
+  canvas), seletor de canvas, modos **mapa / grade / comparar** (`⌘1/2/3`),
+  painel lateral colapsável (mapa, páginas com fixar/fechar/nota, zonas e
+  aba de pesquisa com nota do canvas e exportação), faixa de status com
+  zoom e organização.
+- **Vários canvases nomeados** no mesmo diretório: listar, criar, trocar,
+  renomear, duplicar e excluir (com confirmação em dois passos), pelo
+  seletor da barra.
+- **Grade**: todas as páginas lado a lado, vivas e interativas no macOS,
+  reordenáveis arrastando o topo; teto de 8 vivas/LRU continua valendo.
+  **Comparar**: até 4 páginas fixas em colunas com nota por coluna.
+  **Foco**: uma página interativa com faixa de saída e `Esc`.
+- **Notas e exportação**: nota por página, nota geral do canvas, exportação
+  Markdown completa (`export_research_markdown`) para `Web/<nome>.md` ou
+  cópia; a trilha em árvore continua exportável à parte.
+- **Estética**: superfície de estúdio desenhada com `Painter` próprio
+  (`view.rs` + `chrome.rs`), cartões com sombra/fio, tipografia hierárquica,
+  ícones Lucide, animação curta só em hover/pulso, estado vazio que ensina.
+  As views nativas são recortadas à área do canvas e escondidas sob
+  overlay/paleta/diálogo — nunca cobrem cromo, minimapa ou painel.
+
 ## Estado desta entrega (honesto)
 
-Integrado ao ateliet e **compilado/testado no Linux** (núcleo com testes
-unitários; a aba, os comandos `webcanvas:*` e o botão do explorador estão
-ligados; fora do macOS o quadro abre no navegador do sistema). **Não
-validado num Mac**: a parte nativa (`native/webcanvas.m`, WKWebView) ainda
-não compilou nem rodou em macOS real — o workflow GitHub Actions
-`.github/workflows/macos.yml` compila, mas GUI/AppKit/WKWebView pedem abrir
-o app num Mac. A Onda 0 (spike de composição) está implementada no desenho
-— clip view + view muda + snapshot, o padrão que `inline_video.m` já
-provou para AVKit — mas **não medida**: latência de posicionamento, custo
-por view e memória com 1/4/8 views são o primeiro roteiro a rodar no Mac
-(abaixo).
+Integrado ao ateliet e **compilado/testado neste Mac** (núcleo e app com
+testes de UI headless em 1280×800; `native/webcanvas.m` é compilado pelo
+`build.rs` no `cargo check`/`build`/`test` do macOS). O que **não** foi
+medido/validado em runtime real: latência de posicionamento das WKWebViews,
+memória com 1/4/8 views, foco de teclado dentro da página e o gesto de
+pan/zoom com views nativas — seguem roteiro manual (abaixo). A validação
+visual em janela real também é manual; os testes headless cobrem desenho
+sem pânico, não pixels.
 
 O que está no código:
 
-- **Onda 1 inteira**: modelo em `core/src/webcanvas/` (quadros, trilhas,
-  zonas, vista, pilha de fechados, tidy, exportação Markdown, busca,
-  política de URL, vivacidade/LRU, JSON versionado tolerante) com testes
-  unitários; aba `webcanvas` com pan/zoom no ponteiro, enquadrar, duplo
-  clique cria quadro, barra do quadro no tema da casa, minimapa, busca,
-  zonas que carregam contidos, reabrir fechado, persistência atômica com
-  debounce em `.anima/ateliet/webcanvas/<nome>.json`.
+- **Núcleo** em `core/src/webcanvas/`: quadros (URL, título, geometria,
+  nota, fixada), trilhas, zonas, vista, pilha de fechados, `LayoutMode`,
+  `parse_url_batch`, `grid_cells`/`auto_columns`/`arrange_grid`,
+  `duplicate_frame`/`reorder_frame`, exportação de trilha e de pesquisa,
+  busca por título/URL/nota, política de URL, vivacidade/LRU, JSON
+  versionado tolerante (campos novos com `default`; JSON antigo abre).
 - **Onda 2 no desenho**: quadros vivos no macOS (`native/webcanvas.m` +
   `src/webcanvas_ui/native.rs`), bifurcação Cmd+clique/`target=_blank`
   como filho à direita com trilha e pulso na origem, modo foco com faixa
-  de saída, views mudas fora do foco, miniatura assíncrona ao sair de
-  vista, teto de vivas/aquecidas, estados carregando/erro.
-- **Onda 3 parcial**: trilhas em curva com conector arrastável e duplo
-  clique remove, copiar trilha como Markdown, salvar como nota em `Web/`,
-  minimapa clicável, busca, tidy, zonas, link já aberto pula para o
-  quadro existente, fechar pai reparenta para o avô. Fora: foco dividido
-  em dois, lista de canvases salvos na interface (a paleta abre/cria por
-  nome), realce do link clicado na página de origem (exigiria script na
-  página; o pulso no quadro de origem cobre o essencial).
+  de saída, views mudas no mapa (e interativas no foco, na grade e na
+  comparação), miniatura assíncrona ao sair de vista, teto de
+  vivas/aquecidas, estados carregando/erro.
+- **Trilhas e curadoria**: trilhas em curva com conector arrastável e
+  duplo clique remove, copiar trilha como Markdown, salvar a pesquisa
+  como nota em `Web/`, minimapa clicável, busca por título/URL/nota,
+  tidy de trilhas, organizar em grade, zonas que carregam contidos,
+  encaixe (snap) nas bordas/centros com linhas-guia, link já aberto pula
+  para o quadro existente, fechar pai reparenta para o avô. A lista de
+  canvases salvos na interface, a grade, a comparação e as notas por
+  página/canvas chegaram no redesenho acima. Fora ainda: foco dividido em
+  dois, recorte de texto via JS na página e realce do link clicado na
+  página de origem (o pulso no quadro de origem cobre o essencial).
 
 ## Decisões
 
@@ -82,9 +115,10 @@ O que está no código:
   boot nem ao reabrir: quadro invisível é dormente.
 - **Arquivo**: um JSON por canvas em `.anima/ateliet/webcanvas/<nome>.json`
   (schema 1; campos desconhecidos preservados; corrompido abre vazio sem
-  tocar no arquivo; versão futura é erro legível). A aba entra na sessão
-  de sempre como `webcanvas:<nome>`, no molde de `leitor:estante`.
-  Conteúdo é o canvas; sessão é só quais abas estavam abertas.
+  tocar no arquivo; versão futura é erro legível). O canvas **não** entra
+  mais na sessão como aba; a sessão guarda só as abas de nota reais. Se
+  uma sessão antiga tiver `webcanvas:<nome>`, o restore abre o modo nesse
+  canvas e regrava a sessão sem a aba falsa.
 - **Linux/Windows**: canvas, quadros, trilhas, zonas e persistência
   funcionam; o corpo mostra domínio/título/miniatura quando houver e o
   botão "fora" abre no navegador do sistema. A barra avisa "página viva
@@ -106,15 +140,14 @@ O que está no código:
   (50, `Cmd+Shift+T` ou botão reabre). **Origem**: pulso breve no pai e
   trilha destacada quando pai ou filho está selecionado.
 - **Atalhos**: comandos na paleta (`webcanvas: abrir ou criar`,
-  `webcanvas: novo quadro`, `webcanvas: arrumar`, `webcanvas: buscar`,
+  `webcanvas: arrumar as trilhas`, `webcanvas: buscar no canvas`,
   `webcanvas: copiar trilha como markdown`, `webcanvas: reabrir quadro
-  fechado`), todos remapeáveis pelo `hotkeys.json` pelos ids
-  `webcanvas:*`. Sem atalho padrão novo além dos internos da aba
-  (`Espaço` foco, `Cmd+F` busca na aba, `Shift+1` enquadrar, `+`/`-`
-  zoom, `Delete` fecha quadro, `Cmd+Shift+T` reabre) — nenhum colide com
-  os globais porque só valem com a aba ativa e sem campo de texto.
-  `Cmd+F` na aba busca no canvas em vez de na nota: é o comportamento
-  esperado de quem está no canvas, registrado aqui.
+  fechado`), remapeáveis pelo `hotkeys.json` pelos ids `webcanvas:*`.
+  Dentro do modo: `⌘L`/`⌘F` omnibox, `⌘1/2/3` mapa/grade/comparar,
+  `Espaço` foco, `Esc` volta do foco/limpa seleção, `⇧1` enquadrar,
+  `+`/`-`/`0` zoom, `Delete` fecha página selecionada, `⌘⇧T` reabre
+  fechada; o botão de ajuda lista os gestos. Os atalhos globais de nota
+  não disparam no modo (com campo de texto focado, nem os do estúdio).
 
 ## Limites respeitados
 

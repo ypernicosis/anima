@@ -1,6 +1,9 @@
-//! The project document (`.tcena`, JSON): shot (camera, sun, sky), look (haze + grade) and the
-//! scene description (generators + imported `.tmodel` models). Field names and defaults follow the
-//! cinematic-city kit's `shot.json` and `look.json`, so a study of the kit carries over unchanged.
+//! The city/scenario project document (`.tcidade`, JSON): shot (camera, sun, sky), look (haze + grade)
+//! and the scene description (generators + imported `.tmodel` models). Field names and defaults
+//! follow the cinematic-city kit's `shot.json` and `look.json`, so a study of the kit carries over
+//! unchanged. `.tcena` belongs exclusively to the 3D engine's native scenes (`anima.cena`); older
+//! city projects stored as `.tcena` with `format: "techne.tcena"` are still read and migrate to the
+//! `.tcidade` format automatically.
 //!
 //! Compatibility with the official kit repository (`0xGoldTooth/cinematic-city-blender`, MIT):
 //! [`Project::from_kit`], [`Project::apply_kit`] and [`Project::save_kit`] read and write the
@@ -14,8 +17,13 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub const FORMAT: &str = "techne.tcena";
-pub const EXT: &str = "tcena";
+/// Formato atual do projeto de cidade/cenário. O antigo `"techne.tcena"` é aceito
+/// na leitura e normalizado para este valor (a extensão `.tcena` é exclusiva das
+/// cenas nativas da engine 3D, `anima.cena`).
+pub const FORMAT: &str = "techne.tcidade";
+pub const FORMAT_LEGACY: &str = "techne.tcena";
+pub const EXT: &str = "tcidade";
+pub const EXT_LEGACY: &str = "tcena";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -425,10 +433,52 @@ fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
 }
 
 impl Project {
+    /// Lê um projeto `.tcidade` (ou um antigo `.tcena` de cidade com
+    /// `format: "techne.tcena"` / vazio). O campo `format` é normalizado para
+    /// [`FORMAT`] em memória; o próximo `save` grava o formato/extensão novos.
+    /// Um `.tcena` de cena da engine (`anima.cena`) ou um arquivo texto novo do
+    /// motor não é confundido com projeto de cidade/cenário.
     pub fn load(path: &Path) -> Result<Project, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{e}"))?;
-        let mut p: Project = serde_json::from_str(&text).map_err(|e| format!("{e}"))?;
-        if p.format.is_empty() {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("não consegui ler {}: {e}", path.display()))?;
+        let trimmed = text.trim_start();
+        if trimmed.starts_with('[') {
+            return Err(format!(
+                "{}: este arquivo é uma cena/recurso nativo da engine 3D, não um projeto de cidade/cenário (.tcidade)",
+                path.display()
+            ));
+        }
+        let value: Value = serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "{}: projeto de cidade/cenário inválido: {e}",
+                path.display()
+            )
+        })?;
+        let obj = value.as_object().ok_or_else(|| {
+            format!(
+                "{}: projeto de cidade/cenário deve ser um objeto JSON",
+                path.display()
+            )
+        })?;
+        let format = obj
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if format == "anima.cena" || format.starts_with("anima.") {
+            return Err(format!(
+                "{}: este .tcena é uma cena da engine 3D ({}), não um projeto de cidade/cenário (.tcidade)",
+                path.display(),
+                format
+            ));
+        }
+        let mut p: Project = serde_json::from_value(value).map_err(|e| {
+            format!(
+                "{}: projeto de cidade/cenário inválido: {e}",
+                path.display()
+            )
+        })?;
+        if p.format.is_empty() || p.format == FORMAT_LEGACY || p.format == "techne.tfilme" {
             p.format = FORMAT.into();
         }
         if p.meta.is_null() {
@@ -436,11 +486,34 @@ impl Project {
         }
         Ok(p)
     }
+
+    /// Migra um arquivo antigo no disco: se `path` ainda tem extensão `.tcena`
+    /// (formato antigo de cidade), grava o irmão `.tcidade` no formato atual
+    /// sem apagar o original e devolve o novo caminho. Se já é `.tcidade` (ou
+    /// outra extensão), apenas devolve `path`.
+    pub fn migrate_legacy_path(path: &Path) -> Result<PathBuf, String> {
+        let is_legacy_ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case(EXT_LEGACY));
+        if !is_legacy_ext {
+            return Ok(path.to_path_buf());
+        }
+        let p = Project::load(path)?;
+        let target = path.with_extension(EXT);
+        if target != path {
+            p.save(&target)?;
+        }
+        Ok(target)
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let mut clean = self.clone();
+        clean.format = FORMAT.into();
+        let text = serde_json::to_string_pretty(&clean).map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| e.to_string())
     }
 
@@ -739,25 +812,27 @@ mod tests {
     }
 
     #[test]
-    fn tcena_antigo_sem_meta_carrega_e_salva_meta_quando_nao_vazio() {
+    fn tcidade_antigo_sem_meta_carrega_e_salva_meta_quando_nao_vazio() {
         let old = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("exemplos")
-            .join("quarteirao.tcena");
+            .join("quarteirao.tcidade");
         let p = Project::load(&old).unwrap();
+        assert_eq!(p.format, FORMAT);
         assert_eq!(p.meta, json!({}));
         assert!(approx(p.shot.lens, 32.0, 1e-4));
         assert_eq!(p.scene.objects.len(), 1);
 
-        let dir = tmp_dir("tcena_meta");
-        let plain = dir.join("plain.tcena");
+        let dir = tmp_dir("tcidade_meta");
+        let plain = dir.join("plain.tcidade");
         Project::default().save(&plain).unwrap();
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(&plain).unwrap()).unwrap();
+        assert_eq!(raw["format"], FORMAT);
         assert!(raw.get("meta").is_none(), "meta vazio não precisa aparecer");
         assert_eq!(Project::load(&plain).unwrap().meta, json!({}));
 
         let mut with_meta = Project::default();
         with_meta.meta = json!({"kit": {"shot": {"solve": ""}}, "outro": [1, 2]});
-        let path = dir.join("meta.tcena");
+        let path = dir.join("meta.tcidade");
         with_meta.save(&path).unwrap();
         let raw2: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw2["meta"], with_meta.meta);
@@ -767,10 +842,65 @@ mod tests {
     }
 
     #[test]
+    fn projeto_antigo_tcena_migra_pelo_campo_format_e_nao_confunde_com_cena_do_motor() {
+        let dir = tmp_dir("tcidade_legado");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = Project::default();
+        old.format = FORMAT_LEGACY.into();
+        old.name = "cidade antiga".into();
+        old.scene.objects = vec![SceneEntry {
+            name: "quarteirao".into(),
+            generator: Some("quarteirao".into()),
+            model: None,
+            seed: 7,
+            location: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0; 3],
+            visible: true,
+            params: Value::Null,
+        }];
+        let legacy = dir.join("cidade_antiga.tcena");
+        std::fs::write(&legacy, serde_json::to_string_pretty(&old).unwrap()).unwrap();
+        let loaded = Project::load(&legacy).unwrap();
+        assert_eq!(loaded.format, FORMAT);
+        assert_eq!(loaded.name, "cidade antiga");
+        assert_eq!(loaded.scene.objects.len(), 1);
+
+        // O save do projeto migrado usa o formato novo; o caminho .tcidade é o
+        // destino natural (a migração de arquivo preserva o original).
+        let new_path = Project::migrate_legacy_path(&legacy).unwrap();
+        assert_eq!(new_path, dir.join("cidade_antiga.tcidade"));
+        assert!(legacy.is_file(), "o arquivo antigo é preservado");
+        assert!(new_path.is_file());
+        let raw: Value =
+            serde_json::from_str(&std::fs::read_to_string(&new_path).unwrap()).unwrap();
+        assert_eq!(raw["format"], FORMAT);
+        assert_eq!(Project::load(&new_path).unwrap().name, "cidade antiga");
+
+        // Uma cena nativa do motor no mesmo .tcena não é aceita como projeto de cidade/cenário.
+        let motor_scene = dir.join("motor.tcena");
+        std::fs::write(
+            &motor_scene,
+            r#"{"format":"anima.cena","version":1,"name":"x","nodes":[]}"#,
+        )
+        .unwrap();
+        let err = Project::load(&motor_scene).unwrap_err();
+        assert!(
+            err.contains("engine 3D") || err.contains("anima.cena"),
+            "{err}"
+        );
+        let native_text = dir.join("motor_texto.tcena");
+        std::fs::write(&native_text, "[tcena format=2]\n").unwrap();
+        let err = Project::load(&native_text).unwrap_err();
+        assert!(err.contains("engine 3D"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn exemplo_cidade_viva_carrega_com_os_geradores_novos() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("exemplos")
-            .join("cidade_viva.tcena");
+            .join("cidade_viva.tcidade");
         let p = Project::load(&path).unwrap();
         assert_eq!(p.meta, json!({}));
         let gens: Vec<&str> = p

@@ -325,7 +325,10 @@ Módulos e pontos de entrada:
   ausentes são registrados em `missing` e não são copiados. Scripts são
   apenas copiados, não executados. O bundle é a pasta v2 da engine 3D; não
   recria o runner 2D antigo.
-- **`.tcena`**: aqui é o formato de cena da engine 3D (`anima.cena`), distinto
-  do `.tcena` de filme (`techne.tcena`) da crate `cinematica`.
+- **`.tcena`**: é exclusivo da cena da engine 3D (`anima.cena`). A ferramenta
+  de construção de cidade/cenários (crate `cinematica`) usa `.tcidade`
+  (`techne.tcidade`); um `.tcena` antigo com `format: "techne.tcena"` é lido e
+  migrado ao salvar, e `Cena::load` o recusa com erro claro apontando
+  `.tcidade`.
 - **Câmera de nó**: usa a transformação de mundo do nó (translação e rotação
   dos pais são compostas até a raiz).

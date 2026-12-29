@@ -88,6 +88,264 @@ fn gerber_color(kind: &str) -> Color32 {
     }
 }
 
+// ── grade, ímã e constantes de interação ────────────────────────────────────
+/// Visual grid and snap step on the board (documented in PCB.md/status bar).
+const BOARD_GRID: f32 = 1.25;
+/// Fine snap when Shift is held during a board drag.
+const BOARD_FINE_GRID: f32 = 0.25;
+/// Grid step of the schematic wires/labels/components.
+const SCH_GRID: f32 = 2.5;
+/// Screen radius (px) of the schematic pin magnet.
+const PIN_SNAP_PX: f32 = 8.0;
+/// Palette result cap (after ranking, never before).
+const PALETTE_LIMIT: usize = 40;
+
+fn snap_step(v: f32, step: f32) -> f32 {
+    (v / step).round() * step
+}
+
+fn board_snap(v: f32, fine: bool) -> f32 {
+    snap_step(v, if fine { BOARD_FINE_GRID } else { BOARD_GRID })
+}
+
+fn clamp_inspector_w(w: f32) -> f32 {
+    w.clamp(260.0, 420.0)
+}
+
+// ── teclado: dispatcher puro e Esc em dois estágios ─────────────────────────
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PcbKey {
+    Cancel,
+    Palette,
+    Preview,
+    Undo,
+    Redo,
+    Save,
+    Sync,
+    Library,
+    SimToggle,
+    ChecksToggle,
+    ToggleInspector,
+}
+
+/// Pure global-key classifier (no egui state): text/popup guards are applied
+/// by the caller before consulting it. `⌘` on macOS and Ctrl elsewhere both
+/// map to `mods.command || mods.ctrl`.
+fn pcb_key_action(key: egui::Key, mods: egui::Modifiers, stage: PlacaView) -> Option<PcbKey> {
+    let cmd = mods.command || mods.ctrl;
+    let plain = !(mods.command || mods.ctrl || mods.alt || mods.shift);
+    match key {
+        egui::Key::P if cmd && mods.shift && !mods.alt => Some(PcbKey::Preview),
+        egui::Key::K | egui::Key::P if cmd && !mods.shift && !mods.alt => Some(PcbKey::Palette),
+        egui::Key::Z if cmd && mods.shift => Some(PcbKey::Redo),
+        egui::Key::Z if cmd && !mods.shift => Some(PcbKey::Undo),
+        egui::Key::S if cmd && !mods.shift && !mods.alt => Some(PcbKey::Save),
+        egui::Key::Backslash if cmd && !mods.shift && !mods.alt => Some(PcbKey::ToggleInspector),
+        egui::Key::F8 if plain => Some(PcbKey::Sync),
+        egui::Key::B if plain => Some(PcbKey::Library),
+        egui::Key::F6 if plain && stage == PlacaView::Esquema => Some(PcbKey::SimToggle),
+        egui::Key::C if mods.alt && !mods.command && !mods.ctrl && !mods.shift => {
+            Some(PcbKey::ChecksToggle)
+        }
+        egui::Key::Escape if plain => Some(PcbKey::Cancel),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscAction {
+    CancelRoute,
+    CancelWire,
+    DisarmFootprint,
+    ToolToSelect,
+    ClearSelection,
+    ClearFinding,
+    CloseSim,
+    CloseLibrary,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct EscState {
+    route_active: bool,
+    wire_active: bool,
+    arm_fp: bool,
+    stage_tool_active: bool,
+    selection: bool,
+    finding: bool,
+    sim_open: bool,
+    library_open: bool,
+}
+
+/// Two-stage Esc precedence: gesture → tool/arm → selection → finding → drawers.
+/// Library only closes when the stage has nothing left to cancel.
+fn pcb_esc_action(s: &EscState) -> EscAction {
+    if s.route_active {
+        EscAction::CancelRoute
+    } else if s.wire_active {
+        EscAction::CancelWire
+    } else if s.arm_fp {
+        EscAction::DisarmFootprint
+    } else if s.stage_tool_active {
+        EscAction::ToolToSelect
+    } else if s.selection {
+        EscAction::ClearSelection
+    } else if s.finding {
+        EscAction::ClearFinding
+    } else if s.sim_open {
+        EscAction::CloseSim
+    } else if s.library_open {
+        EscAction::CloseLibrary
+    } else {
+        EscAction::None
+    }
+}
+
+/// Responsive sheet size: desired size clamped to the viewport with a 16 px
+/// margin (never larger than the screen; keeps a minimal legible size).
+fn sheet_rect(screen: Rect, desired: [f32; 2], min: [f32; 2]) -> [f32; 2] {
+    let margin = 16.0_f32;
+    let max_w = (screen.width() - margin * 2.0).max(120.0);
+    let max_h = (screen.height() - margin * 2.0).max(120.0);
+    let w = desired[0]
+        .min(max_w)
+        .max(min[0].min(max_w).min(screen.width()));
+    let h = desired[1]
+        .min(max_h)
+        .max(min[1].min(max_h).min(screen.height()));
+    [w, h]
+}
+
+fn sheet_size(ctx: &egui::Context, desired_w: f32, desired_h: f32) -> [f32; 2] {
+    sheet_rect(ctx.content_rect(), [desired_w, desired_h], [300.0, 220.0])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PinSnap {
+    x: f32,
+    y: f32,
+    pin: u8,
+    comp: usize,
+    dist: f32,
+}
+
+/// Nearest schematic pin in screen space (priority target for wire/label/place).
+/// `tol_world = PIN_SNAP_PX / scale`; returns the exact pin coordinate.
+fn pin_snap(s: &Schematic, x: f32, y: f32, tol_world: f32) -> Option<PinSnap> {
+    let mut best: Option<PinSnap> = None;
+    for (ci, c) in s.comps.iter().enumerate() {
+        for (pin, px, py) in c.pins() {
+            let d = dist2((x, y), (px, py));
+            if d <= tol_world && best.is_none_or(|b| d < b.dist) {
+                best = Some(PinSnap {
+                    x: px,
+                    y: py,
+                    pin,
+                    comp: ci,
+                    dist: d,
+                });
+            }
+        }
+    }
+    best
+}
+
+/// Schematic snap: grid 2.5 mm, overridden by a pin within `PIN_SNAP_PX`
+/// screen pixels (Shift disables the magnet and keeps the plain grid).
+fn snap_sch_point(
+    s: &Schematic,
+    wx: f32,
+    wy: f32,
+    scale: f32,
+    ignore_magnet: bool,
+) -> ((f32, f32), Option<PinSnap>) {
+    let grid = (snap_step(wx, SCH_GRID), snap_step(wy, SCH_GRID));
+    if ignore_magnet || scale <= 0.0 {
+        return (grid, None);
+    }
+    match pin_snap(s, wx, wy, PIN_SNAP_PX / scale) {
+        Some(pin) => ((pin.x, pin.y), Some(pin)),
+        None => (grid, None),
+    }
+}
+
+/// Stage body layout: rail, canvas and inspector (collapsed when `side_w == 0`).
+fn stage_rects(full: Rect, status_h: f32, side_w: f32) -> (Rect, Rect, Rect, Rect) {
+    let body = Rect::from_min_max(
+        full.min,
+        egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
+    );
+    let rail_w = 40.0;
+    let rail = Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
+    let side_w = side_w.clamp(0.0, (body.width() - rail_w - 120.0).max(0.0));
+    let side_split = body.max.x - side_w;
+    let side = Rect::from_min_max(egui::pos2(side_split, body.min.y), body.max);
+    let canvas = Rect::from_min_max(
+        egui::pos2(rail.max.x + 4.0, body.min.y),
+        egui::pos2(
+            (side_split - if side_w > 0.0 { 6.0 } else { 4.0 }).max(rail.max.x + 40.0),
+            body.max.y,
+        ),
+    );
+    (body, rail, canvas, side)
+}
+
+/// Inline feedback slot shared by all sheets/drawers.
+fn sheet_feedback(ui: &mut egui::Ui, msg: Option<&(String, bool)>, p: Palette) {
+    if let Some((text, is_error)) = msg {
+        if text.trim().is_empty() {
+            return;
+        }
+        let color = if *is_error { p.error } else { ui_ok(p) };
+        egui::Frame::new()
+            .fill(p.bg_secondary)
+            .stroke(Stroke::new(1.0_f32, color))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{} {text}", if *is_error { "!" } else { "✓" }))
+                        .size(10.5)
+                        .color(color),
+                );
+            });
+    }
+}
+
+/// Output file list of a fab package (12 fab_files + manifest + FABRICACAO.md).
+fn fab_file_list(pcb: &Pcb, slug: &str) -> Vec<String> {
+    let mut files: Vec<String> = fab::fab_files(pcb, slug)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    files.push("manifest.json".into());
+    files.push("FABRICACAO.md".into());
+    files
+}
+
+fn fab_output_description(pcb: &Pcb, slug: &str) -> String {
+    let files = fab_file_list(pcb, slug);
+    format!(
+        "pasta: Dev/fabricacao/{slug}/ — {} arquivos: Gerber X2 F.Cu, B.Cu, F.Mask, B.Mask, F.SilkS, B.SilkS, Edge.Cuts · Excellon furos.drl · .kicad_pcb · .svg · bom.csv · posicao.csv · manifest.json · FABRICACAO.md",
+        files.len()
+    )
+}
+
+/// Whether the Gerber package on disk matches the current board bytes.
+fn package_matches_pcb(root: &Path, pcb: &Pcb, slug: &str) -> bool {
+    let dir = root.join("Dev/fabricacao").join(slug);
+    let files = fab::fab_files(pcb, slug);
+    let mut any = false;
+    for (name, bytes) in files {
+        let path = dir.join(&name);
+        match std::fs::read(&path) {
+            Ok(old) if old == bytes => any = true,
+            _ => return false,
+        }
+    }
+    any
+}
+
 // ── câmera dos canvases ─────────────────────────────────────────────────────
 fn fit_scale(rect: Rect, world_w: f32, world_h: f32, zoom: f32) -> f32 {
     (rect.width() / world_w.max(1.0)).min(rect.height() / world_h.max(1.0)) * 0.9 * zoom
@@ -165,10 +423,17 @@ fn rot_xy(x: f32, y: f32, deg: f32) -> (f32, f32) {
 }
 
 fn sch_hit_comp(s: &Schematic, x: f32, y: f32) -> Option<usize> {
+    sch_hit_comp_tol(s, x, y, 9.0)
+}
+
+fn sch_hit_comp_tol(s: &Schematic, x: f32, y: f32, tol: f32) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for (i, c) in s.comps.iter().enumerate() {
-        let d = dist2((c.x, c.y), (x, y));
-        if d < 9.0 && best.is_none_or(|(bd, _)| d < bd) {
+        let mut d = dist2((c.x, c.y), (x, y));
+        for (_, px, py) in c.pins() {
+            d = d.min(dist2((px, py), (x, y)));
+        }
+        if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, i));
         }
     }
@@ -176,10 +441,14 @@ fn sch_hit_comp(s: &Schematic, x: f32, y: f32) -> Option<usize> {
 }
 
 fn sch_hit_label(s: &Schematic, x: f32, y: f32) -> Option<usize> {
+    sch_hit_label_tol(s, x, y, 5.0)
+}
+
+fn sch_hit_label_tol(s: &Schematic, x: f32, y: f32, tol: f32) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for (i, l) in s.labels.iter().enumerate() {
         let d = dist2((l.x, l.y), (x, y));
-        if d < 5.0 && best.is_none_or(|(bd, _)| d < bd) {
+        if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, i));
         }
     }
@@ -424,16 +693,7 @@ impl Dev {
             }
             _ => {}
         }
-        let modal = self.pcb_palette_open
-            || self.sync_preview.is_some()
-            || self.import_preview.is_some()
-            || self.new_project_open
-            || self.fab_open
-            || self.gerber_open
-            || self.external_change.is_some()
-            || self.part_editor.is_some()
-            || self.history_open
-            || self.pcb_preview.is_open();
+        let modal = self.pcb_modal_open();
         if !self.library_open {
             self.library_focus = false;
         }
@@ -471,104 +731,191 @@ impl Dev {
             self.palette_window(ui.ctx(), root, p);
         }
         if self.pcb_preview.is_open() {
-            let board_text = techne_core::eda::kicad::export_pcb(&self.pcb);
+            let board_text = self.preview_board_text();
             self.pcb_preview.ui(ui.ctx(), p, &board_text);
+        }
+        // Flush deferred preferences when leaving the area or losing focus.
+        if self.prefs_dirty && ui.ctx().memory(|m| m.focused().is_none()) {
+            self.flush_pcb_prefs(root, false);
         }
     }
 
+    /// S-expression for the preview, cached by `pcb_rev`.
+    pub(crate) fn preview_board_text(&mut self) -> String {
+        if self.preview_text_rev != self.pcb_rev {
+            self.preview_text = techne_core::eda::kicad::export_pcb(&self.pcb);
+            self.preview_text_rev = self.pcb_rev;
+        }
+        self.preview_text.clone()
+    }
+
     fn handle_pcb_keys(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
-        let text = ui.ctx().egui_wants_keyboard_input();
-        let popup = ui.ctx().any_popup_open();
-        if text || popup {
-            return;
-        }
-        if ui
-            .ctx()
-            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            if self.library_open {
-                self.library_open = false;
-            }
-        }
-        let mut open_palette = false;
-        let mut open_preview = false;
-        let mut undo = false;
-        let mut redo = false;
-        let mut save = false;
-        let mut sync = false;
-        let mut library = false;
-        let mut sim_toggle = false;
-        let mut checks_toggle = false;
-        ui.ctx().input_mut(|i| {
-            let cmd = egui::Modifiers::COMMAND;
-            let ctrl = egui::Modifiers {
-                ctrl: true,
-                ..Default::default()
-            };
-            let shift_cmd = egui::Modifiers {
-                command: true,
-                shift: true,
-                ..Default::default()
-            };
-            let shift_ctrl = egui::Modifiers {
-                ctrl: true,
-                shift: true,
-                ..Default::default()
-            };
-            open_preview =
-                i.consume_key(shift_cmd, egui::Key::P) || i.consume_key(shift_ctrl, egui::Key::P);
-            let palette = !open_preview
-                && (i.consume_key(cmd, egui::Key::K)
-                    || i.consume_key(ctrl, egui::Key::K)
-                    || i.consume_key(cmd, egui::Key::P)
-                    || i.consume_key(ctrl, egui::Key::P));
-            if palette {
-                open_palette = true;
-            }
-            let shift_z =
-                i.consume_key(shift_cmd, egui::Key::Z) || i.consume_key(shift_ctrl, egui::Key::Z);
-            if shift_z {
-                redo = true;
-            } else {
-                undo = i.consume_key(cmd, egui::Key::Z) || i.consume_key(ctrl, egui::Key::Z);
-            }
-            save = i.consume_key(cmd, egui::Key::S) || i.consume_key(ctrl, egui::Key::S);
-            sync = i.consume_key(egui::Modifiers::NONE, egui::Key::F8);
-            library = i.consume_key(egui::Modifiers::NONE, egui::Key::B);
-            sim_toggle = i.consume_key(egui::Modifiers::NONE, egui::Key::F6);
-            checks_toggle = i.consume_key(egui::Modifiers::ALT, egui::Key::C);
-            if i.key_pressed(egui::Key::Escape) {
-                open_palette = false;
-            }
-        });
+        // Palette/sheets have their own key routing and focus.
         if self.pcb_palette_open {
             return;
         }
-        if open_preview {
-            self.open_pcb_preview();
-            ui.ctx().request_repaint();
-        } else if open_palette {
-            self.open_pcb_palette();
-        } else if redo {
-            self.redo_pcb(root);
-        } else if undo {
-            self.undo_pcb(root);
-        } else if save {
-            if self.pcb_save_now(root) {
-                self.status = Some("Techne EDA salvo.".into());
+        let text = ui.ctx().egui_wants_keyboard_input();
+        let popup = ui.ctx().any_popup_open();
+        let ime_active = ui
+            .ctx()
+            .input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))));
+        if text || popup || ime_active {
+            return;
+        }
+        let stage = if self.split_open {
+            PlacaView::Placa
+        } else {
+            self.placa_view.stage()
+        };
+        let mut actions: Vec<PcbKey> = Vec::new();
+        ui.ctx().input_mut(|i| {
+            let events = i.events.clone();
+            for ev in events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = ev
+                {
+                    if let Some(act) = pcb_key_action(key, modifiers, stage) {
+                        if i.consume_key(modifiers, key) {
+                            actions.push(act);
+                        }
+                    }
+                }
             }
-        } else if sync {
-            self.open_sync();
-        } else if library {
-            self.library_open = !self.library_open;
-        } else if sim_toggle && self.placa_view.stage() == PlacaView::Esquema {
-            self.sim_open = !self.sim_open;
-            self.sim_derived = None;
-        } else if checks_toggle {
-            self.inspector_tab = 3;
-            self.recompute_checks();
+        });
+        for act in actions {
+            match act {
+                PcbKey::Cancel => self.pcb_cancel_esc(ui.ctx()),
+                PcbKey::Palette => self.open_pcb_palette(),
+                PcbKey::Preview => {
+                    self.open_pcb_preview();
+                    ui.ctx().request_repaint();
+                }
+                PcbKey::Redo => {
+                    self.redo_pcb(root);
+                }
+                PcbKey::Undo => {
+                    self.undo_pcb(root);
+                }
+                PcbKey::Save => {
+                    if self.pcb_save_now(root) {
+                        self.status = Some("Techne EDA salvo.".into());
+                    }
+                }
+                PcbKey::Sync => self.open_sync(),
+                PcbKey::Library => {
+                    self.library_open = !self.library_open;
+                    if !self.library_open {
+                        self.library_focus = false;
+                    }
+                }
+                PcbKey::SimToggle if stage == PlacaView::Esquema => {
+                    self.sim_open = !self.sim_open;
+                    self.sim_derived = None;
+                }
+                PcbKey::ChecksToggle => {
+                    self.inspector_open = true;
+                    self.inspector_tab = if self.inspector_tab == 3 { 0 } else { 3 };
+                    if self.inspector_tab == 3 {
+                        self.recompute_checks();
+                    }
+                    self.mark_prefs_dirty();
+                }
+                PcbKey::ToggleInspector => {
+                    self.inspector_open = !self.inspector_open;
+                    self.mark_prefs_dirty();
+                }
+                PcbKey::SimToggle => {}
+            }
         }
         let _ = p;
+    }
+
+    fn pcb_esc_state(&self) -> EscState {
+        let stage = self.placa_view.stage();
+        let sch_sel = self.sel_comp.is_some() || self.sel_label.is_some();
+        let board_sel = self.sel_fp.is_some()
+            || self.sel_pad.is_some()
+            || self.sel_track.is_some()
+            || self.sel_via.is_some()
+            || self.sel_net.is_some()
+            || self.montagem_sel.is_some();
+        let selection = match stage {
+            PlacaView::Esquema => sch_sel,
+            PlacaView::Montagem => board_sel || self.montagem_sel.is_some(),
+            _ => board_sel,
+        };
+        EscState {
+            route_active: self.route_start.is_some(),
+            wire_active: self.wire_start.is_some(),
+            arm_fp: self.arm_fp.is_some(),
+            stage_tool_active: match stage {
+                PlacaView::Esquema => self.sch_tool != SchTool::Select,
+                PlacaView::Placa => self.pcb_tool != PcbTool::Select,
+                _ => false,
+            },
+            selection,
+            finding: self.finding_marker.is_some(),
+            sim_open: self.sim_open,
+            library_open: self.library_open,
+        }
+    }
+
+    fn pcb_cancel_esc(&mut self, ctx: &egui::Context) {
+        match pcb_esc_action(&self.pcb_esc_state()) {
+            EscAction::CancelRoute => {
+                if let Some(base) = self.route_base.take() {
+                    self.restore_snap(*base);
+                }
+                self.route_start = None;
+                self.route_net.clear();
+                self.recompute_checks();
+                self.status = Some("rota cancelada.".into());
+            }
+            EscAction::CancelWire => {
+                if let Some(base) = self.wire_base.take() {
+                    self.restore_snap(*base);
+                }
+                self.wire_start = None;
+                self.recompute_checks();
+                self.status = Some("fio cancelado.".into());
+            }
+            EscAction::DisarmFootprint => {
+                self.arm_fp = None;
+                self.status = Some("colocação de pegada cancelada.".into());
+            }
+            EscAction::ToolToSelect => {
+                self.sch_tool = SchTool::Select;
+                self.pcb_tool = PcbTool::Select;
+                self.wire_start = None;
+                self.wire_base = None;
+                self.route_start = None;
+                self.route_base = None;
+                self.arm_fp = None;
+            }
+            EscAction::ClearSelection => {
+                self.clear_pcb_selection();
+                self.finding_marker = None;
+                self.click_pick = None;
+            }
+            EscAction::ClearFinding => {
+                self.finding_marker = None;
+                self.click_pick = None;
+            }
+            EscAction::CloseSim => {
+                self.sim_open = false;
+                self.status = Some("simulação fechada.".into());
+            }
+            EscAction::CloseLibrary => {
+                self.library_open = false;
+                self.library_focus = false;
+            }
+            EscAction::None => {}
+        }
+        ctx.request_repaint();
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
@@ -596,19 +943,16 @@ impl Dev {
         let mut toggle_sim = false;
         let mut toggle_split = false;
 
-        let (errs, warns) = {
-            let erc = CheckSummary::from_errors(&self.erc_report.violations);
-            let drc = CheckSummary::from_errors(&self.drc_report.violations);
-            let parity = CheckSummary::from_errors(&self.parity_report.violations);
-            (
-                erc.errors + drc.errors + parity.errors,
-                erc.warnings + drc.warnings + parity.warnings,
-            )
-        };
-        let open_connections = self.drc_report.count("conexoes_abertas");
         let checks_stale = self.checks_stale || self.pcb_check_due.is_some();
-        let has_parts = !self.pcb.footprints.is_empty();
-        let clean = errs == 0 && open_connections == 0 && !checks_stale && has_parts;
+        let health = board_drc::board_health(
+            &self.pcb,
+            &self.erc_report,
+            &self.drc_report,
+            &self.parity_report,
+            checks_stale,
+            self.sch_dirty,
+        );
+        let clean = health.clean();
         let dirty = self.pcb_dirty;
         let saved = self.pcb_saved_at.clone();
         let save_error = self.pcb_save_error.clone();
@@ -776,30 +1120,20 @@ impl Dev {
                 }
                 let (find_label, glyph) = if self.pcb_check_due.is_some() {
                     ("verificando…".to_string(), icons::REFRESH_CW)
-                } else if checks_stale {
-                    ("verificação desatualizada".to_string(), icons::REFRESH_CW)
-                } else if errs > 0 {
-                    (
-                        format!(
-                            "{errs} erro{} · {warns} aviso{}",
-                            if errs == 1 { "" } else { "s" },
-                            if warns == 1 { "" } else { "s" }
-                        ),
-                        icons::TRIANGLE_ALERT,
-                    )
-                } else if warns > 0 {
-                    (
-                        format!(
-                            "0 erros · {warns} aviso{}",
-                            if warns == 1 { "" } else { "s" }
-                        ),
-                        icons::TRIANGLE_ALERT,
-                    )
+                } else if health.stale {
+                    (health.chip_label(), icons::REFRESH_CW)
+                } else if health.errors > 0 {
+                    (health.chip_label(), icons::TRIANGLE_ALERT)
+                } else if health.warnings > 0 {
+                    (health.chip_label(), icons::TRIANGLE_ALERT)
                 } else {
-                    ("sem problemas".to_string(), icons::CHECK)
+                    (health.chip_label(), icons::CHECK)
                 };
                 if kit::chip(ui, Some(glyph), &find_label, inspector_tab == 3, p)
-                    .on_hover_text("abre a aba verificação: erros, avisos e exclusões")
+                    .on_hover_text(format!(
+                        "abre a aba verificação: {} erro(s), {} aviso(s), {} conexão(ões) aberta(s) (regra DRC)",
+                        health.errors, health.warnings, health.open_connections
+                    ))
                     .clicked()
                 {
                     click_checks = true;
@@ -831,6 +1165,7 @@ impl Dev {
 
         if open_new {
             self.new_project_open = true;
+            self.sheet_msg = None;
             self.new_name = self.pcb.name.clone();
             self.new_w = format!("{:.0}", self.pcb.width);
             self.new_h = format!("{:.0}", self.pcb.height);
@@ -911,8 +1246,14 @@ impl Dev {
             }
         }
         if open_fab {
+            if self.checks_stale || self.pcb_check_due.is_some() {
+                self.recompute_checks();
+            }
             self.fab_open = true;
             self.fab_report = None;
+            self.sheet_msg = None;
+            self.pcb_preview.fab_status = None;
+            self.pcb_preview.fab_error = None;
         }
         if open_gerber {
             self.open_gerber(root);
@@ -924,6 +1265,7 @@ impl Dev {
         if open_history {
             self.history_open = true;
             self.history_sel = None;
+            self.sheet_msg = None;
         }
         if save_now {
             if self.pcb_save_now(root) {
@@ -969,6 +1311,8 @@ impl Dev {
     /// Abre a pré-visualização real da placa com o estado atual do PCB.
     pub(crate) fn open_pcb_preview(&mut self) {
         let text = techne_core::eda::kicad::export_pcb(&self.pcb);
+        self.preview_text = text.clone();
+        self.preview_text_rev = self.pcb_rev;
         self.pcb_preview
             .open_with_named(&text, 1200, 900, &self.pcb.name);
     }
@@ -986,11 +1330,13 @@ impl Dev {
             self.status = Some(format!("placa em dia ({}){extra}", report.summary()));
             return;
         }
+        self.sheet_msg = None;
         self.sync_preview = Some((next, report));
     }
 
     fn apply_sync(&mut self, root: &Path, next: Pcb, report: SyncReport) {
         self.sync_preview = None;
+        self.sheet_msg = None;
         self.remember_pcb_label("atualizar placa");
         self.pcb = next;
         self.sch_dirty = false;
@@ -1004,10 +1350,13 @@ impl Dev {
         self.status = Some(format!("placa atualizada ({})", report.summary()));
     }
 
+    /// Applies an imported board. On backup failure the sheet stays open with
+    /// an inline error and the parsed board intact for a retry.
     fn apply_import(&mut self, root: &Path, mut pcb: Pcb, report: kicad::ImportReport, file: &str) {
-        self.import_preview = None;
         match self.backup_pcb(root) {
             Ok(backup) => {
+                self.import_preview = None;
+                self.sheet_msg = None;
                 if let Some(rel) = copy_import_original(root, file) {
                     pcb.origin_path = rel;
                 }
@@ -1028,7 +1377,10 @@ impl Dev {
                     report.summary()
                 ));
             }
-            Err(e) => self.status = Some(format!("não consegui fazer backup: {e}")),
+            Err(e) => {
+                self.sheet_msg = Some((format!("não consegui fazer backup: {e}"), true));
+                self.import_preview = Some((pcb, report, file.to_string()));
+            }
         }
     }
 
@@ -1045,12 +1397,19 @@ impl Dev {
                         .unwrap_or_else(|| "importada".into());
                     match kicad::import_pcb(&text, &stem, Some(&f.to_string_lossy())) {
                         Ok((pcb, report)) => {
+                            self.sheet_msg = None;
                             self.import_preview = Some((pcb, report, f.to_string_lossy().into()));
                         }
-                        Err(e) => self.status = Some(format!("importação falhou: {e}")),
+                        Err(e) => {
+                            self.sheet_msg = Some((format!("importação falhou: {e}"), true));
+                            self.status = Some(format!("importação falhou: {e}"));
+                        }
                     }
                 }
-                Err(e) => self.status = Some(format!("não consegui ler o arquivo: {e}")),
+                Err(e) => {
+                    self.sheet_msg = Some((format!("não consegui ler o arquivo: {e}"), true));
+                    self.status = Some(format!("não consegui ler o arquivo: {e}"));
+                }
             }
         }
     }
@@ -1078,9 +1437,15 @@ impl Dev {
         let text = match std::fs::read_to_string(&f) {
             Ok(t) => t,
             Err(e) => {
-                self.status = Some(format!("não consegui ler o arquivo: {e}"));
+                let msg = format!("não consegui ler o arquivo: {e}");
+                self.sheet_msg = Some((msg.clone(), true));
+                self.status = Some(msg);
                 return;
             }
+        };
+        let fail = |dev: &mut Dev, msg: String| {
+            dev.sheet_msg = Some((msg.clone(), true));
+            dev.status = Some(msg);
         };
         match ext.as_str() {
             "kicad_mod" => match kicad::import_mod(&text, &stem) {
@@ -1106,9 +1471,11 @@ impl Dev {
                             })
                             .collect(),
                     };
+                    let before = self.snap();
                     match self.user_library.add_footprint(fp) {
                         Ok(()) => match self.user_library.save(root) {
                             Ok(()) => {
+                                self.push_pcb_snapshot(before, "importar biblioteca");
                                 self.remember_library(&name);
                                 self.save_pcb_prefs(root);
                                 self.pcb_save_now(root);
@@ -1117,23 +1484,26 @@ impl Dev {
                                 } else {
                                     format!(" · {}", m.warnings.join("; "))
                                 };
-                                self.status = Some(format!(
+                                let msg = format!(
                                     "pegada importada: {name} ({} pads){warn}",
                                     m.pads.len()
-                                ));
+                                );
+                                self.sheet_msg = Some((msg.clone(), false));
+                                self.status = Some(msg);
                             }
-                            Err(e) => self.status = Some(e),
+                            Err(e) => fail(self, e),
                         },
-                        Err(e) => self.status = Some(e),
+                        Err(e) => fail(self, e),
                     }
                 }
-                Err(e) => self.status = Some(e),
+                Err(e) => fail(self, e),
             },
             "kicad_sym" => match kicad::import_sym(&text, &stem) {
                 Ok(list) => {
                     let mut added: Vec<String> = Vec::new();
                     let mut skipped: Vec<String> = Vec::new();
                     let mut warnings: Vec<String> = Vec::new();
+                    let before = self.snap();
                     for sym in list {
                         let tags =
                             format!("kicad importada {} {} pinos", sym.reference, sym.pins.len());
@@ -1154,7 +1524,8 @@ impl Dev {
                         }
                     }
                     if added.is_empty() {
-                        self.status = Some(
+                        fail(
+                            self,
                             skipped
                                 .first()
                                 .cloned()
@@ -1164,7 +1535,7 @@ impl Dev {
                     }
                     match self.user_library.save(root) {
                         Ok(()) => {
-                            self.pcb_touch();
+                            self.push_pcb_snapshot(before, "importar biblioteca");
                             self.pcb_save_now(root);
                             let skip = if skipped.is_empty() {
                                 String::new()
@@ -1176,20 +1547,20 @@ impl Dev {
                             } else {
                                 format!(" · {}", warnings.join("; "))
                             };
-                            self.status = Some(format!(
+                            let msg = format!(
                                 "{} símbolo(s) importado(s): {}{skip}{warn}",
                                 added.len(),
                                 added.join(", ")
-                            ));
+                            );
+                            self.sheet_msg = Some((msg.clone(), false));
+                            self.status = Some(msg);
                         }
-                        Err(e) => self.status = Some(e),
+                        Err(e) => fail(self, e),
                     }
                 }
-                Err(e) => self.status = Some(e),
+                Err(e) => fail(self, e),
             },
-            _ => {
-                self.status = Some("arquivo não é .kicad_mod nem .kicad_sym".into());
-            }
+            _ => fail(self, "arquivo não é .kicad_mod nem .kicad_sym".into()),
         }
     }
 
@@ -1282,6 +1653,8 @@ impl Dev {
         }
         let sel = self.history_sel.clone();
         let preview = sel.as_ref().and_then(|f| Dev::load_history(root, f).ok());
+        let msg = self.sheet_msg.clone();
+        let size = sheet_size(ctx, 560.0, 440.0);
         let mut pick: Option<String> = None;
         let mut restore = false;
         let mut close = false;
@@ -1291,7 +1664,7 @@ impl Dev {
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([560.0, 440.0])
+            .fixed_size(size)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -1303,62 +1676,69 @@ impl Dev {
                     egui::RichText::new(
                         "revisões salvas automaticamente em Dev/historico/ (últimas 40)",
                     )
-                    .size(9.5)
+                    .size(10.0)
                     .color(p.muted),
                 );
                 ui.add_space(6.0);
-                if files.is_empty() {
-                    ui.label(
-                        egui::RichText::new(
-                            "nenhuma revisão ainda · edite ou salve o PCB para começar o histórico.",
-                        )
-                        .size(10.5)
-                        .color(p.faint),
-                    );
-                } else {
-                    egui::ScrollArea::vertical()
-                        .id_salt("pcb-history-list")
-                        .max_height(230.0)
-                        .show(ui, |ui| {
-                            for f in &files {
-                                let on = sel.as_deref() == Some(f.as_str());
-                                let label = f.trim_end_matches(".json");
-                                if kit::chip(ui, None, label, on, p).clicked() {
-                                    pick = Some(f.clone());
-                                }
-                            }
-                        });
-                    ui.add_space(6.0);
-                    kit::section(ui, "revisão selecionada", p);
-                    if let Some(doc) = &preview {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} · {} pegadas · {} trilhas · {} vias · {} componentes",
-                                doc.time,
-                                doc.pcb.footprints.len(),
-                                doc.pcb.tracks.len(),
-                                doc.pcb.vias.len(),
-                                doc.schematic.comps.len()
-                            ))
-                            .size(10.0)
-                            .color(p.text),
-                        );
-                        if !doc.label.is_empty() {
+                let body_h = (ui.available_height() - 48.0).max(90.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("pcb-history-body")
+                    .max_height(body_h)
+                    .show(ui, |ui| {
+                        if files.is_empty() {
                             ui.label(
-                                egui::RichText::new(format!("rótulo: {}", doc.label))
-                                    .size(9.5)
-                                    .color(p.faint),
+                                egui::RichText::new(
+                                    "nenhuma revisão ainda · edite ou salve o PCB para começar o histórico.",
+                                )
+                                .size(10.5)
+                                .color(p.faint),
                             );
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("pcb-history-list")
+                                .max_height(160.0)
+                                .show(ui, |ui| {
+                                    for f in &files {
+                                        let on = sel.as_deref() == Some(f.as_str());
+                                        let label = f.trim_end_matches(".json");
+                                        if kit::chip(ui, None, label, on, p).clicked() {
+                                            pick = Some(f.clone());
+                                        }
+                                    }
+                                });
+                            ui.add_space(6.0);
+                            kit::section(ui, "revisão selecionada", p);
+                            if let Some(doc) = &preview {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} · {} pegadas · {} trilhas · {} vias · {} componentes",
+                                        doc.time,
+                                        doc.pcb.footprints.len(),
+                                        doc.pcb.tracks.len(),
+                                        doc.pcb.vias.len(),
+                                        doc.schematic.comps.len()
+                                    ))
+                                    .size(10.0)
+                                    .color(p.text),
+                                );
+                                if !doc.label.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(format!("rótulo: {}", doc.label))
+                                            .size(9.5)
+                                            .color(p.faint),
+                                    );
+                                }
+                            } else if let Some(f) = &sel {
+                                ui.label(
+                                    egui::RichText::new(format!("não consegui ler {f}"))
+                                        .size(9.5)
+                                        .color(p.error),
+                                );
+                            }
                         }
-                    } else if let Some(f) = &sel {
-                        ui.label(
-                            egui::RichText::new(format!("não consegui ler {f}"))
-                                .size(9.5)
-                                .color(p.error),
-                        );
-                    }
-                }
-                ui.add_space(8.0);
+                    });
+                sheet_feedback(ui, msg.as_ref(), p);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let can = preview.is_some() && sel.is_some();
                     let clicked = ui
@@ -1384,14 +1764,17 @@ impl Dev {
         if restore {
             if let Some(f) = sel {
                 if let Err(e) = self.restore_history(root, &f) {
+                    self.sheet_msg = Some((format!("não consegui restaurar: {e}"), true));
                     self.status = Some(format!("não consegui restaurar: {e}"));
                 } else {
                     self.history_open = false;
+                    self.sheet_msg = None;
                 }
             }
         }
         if close {
             self.history_open = false;
+            self.sheet_msg = None;
         }
     }
 
@@ -1441,6 +1824,7 @@ impl Dev {
     /// Validates and stores the editor's part in `Dev/biblioteca.json`.
     fn save_part_editor(&mut self, root: &Path, ed: &PartEditor) -> Result<String, String> {
         let name = ed.name.trim().to_string();
+        let before = self.snap();
         if ed.symbol {
             self.user_library.add_symbol(board_lib::CustomSymbol {
                 name: name.clone(),
@@ -1457,8 +1841,8 @@ impl Dev {
                     pads: ed.pads.clone(),
                 })?;
         }
+        self.push_pcb_snapshot(before, "editar biblioteca");
         self.user_library.save(root)?;
-        self.pcb_touch();
         self.pcb_save_now(root);
         Ok(if ed.symbol {
             format!("símbolo {name} salvo em Dev/biblioteca.json.")
@@ -1483,13 +1867,15 @@ impl Dev {
         } else {
             "nova pegada"
         };
+        let size = sheet_size(ctx, 560.0, 440.0);
         egui::Window::new(title)
             .id(egui::Id::unique("pcb-part-editor"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([560.0, 440.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -1579,7 +1965,7 @@ impl Dev {
                         Sense::hover(),
                     );
                     ui.painter().rect_filled(rect, 4.0, canvas_dark());
-                    draw_symbol(ui.painter(), &comp, rect, 3.0, p.text);
+                    draw_symbol(ui.painter(), &comp, rect, 3.0, canvas_ref());
                 } else {
                     kit::section(ui, "pads", p);
                     egui::ScrollArea::vertical()
@@ -1724,13 +2110,15 @@ impl Dev {
         };
         let mut reload = false;
         let mut keep = false;
+        let size = sheet_size(ctx, 540.0, 310.0);
         egui::Window::new("arquivo mudou no disco")
             .id(egui::Id::unique("pcb-external-change"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([540.0, 310.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -1828,13 +2216,16 @@ impl Dev {
     fn sheet_new_project(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
         let mut create = false;
         let mut cancel = false;
+        let msg = self.sheet_msg.clone();
+        let size = sheet_size(ctx, 460.0, 290.0);
         egui::Window::new("novo projeto")
             .id(egui::Id::unique("pcb-new-project"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([440.0, 270.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1897,12 +2288,15 @@ impl Dev {
                     );
                 } else if !dims_ok {
                     ui.label(
-                        egui::RichText::new("use medidas entre 20 e 1000 mm.")
-                            .size(9.5)
-                            .color(p.error),
+                        egui::RichText::new(
+                            "use medidas entre 20 e 1000 mm (o inspetor aceita 10–2000 mm depois).",
+                        )
+                        .size(9.5)
+                        .color(p.error),
                     );
                 }
-                ui.add_space(14.0);
+                sheet_feedback(ui, msg.as_ref(), p);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let clicked = ui
                         .add_enabled_ui(dims_ok, |ui| kit::primary(ui, "criar", p).clicked())
@@ -1927,6 +2321,7 @@ impl Dev {
             });
         if cancel {
             self.new_project_open = false;
+            self.sheet_msg = None;
         }
         if create {
             let name = self.new_name.trim().to_string();
@@ -1938,12 +2333,13 @@ impl Dev {
             let w: f32 = self.new_w.trim().parse().unwrap_or(100.0);
             let h: f32 = self.new_h.trim().parse().unwrap_or(80.0);
             if !(20.0..=1000.0).contains(&w) || !(20.0..=1000.0).contains(&h) {
-                self.status = Some("tamanho inválido: use de 20 a 1000 mm.".into());
+                self.sheet_msg = Some(("tamanho inválido: use de 20 a 1000 mm.".into(), true));
                 return;
             }
             match self.backup_pcb(root) {
                 Ok(backup) => {
                     self.new_project_open = false;
+                    self.sheet_msg = None;
                     self.clear_undo();
                     self.schematic = Schematic::default();
                     self.pcb = Pcb::new(&name, w, h);
@@ -1981,7 +2377,9 @@ impl Dev {
                         "projeto novo «{name}» ({w:.0}×{h:.0} mm) · backup em {backup}"
                     ));
                 }
-                Err(e) => self.status = Some(format!("não consegui fazer backup: {e}")),
+                Err(e) => {
+                    self.sheet_msg = Some((format!("não consegui fazer backup: {e}"), true));
+                }
             }
         }
     }
@@ -1992,13 +2390,16 @@ impl Dev {
         };
         let mut apply = false;
         let mut cancel = false;
+        let msg = self.sheet_msg.clone();
+        let size = sheet_size(ctx, 500.0, 360.0);
         egui::Window::new("atualizar placa")
             .id(egui::Id::unique("pcb-sync-preview"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([500.0, 360.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -2060,7 +2461,8 @@ impl Dev {
                             );
                         }
                     });
-                ui.add_space(8.0);
+                sheet_feedback(ui, msg.as_ref(), p);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if kit::primary(ui, "aplicar", p).clicked() {
                         apply = true;
@@ -2083,6 +2485,8 @@ impl Dev {
         if apply {
             self.apply_sync(root, next, report);
         } else if cancel {
+            self.sync_preview = None;
+            self.sheet_msg = None;
             self.status = Some("sincronização cancelada.".into());
         } else {
             self.sync_preview = Some((next, report));
@@ -2096,13 +2500,16 @@ impl Dev {
         let mut apply = false;
         let mut cancel = false;
         let summary = report.summary();
+        let msg = self.sheet_msg.clone();
+        let size = sheet_size(ctx, 520.0, 380.0);
         egui::Window::new("importar KiCad")
             .id(egui::Id::unique("pcb-import-preview"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([520.0, 380.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -2152,7 +2559,8 @@ impl Dev {
                     .size(9.5)
                     .color(p.faint),
                 );
-                ui.add_space(8.0);
+                sheet_feedback(ui, msg.as_ref(), p);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if kit::primary(ui, "importar", p).clicked() {
                         apply = true;
@@ -2175,6 +2583,7 @@ impl Dev {
         if apply {
             self.apply_import(root, pcb, report, &file);
         } else if cancel {
+            self.sheet_msg = None;
             self.status = Some("importação cancelada.".into());
         } else {
             self.import_preview = Some((pcb, report, file));
@@ -2188,21 +2597,38 @@ impl Dev {
         let mut view = false;
         let mut ibom = false;
         let mut problems = false;
-        let errors = self.drc_report.errors();
-        let items = fab::preflight(&self.pcb, errors);
+        let mut zip = false;
+        self.pcb_preview.poll_fab();
+        let stale = self.checks_stale || self.pcb_check_due.is_some();
+        let health = board_drc::board_health(
+            &self.pcb,
+            &self.erc_report,
+            &self.drc_report,
+            &self.parity_report,
+            stale,
+            self.sch_dirty,
+        );
+        let items = fab::preflight_with(&self.pcb, health.errors, health.open_connections, stale);
         let all_ok = items.iter().all(|i| i.ok);
         let slug = techne_core::techne::slug(&self.pcb.name);
         let dir_rel = format!("Dev/fabricacao/{slug}");
         let report = self.fab_report.clone();
         let name = self.pcb.name.clone();
-        let unrouted = self.pcb.ratsnest().len();
+        let msg = self.sheet_msg.clone();
+        let out_desc = fab_output_description(&self.pcb, &slug);
+        let airwires = self.board_airwires().len();
+        let zip_busy = self.pcb_preview.fabricating;
+        let zip_status = self.pcb_preview.fab_status.clone();
+        let zip_error = self.pcb_preview.fab_error.clone();
+        let size = sheet_size(ctx, 600.0, 450.0);
         egui::Window::new("fabricação")
             .id(egui::Id::unique("pcb-fab-sheet"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([560.0, 430.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -2226,7 +2652,7 @@ impl Dev {
                 ui.add_space(6.0);
                 kit::section(ui, "pré-voo", p);
                 for it in &items {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             egui::RichText::new(if it.ok { "✓" } else { "!" })
                                 .monospace()
@@ -2243,14 +2669,36 @@ impl Dev {
                         }
                     });
                 }
+                ui.label(
+                    egui::RichText::new(format!(
+                        "airwires visuais: {airwires} · conexões abertas (regra DRC): {}",
+                        health.open_connections
+                    ))
+                    .size(9.5)
+                    .color(p.faint),
+                );
+                if stale {
+                    ui.label(
+                        egui::RichText::new(
+                            "verificação desatualizada — rode a verificação antes de exportar.",
+                        )
+                        .size(9.5)
+                        .color(ui_warn(p)),
+                    );
+                }
                 ui.add_space(6.0);
                 kit::section(ui, "saída", p);
                 ui.label(
+                    egui::RichText::new(out_desc)
+                        .size(9.5)
+                        .color(p.muted),
+                );
+                ui.label(
                     egui::RichText::new(format!(
-                        "pasta: {dir_rel}/ — Gerber X2 F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts · Excellon furos.drl · .kicad_pcb · .svg · bom.csv · posicao.csv · manifest.json · FABRICACAO.md"
+                        "destino: {dir_rel}/ · pré-voo derivado de board_health (DRC/ERC/paridade)"
                     ))
                     .size(9.5)
-                    .color(p.muted),
+                    .color(p.faint),
                 );
                 ui.add_space(8.0);
                 if let Some(rep) = &report {
@@ -2274,8 +2722,27 @@ impl Dev {
                         .color(ui_warn(p)),
                     );
                 }
+                if zip_busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new(
+                                zip_status
+                                    .as_deref()
+                                    .unwrap_or("gerando ZIP de fabricação…"),
+                            )
+                            .size(9.5)
+                            .color(p.muted),
+                        );
+                    });
+                } else if let Some(err) = &zip_error {
+                    ui.label(egui::RichText::new(err).size(9.5).color(p.error));
+                } else if let Some(status) = &zip_status {
+                    ui.label(egui::RichText::new(status).size(9.5).color(p.muted));
+                }
+                sheet_feedback(ui, msg.as_ref(), p);
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if all_ok {
                         if kit::primary(ui, "exportar tudo", p).clicked() {
                             export = true;
@@ -2292,6 +2759,14 @@ impl Dev {
                         {
                             export = true;
                         }
+                    }
+                    if kit::button(ui, Some(icons::ARCHIVE), "ZIP para fabricante…", p)
+                        .on_hover_text(
+                            "ZIP opcional (techne_eda_fab) a partir do mesmo estado; o pacote do projeto continua em Dev/fabricacao/<slug>/",
+                        )
+                        .clicked()
+                    {
+                        zip = true;
                     }
                     if kit::button(ui, Some(icons::TABLE), "iBOM HTML", p)
                         .on_hover_text("BOM interativa offline em Dev/fabricacao/<slug>/ibom.html")
@@ -2319,16 +2794,38 @@ impl Dev {
                 }
             });
         if export {
-            match fab::write_fab_package(root, &self.pcb, &self.pcb.name, errors, unrouted) {
+            if self.checks_stale || self.pcb_check_due.is_some() {
+                self.recompute_checks();
+            }
+            let health = board_drc::board_health(
+                &self.pcb,
+                &self.erc_report,
+                &self.drc_report,
+                &self.parity_report,
+                false,
+                self.sch_dirty,
+            );
+            let items =
+                fab::preflight_with(&self.pcb, health.errors, health.open_connections, false);
+            match fab::write_fab_package_with_preflight(
+                root,
+                &self.pcb,
+                &self.pcb.name,
+                health.errors,
+                health.open_connections,
+                &items,
+            ) {
                 Ok(rep) => {
-                    self.status = Some(format!(
-                        "fabricação: {} arquivos em {}",
-                        rep.files.len(),
-                        rep.dir
-                    ));
+                    let msg = format!("fabricação: {} arquivos em {}", rep.files.len(), rep.dir);
+                    self.sheet_msg = Some((msg.clone(), false));
+                    self.status = Some(msg);
                     self.fab_report = Some(rep);
                 }
-                Err(e) => self.status = Some(format!("não consegui exportar: {e}")),
+                Err(e) => {
+                    let msg = format!("não consegui exportar: {e}");
+                    self.sheet_msg = Some((msg.clone(), true));
+                    self.status = Some(msg);
+                }
             }
         }
         if open {
@@ -2336,21 +2833,37 @@ impl Dev {
         }
         if ibom {
             match fab::write_ibom(root, &self.pcb, &self.montagem) {
-                Ok(rel) => self.status = Some(format!("iBOM salvo em {rel}")),
-                Err(e) => self.status = Some(format!("não consegui exportar o iBOM: {e}")),
+                Ok(rel) => {
+                    let msg = format!("iBOM salvo em {rel}");
+                    self.sheet_msg = Some((msg.clone(), false));
+                    self.status = Some(msg);
+                }
+                Err(e) => {
+                    let msg = format!("não consegui exportar o iBOM: {e}");
+                    self.sheet_msg = Some((msg.clone(), true));
+                    self.status = Some(msg);
+                }
             }
+        }
+        if zip {
+            let text = techne_core::eda::kicad::export_pcb(&self.pcb);
+            self.pcb_preview.board_name = self.pcb.name.clone();
+            self.pcb_preview.pick_fab_zip(&text);
         }
         if problems {
             self.fab_open = false;
+            self.sheet_msg = None;
             self.inspector_tab = 3;
             self.recompute_checks();
         }
         if view {
             self.fab_open = false;
+            self.sheet_msg = None;
             self.open_gerber(root);
         }
         if close {
             self.fab_open = false;
+            self.sheet_msg = None;
         }
     }
 
@@ -2361,6 +2874,7 @@ impl Dev {
         self.gerber_open = true;
         self.gerber_msg = None;
         self.gerber_verify = None;
+        self.gerber_stale = !package_matches_pcb(root, &self.pcb, &slug);
         match techne_core::eda::gerber::load_fab_dir(&dir) {
             Ok((layers, drills)) => {
                 self.gerber_visible = vec![true; layers.len()];
@@ -2385,6 +2899,7 @@ impl Dev {
     fn gerber_sheet(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
         let mut close = false;
         let mut reload = false;
+        let mut open_fab = false;
         let mut toggle: Option<usize> = None;
         let slug = techne_core::techne::slug(&self.pcb.name);
         let dir_rel = format!("Dev/fabricacao/{slug}");
@@ -2398,13 +2913,17 @@ impl Dev {
         let show_drills = self.gerber_show_drills;
         let verify = self.gerber_verify.as_ref();
         let msg = self.gerber_msg.as_ref();
+        let stale = self.gerber_stale;
+        let size = sheet_size(ctx, 820.0, 650.0);
+        let win_h = size[1];
         egui::Window::new("visualizador Gerber")
             .id(egui::Id::unique("pcb-gerber-viewer"))
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([820.0, 650.0])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.label(
@@ -2414,7 +2933,7 @@ impl Dev {
                 );
                 ui.label(
                     egui::RichText::new(format!(
-                        "{dir_rel}/ · F.Cu, B.Cu, F.Mask, B.Mask, Edge.Cuts e furos.drl"
+                        "{dir_rel}/ · 7 camadas Gerber (F.Cu, B.Cu, F.Mask, B.Mask, F.SilkS, B.SilkS, Edge.Cuts) e furos.drl"
                     ))
                     .size(9.5)
                     .color(p.muted),
@@ -2427,13 +2946,20 @@ impl Dev {
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new(
-                            "exporte o pacote de fabricação antes de abrir o visualizador.",
+                            "nenhum pacote de fabricação neste projeto ainda. exporte pela folha de fabricação (pré-voo + 14 arquivos).",
                         )
                         .size(10.5)
                         .color(p.muted),
                     );
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if kit::primary(ui, "abrir fabricação…", p).clicked() {
+                            open_fab = true;
+                        }
+                        if kit::button(ui, Some(icons::UNDO_2), "recarregar do disco", p).clicked()
+                        {
+                            reload = true;
+                        }
                         if kit::quiet(ui, None, "fechar", p).clicked() {
                             close = true;
                         }
@@ -2442,6 +2968,16 @@ impl Dev {
                         close = true;
                     }
                     return;
+                }
+                if stale {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "! pacote desatualizado em relação à placa atual — exporte de novo na folha de fabricação (a conferência pode acusar diferenças antigas).",
+                        )
+                        .size(9.5)
+                        .color(ui_warn(p)),
+                    );
                 }
                 ui.add_space(4.0);
                 // layer toggles
@@ -2475,8 +3011,9 @@ impl Dev {
                     }
                 });
                 ui.add_space(4.0);
-                // board canvas
-                let size = egui::vec2(ui.available_width(), 340.0);
+                // board canvas (adapted to the window height)
+                let canvas_h = (win_h - 280.0).clamp(140.0, 340.0);
+                let size = egui::vec2(ui.available_width(), canvas_h);
                 let (resp, painter) = ui.allocate_painter(size, Sense::drag());
                 let rect = resp.rect;
                 painter.rect_filled(rect, 4.0, canvas_dark());
@@ -2668,6 +3205,17 @@ impl Dev {
         if reload {
             self.open_gerber(root);
         }
+        if open_fab {
+            self.gerber_open = false;
+            if self.checks_stale || self.pcb_check_due.is_some() {
+                self.recompute_checks();
+            }
+            self.fab_open = true;
+            self.fab_report = None;
+            self.sheet_msg = None;
+            self.pcb_preview.fab_status = None;
+            self.pcb_preview.fab_error = None;
+        }
         if close {
             self.gerber_open = false;
         }
@@ -2677,6 +3225,7 @@ impl Dev {
     fn cross_select_comp(&mut self, idx: usize) {
         self.sel_comp = Some(idx);
         self.sel_label = None;
+        self.sel_fps.clear();
         if let Some(c) = self.schematic.comps.get(idx) {
             if let Some(fi) = self
                 .pcb
@@ -2695,6 +3244,7 @@ impl Dev {
 
     fn cross_select_fp(&mut self, idx: usize) {
         self.sel_fp = Some(idx);
+        self.sel_fps.clear();
         self.sel_pad = None;
         self.sel_track = None;
         self.sel_via = None;
@@ -2720,14 +3270,18 @@ impl Dev {
         self.sel_label = None;
         self.sel_net = None;
         self.montagem_sel = None;
+        self.sel_fps.clear();
+        self.marquee = None;
     }
 
     fn restore_snap(&mut self, snap: PcbSnap) {
-        if self
-            .pcb_undo
-            .last()
-            .is_some_and(|l| l.schematic == snap.schematic && l.pcb == snap.pcb)
-        {
+        if self.pcb_undo.last().is_some_and(|l| {
+            l.schematic == snap.schematic
+                && l.pcb == snap.pcb
+                && l.rules == snap.rules
+                && l.montagem == snap.montagem
+                && l.user_library == snap.user_library
+        }) {
             self.pcb_undo.pop();
             self.pcb_history.note_undo();
         }
@@ -2735,7 +3289,9 @@ impl Dev {
         self.pcb = snap.pcb;
         self.drc_rules = snap.rules;
         self.montagem = snap.montagem;
+        self.user_library = snap.user_library;
         self.sanitize_selection();
+        self.bump_pcb_rev();
         self.pcb_touch();
     }
 
@@ -2762,6 +3318,85 @@ impl Dev {
         self.inspector_tab = 3;
     }
 
+    /// Cached airwires for the current board revision.
+    fn board_airwires(&mut self) -> &[((f32, f32), (f32, f32), String)] {
+        let rev = self.pcb_rev;
+        let stale = !matches!(self.ratsnest_cache.as_ref(), Some((r, _)) if *r == rev);
+        if stale {
+            let air = self.pcb.ratsnest();
+            self.ratsnest_cache = Some((rev, air));
+        }
+        self.ratsnest_cache
+            .as_ref()
+            .map(|(_, v)| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Cached per-net metrics (name, pads, islands, routed mm).
+    fn board_net_metrics(&mut self) -> Vec<(String, usize, usize, f32)> {
+        let rev = self.pcb_rev;
+        let stale = !matches!(self.nets_cache.as_ref(), Some((r, _)) if *r == rev);
+        if stale {
+            let nets: Vec<(String, usize, usize, f32)> = connect::board_nets(&self.pcb)
+                .into_iter()
+                .map(|(name, count)| {
+                    let islands = connect::net_island_count(&self.pcb, &name);
+                    let len = connect::net_length(&self.pcb, &name);
+                    (name, count, islands, len)
+                })
+                .collect();
+            self.nets_cache = Some((rev, nets));
+        }
+        self.nets_cache
+            .as_ref()
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    }
+
+    fn apply_board_pick(&mut self, pick: BoardPick) {
+        self.finding_marker = None;
+        self.sel_fps.clear();
+        self.marquee = None;
+        match pick {
+            BoardPick::Pad(fi, pi) => {
+                self.cross_select_fp(fi);
+                self.sel_pad = Some((fi, pi));
+                self.sel_track = None;
+                self.sel_via = None;
+                if let Some(f) = self.pcb.footprints.get(fi) {
+                    if let Some(pad) = f.pads.get(pi) {
+                        self.sel_net = (!pad.net.is_empty()).then(|| pad.net.clone());
+                    }
+                }
+            }
+            BoardPick::Via(vi) => {
+                self.sel_fp = None;
+                self.sel_pad = None;
+                self.sel_track = None;
+                self.sel_via = Some(vi);
+                if let Some(v) = self.pcb.vias.get(vi) {
+                    self.sel_net = (!v.net.is_empty()).then(|| v.net.clone());
+                }
+            }
+            BoardPick::Track(ti) => {
+                self.sel_fp = None;
+                self.sel_pad = None;
+                self.sel_via = None;
+                self.sel_track = Some(ti);
+                if let Some(t) = self.pcb.tracks.get(ti) {
+                    self.sel_net = (!t.net.is_empty()).then(|| t.net.clone());
+                }
+            }
+            BoardPick::Fp(fi) => {
+                self.cross_select_fp(fi);
+                self.sel_net = None;
+            }
+        }
+        if self.inspector_tab != 1 && self.inspector_tab != 3 {
+            self.inspector_tab = 0;
+        }
+    }
+
     // ── palco esquema ──────────────────────────────────────────────────────
     fn schematic_stage(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette, modal: bool) {
         let plain = !modal && !ui.ctx().egui_wants_keyboard_input() && !ui.ctx().any_popup_open();
@@ -2771,7 +3406,6 @@ impl Dev {
             let mut fit = false;
             let mut rotate_sel = false;
             let mut delete_sel = false;
-            let mut cancel = false;
             ui.input_mut(|i| {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::W) {
                     set_tool = Some(SchTool::Wire);
@@ -2790,14 +3424,13 @@ impl Dev {
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::E) {
                     self.inspector_tab = 0;
+                    self.inspector_open = true;
+                    self.inspector_focus = true;
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                     || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
                 {
                     delete_sel = true;
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
-                    cancel = true;
                 }
             });
             if let Some(t) = set_tool {
@@ -2847,19 +3480,6 @@ impl Dev {
                         self.sim_derived = None;
                         self.pcb_touch();
                     }
-                }
-            }
-            if cancel {
-                if self.wire_start.is_some() {
-                    if let Some(base) = self.wire_base.take() {
-                        self.restore_snap(*base);
-                    }
-                    self.wire_start = None;
-                } else if self.sch_tool != SchTool::Select {
-                    self.sch_tool = SchTool::Select;
-                } else {
-                    self.sel_comp = None;
-                    self.sel_label = None;
                 }
             }
         }
@@ -2930,47 +3550,59 @@ impl Dev {
         let full = fill_rect(ui);
         ui.painter().rect_filled(full, 0.0, p.bg);
         let status_h = 20.0;
-        let body = egui::Rect::from_min_max(
-            full.min,
-            egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
-        );
-        let rail_w = 40.0;
-        let side_w = 328.0;
-        let rail = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
-        let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
-        let canvas = egui::Rect::from_min_max(
-            egui::pos2(rail.max.x + 4.0, body.min.y),
-            egui::pos2(side.min.x - 6.0, body.max.y),
-        );
+        let side_w = if self.inspector_open {
+            clamp_inspector_w(self.inspector_w)
+        } else {
+            0.0
+        };
+        let (body, rail, canvas, side) = stage_rects(full, status_h, side_w);
         let painter = ui.painter().clone();
         painter.vline(
             rail.max.x + 2.0,
             body.y_range(),
             Stroke::new(1.0_f32, p.border),
         );
-        painter.vline(
-            side.min.x - 3.0,
-            body.y_range(),
-            Stroke::new(1.0_f32, p.border),
-        );
+        if side_w > 0.0 {
+            painter.vline(
+                side.min.x - 3.0,
+                body.y_range(),
+                Stroke::new(1.0_f32, p.border),
+            );
+            let handle = Rect::from_min_max(
+                egui::pos2(side.min.x - 6.0, body.min.y),
+                egui::pos2(side.min.x, body.max.y),
+            );
+            let hr = ui.interact(
+                handle,
+                egui::Id::unique("pcb-inspector-resize-sch"),
+                Sense::drag(),
+            );
+            if hr.hovered() || hr.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if hr.dragged() {
+                self.inspector_w = clamp_inspector_w(self.inspector_w - hr.drag_delta().x);
+                self.mark_prefs_dirty();
+            }
+        }
         let active = match self.sch_tool {
-            SchTool::Select => 0,
-            SchTool::Wire => 1,
-            SchTool::Rotate => 2,
-            SchTool::Delete => 3,
-            SchTool::Place(_) | SchTool::Label => 0,
+            SchTool::Select => Some(0),
+            SchTool::Wire => Some(1),
+            SchTool::Rotate => Some(2),
+            SchTool::Delete => Some(3),
+            SchTool::Place(_) | SchTool::Label => None,
         };
         if let Some(i) = ui
             .scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                 chrome::tool_rail(
                     ui,
                     &[
-                        (icons::MOUSE_POINTER_2, "selecionar (V)"),
+                        (icons::MOUSE_POINTER_2, "selecionar"),
                         (icons::SPLINE, "fio (W)"),
                         (icons::ROTATE_CW, "girar (R)"),
                         (icons::TRASH_2, "apagar"),
                     ],
-                    Some(active),
+                    active,
                     p,
                 )
             })
@@ -3175,17 +3807,47 @@ impl Dev {
             );
         }
 
-        // pointer world
+        // pointer world (grid 2.5 mm + pin magnet within 8 screen px)
+        let shift_down = ui.input(|i| i.modifiers.shift);
         let cursor_pos = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
         let mut cursor_mm = None;
         let mut m = (0.0_f32, 0.0_f32);
+        let mut pin_hit: Option<PinSnap> = None;
+        let magnet_tool = matches!(
+            self.sch_tool,
+            SchTool::Place(_) | SchTool::Label | SchTool::Wire
+        );
         if let Some(pos) = cursor_pos.filter(|pos| canvas.contains(*pos)) {
             let (wx, wy) = to_world(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, pos);
             cursor_mm = Some((wx, wy));
-            m = (snap(wx, 2.5), snap(wy, 2.5));
+            let (snapped, pin) =
+                snap_sch_point(&self.schematic, wx, wy, s, shift_down || !magnet_tool);
+            m = snapped;
+            pin_hit = pin;
         }
-        // ghost previews
+        // ghost previews + snap feedback
         if resp.hovered() && cursor_mm.is_some() {
+            if let Some(pin) = pin_hit {
+                let pos = to_screen(
+                    canvas,
+                    120.0,
+                    80.0,
+                    self.sch_zoom,
+                    self.sch_pan,
+                    (pin.x, pin.y),
+                );
+                clip.circle_stroke(pos, 6.0, Stroke::new(1.5_f32, canvas_selected()));
+                clip.circle_filled(pos, 1.8, canvas_selected());
+                if let Some(c) = self.schematic.comps.get(pin.comp) {
+                    clip.text(
+                        pos + Vec2::new(10.0, -9.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("{}.{}", c.reference, pin.pin),
+                        FontId::monospace(9.5),
+                        canvas_selected(),
+                    );
+                }
+            }
             match self.sch_tool {
                 SchTool::Place(sym) => {
                     let tmp = Comp {
@@ -3266,18 +3928,27 @@ impl Dev {
                 .filter(|pos| canvas.contains(*pos))
             {
                 let (wx, wy) = to_world(canvas, 120.0, 80.0, self.sch_zoom, self.sch_pan, pos);
-                let m = (snap(wx, 2.5), snap(wy, 2.5));
+                let magnet = matches!(
+                    self.sch_tool,
+                    SchTool::Place(_) | SchTool::Label | SchTool::Wire
+                );
+                let (m, _pin) = snap_sch_point(&self.schematic, wx, wy, s, shift_down || !magnet);
+                let comp_tol = 22.0 / s;
+                let label_tol = 12.0 / s;
+                let drag_step = if shift_down { 1.25 } else { SCH_GRID };
                 match self.sch_tool {
                     SchTool::Select => {
                         if resp.clicked() {
-                            if let Some(i) = sch_hit_comp(&self.schematic, wx, wy) {
+                            if let Some(i) = sch_hit_comp_tol(&self.schematic, wx, wy, comp_tol) {
                                 self.cross_select_comp(i);
                                 self.finding_marker = None;
                                 self.status = Some(format!(
                                     "selecionado {}",
                                     self.schematic.comps[i].reference
                                 ));
-                            } else if let Some(i) = sch_hit_label(&self.schematic, wx, wy) {
+                            } else if let Some(i) =
+                                sch_hit_label_tol(&self.schematic, wx, wy, label_tol)
+                            {
                                 self.sel_label = Some(i);
                                 self.sel_comp = None;
                             } else {
@@ -3287,13 +3958,15 @@ impl Dev {
                             }
                         }
                         if resp.drag_started_by(egui::PointerButton::Primary) {
-                            if let Some(i) = sch_hit_comp(&self.schematic, wx, wy) {
+                            if let Some(i) = sch_hit_comp_tol(&self.schematic, wx, wy, comp_tol) {
                                 self.remember_pcb_label("mover componente");
                                 self.cross_select_comp(i);
                                 let c = &self.schematic.comps[i];
                                 self.drag_comp = Some((i, pos, c.x, c.y));
                                 self.drag_label = None;
-                            } else if let Some(i) = sch_hit_label(&self.schematic, wx, wy) {
+                            } else if let Some(i) =
+                                sch_hit_label_tol(&self.schematic, wx, wy, label_tol)
+                            {
                                 self.remember_pcb_label("mover rótulo");
                                 self.sel_label = Some(i);
                                 let l = &self.schematic.labels[i];
@@ -3305,8 +3978,8 @@ impl Dev {
                             if let Some((i, start, ox, oy)) = self.drag_comp {
                                 let d = pos - start;
                                 if let Some(c) = self.schematic.comps.get_mut(i) {
-                                    c.x = snap(ox + d.x / s, 1.25);
-                                    c.y = snap(oy + d.y / s, 1.25);
+                                    c.x = snap_step(ox + d.x / s, drag_step);
+                                    c.y = snap_step(oy + d.y / s, drag_step);
                                 }
                                 self.sch_dirty = true;
                                 self.sim_derived = None;
@@ -3314,8 +3987,8 @@ impl Dev {
                             } else if let Some((i, start, ox, oy)) = self.drag_label {
                                 let d = pos - start;
                                 if let Some(l) = self.schematic.labels.get_mut(i) {
-                                    l.x = snap(ox + d.x / s, 1.25);
-                                    l.y = snap(oy + d.y / s, 1.25);
+                                    l.x = snap_step(ox + d.x / s, drag_step);
+                                    l.y = snap_step(oy + d.y / s, drag_step);
                                 }
                                 self.sch_dirty = true;
                                 self.checks_stale = true;
@@ -3408,7 +4081,8 @@ impl Dev {
                     }
                     SchTool::Rotate => {
                         if resp.clicked() {
-                            if let Some(i) = sch_hit_comp(&self.schematic, wx, wy).or(self.sel_comp)
+                            if let Some(i) = sch_hit_comp_tol(&self.schematic, wx, wy, comp_tol)
+                                .or(self.sel_comp)
                             {
                                 self.remember_pcb_label("girar componente");
                                 if let Some(c) = self.schematic.comps.get_mut(i) {
@@ -3424,7 +4098,7 @@ impl Dev {
                     }
                     SchTool::Delete => {
                         if resp.clicked() {
-                            if let Some(i) = sch_hit_comp(&self.schematic, wx, wy) {
+                            if let Some(i) = sch_hit_comp_tol(&self.schematic, wx, wy, comp_tol) {
                                 self.remember_pcb_label("apagar componente");
                                 self.schematic.comps.remove(i);
                                 self.sel_comp = None;
@@ -3435,7 +4109,9 @@ impl Dev {
                                 self.pcb_touch();
                                 self.recompute_checks();
                                 self.pcb_save_now(root);
-                            } else if let Some(i) = sch_hit_label(&self.schematic, wx, wy) {
+                            } else if let Some(i) =
+                                sch_hit_label_tol(&self.schematic, wx, wy, label_tol)
+                            {
                                 self.remember_pcb_label("apagar rótulo");
                                 self.schematic.labels.remove(i);
                                 self.sel_label = None;
@@ -3484,19 +4160,21 @@ impl Dev {
                 SchTool::Delete => "clique num componente, fio ou rótulo",
             };
             let right = format!(
-                "esquema · {hint_txt} · {} comp · {} fios",
+                "esquema · {hint_txt} · ímã de pino 8 px (shift: grade pura) · {} comp · {} fios",
                 self.schematic.comps.len(),
                 self.schematic.wires.len()
             );
             chrome::status_bar(ui, &left, &right, p);
         });
         // inspector
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(2.0, 6.0))),
-            |ui| {
-                self.inspector(ui, root, p);
-            },
-        );
+        if self.inspector_open {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(2.0, 6.0))),
+                |ui| {
+                    self.inspector(ui, root, p);
+                },
+            );
+        }
     }
 
     // ── palco placa ────────────────────────────────────────────────────────
@@ -3504,7 +4182,6 @@ impl Dev {
         let plain = !modal && !ui.ctx().egui_wants_keyboard_input() && !ui.ctx().any_popup_open();
         let mut key_via = false;
         let mut key_finish = false;
-        let mut key_cancel = false;
         if plain {
             let mut set_tool: Option<PcbTool> = None;
             let mut toggle_layer: Option<Layer> = None;
@@ -3536,6 +4213,8 @@ impl Dev {
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::E) {
                     self.inspector_tab = 0;
+                    self.inspector_open = true;
+                    self.inspector_focus = true;
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
                     key_finish = true;
@@ -3544,9 +4223,6 @@ impl Dev {
                     || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
                 {
                     delete_sel = true;
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
-                    key_cancel = true;
                 }
             });
             if let Some(t) = set_tool {
@@ -3571,6 +4247,18 @@ impl Dev {
                 self.library_open = true;
             }
             if rotate_sel {
+                if let Some((fi, pi)) = self.sel_pad {
+                    if pi
+                        >= self
+                            .pcb
+                            .footprints
+                            .get(fi)
+                            .map(|f| f.pads.len())
+                            .unwrap_or(0)
+                    {
+                        self.sel_pad = None;
+                    }
+                }
                 if let Some(i) = self.sel_fp {
                     if i < self.pcb.footprints.len() {
                         self.remember_pcb_label("girar pegada");
@@ -3634,7 +4322,7 @@ impl Dev {
             }
             ui.separator();
             if kit::chip(ui, Some(icons::IMAGE), "prévia real", false, p)
-                .on_hover_text("pré-visualização 2D/3D da placa e exportação de fabricação (⌘⇧P)")
+                .on_hover_text("pré-visualização 2D/3D da placa (⌘⇧P)")
                 .clicked()
             {
                 open_preview = true;
@@ -3643,7 +4331,7 @@ impl Dev {
                 ui.label(
                     egui::RichText::new(format!("colocando {name} · esc cancela"))
                         .size(9.5)
-                        .color(canvas_selected()),
+                        .color(ui_warn(p)),
                 );
             }
             let _ = &mut new_tool;
@@ -3661,7 +4349,7 @@ impl Dev {
             ui.ctx().request_repaint();
         }
         if prefs_changed {
-            self.save_pcb_prefs(root);
+            self.mark_prefs_dirty();
         }
         crate::kit::hairline(ui, p);
 
@@ -3669,29 +4357,41 @@ impl Dev {
         let full = fill_rect(ui);
         ui.painter().rect_filled(full, 0.0, p.bg);
         let status_h = 20.0;
-        let body = egui::Rect::from_min_max(
-            full.min,
-            egui::pos2(full.max.x, (full.max.y - status_h).max(full.min.y + 120.0)),
-        );
-        let rail_w = 40.0;
-        let side_w = 328.0;
-        let rail = egui::Rect::from_min_max(body.min, egui::pos2(body.min.x + rail_w, body.max.y));
-        let side = egui::Rect::from_min_max(egui::pos2(body.max.x - side_w, body.min.y), body.max);
-        let canvas = egui::Rect::from_min_max(
-            egui::pos2(rail.max.x + 4.0, body.min.y),
-            egui::pos2(side.min.x - 6.0, body.max.y),
-        );
+        let side_w = if self.inspector_open {
+            clamp_inspector_w(self.inspector_w)
+        } else {
+            0.0
+        };
+        let (body, rail, canvas, side) = stage_rects(full, status_h, side_w);
         let painter = ui.painter().clone();
         painter.vline(
             rail.max.x + 2.0,
             body.y_range(),
             Stroke::new(1.0_f32, p.border),
         );
-        painter.vline(
-            side.min.x - 3.0,
-            body.y_range(),
-            Stroke::new(1.0_f32, p.border),
-        );
+        if side_w > 0.0 {
+            painter.vline(
+                side.min.x - 3.0,
+                body.y_range(),
+                Stroke::new(1.0_f32, p.border),
+            );
+            let handle = Rect::from_min_max(
+                egui::pos2(side.min.x - 6.0, body.min.y),
+                egui::pos2(side.min.x, body.max.y),
+            );
+            let hr = ui.interact(
+                handle,
+                egui::Id::unique("pcb-inspector-resize-board"),
+                Sense::drag(),
+            );
+            if hr.hovered() || hr.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if hr.dragged() {
+                self.inspector_w = clamp_inspector_w(self.inspector_w - hr.drag_delta().x);
+                self.mark_prefs_dirty();
+            }
+        }
         let active = match self.pcb_tool {
             PcbTool::Select => 0,
             PcbTool::Route => 1,
@@ -3776,7 +4476,7 @@ impl Dev {
         }
         let (bw, bh) = (self.pcb.width, self.pcb.height);
         let s = fit_scale(canvas, bw, bh, self.pcb_zoom);
-        let tol = (8.0 / s).clamp(0.25, 4.0);
+        let tol = (8.0 / s).max(0.05);
         let clip = ui
             .painter()
             .with_clip_rect(canvas.intersect(ui.clip_rect()));
@@ -3816,24 +4516,41 @@ impl Dev {
             }
         }
         if self.show_grid {
-            let grid = Color32::from_rgba_unmultiplied(0xd9, 0xd4, 0xc5, 26);
+            // Minor grid = BOARD_GRID (1.25 mm, same as snap/status); every 4th
+            // line (5 mm) is emphasized for readability.
+            let grid_minor = Color32::from_rgba_unmultiplied(0xd9, 0xd4, 0xc5, 18);
+            let grid_major = Color32::from_rgba_unmultiplied(0xd9, 0xd4, 0xc5, 42);
+            let mut i = 0usize;
             let mut gx = 0.0;
             while gx <= bw + 0.01 {
                 let x = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (gx, 0.0)).x;
-                clip.vline(x, canvas.y_range(), Stroke::new(0.5_f32, grid));
-                gx += 2.5;
+                let (col, w) = if i % 4 == 0 {
+                    (grid_major, 0.7)
+                } else {
+                    (grid_minor, 0.5)
+                };
+                clip.vline(x, canvas.y_range(), Stroke::new(w, col));
+                gx += BOARD_GRID;
+                i += 1;
             }
+            let mut i = 0usize;
             let mut gy = 0.0;
             while gy <= bh + 0.01 {
                 let y = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (0.0, gy)).y;
-                clip.hline(canvas.x_range(), y, Stroke::new(0.5_f32, grid));
-                gy += 2.5;
+                let (col, w) = if i % 4 == 0 {
+                    (grid_major, 0.7)
+                } else {
+                    (grid_minor, 0.5)
+                };
+                clip.hline(canvas.x_range(), y, Stroke::new(w, col));
+                gy += BOARD_GRID;
+                i += 1;
             }
         }
 
-        // ratsnest (only unmatched islands)
+        // ratsnest (only unmatched islands), cached by document revision
         let air = if self.show_ratsnest {
-            self.pcb.ratsnest()
+            self.board_airwires().to_vec()
         } else {
             Vec::new()
         };
@@ -3854,9 +4571,16 @@ impl Dev {
             );
         }
 
-        // footprint body outlines (silk hint) so pads read as one part
-        if self.show_refs {
-            for f in &self.pcb.footprints {
+        // footprint body outlines (silk hint) so pads read as one part;
+        // F.SilkS and B.SilkS follow their own flags (not show_refs).
+        for (fi, f) in self.pcb.footprints.iter().enumerate() {
+            let side = self.pcb.footprint_side(&f.reference);
+            let silk = if side == Layer::Bottom {
+                self.show_silk_bottom
+            } else {
+                self.show_silk
+            };
+            if silk {
                 if let Some((x0, y0, x1, y1)) = footprint_bounds(f) {
                     let m = 0.7;
                     let a = to_screen(
@@ -3875,10 +4599,11 @@ impl Dev {
                         self.pcb_pan,
                         (x1 + m, y1 + m),
                     );
-                    let selected = self
-                        .sel_fp
-                        .and_then(|i| self.pcb.footprints.get(i))
-                        .is_some_and(|sf| sf.reference == f.reference);
+                    let selected = self.sel_fps.contains(&fi)
+                        || self
+                            .sel_fp
+                            .and_then(|i| self.pcb.footprints.get(i))
+                            .is_some_and(|sf| sf.reference == f.reference);
                     clip.rect_stroke(
                         Rect::from_two_pos(a, b),
                         2.0,
@@ -3900,6 +4625,11 @@ impl Dev {
         if self.show_top || self.show_bottom {
             for (fi, f) in self.pcb.footprints.iter().enumerate() {
                 let side = self.pcb.footprint_side(&f.reference);
+                if (side == Layer::Top && !self.show_top)
+                    || (side == Layer::Bottom && !self.show_bottom)
+                {
+                    continue;
+                }
                 for (pi, pad) in f.pads.iter().enumerate() {
                     let (wx, wy) = f.pad_world(pad);
                     let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (wx, wy));
@@ -3976,6 +4706,9 @@ impl Dev {
         }
         // vias
         for (i, v) in self.pcb.vias.iter().enumerate() {
+            if !self.show_top && !self.show_bottom {
+                break;
+            }
             let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (v.x, v.y));
             let selected = self.sel_via == Some(i);
             let net_hot = self
@@ -3991,12 +4724,13 @@ impl Dev {
         }
         // refs + footprint side fill hint
         if self.show_refs {
-            for f in &self.pcb.footprints {
+            for (fi, f) in self.pcb.footprints.iter().enumerate() {
                 let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (f.x, f.y));
-                let selected = self
-                    .sel_fp
-                    .and_then(|i| self.pcb.footprints.get(i))
-                    .is_some_and(|sf| sf.reference == f.reference);
+                let selected = self.sel_fps.contains(&fi)
+                    || self
+                        .sel_fp
+                        .and_then(|i| self.pcb.footprints.get(i))
+                        .is_some_and(|sf| sf.reference == f.reference);
                 clip.text(
                     c + Vec2::new(0.0, -3.0),
                     Align2::CENTER_BOTTOM,
@@ -4029,20 +4763,21 @@ impl Dev {
         }
 
         // pointer / snapped world
+        let shift_down = ui.input(|i| i.modifiers.shift);
         let cursor_pos = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
         let mut cursor_mm = None;
         let mut m = (0.0_f32, 0.0_f32);
         if let Some(pos) = cursor_pos.filter(|pos| canvas.contains(*pos)) {
             let (wx, wy) = to_world(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, pos);
             cursor_mm = Some((wx, wy));
-            m = (snap(wx, 1.25), snap(wy, 1.25));
+            m = (board_snap(wx, shift_down), board_snap(wy, shift_down));
         }
         // ghost footprint placement
         if let Some((name, fp)) = self.arm_fp.clone() {
             if let Some(pos) = cursor_pos.filter(|pos| canvas.contains(*pos)) {
                 let (wx, wy) = to_world(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, pos);
-                let gx = snap(wx, 1.25);
-                let gy = snap(wy, 1.25);
+                let gx = board_snap(wx, shift_down);
+                let gy = board_snap(wy, shift_down);
                 let ghost = Color32::from_rgba_unmultiplied(0xff, 0xd1, 0x66, 150);
                 for pad in &fp.pads {
                     let (dx, dy) = rot_xy(pad.x, pad.y, fp.rotation as f32);
@@ -4078,13 +4813,26 @@ impl Dev {
         if self.pcb_tool == PcbTool::Route {
             if let Some(a) = self.route_start {
                 if let Some(pos) = cursor_pos.filter(|pos| canvas.contains(*pos)) {
-                    let hit_pad = pad_at(&self.pcb, m, tol);
-                    let end = if let Some((_, _, center)) = hit_pad {
-                        center
-                    } else {
-                        m
-                    };
+                    let (end, target) = route_snap_point(&self.pcb, m, tol, shift_down);
                     let pts = route45(a, end);
+                    // start and target markers (snap shows its target before commit)
+                    let pa = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, a);
+                    clip.circle_stroke(pa, 5.0, Stroke::new(1.4_f32, canvas_selected()));
+                    let pe = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, end);
+                    if target.is_some() {
+                        clip.circle_stroke(pe, 7.0, Stroke::new(1.6_f32, canvas_selected()));
+                    } else {
+                        clip.circle_stroke(pe, 3.0, Stroke::new(1.0_f32, canvas_ref()));
+                    }
+                    if let Some(label) = &target {
+                        clip.text(
+                            pe + Vec2::new(10.0, -9.0),
+                            Align2::LEFT_BOTTOM,
+                            label,
+                            FontId::monospace(9.5),
+                            canvas_selected(),
+                        );
+                    }
                     let conflict = techne_core::eda::checks::segment_conflict(
                         &self.pcb,
                         &pts,
@@ -4126,8 +4874,12 @@ impl Dev {
                         Some((_, _, msg)) => format!("! {msg}"),
                         None => "ok".into(),
                     };
+                    let target_txt = target
+                        .as_deref()
+                        .map(|t| format!(" · alvo {t}"))
+                        .unwrap_or_default();
                     let info = format!(
-                        "{net_txt} · {layer_txt} · {:.2} mm · {len:.2} mm · {status}",
+                        "{net_txt} · {layer_txt} · {:.2} mm · {len:.2} mm · {status}{target_txt}",
                         self.track_width
                     );
                     let anchor = pos + Vec2::new(14.0, -28.0);
@@ -4157,23 +4909,25 @@ impl Dev {
             );
         }
 
-        // keyboard actions that need pointer
-        if key_cancel && !panning {
-            if self.route_start.is_some() {
-                if let Some(base) = self.route_base.take() {
-                    self.restore_snap(*base);
-                }
-                self.route_start = None;
-                self.status = Some("rota cancelada.".into());
-            } else if self.pcb_tool != PcbTool::Select {
-                self.pcb_tool = PcbTool::Select;
-            } else if self.arm_fp.is_some() {
-                self.arm_fp = None;
-            } else {
-                self.clear_pcb_selection();
-                self.finding_marker = None;
+        // marquee selection box
+        if let Some((a, b)) = self.marquee {
+            let r = Rect::from_two_pos(a, b).intersect(canvas);
+            if r.width() > 1.0 && r.height() > 1.0 {
+                clip.rect_filled(
+                    r,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(0x9b, 0xd3, 0xea, 28),
+                );
+                clip.rect_stroke(
+                    r,
+                    0.0,
+                    Stroke::new(1.2_f32, canvas_label()),
+                    egui::StrokeKind::Inside,
+                );
             }
         }
+
+        // keyboard actions that need pointer
         if key_finish && self.route_start.is_some() {
             self.finish_route(root);
         }
@@ -4181,7 +4935,7 @@ impl Dev {
             if self.route_start.is_some() {
                 if let Some(pos) = cursor_pos.filter(|pos| canvas.contains(*pos)) {
                     let (wx, wy) = to_world(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, pos);
-                    let pv = (snap(wx, 1.25), snap(wy, 1.25));
+                    let (pv, _) = route_snap_point(&self.pcb, (wx, wy), tol, shift_down);
                     self.pcb.vias.push(Via {
                         x: pv.0,
                         y: pv.1,
@@ -4223,7 +4977,7 @@ impl Dev {
                 .filter(|pos| canvas.contains(*pos))
             {
                 let (wx, wy) = to_world(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, pos);
-                let m = (snap(wx, 1.25), snap(wy, 1.25));
+                let m = (board_snap(wx, shift_down), board_snap(wy, shift_down));
                 if resp.clicked_by(egui::PointerButton::Secondary) {
                     if self.pcb_tool == PcbTool::Route && self.route_start.is_some() {
                         self.finish_route(root);
@@ -4240,77 +4994,97 @@ impl Dev {
                         PcbTool::Select => {
                             if resp.clicked() {
                                 self.finding_marker = None;
-                                if let Some((fi, pi, center)) = pad_at(&self.pcb, m, tol) {
-                                    self.sel_fp = Some(fi);
-                                    self.sel_pad = Some((fi, pi));
-                                    self.sel_track = None;
-                                    self.sel_via = None;
-                                    self.cross_select_fp(fi);
-                                    self.sel_pad = Some((fi, pi));
-                                    if let Some(f) = self.pcb.footprints.get(fi) {
-                                        if let Some(pad) = f.pads.get(pi) {
-                                            self.sel_net =
-                                                (!pad.net.is_empty()).then(|| pad.net.clone());
-                                        }
-                                    }
-                                    let _ = center;
-                                } else if let Some(vi) = via_at(&self.pcb, m, tol) {
-                                    self.sel_via = Some(vi);
-                                    self.sel_track = None;
-                                    self.sel_pad = None;
-                                    if let Some(v) = self.pcb.vias.get(vi) {
-                                        self.sel_net = (!v.net.is_empty()).then(|| v.net.clone());
-                                    }
-                                } else if let Some(ti) = track_at(&self.pcb, m, tol) {
-                                    self.sel_track = Some(ti);
-                                    self.sel_via = None;
-                                    self.sel_pad = None;
-                                    if let Some(t) = self.pcb.tracks.get(ti) {
-                                        self.sel_net = (!t.net.is_empty()).then(|| t.net.clone());
-                                    }
-                                } else if let Some(fi) = fp_at(&self.pcb, m, tol) {
-                                    self.cross_select_fp(fi);
-                                    self.sel_net = None;
+                                let cands = board_candidates(
+                                    &self.pcb,
+                                    m,
+                                    tol,
+                                    self.show_top,
+                                    self.show_bottom,
+                                );
+                                let pick = if cands.is_empty() {
+                                    None
                                 } else {
-                                    self.clear_pcb_selection();
+                                    let same = self
+                                        .click_pick
+                                        .as_ref()
+                                        .is_some_and(|(last_pos, _)| last_pos.distance(pos) <= 4.0);
+                                    let last = self.click_pick.as_ref().map(|(_, p)| *p);
+                                    let idx = if same { cycle_index(&cands, last) } else { 0 };
+                                    Some(cands[idx])
+                                };
+                                match pick {
+                                    Some(p) => {
+                                        self.apply_board_pick(p);
+                                        self.click_pick = Some((pos, p));
+                                    }
+                                    None => {
+                                        self.clear_pcb_selection();
+                                        self.click_pick = None;
+                                    }
                                 }
                             }
                             if resp.drag_started_by(egui::PointerButton::Primary) {
+                                self.marquee = None;
+                                let alt = ui.input(|i| i.modifiers.alt);
                                 if let Some((fi, pi, _)) = pad_at(&self.pcb, m, tol) {
-                                    self.remember_pcb_label("mover pad");
-                                    self.cross_select_fp(fi);
-                                    self.sel_pad = Some((fi, pi));
-                                    let pad = &self.pcb.footprints[fi].pads[pi];
-                                    self.drag_pad = Some((fi, pi, pos, pad.x, pad.y));
-                                    self.drag_track = None;
-                                    self.drag_fp = None;
-                                } else if let Some(ti) = track_at(&self.pcb, m, tol) {
-                                    self.remember_pcb_label("mover trilha");
-                                    self.sel_track = Some(ti);
-                                    self.sel_pad = None;
-                                    let tr = &self.pcb.tracks[ti];
-                                    self.drag_track = Some((ti, pos, tr.a, tr.b));
-                                    self.drag_pad = None;
-                                    self.drag_fp = None;
-                                } else if let Some(fi) = fp_at(&self.pcb, m, tol).or(self.sel_fp) {
-                                    if fi < self.pcb.footprints.len() {
+                                    self.apply_board_pick(BoardPick::Pad(fi, pi));
+                                    if alt {
+                                        self.remember_pcb_label("mover pad");
+                                        let pad = &self.pcb.footprints[fi].pads[pi];
+                                        self.drag_pad = Some((fi, pi, pos, pad.x, pad.y));
+                                        self.drag_track = None;
+                                        self.drag_fp = None;
+                                        self.drag_via = None;
+                                    } else {
+                                        // dragging a pad moves the whole footprint
                                         self.remember_pcb_label("mover pegada");
-                                        self.cross_select_fp(fi);
                                         let f = &self.pcb.footprints[fi];
                                         self.drag_fp = Some((fi, pos, f.x, f.y));
                                         self.drag_pad = None;
                                         self.drag_track = None;
+                                        self.drag_via = None;
                                     }
                                 } else if let Some(vi) = via_at(&self.pcb, m, tol) {
+                                    self.apply_board_pick(BoardPick::Via(vi));
                                     self.remember_pcb_label("mover via");
-                                    self.sel_via = Some(vi);
                                     let v = &self.pcb.vias[vi];
                                     self.drag_via = Some((vi, pos, v.x, v.y));
+                                    self.drag_pad = None;
+                                    self.drag_track = None;
+                                    self.drag_fp = None;
+                                } else if let Some(ti) =
+                                    track_at(&self.pcb, m, tol, self.show_top, self.show_bottom)
+                                {
+                                    self.apply_board_pick(BoardPick::Track(ti));
+                                    self.remember_pcb_label("mover trilha");
+                                    let tr = &self.pcb.tracks[ti];
+                                    self.drag_track = Some((ti, pos, tr.a, tr.b));
+                                    self.drag_pad = None;
+                                    self.drag_fp = None;
+                                    self.drag_via = None;
+                                } else if let Some(fi) = fp_at(&self.pcb, m, tol) {
+                                    self.apply_board_pick(BoardPick::Fp(fi));
+                                    self.remember_pcb_label("mover pegada");
+                                    let f = &self.pcb.footprints[fi];
+                                    self.drag_fp = Some((fi, pos, f.x, f.y));
+                                    self.drag_pad = None;
+                                    self.drag_track = None;
+                                    self.drag_via = None;
+                                } else {
+                                    // empty space: start a marquee; never drag a selected footprint
+                                    self.click_pick = None;
+                                    self.marquee = Some((pos, pos));
                                 }
                             }
                             if resp.dragged() {
-                                let d = resp.drag_delta();
-                                if let Some((fi, pi, _start, ox, oy)) = self.drag_pad {
+                                let step = if shift_down {
+                                    BOARD_FINE_GRID
+                                } else {
+                                    BOARD_GRID
+                                };
+                                let mut moved = false;
+                                if let Some((fi, pi, start, ox, oy)) = self.drag_pad {
+                                    let d = pos - start;
                                     let rot = self.pcb.footprints[fi].rotation;
                                     let (dx, dy) = rot_pt(d.x / s, d.y / s, -rot);
                                     if let Some(fp) = self.pcb.footprints.get_mut(fi) {
@@ -4319,45 +5093,133 @@ impl Dev {
                                             pad.y = snap(oy + dy, 0.1);
                                         }
                                     }
-                                } else if let Some((ti, _, a0, b0)) = self.drag_track {
+                                    moved = true;
+                                } else if let Some((ti, start, a0, b0)) = self.drag_track {
+                                    let d = pos - start;
                                     if let Some(tr) = self.pcb.tracks.get_mut(ti) {
                                         tr.a = (
-                                            snap(a0.0 + d.x / s, 1.25),
-                                            snap(a0.1 + d.y / s, 1.25),
+                                            snap_step(a0.0 + d.x / s, step),
+                                            snap_step(a0.1 + d.y / s, step),
                                         );
                                         tr.b = (
-                                            snap(b0.0 + d.x / s, 1.25),
-                                            snap(b0.1 + d.y / s, 1.25),
+                                            snap_step(b0.0 + d.x / s, step),
+                                            snap_step(b0.1 + d.y / s, step),
                                         );
                                     }
-                                } else if let Some((fi, _, ox, oy)) = self.drag_fp {
+                                    moved = true;
+                                } else if let Some((fi, start, ox, oy)) = self.drag_fp {
+                                    let d = pos - start;
                                     if let Some(f) = self.pcb.footprints.get_mut(fi) {
-                                        f.x = snap(ox + d.x / s, 1.25);
-                                        f.y = snap(oy + d.y / s, 1.25);
+                                        f.x = snap_step(ox + d.x / s, step);
+                                        f.y = snap_step(oy + d.y / s, step);
                                     }
-                                } else if let Some((vi, _, ox, oy)) = self.drag_via {
+                                    moved = true;
+                                } else if let Some((vi, start, ox, oy)) = self.drag_via {
+                                    let d = pos - start;
                                     if let Some(v) = self.pcb.vias.get_mut(vi) {
-                                        v.x = snap(ox + d.x / s, 1.25);
-                                        v.y = snap(oy + d.y / s, 1.25);
+                                        v.x = snap_step(ox + d.x / s, step);
+                                        v.y = snap_step(oy + d.y / s, step);
                                     }
+                                    moved = true;
+                                }
+                                if moved {
+                                    self.bump_pcb_rev();
+                                    self.checks_stale = true;
+                                }
+                                if let Some((start, _)) = self.marquee {
+                                    self.marquee = Some((start, pos));
                                 }
                             }
-                            if resp.drag_stopped()
-                                && (self.drag_pad.take().is_some()
+                            if resp.drag_stopped() {
+                                let dragged = self.drag_pad.take().is_some()
                                     || self.drag_track.take().is_some()
                                     || self.drag_fp.take().is_some()
-                                    || self.drag_via.take().is_some())
-                            {
-                                self.pcb_touch();
-                                self.recompute_checks();
-                                self.pcb_save_now(root);
-                                self.status = Some("placa salva.".into());
+                                    || self.drag_via.take().is_some();
+                                if dragged {
+                                    self.pcb_touch();
+                                    self.recompute_checks();
+                                    self.pcb_save_now(root);
+                                    self.status = Some("placa salva.".into());
+                                }
+                                if let Some((start, end)) = self.marquee.take() {
+                                    if start.distance(end) > 3.0 {
+                                        let (wx0, wy0) = to_world(
+                                            canvas,
+                                            bw,
+                                            bh,
+                                            self.pcb_zoom,
+                                            self.pcb_pan,
+                                            start,
+                                        );
+                                        let (wx1, wy1) = to_world(
+                                            canvas,
+                                            bw,
+                                            bh,
+                                            self.pcb_zoom,
+                                            self.pcb_pan,
+                                            end,
+                                        );
+                                        let rect = (
+                                            wx0.min(wx1),
+                                            wy0.min(wy1),
+                                            wx0.max(wx1),
+                                            wy0.max(wy1),
+                                        );
+                                        let contained = end.x >= start.x;
+                                        let picked: Vec<usize> = self
+                                            .pcb
+                                            .footprints
+                                            .iter()
+                                            .enumerate()
+                                            .filter_map(|(fi, f)| {
+                                                footprint_bounds(f)
+                                                    .filter(|b| {
+                                                        marquee_matches(*b, rect, contained)
+                                                    })
+                                                    .map(|_| fi)
+                                            })
+                                            .collect();
+                                        self.sel_pad = None;
+                                        self.sel_track = None;
+                                        self.sel_via = None;
+                                        self.sel_net = None;
+                                        self.finding_marker = None;
+                                        self.click_pick = None;
+                                        self.sel_fps.clear();
+                                        if picked.len() == 1 {
+                                            self.cross_select_fp(picked[0]);
+                                            self.status = Some(format!(
+                                                "selecionado {}",
+                                                self.pcb.footprints[picked[0]].reference
+                                            ));
+                                        } else if picked.is_empty() {
+                                            self.sel_fp = None;
+                                            self.sel_comp = None;
+                                            self.montagem_sel = None;
+                                            self.status = Some("nenhuma pegada na caixa.".into());
+                                        } else {
+                                            self.sel_fp = None;
+                                            self.sel_comp = None;
+                                            self.montagem_sel = None;
+                                            self.sel_fps = picked.into_iter().collect();
+                                            self.inspector_open = true;
+                                            if self.inspector_tab != 1 && self.inspector_tab != 3 {
+                                                self.inspector_tab = 0;
+                                            }
+                                            self.status = Some(format!(
+                                                "{} pegadas selecionadas (Del apaga, Esc limpa).",
+                                                self.sel_fps.len()
+                                            ));
+                                        }
+                                    }
+                                }
                             }
                         }
                         PcbTool::Route => {
                             if resp.clicked() {
                                 let hit = pad_at(&self.pcb, m, tol);
-                                let end = hit.map(|(_, _, c)| c).unwrap_or(m);
+                                let (end, _target) =
+                                    route_snap_point(&self.pcb, m, tol, shift_down);
                                 if self.route_start.is_none() {
                                     let base = self.snap();
                                     self.remember_pcb_label("rotear trilha");
@@ -4374,56 +5236,58 @@ impl Dev {
                                     self.route_start = Some(end);
                                     self.sel_net = (!self.route_net.is_empty())
                                         .then(|| self.route_net.clone());
-                                    self.status = Some("rota iniciada: clique nos pontos; V põe via; direito/Enter encerra.".into());
+                                    self.status = Some("rota iniciada: clique nos pontos; V põe via; direito/Enter encerra; Esc cancela.".into());
                                 } else if let Some(a) = self.route_start {
                                     let mut net = self.route_net.clone();
-                                    if let Some((_, _, _)) = hit {
-                                        let pad_net = hit
-                                            .and_then(|(fi, pi, _)| {
-                                                self.pcb
-                                                    .footprints
-                                                    .get(fi)
-                                                    .and_then(|f| f.pads.get(pi))
-                                                    .map(|p| p.net.clone())
-                                            })
+                                    let mut stop = false;
+                                    if let Some((fi, pi, _)) = hit {
+                                        let pad_net = self
+                                            .pcb
+                                            .footprints
+                                            .get(fi)
+                                            .and_then(|f| f.pads.get(pi))
+                                            .map(|p| p.net.clone())
                                             .unwrap_or_default();
                                         if net.is_empty() {
                                             net = pad_net.clone();
                                         } else if !pad_net.is_empty() && pad_net != net {
                                             self.status = Some(format!("outra rede: este pad é {pad_net} (rota é {net}); não conectado."));
-                                            return;
+                                            stop = true;
                                         }
                                     }
-                                    let pts = route45(a, end);
-                                    if pts.windows(2).all(|w| dist2(w[0], w[1]) < 1e-3) {
-                                        return;
-                                    }
-                                    if let Some((_, _, msg)) =
-                                        techne_core::eda::checks::segment_conflict(
-                                            &self.pcb,
-                                            &pts,
-                                            &net,
-                                            self.pcb_layer,
-                                            self.track_width,
-                                            &self.drc_rules,
-                                        )
-                                    {
-                                        self.status = Some(format!("conflito: {msg}"));
-                                        return;
-                                    }
-                                    self.commit_route_path(&pts, &net);
-                                    self.route_net = net;
-                                    let on_pad = hit.is_some();
-                                    self.pcb_touch();
-                                    if on_pad {
-                                        self.recompute_checks();
-                                        self.pcb_save_now(root);
-                                        self.route_start = None;
-                                        self.route_base = None;
-                                        self.status = Some("rota concluída.".into());
-                                    } else {
-                                        self.route_start = Some(m);
-                                        self.pcb_save_now(root);
+                                    if !stop {
+                                        let pts = route45(a, end);
+                                        if pts.windows(2).all(|w| dist2(w[0], w[1]) < 1e-3) {
+                                            stop = true;
+                                        } else if let Some((_, _, msg)) =
+                                            techne_core::eda::checks::segment_conflict(
+                                                &self.pcb,
+                                                &pts,
+                                                &net,
+                                                self.pcb_layer,
+                                                self.track_width,
+                                                &self.drc_rules,
+                                            )
+                                        {
+                                            self.status = Some(format!("conflito: {msg}"));
+                                            stop = true;
+                                        }
+                                        if !stop {
+                                            self.commit_route_path(&pts, &net);
+                                            self.route_net = net;
+                                            let on_pad = hit.is_some();
+                                            self.pcb_touch();
+                                            if on_pad {
+                                                self.recompute_checks();
+                                                self.pcb_save_now(root);
+                                                self.route_start = None;
+                                                self.route_base = None;
+                                                self.status = Some("rota concluída.".into());
+                                            } else {
+                                                self.route_start = Some(end);
+                                                self.pcb_save_now(root);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -4449,26 +5313,33 @@ impl Dev {
                         }
                         PcbTool::Delete => {
                             if resp.clicked() {
+                                let mut removed = false;
                                 if let Some(vi) = via_at(&self.pcb, m, tol) {
                                     self.remember_pcb_label("apagar via");
                                     self.pcb.vias.remove(vi);
                                     self.sel_via = None;
-                                } else if let Some(ti) = track_at(&self.pcb, m, tol) {
+                                    removed = true;
+                                } else if let Some(ti) =
+                                    track_at(&self.pcb, m, tol, self.show_top, self.show_bottom)
+                                {
                                     self.remember_pcb_label("apagar trilha");
                                     self.pcb.tracks.remove(ti);
                                     self.sel_track = None;
+                                    removed = true;
                                 } else if let Some(fi) = fp_at(&self.pcb, m, tol) {
                                     self.remember_pcb_label("apagar pegada");
                                     let r = self.pcb.footprints.remove(fi).reference;
                                     self.pcb.meta.remove(&r);
+                                    self.montagem.remove(&r);
                                     self.sel_fp = None;
                                     self.sel_pad = None;
-                                } else {
-                                    return;
+                                    removed = true;
                                 }
-                                self.pcb_touch();
-                                self.recompute_checks();
-                                self.pcb_save_now(root);
+                                if removed {
+                                    self.pcb_touch();
+                                    self.recompute_checks();
+                                    self.pcb_save_now(root);
+                                }
                             }
                         }
                     }
@@ -4482,8 +5353,8 @@ impl Dev {
             egui::Rect::from_min_max(egui::pos2(full.min.x, full.max.y - status_h), full.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(srect), |ui| {
             let left = cursor_mm
-                .map(|(x, y)| format!("x {x:6.2}  y {y:6.2} mm · grade 1,25 mm"))
-                .unwrap_or_else(|| "x —  y — mm · grade 1,25 mm".into());
+                .map(|(x, y)| format!("x {x:6.2}  y {y:6.2} mm · grade 1,25 mm · shift 0,25"))
+                .unwrap_or_else(|| "x —  y — mm · grade 1,25 mm · shift 0,25".into());
             let layer = if self.pcb_layer == Layer::Top { "F.Cu" } else { "B.Cu" };
             let (errors, warnings) = drc_summary(&self.drc);
             let right = format!(
@@ -4497,17 +5368,20 @@ impl Dev {
             );
             chrome::status_bar(ui, &left, &right, p);
         });
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(2.0, 6.0))),
-            |ui| {
-                self.inspector(ui, root, p);
-            },
-        );
+        if self.inspector_open {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(2.0, 6.0))),
+                |ui| {
+                    self.inspector(ui, root, p);
+                },
+            );
+        }
     }
 
     fn finish_route(&mut self, root: &Path) {
         self.route_start = None;
         self.route_base = None;
+        self.route_net.clear();
         self.pcb_touch();
         self.recompute_checks();
         self.pcb_save_now(root);
@@ -4529,6 +5403,34 @@ impl Dev {
     }
 
     fn delete_board_selection(&mut self, root: &Path) {
+        // A selected pad is edited/removed in the inspector, never silently
+        // deleted (and never deletes its footprint) from the canvas.
+        if self.sel_pad.is_some() {
+            self.status =
+                Some("pad selecionado: edite ou remova no inspetor (o Del não apaga pads).".into());
+            return;
+        }
+        if self.sel_fps.len() > 1 {
+            self.remember_pcb_label("apagar pegadas selecionadas");
+            let n = self.sel_fps.len();
+            let indices: Vec<usize> = self.sel_fps.iter().copied().rev().collect();
+            for i in indices {
+                if i < self.pcb.footprints.len() {
+                    let r = self.pcb.footprints.remove(i).reference;
+                    self.pcb.meta.remove(&r);
+                    self.montagem.remove(&r);
+                }
+            }
+            self.sel_fps.clear();
+            self.sel_fp = None;
+            self.sel_pad = None;
+            self.montagem_sel = None;
+            self.pcb_touch();
+            self.recompute_checks();
+            self.pcb_save_now(root);
+            self.status = Some(format!("{n} pegada(s) apagada(s) (undo restaura)."));
+            return;
+        }
         let mut removed = false;
         if let Some(i) = self.sel_via {
             if i < self.pcb.vias.len() {
@@ -4544,23 +5446,12 @@ impl Dev {
                 self.sel_track = None;
                 removed = true;
             }
-        } else if let Some((fi, pi)) = self.sel_pad {
-            let ok = self
-                .pcb
-                .footprints
-                .get(fi)
-                .is_some_and(|f| pi < f.pads.len());
-            if ok {
-                self.remember_pcb_label("apagar pad");
-                self.pcb.footprints[fi].pads.remove(pi);
-                self.sel_pad = None;
-                removed = true;
-            }
         } else if let Some(i) = self.sel_fp {
             if i < self.pcb.footprints.len() {
                 self.remember_pcb_label("apagar pegada");
                 let r = self.pcb.footprints.remove(i).reference;
                 self.pcb.meta.remove(&r);
+                self.montagem.remove(&r);
                 self.sel_fp = None;
                 self.montagem_sel = None;
                 removed = true;
@@ -4600,15 +5491,24 @@ impl Dev {
     }
 }
 
-/// Topmost pad under a world point (within tolerance + half its size).
+/// Distance from a world point to a pad's rotated rectangle (0 inside).
+fn pad_hit_dist(f: &Footprint, p: &Pad, m: (f32, f32)) -> f32 {
+    let (cx, cy) = f.pad_world(p);
+    let rot = -(f.rotation as f32 + p.rotation);
+    let (lx, ly) = rot_xy(m.0 - cx, m.1 - cy, rot);
+    let dx = (lx.abs() - p.w / 2.0).max(0.0);
+    let dy = (ly.abs() - p.h / 2.0).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Topmost pad under a world point (pixel-based tolerance, rotated rectangle).
 fn pad_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<(usize, usize, (f32, f32))> {
     let mut best: Option<(f32, usize, usize, (f32, f32))> = None;
     for (fi, f) in pcb.footprints.iter().enumerate() {
         for (pi, p) in f.pads.iter().enumerate() {
-            let (x, y) = f.pad_world(p);
-            let d = dist2((x, y), m);
-            if d <= p.w.max(p.h) / 2.0 + tol && best.is_none_or(|b| d < b.0) {
-                best = Some((d, fi, pi, (x, y)));
+            let d = pad_hit_dist(f, p, m);
+            if d <= tol && best.is_none_or(|b| d < b.0) {
+                best = Some((d, fi, pi, f.pad_world(p)));
             }
         }
     }
@@ -4626,9 +5526,18 @@ fn via_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<usize> {
     best.map(|(_, i)| i)
 }
 
-fn track_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<usize> {
+fn track_at(
+    pcb: &Pcb,
+    m: (f32, f32),
+    tol: f32,
+    show_top: bool,
+    show_bottom: bool,
+) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for (i, t) in pcb.tracks.iter().enumerate() {
+        if (t.layer == Layer::Top && !show_top) || (t.layer == Layer::Bottom && !show_bottom) {
+            continue;
+        }
         let d = seg_point_dist(m, t.a, t.b);
         if d <= t.width / 2.0 + tol && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, i));
@@ -4640,23 +5549,14 @@ fn track_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<usize> {
 fn fp_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
     for (fi, f) in pcb.footprints.iter().enumerate() {
-        let mut hit = false;
-        let mut bx0 = f32::MAX;
-        let mut by0 = f32::MAX;
-        let mut bx1 = f32::MIN;
-        let mut by1 = f32::MIN;
-        for p in &f.pads {
-            let (x, y) = f.pad_world(p);
-            let hw = (p.w.max(p.h) / 2.0) + tol * 0.5;
-            bx0 = bx0.min(x - hw);
-            by0 = by0.min(y - hw);
-            bx1 = bx1.max(x + hw);
-            by1 = by1.max(y + hw);
-            if dist2((x, y), m) <= p.w.max(p.h) / 2.0 + tol {
-                hit = true;
-            }
-        }
-        if hit || (m.0 >= bx0 && m.0 <= bx1 && m.1 >= by0 && m.1 <= by1) {
+        let hit = if f.pads.is_empty() {
+            dist2((f.x, f.y), m) <= tol + 2.0
+        } else if let Some((x0, y0, x1, y1)) = footprint_bounds(f) {
+            m.0 >= x0 - tol && m.0 <= x1 + tol && m.1 >= y0 - tol && m.1 <= y1 + tol
+        } else {
+            false
+        };
+        if hit {
             let d = dist2((f.x, f.y), m);
             if best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, fi));
@@ -4664,6 +5564,95 @@ fn fp_at(pcb: &Pcb, m: (f32, f32), tol: f32) -> Option<usize> {
         }
     }
     best.map(|(_, i)| i)
+}
+
+/// Ordered pick candidates under the pointer (pad → via → track → footprint).
+fn board_candidates(
+    pcb: &Pcb,
+    m: (f32, f32),
+    tol: f32,
+    show_top: bool,
+    show_bottom: bool,
+) -> Vec<BoardPick> {
+    let mut out = Vec::new();
+    if let Some((fi, pi, _)) = pad_at(pcb, m, tol) {
+        out.push(BoardPick::Pad(fi, pi));
+    }
+    if let Some(vi) = via_at(pcb, m, tol) {
+        out.push(BoardPick::Via(vi));
+    }
+    if let Some(ti) = track_at(pcb, m, tol, show_top, show_bottom) {
+        out.push(BoardPick::Track(ti));
+    }
+    if let Some(fi) = fp_at(pcb, m, tol) {
+        out.push(BoardPick::Fp(fi));
+    }
+    out
+}
+
+/// Marquee selection rule: left→right requires the item inside the box;
+/// right→left touches/intersects it (KiCad-style).
+fn marquee_matches(
+    bounds: (f32, f32, f32, f32),
+    rect: (f32, f32, f32, f32),
+    contained: bool,
+) -> bool {
+    let (bx0, by0, bx1, by1) = bounds;
+    let (rx0, ry0, rx1, ry1) = rect;
+    if contained {
+        bx0 >= rx0 && by0 >= ry0 && bx1 <= rx1 && by1 <= ry1
+    } else {
+        bx1 >= rx0 && bx0 <= rx1 && by1 >= ry0 && by0 <= ry1
+    }
+}
+
+/// Candidate cycling for repeated clicks on the same point.
+fn cycle_index(cands: &[BoardPick], last: Option<BoardPick>) -> usize {
+    if cands.is_empty() {
+        return 0;
+    }
+    match last.and_then(|l| cands.iter().position(|c| *c == l)) {
+        Some(i) => (i + 1) % cands.len(),
+        None => 0,
+    }
+}
+
+/// Route snap target: pad center → via → track endpoint → grid.
+fn route_snap_point(
+    pcb: &Pcb,
+    m: (f32, f32),
+    tol: f32,
+    fine: bool,
+) -> ((f32, f32), Option<String>) {
+    if let Some((fi, pi, center)) = pad_at(pcb, m, tol) {
+        let label = pcb
+            .footprints
+            .get(fi)
+            .map(|f| match f.pads.get(pi) {
+                Some(p) => format!("{}.{}", f.reference, p.number),
+                None => f.reference.clone(),
+            })
+            .unwrap_or_else(|| "pad".into());
+        return (center, Some(label));
+    }
+    if let Some(vi) = via_at(pcb, m, tol) {
+        if let Some(v) = pcb.vias.get(vi) {
+            return ((v.x, v.y), Some("via".into()));
+        }
+    }
+    let mut best: Option<(f32, (f32, f32))> = None;
+    for t in &pcb.tracks {
+        for p in [t.a, t.b] {
+            let d = dist2(m, p);
+            if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, p));
+            }
+        }
+    }
+    if let Some((_, p)) = best {
+        return (p, Some("trilha".into()));
+    }
+    ((board_snap(m.0, fine), board_snap(m.1, fine)), None)
 }
 
 // ── bancada multipainel (3D + placa + esquema) ──────────────────────────────
@@ -4783,7 +5772,9 @@ impl Dev {
                 &self.pcb,
                 &self.montagem,
                 selected_ref.as_deref(),
-                true,
+                self.show_refs,
+                self.show_top,
+                self.show_bottom,
                 self.split_3d_zoom,
                 self.split_3d_pan,
                 self.split_3d_yaw,
@@ -4882,26 +5873,39 @@ impl Dev {
                 );
             }
             for f in &self.pcb.footprints {
-                if let Some((x0, y0, x1, y1)) = footprint_bounds(f) {
-                    let m = 0.7;
-                    let selected = selected_ref.as_deref() == Some(f.reference.as_str());
-                    clip.rect_stroke(
-                        Rect::from_two_pos(to_s(x0 - m, y0 - m), to_s(x1 + m, y1 + m)),
-                        2.0,
-                        Stroke::new(
-                            if selected { 1.2 } else { 0.7 },
-                            if selected {
-                                canvas_selected()
-                            } else {
-                                Color32::from_rgba_unmultiplied(0xb8, 0xc2, 0xb4, 110)
-                            },
-                        ),
-                        egui::StrokeKind::Outside,
-                    );
+                let side = self.pcb.footprint_side(&f.reference);
+                let silk = if side == Layer::Bottom {
+                    self.show_silk_bottom
+                } else {
+                    self.show_silk
+                };
+                if silk {
+                    if let Some((x0, y0, x1, y1)) = footprint_bounds(f) {
+                        let m = 0.7;
+                        let selected = selected_ref.as_deref() == Some(f.reference.as_str());
+                        clip.rect_stroke(
+                            Rect::from_two_pos(to_s(x0 - m, y0 - m), to_s(x1 + m, y1 + m)),
+                            2.0,
+                            Stroke::new(
+                                if selected { 1.2 } else { 0.7 },
+                                if selected {
+                                    canvas_selected()
+                                } else {
+                                    Color32::from_rgba_unmultiplied(0xb8, 0xc2, 0xb4, 110)
+                                },
+                            ),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
                 }
             }
             // tracks
             for t in &self.pcb.tracks {
+                if (t.layer == Layer::Top && !self.show_top)
+                    || (t.layer == Layer::Bottom && !self.show_bottom)
+                {
+                    continue;
+                }
                 let a = to_s(t.a.0, t.a.1);
                 let b = to_s(t.b.0, t.b.1);
                 let col = if t.layer == Layer::Top {
@@ -4920,6 +5924,9 @@ impl Dev {
             // pads
             for (fi, f) in self.pcb.footprints.iter().enumerate() {
                 let bottom_side = self.pcb.footprint_side(&f.reference) == Layer::Bottom;
+                if (bottom_side && !self.show_bottom) || (!bottom_side && !self.show_top) {
+                    continue;
+                }
                 let col = if bottom_side {
                     pad_bottom_color()
                 } else {
@@ -4956,26 +5963,30 @@ impl Dev {
                 }
             }
             // vias
-            for v in &self.pcb.vias {
-                let c = to_s(v.x, v.y);
-                let outer = ((v.size / 2.0) * s).max(2.0);
-                clip.circle_filled(c, outer, pad_color());
-                clip.circle_filled(c, ((v.drill / 2.0) * s).max(1.0), canvas_dark());
-                if self.sel_net.as_deref() == Some(v.net.as_str()) {
-                    clip.circle_stroke(c, outer + 2.0, Stroke::new(1.4_f32, canvas_selected()));
+            if self.show_top || self.show_bottom {
+                for v in &self.pcb.vias {
+                    let c = to_s(v.x, v.y);
+                    let outer = ((v.size / 2.0) * s).max(2.0);
+                    clip.circle_filled(c, outer, pad_color());
+                    clip.circle_filled(c, ((v.drill / 2.0) * s).max(1.0), canvas_dark());
+                    if self.sel_net.as_deref() == Some(v.net.as_str()) {
+                        clip.circle_stroke(c, outer + 2.0, Stroke::new(1.4_f32, canvas_selected()));
+                    }
                 }
             }
             // references
-            for f in &self.pcb.footprints {
-                let c = to_s(f.x, f.y);
-                let hot = selected_ref.as_deref() == Some(f.reference.as_str());
-                clip.text(
-                    c + Vec2::new(0.0, -2.0),
-                    Align2::CENTER_BOTTOM,
-                    &f.reference,
-                    FontId::monospace(9.0),
-                    if hot { canvas_selected() } else { canvas_ref() },
-                );
+            if self.show_refs {
+                for f in &self.pcb.footprints {
+                    let c = to_s(f.x, f.y);
+                    let hot = selected_ref.as_deref() == Some(f.reference.as_str());
+                    clip.text(
+                        c + Vec2::new(0.0, -2.0),
+                        Align2::CENTER_BOTTOM,
+                        &f.reference,
+                        FontId::monospace(9.0),
+                        if hot { canvas_selected() } else { canvas_ref() },
+                    );
+                }
             }
         }
 
@@ -5188,12 +6199,18 @@ impl Dev {
 impl Dev {
     fn montage_toggle(&mut self, root: &Path, reference: &str) {
         let now = !self.montagem.get(reference).copied().unwrap_or(false);
+        self.remember_pcb_label(if now {
+            "marcar soldado"
+        } else {
+            "desmarcar soldado"
+        });
         self.montagem.insert(reference.to_string(), now);
         let doc = serde_json::json!({ "soldados": self.montagem });
         let _ = write_atomic(
             &root.join("Dev/montagem.json"),
             &serde_json::to_string_pretty(&doc).unwrap_or_default(),
         );
+        self.sheet_msg = None;
         self.status = Some(if now {
             format!("{reference} marcado como soldado.")
         } else {
@@ -5202,6 +6219,7 @@ impl Dev {
     }
 
     fn montage_reset(&mut self, root: &Path) {
+        self.remember_pcb_label("reiniciar montagem");
         self.montagem.clear();
         self.montagem_sel = None;
         self.montagem_reset_armed = false;
@@ -5210,6 +6228,7 @@ impl Dev {
             &root.join("Dev/montagem.json"),
             &serde_json::to_string_pretty(&doc).unwrap_or_default(),
         );
+        self.sheet_msg = None;
         self.status = Some("montagem reiniciada (0 soldados).".into());
     }
 
@@ -5350,7 +6369,7 @@ impl Dev {
         let resp = ui.interact(
             canvas,
             egui::Id::unique("pcb-montage-canvas"),
-            Sense::drag(),
+            Sense::click_and_drag(),
         );
         if resp.hovered() {
             let dy = ui.input(|i| i.smooth_scroll_delta.y);
@@ -5380,6 +6399,31 @@ impl Dev {
         }
         let (bw, bh) = (self.pcb.width, self.pcb.height);
         let s = fit_scale(canvas, bw, bh, self.pcb_zoom);
+        // Click selection on the 2D canvas (reciprocal with the side list).
+        if !modal && !self.montage_3d && resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos().filter(|p| canvas.contains(*p)) {
+                let (wx, wy) = to_world(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, pos);
+                let tol = (10.0 / s).max(0.2);
+                let hit = pad_at(&self.pcb, (wx, wy), tol)
+                    .map(|(fi, _, _)| fi)
+                    .or_else(|| fp_at(&self.pcb, (wx, wy), tol));
+                if let Some(fi) = hit {
+                    if let Some(f) = self.pcb.footprints.get(fi) {
+                        let reference = f.reference.clone();
+                        self.montagem_sel = Some(reference.clone());
+                        self.sel_fp = Some(fi);
+                        if let Some(ci) = self
+                            .schematic
+                            .comps
+                            .iter()
+                            .position(|c| c.reference == reference)
+                        {
+                            self.sel_comp = Some(ci);
+                        }
+                    }
+                }
+            }
+        }
         let clip = ui
             .painter()
             .with_clip_rect(canvas.intersect(ui.clip_rect()));
@@ -5391,6 +6435,8 @@ impl Dev {
                 &self.montagem,
                 self.montagem_sel.as_deref(),
                 self.show_refs,
+                self.show_top,
+                self.show_bottom,
                 self.pcb_zoom,
                 self.pcb_pan,
                 self.montage_yaw,
@@ -5408,22 +6454,33 @@ impl Dev {
                 clip.add(egui::Shape::convex_polygon(
                     pts,
                     board_bg(),
-                    Stroke::new(1.2_f32, canvas_outline()),
+                    if self.show_edge {
+                        Stroke::new(1.2_f32, canvas_outline())
+                    } else {
+                        Stroke::NONE
+                    },
                 ));
             } else {
                 let tl = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (0.0, 0.0));
                 let br = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (bw, bh));
                 let r = Rect::from_two_pos(tl, br);
                 clip.rect_filled(r, 2.0, board_bg());
-                clip.rect_stroke(
-                    r,
-                    2.0,
-                    Stroke::new(1.2_f32, canvas_outline()),
-                    egui::StrokeKind::Inside,
-                );
+                if self.show_edge {
+                    clip.rect_stroke(
+                        r,
+                        2.0,
+                        Stroke::new(1.2_f32, canvas_outline()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
             }
-            // tracks / pads / vias
+            // tracks / pads / vias (respect visible layers)
             for t in &self.pcb.tracks {
+                if (t.layer == Layer::Top && !self.show_top)
+                    || (t.layer == Layer::Bottom && !self.show_bottom)
+                {
+                    continue;
+                }
                 let a = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, t.a);
                 let b = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, t.b);
                 let col = if t.layer == Layer::Top {
@@ -5435,6 +6492,9 @@ impl Dev {
             }
             for f in &self.pcb.footprints {
                 let side_bottom = self.pcb.footprint_side(&f.reference) == Layer::Bottom;
+                if (side_bottom && !self.show_bottom) || (!side_bottom && !self.show_top) {
+                    continue;
+                }
                 let col = if side_bottom {
                     pad_bottom_color()
                 } else {
@@ -5454,10 +6514,12 @@ impl Dev {
                     }
                 }
             }
-            for v in &self.pcb.vias {
-                let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (v.x, v.y));
-                clip.circle_filled(c, (v.size / 2.0 * s).max(2.0), pad_color());
-                clip.circle_filled(c, (v.drill / 2.0 * s).max(1.0), canvas_dark());
+            if self.show_top || self.show_bottom {
+                for v in &self.pcb.vias {
+                    let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (v.x, v.y));
+                    clip.circle_filled(c, (v.size / 2.0 * s).max(2.0), pad_color());
+                    clip.circle_filled(c, (v.drill / 2.0 * s).max(1.0), canvas_dark());
+                }
             }
             for f in &self.pcb.footprints {
                 let c = to_screen(canvas, bw, bh, self.pcb_zoom, self.pcb_pan, (f.x, f.y));
@@ -5483,13 +6545,15 @@ impl Dev {
                     }
                     clip.circle_stroke(c, 4.0, Stroke::new(1.4_f32, canvas_selected()));
                 }
-                clip.text(
-                    c + Vec2::new(0.0, -3.0),
-                    Align2::CENTER_BOTTOM,
-                    &f.reference,
-                    FontId::proportional(9.5),
-                    col,
-                );
+                if self.show_refs {
+                    clip.text(
+                        c + Vec2::new(0.0, -3.0),
+                        Align2::CENTER_BOTTOM,
+                        &f.reference,
+                        FontId::proportional(9.5),
+                        col,
+                    );
+                }
             }
         }
         // side list
@@ -5749,6 +6813,10 @@ impl Dev {
                 resp = Some(ui.add(egui::TextEdit::singleline(&mut reference).desired_width(70.0)));
             });
             if let Some(r) = resp {
+                if self.inspector_focus {
+                    r.request_focus();
+                    self.inspector_focus = false;
+                }
                 if r.gained_focus() {
                     self.pcb_field_focus("editar referência");
                 }
@@ -5761,6 +6829,7 @@ impl Dev {
                         self.rename_board_ref(&old, &new);
                     }
                     self.sch_dirty = true;
+                    self.sim_derived = None;
                 }
                 if r.lost_focus() {
                     self.pcb_field_blur(root);
@@ -5947,12 +7016,32 @@ impl Dev {
         }
 
         // board stage object
+        if self.sel_fps.len() > 1 {
+            chrome::panel_head(ui, Some(icons::COMPONENT), "seleção", p);
+            ui.label(
+                egui::RichText::new(format!("{} pegadas selecionadas", self.sel_fps.len()))
+                    .size(10.5)
+                    .color(p.text),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "marquee: arraste da esquerda para a direita para conter, da direita para a esquerda para tocar; R gira a primeira, Del apaga todas.",
+                )
+                .size(9.5)
+                .color(p.muted),
+            );
+            ui.add_space(4.0);
+            if kit::quiet(ui, Some(icons::TRASH_2), "apagar selecionadas", p).clicked() {
+                self.delete_board_selection(root);
+            }
+            return;
+        }
         if let Some(vi) = self.sel_via {
             if let Some(v) = self.pcb.vias.get(vi).cloned() {
                 chrome::panel_head(ui, Some(icons::CIRCLE_DOT), "via", p);
                 let mut net = v.net.clone();
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("net").size(10.0).color(p.faint));
+                    ui.label(egui::RichText::new("rede").size(10.0).color(p.faint));
                     let r = ui.add(egui::TextEdit::singleline(&mut net).desired_width(120.0));
                     if r.gained_focus() {
                         self.pcb_field_focus("editar via");
@@ -6059,7 +7148,7 @@ impl Dev {
                 );
                 let mut net = t.net.clone();
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("net").size(10.0).color(p.faint));
+                    ui.label(egui::RichText::new("rede").size(10.0).color(p.faint));
                     let r = ui.add(egui::TextEdit::singleline(&mut net).desired_width(120.0));
                     if r.gained_focus() {
                         self.pcb_field_focus("editar trilha");
@@ -6132,7 +7221,7 @@ impl Dev {
                     );
                     let mut net = pad.net.clone();
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("net").size(10.0).color(p.faint));
+                        ui.label(egui::RichText::new("rede").size(10.0).color(p.faint));
                         let r = ui.add(egui::TextEdit::singleline(&mut net).desired_width(120.0));
                         if r.gained_focus() {
                             self.pcb_field_focus("editar pad");
@@ -6468,6 +7557,10 @@ impl Dev {
             r = Some(ui.add(egui::TextEdit::singleline(&mut name).desired_width(170.0)));
         });
         if let Some(resp) = r {
+            if self.inspector_focus {
+                resp.request_focus();
+                self.inspector_focus = false;
+            }
             if resp.gained_focus() {
                 self.pcb_field_focus("editar placa");
             }
@@ -6511,11 +7604,18 @@ impl Dev {
             },
         );
         ui.add_space(8.0);
-        let air = self.pcb.ratsnest().len();
-        let errs = self.drc_report.errors();
-        let warns = self.drc_report.warnings();
+        let warnings_cache = self.board_airwires().to_vec();
+        let air = warnings_cache.len();
         let empty = self.pcb.footprints.is_empty();
         let checks_stale = self.checks_stale || self.pcb_check_due.is_some();
+        let health = board_drc::board_health(
+            &self.pcb,
+            &self.erc_report,
+            &self.drc_report,
+            &self.parity_report,
+            checks_stale,
+            self.sch_dirty,
+        );
         ui.horizontal_wrapped(|ui| {
             let (tag, col) = if empty {
                 ("placa vazia", ui_warn(p))
@@ -6523,9 +7623,9 @@ impl Dev {
                 ("placa exige atualização", ui_warn(p))
             } else if checks_stale {
                 ("verificação desatualizada", ui_warn(p))
-            } else if errs > 0 || air > 0 {
+            } else if health.errors > 0 || health.open_connections > 0 {
                 ("requer atenção", ui_warn(p))
-            } else if warns > 0 {
+            } else if health.warnings > 0 || air > 0 {
                 ("ok com avisos", ui_warn(p))
             } else {
                 ("pronta para fabricar", ui_ok(p))
@@ -6533,7 +7633,8 @@ impl Dev {
             ui.label(egui::RichText::new(tag).font(kit::medium(10.5)).color(col));
             ui.label(
                 egui::RichText::new(format!(
-                    "{air} conexões abertas · {errs} erros · {warns} avisos"
+                    "{air} airwires (visual) · {} conexões abertas (regra DRC) · {} erros · {} avisos",
+                    health.open_connections, health.errors, health.warnings
                 ))
                 .size(9.5)
                 .color(p.muted),
@@ -6617,9 +7718,9 @@ impl Dev {
                             act_nets = true;
                         }
                     });
-                } else if errs > 0 {
+                } else if health.errors > 0 {
                     ui.label(
-                        egui::RichText::new("há erros de DRC; abra a verificação e clique no achado para ir até ele.")
+                        egui::RichText::new("há erros de DRC/ERC/paridade; abra a verificação e clique no achado para ir até ele.")
                             .size(9.5)
                             .color(p.muted),
                     );
@@ -6656,8 +7757,14 @@ impl Dev {
             self.recompute_checks();
         }
         if act_fab {
+            if self.checks_stale || self.pcb_check_due.is_some() {
+                self.recompute_checks();
+            }
             self.fab_open = true;
             self.fab_report = None;
+            self.sheet_msg = None;
+            self.pcb_preview.fab_status = None;
+            self.pcb_preview.fab_error = None;
         }
         if act_lib {
             self.library_open = true;
@@ -6691,7 +7798,7 @@ impl Dev {
         let mut click: Option<String> = None;
         let mut focus: Option<(f32, f32)> = None;
         if stage == PlacaView::Placa || stage == PlacaView::Montagem {
-            let nets = connect::board_nets(&self.pcb);
+            let nets = self.board_net_metrics();
             if nets.is_empty() {
                 ui.label(
                     egui::RichText::new(
@@ -6704,13 +7811,12 @@ impl Dev {
             egui::ScrollArea::vertical()
                 .id_salt("pcb-nets-board")
                 .show(ui, |ui| {
-                    for (name, count) in &nets {
+                    for (name, count, islands, len) in &nets {
                         if !q.is_empty() && !fold_case(name).contains(&q) {
                             continue;
                         }
                         let selected = self.sel_net.as_deref() == Some(name.as_str());
-                        let islands = connect::net_island_count(&self.pcb, name);
-                        let len = connect::net_length(&self.pcb, name);
+                        let islands = *islands;
                         let resp = ui.add(
                             egui::Label::new(
                                 egui::RichText::new(format!(
@@ -6815,8 +7921,18 @@ impl Dev {
     }
 
     fn inspector_layers(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let _ = root;
         chrome::panel_head(ui, Some(icons::LAYERS), "camadas e vista", p);
         let stage = self.placa_view.stage();
+        if stage != PlacaView::Placa {
+            ui.label(
+                egui::RichText::new(
+                    "a visibilidade de camadas vale para o palco placa, montagem e bancada.",
+                )
+                .size(9.5)
+                .color(p.faint),
+            );
+        }
         let mut toggles: Vec<(&str, bool)> = Vec::new();
         for (name, color, on) in [
             ("F.Cu", copper_top(), self.show_top),
@@ -6824,7 +7940,12 @@ impl Dev {
             (
                 "F.SilkS",
                 Color32::from_rgb(0xd9, 0xd4, 0xc5),
-                self.show_refs,
+                self.show_silk,
+            ),
+            (
+                "B.SilkS",
+                Color32::from_rgb(0xb9, 0xb4, 0xa6),
+                self.show_silk_bottom,
             ),
             ("Edge.Cuts", p.faint, self.show_edge),
         ] {
@@ -6853,61 +7974,37 @@ impl Dev {
             match name {
                 "F.Cu" => self.show_top = next,
                 "B.Cu" => self.show_bottom = next,
-                "F.SilkS" => self.show_refs = next,
+                "F.SilkS" => self.show_silk = next,
+                "B.SilkS" => self.show_silk_bottom = next,
                 _ => self.show_edge = next,
             }
+            self.mark_prefs_dirty();
         }
         ui.add_space(6.0);
         kit::section(ui, "sobreposições", p);
+        let mut overlay_changed = false;
         for (label, on) in [
             ("ratsnest", &mut self.show_ratsnest),
             ("referências", &mut self.show_refs),
             ("grade", &mut self.show_grid),
         ] {
             ui.horizontal(|ui| {
-                kit::toggle(ui, on, p);
+                if kit::toggle(ui, on, p).changed() {
+                    overlay_changed = true;
+                }
                 ui.label(egui::RichText::new(label).size(10.5).color(p.muted));
             });
         }
-        if stage == PlacaView::Placa {
-            ui.add_space(6.0);
-            kit::section(ui, "tamanho da placa", p);
-            board_num_row(
-                self,
-                ui,
-                root,
-                "largura",
-                self.pcb.width,
-                1.0,
-                10.0,
-                2000.0,
-                "editar placa",
-                |dev, val| {
-                    dev.pcb.width = val.max(10.0);
-                },
-            );
-            board_num_row(
-                self,
-                ui,
-                root,
-                "altura",
-                self.pcb.height,
-                1.0,
-                10.0,
-                2000.0,
-                "editar placa",
-                |dev, val| {
-                    dev.pcb.height = val.max(10.0);
-                },
-            );
+        if overlay_changed {
+            self.mark_prefs_dirty();
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("zoom").size(10.5).color(p.faint));
             if stage == PlacaView::Esquema {
-                ui.add(egui::Slider::new(&mut self.sch_zoom, 0.3..=8.0));
+                ui.add(egui::Slider::new(&mut self.sch_zoom, 0.3..=20.0));
             } else {
-                ui.add(egui::Slider::new(&mut self.pcb_zoom, 0.3..=8.0));
+                ui.add(egui::Slider::new(&mut self.pcb_zoom, 0.3..=20.0));
             }
         });
         if kit::quiet(ui, Some(icons::MAXIMIZE), "enquadrar (F)", p).clicked() {
@@ -6922,7 +8019,7 @@ impl Dev {
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new(
-                "roda: zoom no ponteiro · botão do meio ou espaço+arrastar: pan · F: enquadrar",
+                "roda: zoom no ponteiro · botão do meio ou espaço+arrastar: pan · F: enquadrar · ⌘\\ recolhe o inspetor",
             )
             .size(9.5)
             .color(p.faint),
@@ -7238,7 +8335,7 @@ impl Dev {
                         for (sev, name) in [
                             (RuleSeverity::Error, "erro"),
                             (RuleSeverity::Warning, "aviso"),
-                            (RuleSeverity::Off, "off"),
+                            (RuleSeverity::Off, "desligada"),
                         ] {
                             if kit::chip(ui, None, name, cur == sev, p).clicked() {
                                 sev_change = Some(((*rule).to_string(), sev));
@@ -7398,6 +8495,68 @@ fn board_num_row(
 }
 
 // ── busca unificada (⌘K) ────────────────────────────────────────────────────
+#[cfg(test)]
+thread_local! {
+    static PALETTE_EVALS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
+fn subseq_span(q: &str, t: &str) -> Option<usize> {
+    let mut want = q.chars().peekable();
+    let mut first: Option<usize> = None;
+    for (pos, c) in t.chars().enumerate() {
+        if want.peek() == Some(&c) {
+            want.next();
+            if first.is_none() {
+                first = Some(pos);
+            }
+            if want.peek().is_none() {
+                return Some(pos - first.unwrap_or(pos) + 1);
+            }
+        }
+    }
+    None
+}
+
+/// Ranking for the unified palette: exact > prefix > substring > subsequence,
+/// case/accent-insensitive. Lower tuple is better (class, tie-breaker).
+fn palette_score(query: &str, title: &str, detail: &str) -> Option<(u8, usize)> {
+    let q = fold_case(query.trim());
+    if q.is_empty() {
+        return Some((0, 0));
+    }
+    let t = fold_case(title);
+    let d = fold_case(detail);
+    if t == q {
+        return Some((0, t.len()));
+    }
+    if t.starts_with(&q) {
+        return Some((1, t.len()));
+    }
+    if let Some(i) = t.find(&q) {
+        return Some((2, i));
+    }
+    if let Some(span) = subseq_span(&q, &t) {
+        return Some((3, span));
+    }
+    if d == q {
+        return Some((4, d.len()));
+    }
+    if d.starts_with(&q) {
+        return Some((5, d.len()));
+    }
+    if let Some(i) = d.find(&q) {
+        return Some((6, i));
+    }
+    if let Some(span) = subseq_span(&q, &d) {
+        return Some((7, span));
+    }
+    let hay = format!("{t} {d}");
+    if let Some(i) = hay.find(&q) {
+        return Some((8, i));
+    }
+    subseq_span(&q, &hay).map(|span| (9, span))
+}
+
 #[derive(Clone)]
 enum PalAct {
     Save,
@@ -7438,7 +8597,9 @@ struct PalItem {
 }
 
 impl Dev {
-    fn palette_items(&self) -> Vec<PalItem> {
+    fn palette_items(&mut self) -> Vec<PalItem> {
+        #[cfg(test)]
+        PALETTE_EVALS.with(|c| c.set(c.get() + 1));
         let stage = self.placa_view.stage();
         let raw = self.pcb_palette_query.trim().to_string();
         let (prefix, rest) = match raw.chars().next() {
@@ -7451,7 +8612,7 @@ impl Dev {
         let want = |cat: char| {
             prefix.is_none() || prefix == Some(cat) || (cat == '>' && prefix == Some('/'))
         };
-        let mut out: Vec<PalItem> = Vec::new();
+        let mut scored: Vec<((u8, usize), usize, PalItem)> = Vec::new();
         let mut push = |title: String,
                         detail: String,
                         icon: &'static str,
@@ -7461,22 +8622,30 @@ impl Dev {
             if !want(kind) {
                 return;
             }
-            if prefix.is_none() && q.is_empty() {
+            let score = if prefix.is_none() && q.is_empty() {
                 if !pinned || kind != '>' {
                     return;
                 }
-            } else if !q.is_empty() {
-                let hay = fold_case(&format!("{title} {detail}"));
-                if !hay.contains(&q) {
-                    return;
+                (0u8, 0usize)
+            } else if q.is_empty() {
+                (0, 0)
+            } else {
+                match palette_score(&q, &title, &detail) {
+                    Some(score) => score,
+                    None => return,
                 }
-            }
-            out.push(PalItem {
-                title,
-                detail,
-                icon,
-                act,
-            });
+            };
+            let order = scored.len();
+            scored.push((
+                score,
+                order,
+                PalItem {
+                    title,
+                    detail,
+                    icon,
+                    act,
+                },
+            ));
         };
         // commands (pinned per stage when the query is empty)
         let pinned_cmd = |name: &str| -> bool {
@@ -7716,13 +8885,10 @@ impl Dev {
                     );
                 }
             } else {
-                for (name, count) in connect::board_nets(&self.pcb) {
+                for (name, count, islands, _) in self.board_net_metrics() {
                     push(
                         name.clone(),
-                        format!(
-                            "{count} pads · {} ilhas",
-                            connect::net_island_count(&self.pcb, &name)
-                        ),
+                        format!("{count} pads · {islands} ilhas"),
                         icons::NETWORK,
                         '#',
                         true,
@@ -7755,7 +8921,9 @@ impl Dev {
                 }
             }
         }
-        out.truncate(40);
+        scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut out: Vec<PalItem> = scored.into_iter().map(|(_, _, it)| it).collect();
+        out.truncate(PALETTE_LIMIT);
         out
     }
 
@@ -7774,6 +8942,7 @@ impl Dev {
             }
             PalAct::NewProject => {
                 self.new_project_open = true;
+                self.sheet_msg = None;
                 self.new_name = self.pcb.name.clone();
                 self.new_w = format!("{:.0}", self.pcb.width);
                 self.new_h = format!("{:.0}", self.pcb.height);
@@ -7781,14 +8950,21 @@ impl Dev {
             PalAct::ImportKicad => self.pick_import_kicad(root),
             PalAct::Sync => self.open_sync(),
             PalAct::Fab => {
+                if self.checks_stale || self.pcb_check_due.is_some() {
+                    self.recompute_checks();
+                }
                 self.fab_open = true;
                 self.fab_report = None;
+                self.sheet_msg = None;
+                self.pcb_preview.fab_status = None;
+                self.pcb_preview.fab_error = None;
             }
             PalAct::Gerber => self.open_gerber(root),
             PalAct::Preview => self.open_pcb_preview(),
             PalAct::History => {
                 self.history_open = true;
                 self.history_sel = None;
+                self.sheet_msg = None;
             }
             PalAct::NewFootprint => {
                 self.library_open = true;
@@ -7844,8 +9020,8 @@ impl Dev {
             PalAct::Net(name) => {
                 self.inspector_tab = 1;
                 let pos = if self.placa_view.stage() == PlacaView::Esquema {
+                    let pins = self.schematic.pin_nets();
                     self.schematic.comps.iter().find_map(|c| {
-                        let pins = self.schematic.pin_nets();
                         c.pins()
                             .into_iter()
                             .find(|(p, _, _)| {
@@ -7901,25 +9077,17 @@ impl Dev {
     }
 
     fn palette_window(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
-        let items = self.palette_items();
-        let mut sel = self.pcb_palette_sel.min(items.len().saturating_sub(1));
         let mut exec: Option<PalAct> = None;
         let mut close = false;
-        let mut down = false;
-        let mut up = false;
-        let mut page_down = false;
-        let mut page_up = false;
-        let mut home = false;
-        let mut end = false;
-        let mut enter = false;
         let mut esc = false;
-        egui::Window::new("busca")
+        let size = sheet_size(ctx, 560.0, 420.0);
+        let win = egui::Window::new("busca")
             .id(egui::Id::unique("pcb-palette"))
             .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([560.0, 420.0])
+            .fixed_size(size)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 let r = ui.add(
@@ -7937,7 +9105,7 @@ impl Dev {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new("> comando   @ peça   # rede   ! problema   / menu")
-                            .size(9.0)
+                            .size(9.5)
                             .color(p.faint),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -7947,8 +9115,19 @@ impl Dev {
                     });
                 });
                 kit::hairline(ui, p);
+                // Computed once per frame (after the query edit).
                 let items = self.palette_items();
-                let cur = self.pcb_palette_sel.min(items.len().saturating_sub(1));
+                let cur = self
+                    .pcb_palette_sel
+                    .min(items.len().saturating_sub(1));
+                let mut sel = cur;
+                let mut down = false;
+                let mut up = false;
+                let mut page_down = false;
+                let mut page_up = false;
+                let mut home = false;
+                let mut end = false;
+                let mut enter = false;
                 ui.input_mut(|i| {
                     down = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
                     up = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
@@ -7962,32 +9141,28 @@ impl Dev {
                 if !items.is_empty() {
                     if down {
                         sel = (cur + 1).min(items.len() - 1);
-                        self.pcb_palette_sel = sel;
                     }
                     if up {
                         sel = cur.saturating_sub(1);
-                        self.pcb_palette_sel = sel;
                     }
                     if page_down {
                         sel = (cur + 8).min(items.len() - 1);
-                        self.pcb_palette_sel = sel;
                     }
                     if page_up {
                         sel = cur.saturating_sub(8);
-                        self.pcb_palette_sel = sel;
                     }
                     if home {
                         sel = 0;
-                        self.pcb_palette_sel = sel;
                     }
                     if end {
                         sel = items.len() - 1;
-                        self.pcb_palette_sel = sel;
                     }
+                    self.pcb_palette_sel = sel;
                 }
+                let list_h = (ui.available_height() - 22.0).max(100.0);
                 egui::ScrollArea::vertical()
                     .id_salt("pcb-palette-list")
-                    .max_height(320.0)
+                    .max_height(list_h)
                     .show(ui, |ui| {
                         for (i, it) in items.iter().enumerate() {
                             let r = kit::Row::new(&it.title)
@@ -7996,6 +9171,22 @@ impl Dev {
                                 .trailing(it.detail.clone())
                                 .show(ui, p)
                                 .on_hover_text(format!("{}\n{}", it.title, it.detail));
+                            r.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    true,
+                                    i == sel,
+                                    format!("{} — {}", it.title, it.detail),
+                                )
+                            });
+                            if r.has_focus() {
+                                ui.painter().rect_stroke(
+                                    r.rect.shrink(1.0),
+                                    6.0,
+                                    Stroke::new(2.0_f32, p.accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
                             if i == sel {
                                 r.scroll_to_me(Some(egui::Align::Center));
                             }
@@ -8004,11 +9195,11 @@ impl Dev {
                                 close = true;
                             }
                         }
-                        if items.len() >= 40 {
+                        if items.len() >= PALETTE_LIMIT {
                             ui.label(
-                                egui::RichText::new(
-                                    "mostrando 40 resultados — digite mais para refinar",
-                                )
+                                egui::RichText::new(format!(
+                                    "mostrando {PALETTE_LIMIT} resultados — digite mais para refinar"
+                                ))
                                 .size(9.5)
                                 .color(p.muted),
                             );
@@ -8038,12 +9229,20 @@ impl Dev {
                     close = true;
                 }
             });
-        let _ = items;
+        let clicked_outside = win.as_ref().is_some_and(|w| {
+            let rect = w.response.rect;
+            ctx.input(|i| {
+                i.pointer.any_click()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|pos| !rect.contains(pos))
+            })
+        });
         if let Some(act) = exec {
             self.run_palette_action(root, act);
             ctx.request_repaint();
         }
-        if close || esc {
+        if close || esc || clicked_outside {
             self.pcb_palette_open = false;
         }
     }
@@ -8064,14 +9263,18 @@ impl Dev {
         let mut import = false;
         let mut close = false;
         let mut open_editor: Option<bool> = None;
-        let h = (ctx.content_rect().height() - 156.0).max(280.0);
+        let msg = self.sheet_msg.clone();
+        let desired_h = (ctx.content_rect().height() - 156.0).max(300.0);
+        let size = sheet_rect(ctx.content_rect(), [334.0, desired_h], [300.0, 240.0]);
+        let h = size[1];
         egui::Window::new("biblioteca")
             .id(egui::Id::unique("pcb-library-drawer"))
             .anchor(egui::Align2::LEFT_TOP, [64.0, 118.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([334.0, h])
+            .fixed_size(size)
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -8122,6 +9325,13 @@ impl Dev {
                                 any = true;
                                 let (rect, r) =
                                     ui.allocate_exact_size(egui::vec2(132.0, 86.0), Sense::click());
+                                r.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Button,
+                                        true,
+                                        format!("colocar símbolo {}", entry.name),
+                                    )
+                                });
                                 let fill = if r.hovered() {
                                     p.bg_hover
                                 } else {
@@ -8133,7 +9343,7 @@ impl Dev {
                                     fill,
                                     Stroke::new(
                                         1.0_f32,
-                                        if r.hovered() {
+                                        if r.hovered() || r.has_focus() {
                                             p.border_strong
                                         } else {
                                             p.border
@@ -8141,6 +9351,23 @@ impl Dev {
                                     ),
                                     egui::StrokeKind::Inside,
                                 );
+                                if r.has_focus() {
+                                    ui.painter().rect_stroke(
+                                        rect.shrink(1.0),
+                                        6.0,
+                                        Stroke::new(2.0_f32, p.accent),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                if entry.custom {
+                                    ui.painter().text(
+                                        rect.right_top() + Vec2::new(-5.0, 4.0),
+                                        Align2::RIGHT_TOP,
+                                        "minha",
+                                        FontId::monospace(8.5),
+                                        p.accent_strong,
+                                    );
+                                }
                                 let comp = Comp {
                                     reference: entry.symbol.label().into(),
                                     value: entry.value.clone(),
@@ -8158,7 +9385,10 @@ impl Dev {
                                     FontId::monospace(9.0),
                                     p.muted,
                                 );
-                                if r.clicked() {
+                                let activated = r.clicked()
+                                    || (r.has_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                                if activated {
                                     pick_sym = Some((
                                         entry.symbol,
                                         entry.value.clone(),
@@ -8186,6 +9416,13 @@ impl Dev {
                                 any = true;
                                 let (rect, r) =
                                     ui.allocate_exact_size(egui::vec2(142.0, 78.0), Sense::click());
+                                r.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Button,
+                                        true,
+                                        format!("colocar pegada {}", entry.name),
+                                    )
+                                });
                                 let fill = if r.hovered() {
                                     p.bg_hover
                                 } else {
@@ -8197,7 +9434,7 @@ impl Dev {
                                     fill,
                                     Stroke::new(
                                         1.0_f32,
-                                        if r.hovered() {
+                                        if r.hovered() || r.has_focus() {
                                             p.border_strong
                                         } else {
                                             p.border
@@ -8205,6 +9442,23 @@ impl Dev {
                                     ),
                                     egui::StrokeKind::Inside,
                                 );
+                                if r.has_focus() {
+                                    ui.painter().rect_stroke(
+                                        rect.shrink(1.0),
+                                        6.0,
+                                        Stroke::new(2.0_f32, p.accent),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                if entry.custom {
+                                    ui.painter().text(
+                                        rect.right_top() + Vec2::new(-5.0, 4.0),
+                                        Align2::RIGHT_TOP,
+                                        "minha",
+                                        FontId::monospace(8.5),
+                                        p.accent_strong,
+                                    );
+                                }
                                 let draw = rect.shrink2(Vec2::new(18.0, 16.0));
                                 let cx = draw.center().x;
                                 let cy = draw.center().y - 5.0;
@@ -8232,7 +9486,10 @@ impl Dev {
                                     FontId::monospace(9.0),
                                     p.muted,
                                 );
-                                if r.clicked() {
+                                let activated = r.clicked()
+                                    || (r.has_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                                if activated {
                                     pick_fp = Some(entry.name.clone());
                                 }
                                 r.on_hover_text(format!("colocar {} na placa", entry.name));
@@ -8247,6 +9504,7 @@ impl Dev {
                         });
                     });
                 ui.add_space(4.0);
+                sheet_feedback(ui, msg.as_ref(), p);
                 kit::hairline(ui, p);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -8287,8 +9545,10 @@ impl Dev {
         if close {
             self.library_open = false;
             self.library_focus = false;
+            self.sheet_msg = None;
         }
         if let Some(symbol) = open_editor {
+            self.sheet_msg = None;
             self.open_part_editor(symbol);
         }
         if import {
@@ -8297,6 +9557,7 @@ impl Dev {
         if let Some((sym, value, name)) = pick_sym {
             self.remember_library(&name);
             self.save_pcb_prefs(root);
+            self.sheet_msg = None;
             self.placa_view = PlacaView::Esquema;
             self.sch_tool = SchTool::Place(sym);
             self.sch_place_value = value;
@@ -8312,6 +9573,7 @@ impl Dev {
                 let fp = board_lib::make_footprint(&view, "?", 0.0, 0.0);
                 self.remember_library(&name);
                 self.save_pcb_prefs(root);
+                self.sheet_msg = None;
                 self.placa_view = PlacaView::Placa;
                 self.sch_tool = SchTool::Select;
                 self.arm_fp = Some((name.clone(), fp));
@@ -8389,8 +9651,14 @@ impl Dev {
     }
 
     fn sim_drawer(&mut self, ctx: &egui::Context, root: &Path, p: Palette) {
-        let derived = sim::derive_circuit(&self.schematic);
-        self.sim_derived = Some(derived.clone());
+        let derived = match &self.sim_derived {
+            Some(d) => d.clone(),
+            None => {
+                let d = sim::derive_circuit(&self.schematic);
+                self.sim_derived = Some(d.clone());
+                d
+            }
+        };
         let mut close = false;
         let mut run = false;
         let mut toggle_manual = false;
@@ -8398,14 +9666,17 @@ impl Dev {
         let mut import = false;
         let mut manual = self.circuit.clone();
         let mut manual_changed = false;
-        let width = (ctx.content_rect().width() - 120.0).clamp(480.0, 840.0);
+        let screen = ctx.content_rect();
+        let width = (screen.width() - 32.0).clamp(480.0_f32.min(screen.width() - 32.0), 840.0);
+        let height = 330.0_f32.min((screen.height() - 32.0).max(200.0));
         egui::Window::new("simulação")
             .id(egui::Id::unique("pcb-sim-drawer"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -14.0])
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .fixed_size([width, 330.0])
+            .fixed_size([width, height])
+            .vscroll(true)
             .frame(sheet_frame(p))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -8947,6 +10218,19 @@ fn sim_plot_ui(ui: &mut egui::Ui, plot: &SimPlot, p: Palette) {
         FontId::monospace(8.0),
         p.faint,
     );
+    // Legend: each series named (not only colour-coded).
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (si, (name, _)) in plot.series.iter().enumerate() {
+            let col = colors[si % colors.len()];
+            ui.label(
+                egui::RichText::new(format!("— {name}"))
+                    .monospace()
+                    .size(9.0)
+                    .color(col),
+            );
+        }
+    });
 }
 
 #[cfg(test)]
@@ -9308,6 +10592,635 @@ mod tests {
             .any(|i| matches!(i.act, PalAct::Gerber)));
     }
 
+    fn test_palette() -> Palette {
+        Palette::new(&crate::config::Appearance::default())
+    }
+
+    fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn pcb_key_dispatcher_mapeia_atalhos_globais_sem_conflito() {
+        let plain = egui::Modifiers::NONE;
+        let cmd = egui::Modifiers::COMMAND;
+        let shift_cmd = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        let alt = egui::Modifiers::ALT;
+        assert_eq!(
+            pcb_key_action(egui::Key::K, cmd, PlacaView::Placa),
+            Some(PcbKey::Palette)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::P, shift_cmd, PlacaView::Placa),
+            Some(PcbKey::Preview)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::Z, cmd, PlacaView::Placa),
+            Some(PcbKey::Undo)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::Z, shift_cmd, PlacaView::Placa),
+            Some(PcbKey::Redo)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::S, cmd, PlacaView::Placa),
+            Some(PcbKey::Save)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::F8, plain, PlacaView::Placa),
+            Some(PcbKey::Sync)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::B, plain, PlacaView::Placa),
+            Some(PcbKey::Library)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::F6, plain, PlacaView::Esquema),
+            Some(PcbKey::SimToggle)
+        );
+        assert_eq!(pcb_key_action(egui::Key::F6, plain, PlacaView::Placa), None);
+        assert_eq!(
+            pcb_key_action(egui::Key::C, alt, PlacaView::Placa),
+            Some(PcbKey::ChecksToggle)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::Backslash, cmd, PlacaView::Placa),
+            Some(PcbKey::ToggleInspector)
+        );
+        assert_eq!(
+            pcb_key_action(egui::Key::Escape, plain, PlacaView::Placa),
+            Some(PcbKey::Cancel)
+        );
+        // Tool keys are stage-owned and never eaten by the global dispatcher.
+        for key in [
+            egui::Key::W,
+            egui::Key::L,
+            egui::Key::X,
+            egui::Key::V,
+            egui::Key::R,
+        ] {
+            assert_eq!(pcb_key_action(key, plain, PlacaView::Placa), None);
+        }
+    }
+
+    #[test]
+    fn esc_dois_estagios_prioriza_gesto_ferramenta_selecao_e_drawer() {
+        let mut st = EscState::default();
+        st.library_open = true;
+        assert_eq!(pcb_esc_action(&st), EscAction::CloseLibrary);
+        st.selection = true;
+        assert_eq!(pcb_esc_action(&st), EscAction::ClearSelection);
+        st.stage_tool_active = true;
+        assert_eq!(pcb_esc_action(&st), EscAction::ToolToSelect);
+        st.arm_fp = true;
+        assert_eq!(pcb_esc_action(&st), EscAction::DisarmFootprint);
+        st.wire_active = true;
+        assert_eq!(pcb_esc_action(&st), EscAction::CancelWire);
+        st.route_active = true;
+        assert_eq!(pcb_esc_action(&st), EscAction::CancelRoute);
+    }
+
+    #[test]
+    fn esc_cancela_rota_antes_de_ferramenta_e_selecao_e_fecha_biblioteca() {
+        let ctx = egui::Context::default();
+        let mut dev = Dev::default();
+        dev.library_open = true;
+        dev.sel_fp = Some(0);
+        let base = dev.snap();
+        dev.remember_pcb_label("rotear trilha");
+        dev.route_base = Some(Box::new(base));
+        dev.route_start = Some((10.0, 10.0));
+        dev.pcb.tracks.push(Track {
+            a: (10.0, 10.0),
+            b: (20.0, 10.0),
+            width: 0.25,
+            layer: Layer::Top,
+            net: "x".into(),
+        });
+        let tracks = dev.pcb.tracks.len();
+        dev.pcb_cancel_esc(&ctx);
+        assert!(dev.route_start.is_none(), "Esc cancela a rota");
+        assert_eq!(dev.pcb.tracks.len(), tracks - 1, "snapshot restaurado");
+        assert!(dev.library_open, "biblioteca não fechou no primeiro Esc");
+        assert!(dev.sel_fp.is_some(), "seleção preservada no primeiro Esc");
+        dev.pcb_cancel_esc(&ctx);
+        assert!(dev.sel_fp.is_none(), "segundo Esc limpa a seleção");
+        assert!(dev.library_open);
+        dev.pcb_cancel_esc(&ctx);
+        assert!(!dev.library_open, "só o terceiro Esc fecha a biblioteca");
+        // Library alone closes on the first Esc.
+        dev.library_open = true;
+        dev.pcb_cancel_esc(&ctx);
+        assert!(!dev.library_open);
+    }
+
+    #[test]
+    fn esc_pelo_teclado_cancela_rota_e_nao_dispara_com_texto_focado() {
+        let root = Path::new(".");
+        let p = test_palette();
+        let ctx = egui::Context::default();
+        let mut dev = Dev::default();
+        let base = dev.snap();
+        dev.remember_pcb_label("rotear trilha");
+        dev.route_base = Some(Box::new(base));
+        dev.route_start = Some((10.0, 10.0));
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        raw.events
+            .push(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+        let _ = crate::testutil::run_ui(&ctx, raw, |ui| {
+            dev.handle_pcb_keys(ui, root, p);
+        });
+        assert!(
+            dev.route_start.is_none(),
+            "Esc vindo do teclado cancela a rota"
+        );
+
+        // With a focused text field, the same Esc does not trigger shortcuts.
+        let mut dev = Dev::default();
+        let base = dev.snap();
+        dev.remember_pcb_label("rotear trilha");
+        dev.route_base = Some(Box::new(base));
+        dev.route_start = Some((10.0, 10.0));
+        let id = egui::Id::unique("pcb-test-text-field");
+        let mut text = String::new();
+        let filter = egui::EventFilter {
+            escape: true,
+            ..Default::default()
+        };
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        // Duas passagens para o campo ganhar foco e registrar o filtro de
+        // eventos (escape=true) no FocusWidget antes do Esc chegar.
+        for _ in 0..2 {
+            let _ = crate::testutil::run_ui(&ctx, raw.clone(), |ui| {
+                ui.memory_mut(|m| m.request_focus(id));
+                ui.put(
+                    Rect::from_min_size(Pos2::ZERO, egui::vec2(140.0, 24.0)),
+                    egui::TextEdit::singleline(&mut text)
+                        .id(id)
+                        .event_filter(filter),
+                );
+            });
+        }
+        raw.events
+            .push(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+        let _ = crate::testutil::run_ui(&ctx, raw, |ui| {
+            ui.put(
+                Rect::from_min_size(Pos2::ZERO, egui::vec2(140.0, 24.0)),
+                egui::TextEdit::singleline(&mut text)
+                    .id(id)
+                    .event_filter(filter),
+            );
+            dev.handle_pcb_keys(ui, root, p);
+        });
+        assert!(dev.route_start.is_some(), "texto focado recebe Esc normal");
+    }
+
+    #[test]
+    fn fio_alcanca_pino_de_fonte_fora_da_grade() {
+        let mut s = Schematic::default();
+        let v = s.add(Symbol::Source, 30.0, 30.0);
+        let r = s.add(Symbol::Resistor, 45.0, 30.0);
+        let scale = 4.0_f32;
+        // Source pins are at y=24 and y=36 (not multiples of the 2.5 mm grid).
+        let (a, pin_a) = snap_sch_point(&s, 30.4, 24.3, scale, false);
+        let (b, pin_b) = snap_sch_point(&s, 40.5, 29.8, scale, false);
+        assert!(pin_a.is_some() && pin_b.is_some());
+        assert_eq!(a, (30.0, 24.0));
+        assert_eq!(b, (40.0, 30.0));
+        for w in route45(a, b).windows(2) {
+            if dist2(w[0], w[1]) > 1e-4 {
+                s.wires.push(Wire { a: w[0], b: w[1] });
+            }
+        }
+        let pins = s.pin_nets();
+        let va = pins[&(s.comps[v].reference.clone(), 1)].clone();
+        let ra = pins[&(s.comps[r].reference.clone(), 1)].clone();
+        assert_eq!(va, ra, "fio ligado ao pino elétrico fora da grade");
+        // Plain grid snaps to 2.5 and Shift disables the magnet.
+        let (grid, pin) = snap_sch_point(&s, 30.4, 24.3, scale, true);
+        assert!(pin.is_none());
+        assert_eq!(grid, (30.0, 25.0));
+    }
+
+    #[test]
+    fn pin_snap_prefere_pino_mais_proximo_e_hit_escala_em_pixels() {
+        let mut s = Schematic::default();
+        let _a = s.add(Symbol::Source, 30.0, 30.0);
+        let _b = s.add(Symbol::Source, 60.0, 30.0);
+        let snap = pin_snap(&s, 30.2, 24.1, 1.0).unwrap();
+        assert_eq!((snap.comp, snap.pin), (0, 1));
+        // Pixel tolerance does not grow in world metres with zoom.
+        let c = &s.comps[0];
+        let tol_zoomed_in = 20.0 / 10.0;
+        let tol_zoomed_out = 20.0 / 2.0;
+        assert!(sch_hit_comp_tol(&s, c.x + 5.0, c.y, tol_zoomed_in).is_none());
+        assert!(sch_hit_comp_tol(&s, c.x + 5.0, c.y, tol_zoomed_out).is_some());
+    }
+
+    #[test]
+    fn arrastar_vazio_nao_move_pegada_selecionada_e_del_nao_remove_pad() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.recompute_checks();
+        let fp = dev.pcb.footprints.get(0).cloned().unwrap();
+        let pad = fp.pads.get(0).cloned().unwrap();
+        let (px, py) = fp.pad_world(&pad);
+        let pads_before = dev.pcb.footprints[0].pads.len();
+        let fps_before = dev.pcb.footprints.len();
+        dev.sel_fp = Some(0);
+        dev.sel_pad = Some((0, 0));
+        // A far empty point has no candidates; selection alone never starts a drag.
+        let far = (dev.pcb.width - 1.0, dev.pcb.height - 1.0);
+        assert!(board_candidates(&dev.pcb, far, 0.5, true, true).is_empty());
+        // On the pad the candidate list prefers the pad (then its footprint).
+        let cands = board_candidates(&dev.pcb, (px, py), 0.2, true, true);
+        assert_eq!(cands.first().copied(), Some(BoardPick::Pad(0, 0)));
+        assert!(cands.contains(&BoardPick::Fp(0)));
+        // Del on a pad is refused (no silent pad/footprint deletion).
+        dev.delete_board_selection(d.path());
+        assert_eq!(dev.pcb.footprints.len(), fps_before);
+        assert_eq!(dev.pcb.footprints[0].pads.len(), pads_before);
+        assert!(dev.sel_pad.is_some());
+        // Without the pad selected, Del removes the footprint with undo.
+        dev.sel_pad = None;
+        dev.delete_board_selection(d.path());
+        assert_eq!(dev.pcb.footprints.len(), fps_before - 1);
+        assert!(dev.undo_pcb(d.path()));
+        assert_eq!(dev.pcb.footprints.len(), fps_before);
+    }
+
+    #[test]
+    fn candidato_alterna_no_mesmo_ponto_e_grade_e_1_25() {
+        assert_eq!(BOARD_GRID, 1.25);
+        assert!((board_snap(2.0, false) - 2.5).abs() < 1e-6);
+        assert!((board_snap(2.0, true) - 2.0).abs() < 1e-6);
+        let cands = [BoardPick::Pad(0, 0), BoardPick::Fp(0)];
+        assert_eq!(cycle_index(&cands, None), 0);
+        assert_eq!(cycle_index(&cands, Some(BoardPick::Pad(0, 0))), 1);
+        assert_eq!(cycle_index(&cands, Some(BoardPick::Fp(0))), 0);
+        assert_eq!(
+            cycle_index(&[BoardPick::Via(1)], Some(BoardPick::Via(1))),
+            0
+        );
+    }
+
+    #[test]
+    fn marquee_esq_dir_contem_dir_esq_toca() {
+        let boxr = (0.0, 0.0, 10.0, 10.0);
+        let inside = (2.0, 2.0, 8.0, 8.0);
+        let crossing = (5.0, 5.0, 12.0, 12.0);
+        let outside = (20.0, 20.0, 30.0, 30.0);
+        assert!(marquee_matches(inside, boxr, true));
+        assert!(!marquee_matches(crossing, boxr, true));
+        assert!(marquee_matches(crossing, boxr, false));
+        assert!(!marquee_matches(outside, boxr, false));
+    }
+
+    #[test]
+    fn del_com_multisselecao_nao_apaga_pad() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        let fps = dev.pcb.footprints.len();
+        assert!(fps >= 2);
+        dev.sel_fps = [0usize, 1].into_iter().collect();
+        dev.sel_pad = Some((0, 0));
+        dev.delete_board_selection(d.path());
+        assert_eq!(dev.pcb.footprints.len(), fps, "pad selecionado protege");
+        dev.sel_pad = None;
+        dev.delete_board_selection(d.path());
+        assert_eq!(dev.pcb.footprints.len(), fps - 2);
+        assert!(dev.undo_pcb(d.path()));
+        assert_eq!(dev.pcb.footprints.len(), fps);
+    }
+
+    #[test]
+    fn camadas_separam_silk_de_referencias_e_persistem() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        assert!(dev.show_silk && dev.show_refs && dev.show_silk_bottom);
+        dev.show_silk = false;
+        dev.show_silk_bottom = false;
+        dev.show_refs = true;
+        assert!(dev.show_refs, "silk não controla referências");
+        dev.show_refs = false;
+        assert!(!dev.show_silk && !dev.show_refs);
+        dev.mark_prefs_dirty();
+        dev.flush_pcb_prefs(d.path(), true);
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert!(!back.show_silk);
+        assert!(!back.show_silk_bottom);
+        assert!(!back.show_refs);
+    }
+
+    #[test]
+    fn folha_responsiva_cabe_em_640x400_e_lista_14_arquivos_com_silk() {
+        let r640 = Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 400.0));
+        assert_eq!(
+            sheet_rect(r640, [820.0, 650.0], [300.0, 220.0]),
+            [608.0, 368.0]
+        );
+        let r1280 = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 820.0));
+        assert_eq!(
+            sheet_rect(r1280, [820.0, 650.0], [300.0, 220.0]),
+            [820.0, 650.0]
+        );
+        let rbig = Rect::from_min_size(Pos2::ZERO, egui::vec2(2940.0, 1836.0));
+        assert_eq!(
+            sheet_rect(rbig, [560.0, 430.0], [300.0, 220.0]),
+            [560.0, 430.0]
+        );
+        let dev = Dev::default();
+        let slug = techne_core::techne::slug(&dev.pcb.name);
+        let files = fab_file_list(&dev.pcb, &slug);
+        assert_eq!(files.len(), 14, "{files:?}");
+        assert!(files.iter().any(|f| f == "F_SilkS.gbr"));
+        assert!(files.iter().any(|f| f == "B_SilkS.gbr"));
+        let desc = fab_output_description(&dev.pcb, &slug);
+        assert!(
+            desc.contains("F.SilkS") && desc.contains("B.SilkS"),
+            "{desc}"
+        );
+        assert!(desc.contains("14 arquivos"), "{desc}");
+    }
+
+    #[test]
+    fn import_com_backup_falho_mantem_folha_e_erro_inline() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Dev")).unwrap();
+        // A regular file where the backup directory should be makes backup fail.
+        std::fs::write(d.path().join("Dev/backups"), "bloqueado").unwrap();
+        let mut dev = Dev::default();
+        let pcb = dev.pcb.clone();
+        let report = kicad::ImportReport {
+            footprints: 0,
+            pads: 0,
+            tracks: 0,
+            vias: 0,
+            nets: 0,
+            outline: String::new(),
+            preserved: Vec::new(),
+            unsupported: Vec::new(),
+            warnings: Vec::new(),
+        };
+        dev.import_preview = Some((pcb.clone(), report, "teste.kicad_pcb".into()));
+        let report2 = kicad::ImportReport {
+            footprints: 0,
+            pads: 0,
+            tracks: 0,
+            vias: 0,
+            nets: 0,
+            outline: String::new(),
+            preserved: Vec::new(),
+            unsupported: Vec::new(),
+            warnings: Vec::new(),
+        };
+        dev.apply_import(d.path(), pcb, report2, "teste.kicad_pcb");
+        assert!(dev.import_preview.is_some(), "folha continua aberta");
+        assert_eq!(dev.pcb.name, "placa", "placa antiga intacta");
+        assert!(
+            dev.sheet_msg
+                .as_ref()
+                .is_some_and(|(m, err)| *err && m.contains("backup")),
+            "{:?}",
+            dev.sheet_msg
+        );
+    }
+
+    #[test]
+    fn undo_restaura_biblioteca_e_pcb_sujo_pede_salvar() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        assert!(!dev.has_unsaved_work());
+        dev.pcb_touch();
+        assert!(
+            dev.has_unsaved_work(),
+            "PCB sujo conta como trabalho não salvo"
+        );
+        assert!(dev.pcb_save_now(d.path()));
+        assert!(!dev.has_unsaved_work());
+
+        let before = dev.user_library.clone();
+        dev.remember_pcb_label("importar biblioteca");
+        dev.user_library
+            .add_footprint(board_lib::CustomFootprint {
+                name: "MINHA-UNDO".into(),
+                prefix: "J".into(),
+                tags: "teste".into(),
+                pads: vec![board_lib::PadSpec {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1.0,
+                    h: 1.0,
+                    round: false,
+                }],
+            })
+            .unwrap();
+        assert!(board_lib::find_footprint(&dev.user_library, "MINHA-UNDO").is_some());
+        assert!(dev.undo_pcb(d.path()));
+        assert_eq!(dev.user_library, before, "undo restaura a biblioteca");
+        assert!(board_lib::find_footprint(&dev.user_library, "MINHA-UNDO").is_none());
+        assert!(dev.redo_pcb(d.path()));
+        assert!(board_lib::find_footprint(&dev.user_library, "MINHA-UNDO").is_some());
+    }
+
+    #[test]
+    fn marcar_soldado_e_desfazer_com_undo() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.montage_toggle(d.path(), "R1");
+        assert_eq!(dev.montagem.get("R1"), Some(&true));
+        assert!(dev.undo_pcb(d.path()));
+        assert!(dev.montagem.get("R1").copied().unwrap_or(false) == false);
+        assert!(dev.redo_pcb(d.path()));
+        assert_eq!(dev.montagem.get("R1"), Some(&true));
+        dev.montage_reset(d.path());
+        assert!(dev.montagem.is_empty());
+        assert!(dev.undo_pcb(d.path()));
+        assert_eq!(dev.montagem.get("R1"), Some(&true));
+    }
+
+    #[test]
+    fn prefs_nao_gravam_por_tique() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        let path = d.path().join("Dev/preferencias-pcb.json");
+        dev.track_width = 0.5;
+        dev.mark_prefs_dirty();
+        assert!(!path.exists(), "tique não grava na hora");
+        dev.flush_pcb_prefs(d.path(), false);
+        assert!(!path.exists(), "debounce ainda não venceu");
+        dev.flush_pcb_prefs(d.path(), true);
+        assert!(path.exists(), "flush grava ao soltar/sair");
+        assert!(!dev.prefs_dirty);
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["track_width"].as_f64(), Some(0.5));
+    }
+
+    #[test]
+    fn board_health_concorda_com_topo_preflight_e_avisa_relatorio_velho() {
+        fn health_of(dev: &Dev) -> board_drc::BoardHealth {
+            board_drc::board_health(
+                &dev.pcb,
+                &dev.erc_report,
+                &dev.drc_report,
+                &dev.parity_report,
+                dev.checks_stale,
+                dev.sch_dirty,
+            )
+        }
+        let mut dev = Dev::default();
+        dev.recompute_checks();
+        let h = health_of(&dev);
+        let items = fab::preflight_with(&dev.pcb, h.errors, h.open_connections, h.stale);
+        assert_eq!(items[0].label, "DRC");
+        assert_eq!(items[0].ok, h.errors == 0);
+        assert_eq!(items[1].ok, h.open_connections == 0);
+        if h.errors == 0 {
+            assert!(items[0].detail.contains("sem erros de verificação"));
+        } else {
+            assert!(
+                items[0].detail.contains("erro(s) de verificação"),
+                "{:?}",
+                items[0]
+            );
+        }
+        // Off/exclusion on conexoes_abertas agrees across health and preflight.
+        dev.drc_rules
+            .severity
+            .insert("conexoes_abertas".into(), RuleSeverity::Off);
+        dev.recompute_checks();
+        let h2 = health_of(&dev);
+        assert_eq!(h2.open_connections, 0);
+        let items2 = fab::preflight_with(&dev.pcb, h2.errors, h2.open_connections, h2.stale);
+        assert!(items2[1].ok, "{items2:?}");
+        // The visual airwires count can still exist, displayed separately.
+        assert!(dev.board_airwires().len() > 0);
+        // A stale report is flagged instead of trusting old counts.
+        let stale = fab::preflight_with(&dev.pcb, 0, 0, true);
+        assert!(!stale[0].ok);
+        assert!(stale[0].detail.contains("desatualizada"), "{stale:?}");
+    }
+
+    #[test]
+    fn pacote_gerber_desatualizado_gera_aviso() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        let slug = techne_core::techne::slug(&dev.pcb.name);
+        fab::write_fab_package(d.path(), &dev.pcb, &dev.pcb.name, 0, 0).unwrap();
+        assert!(package_matches_pcb(d.path(), &dev.pcb, &slug));
+        dev.open_gerber(d.path());
+        assert!(!dev.gerber_stale);
+        dev.pcb.tracks.push(Track {
+            a: (1.0, 1.0),
+            b: (5.0, 1.0),
+            width: 0.25,
+            layer: Layer::Top,
+            net: String::new(),
+        });
+        assert!(!package_matches_pcb(d.path(), &dev.pcb, &slug));
+        dev.open_gerber(d.path());
+        assert!(dev.gerber_stale, "pacote antigo avisa");
+    }
+
+    #[test]
+    fn paleta_ranqueia_exato_antes_de_substring_e_normaliza_acentos() {
+        let exact = palette_score("fabricar", "fabricar", "pré-voo").unwrap();
+        let prefix = palette_score("fabricar", "fabricar pacote", "x").unwrap();
+        let substring = palette_score("fabricar", "ver fabricar", "x").unwrap();
+        let subseq = palette_score("fabricar", "f a b r i c a r", "x").unwrap();
+        assert!(exact < prefix && prefix < substring && substring < subseq);
+        assert!(palette_score("pre-visualizacao", "pré-visualização da placa", "").is_some());
+        let mut dev = Dev::default();
+        dev.pcb_palette_query = "fabricar".into();
+        let items = dev.palette_items();
+        assert_eq!(items.first().map(|i| i.title.as_str()), Some("fabricar"));
+
+        dev.pcb_palette_query = "R1".into();
+        let items = dev.palette_items();
+        assert!(
+            matches!(items.first().map(|i| &i.act), Some(PalAct::Fp(_))),
+            "peça vem antes de comandos: {:?}",
+            items.iter().take(5).map(|i| &i.title).collect::<Vec<_>>()
+        );
+        dev.pcb_palette_query = "pre-visualizacao".into();
+        assert!(dev
+            .palette_items()
+            .iter()
+            .any(|i| matches!(i.act, PalAct::Preview)));
+    }
+
+    #[test]
+    fn paleta_calcula_uma_vez_por_quadro() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.pcb_palette_open = true;
+        dev.pcb_palette_query = "fabricar".into();
+        let p = test_palette();
+        let ctx = egui::Context::default();
+        PALETTE_EVALS.with(|c| c.set(0));
+        let _ = crate::testutil::run_pass(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                dev.palette_window(ctx, d.path(), p);
+            },
+        );
+        assert_eq!(
+            PALETTE_EVALS.with(|c| c.get()),
+            1,
+            "palette_items avaliado uma vez por quadro"
+        );
+    }
+
+    #[test]
+    fn inspetor_largura_clampa_e_persiste() {
+        assert_eq!(clamp_inspector_w(100.0), 260.0);
+        assert_eq!(clamp_inspector_w(999.0), 420.0);
+        let d = tempfile::tempdir().unwrap();
+        let mut dev = Dev::default();
+        dev.inspector_w = 380.0;
+        dev.inspector_open = false;
+        dev.mark_prefs_dirty();
+        dev.flush_pcb_prefs(d.path(), true);
+        let mut back = Dev::default();
+        back.refresh(d.path());
+        assert!((back.inspector_w - 380.0).abs() < 0.01);
+        assert!(!back.inspector_open);
+    }
+
+    #[test]
+    fn preview_nao_reexporta_placa_sem_mudanca() {
+        let mut dev = Dev::default();
+        let first = dev.preview_board_text();
+        assert!(first.contains("(kicad_pcb"), "{first}");
+        dev.preview_text = "SENTINELA".into();
+        assert_eq!(dev.preview_board_text(), "SENTINELA");
+        dev.bump_pcb_rev();
+        let fresh = dev.preview_board_text();
+        assert!(fresh.contains("(kicad_pcb"), "{fresh}");
+    }
+
     impl PalItem {
         fn act_as_net(&self) -> Option<&str> {
             match &self.act {
@@ -9415,6 +11328,8 @@ fn draw_assembly_3d(
     montagem: &BTreeMap<String, bool>,
     selected: Option<&str>,
     show_refs: bool,
+    show_top: bool,
+    show_bottom: bool,
     zoom: f32,
     pan: Vec2,
     yaw: f32,
@@ -9463,16 +11378,18 @@ fn draw_assembly_3d(
         board_bg(),
         Stroke::new(1.2_f32, canvas_selected()),
     ));
-    // copper on the top face
+    // copper on both faces (visible layers only)
     for t in &pcb.tracks {
-        if t.layer != Layer::Top {
-            continue;
-        }
-        let a = to2(t.a.0, t.a.1, 0.05);
-        let b = to2(t.b.0, t.b.1, 0.05);
-        painter.line_segment([a, b], Stroke::new((t.width * base).max(1.2), copper_top()));
+        let (z, col) = match t.layer {
+            Layer::Top if show_top => (0.05, copper_top()),
+            Layer::Bottom if show_bottom => (-thickness - 0.05, copper_bottom()),
+            _ => continue,
+        };
+        let a = to2(t.a.0, t.a.1, z);
+        let b = to2(t.b.0, t.b.1, z);
+        painter.line_segment([a, b], Stroke::new((t.width * base).max(1.2), col));
     }
-    for v in &pcb.vias {
+    for v in pcb.vias.iter().filter(|_| show_top || show_bottom) {
         let outer: Vec<Pos2> = (0..12)
             .map(|k| {
                 let a = k as f32 / 12.0 * std::f32::consts::TAU;
@@ -9507,6 +11424,9 @@ fn draw_assembly_3d(
     // pads (top and bottom faces of the slab)
     for f in &pcb.footprints {
         let bottom_side = pcb.footprint_side(&f.reference) == Layer::Bottom;
+        if (bottom_side && !show_bottom) || (!bottom_side && !show_top) {
+            continue;
+        }
         let z = if bottom_side { -thickness - 0.06 } else { 0.06 };
         let hot = selected == Some(f.reference.as_str());
         let col = if bottom_side {

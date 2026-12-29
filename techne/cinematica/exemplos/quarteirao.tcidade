@@ -1,7 +1,7 @@
 {
-  "format": "techne.tcena",
+  "format": "techne.tcidade",
   "version": 1,
-  "name": "cidade — hora azul",
+  "name": "quarteirão do cais",
   "shot": {
     "fps": 24.0,
     "frames": 240,
@@ -38,18 +38,18 @@
     "lens": 32.0,
     "ease": false,
     "sun": {
-      "elevation": -2.5,
-      "shadow_direction": 78.0,
-      "strength": 0.45,
+      "elevation": 27.0,
+      "shadow_direction": -57.5,
+      "strength": 6.9,
       "color": [
         1.0,
-        0.55,
-        0.36
+        0.83,
+        0.64
       ]
     },
     "sky": {
-      "strength": 0.42,
-      "saturation": 0.78
+      "strength": 0.115,
+      "saturation": 0.52
     },
     "sunmap": {
       "center": [
@@ -66,27 +66,27 @@
   },
   "look": {
     "haze": {
-      "dens": 0.0011,
+      "dens": 0.0009,
       "h0": 0.0,
-      "hs": 70.0,
-      "floor": 0.06,
-      "lo": 0.2,
+      "hs": 44.0,
+      "floor": 0.1,
+      "lo": 0.35,
       "y0": 100.0,
-      "y1": 520.0,
-      "near": 90.0,
-      "far": 1200.0,
+      "y1": 330.0,
+      "near": 60.0,
+      "far": 520.0,
       "x_clear": 40.0,
       "g": 0.35,
       "noise": 0.34,
       "sun": [
-        0.55,
-        0.42,
-        0.42
+        3.35,
+        3.2,
+        3.1
       ],
       "sky": [
-        0.11,
-        0.15,
-        0.27
+        0.23,
+        0.245,
+        0.28
       ],
       "cell": [
         7.5,
@@ -95,19 +95,19 @@
       ]
     },
     "grade": {
-      "exposure": 2.1,
+      "exposure": 1.95,
       "contrast": 1.3,
       "pivot": 0.32,
-      "sat": 1.12,
+      "sat": 1.06,
       "shadow": [
         1.0,
         0.985,
         1.03
       ],
       "high": [
-        1.03,
-        0.995,
-        0.95
+        1.085,
+        0.99,
+        0.915
       ],
       "vig": 0.46,
       "burn": 0.0,
@@ -120,10 +120,10 @@
   "scene": {
     "objects": [
       {
-        "name": "cidade",
-        "generator": "cidade",
+        "name": "quarteirão",
+        "generator": "quarteirao",
         "model": null,
-        "seed": 11,
+        "seed": 7,
         "location": [
           0.0,
           0.0,
@@ -140,19 +140,7 @@
           1.0
         ],
         "visible": true,
-        "params": {
-          "colunas": 4,
-          "filas": 4,
-          "quarteirao": 70.0,
-          "rua": 16.0,
-          "andares_min": 4,
-          "andares_max": 18,
-          "andar": 3.6,
-          "recuo": 0.4,
-          "avenida": 0.0,
-          "praca": 1,
-          "semente": 11
-        }
+        "params": {}
       }
     ]
   }

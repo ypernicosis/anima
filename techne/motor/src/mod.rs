@@ -9,9 +9,15 @@
 //! - `text`   — the ateliet's lettering
 //!
 //! Núcleo da engine de jogos 3D própria:
-//! - `project`   — `.tanima` (projeto), `.tmat` fica em `material`
-//! - `cena`      — `.tcena` (`anima.cena`): nós, primitivas, luzes, corpos
-//! - `material`  — `.tmat` (`anima.material`)
+//! - `variant`   — `Variant` tipado + parser/formatter determinístico
+//! - `uid`       — `Uid` estável (`uid://...`) determinístico
+//! - `doc`       — documento genérico em seções (`[tipo ...]` + `chave = Variant`)
+//! - `project`   — `.tanima` (projeto), com `get_setting`/`set_setting`
+//! - `cena`      — `.tcena` (`anima.cena`): nós, primitivas, luzes, corpos, ext/sub, instâncias
+//! - `resource`  — `.trec` (`ResourceDoc`), `ExtResource`/`SubResource`, `ResourceLoader`/`ResourceSaver`
+//! - `material`  — `.tmat` legado/alias de Material (grava `.trec` tipado)
+//! - `script`    — `.tscript` (ScriptDoc; parser GDScript-like sem runtime)
+//! - `import`    — `.timport` (sidecar de importação com hash)
 //! - `mesh3d`    — primitivas, `.glb` e `.tmodel` para o preview
 //! - `world`     — runtime, física 3D determinística (1/60 s), gatilhos, câmera
 //! - `preview3d` — preview software RGBA (z-buffer, luz direcional)
@@ -20,20 +26,26 @@
 //! No GPU and no window: the same code draws the viewport and the film.
 
 pub mod cena;
+pub mod doc;
 pub mod film;
 pub mod fluid;
 pub mod game;
 pub mod gltf;
 pub mod gpu;
+pub mod import;
 pub mod material;
 pub mod math;
 pub mod mesh3d;
 pub mod preview3d;
 pub mod project;
 pub mod render;
+pub mod resource;
 pub mod scene;
+pub mod script;
 pub mod shaders;
 pub mod text;
+pub mod uid;
+pub mod variant;
 pub mod volume;
 pub mod world;
 
@@ -41,14 +53,20 @@ pub use cena::{
     BodyDef, CameraDef, Cena, CollisionDef, CollisionShape, LightDef, Node, NodeKind, PrimitiveDef,
     Transform,
 };
+pub use doc::{Document, Property, Section};
 pub use game::{export_game, import_game, GameManifest, ImportedGame};
 pub use gltf::{Anim, Glb};
+pub use import::ImportSidecar;
 pub use material::Material;
 pub use math::{v3, M4, V3};
 pub use preview3d::render_preview;
 pub use project::{PhysicsConfig, Project};
 pub use render::Camera;
+pub use resource::{ExtResource, ResourceDoc, ResourceLoader, ResourceSaver, SubResource};
 pub use scene::{default_scenes, Engine, Scene};
+pub use script::{ExportDef, MethodDef, ScriptDoc, SignalDef};
+pub use uid::Uid;
+pub use variant::{Aabb, ParseError, Rect2, Transform3D, Variant, AABB};
 pub use world::{
     AreaState, CharacterController, GameCamera, PlayerInput, RigidBodyState, Shape, StaticCollider,
     TriggerEvent, World,

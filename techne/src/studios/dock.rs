@@ -2133,7 +2133,7 @@ impl crate::app::App {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return;
         };
-        // A Engine (Jogo 3D / Cidade cinemática) trabalha em tela inteira: o dock só aparece
+        // A techne engine (Jogo 3D / construção de cidade/cenários) trabalha em tela inteira: o dock só aparece
         // quando o usuário pede «painéis» na barra do dev studio.
         if st.kind == crate::studios::Kind::Dev && st.dev.engine_uses_full_screen() {
             return;

@@ -26,9 +26,13 @@ arquivo pode ser aberto por qualquer versão futura que entenda o `kind`; o
 | `.taudio` | áudio | sessão (faixas, clipes, fades, ganho, BPM, marcadores) ou o antigo corte/beat |
 | `.tcinema` | cinema | pacote `techne.tcinema/2`: `Comp` (camadas motion, keyframes com curva/resposta, efeitos) + `export` (codec/bitrate/resolução), `stages3d` (`Stage3D`: fontes `.tmodel`/`.glb`/`.gltf`/OBJ, trilhas de objeto/câmera/luz, ossos/skinning, shape keys, actions), `anim2d` (`Animation2D`: fonte `.storyboard`/`.clip`/PSD/imagem — convertível em `.storyboard` editável —, fps, holds/loop/papéis, onion/light table) e `edit` (`NleTimeline`: faixas, clipes, transições, cor). Campos novos são opcionais: `.tcinema` antigo e `.comp.json` continuam abrindo |
 | `.tmodel` | 3D | a cena da modelagem: objetos, transforms, pilha de modificadores, materiais, arrays de vértices/faces e chaves de transform (`interp` linear/ease/constant/bezier com `ease` Bézier opcional) (JSON legível) |
-| `.tanima` | projeto 3D | projeto da Engine de jogos (`anima.projeto` v1): nome, cena principal, cenas, `assets_dir`, gravidade e `meta` |
-| `.tcena` | cena 3D | cena da Engine de jogos (`anima.cena` v1): nós, transform, primitivas, câmera, luzes, colisão, corpo e `meta`. Também é a extensão do documento de cidade cinemática (`techne.tcena`); o `format` distingue os dois |
-| `.tmat` | material 3D | material da Engine (`anima.material` v1): `albedo` RGBA, `albedo_texture`, mapas opcionais `normal_texture`/`roughness_texture`/`ao_texture`/`height_texture`, `metallic`, `roughness`, `emission` e `meta` |
+| `.tanima` | projeto 3D | projeto nativo tipado da Engine de jogos (`[tanima format=2]`, análogo a `project.godot`): `uid`, seções `application` (nome, cena principal, cenas, `assets_dir`), `autoload`, `input`, `layer_names`, `rendering`, `physics`, `meta` e seções/campos desconhecidos preservados; `get_setting`/`set_setting`; JSON legado `anima.projeto` v1 continua sendo lido e migra ao salvar. Ver [TIPAGEM_ARQUIVOS.md](TIPAGEM_ARQUIVOS.md) |
+| `.tcena` | cena 3D | **exclusivo** da cena nativa da Engine de jogos (`[tcena format=2]`, análogo a `.tscn`): UID, raiz explícita, nós tipados (`[node]` com tipo, pai, owner, groups, `unique_name_in_owner`), propriedades tipadas (`Transform3D`, `NodePath`, `Variant`), `[ext_resource]`/`[sub_resource]`, instância de subcena e `pack`/`instantiate`; JSON legado `anima.cena` v1 é lido e migra ao salvar. Projetos de cidade/cenário usam `.tcidade` |
+| `.tcidade` | cidade/cenário | projeto da ferramenta de construção de cidade/cenários (`cinematica`, JSON `techne.tcidade`): `shot` (câmera/luz/céu), `look` (atmosfera/grau), `scene` (geradores de quarteirões, cidade, árvores, trânsito, pessoas etc.) e `meta`. Não é um formato de filme: é a origem da skill `cinematic-blender-shots` transformada em construtor de cenários para jogos. Arquivos antigos `.tcena` com `format: "techne.tcena"` são detectados pelo campo `format`, lidos e migrados para `.tcidade` ao salvar |
+| `.trec` | recurso 3D | recurso nativo tipado (`[trec format=1 type="Material|Mesh|Environment|Texture|Animation|Script|..."]`): `uid`, propriedades `Variant`, `ExtResource`/`SubResource`, recursos embutidos; `ResourceLoader`/`ResourceSaver` com cache e resolução por UID + fallback por caminho |
+| `.tmat` | material 3D | alias legado de recurso Material: JSON antigo `anima.material` v1 e arquivos tipados são aceitos na leitura; ao salvar grava o recurso tipado (formato `.trec`/Material, mantendo a extensão `.tmat` como alias) com `uid`, `albedo` RGBA, mapas opcionais, `metallic`, `roughness`, `emission` e `meta` |
+| `.tscript` | script 3D | recurso Script tipado (análogo a `.gd`): `uid`, `extends`, `class_name`, `signals`, `exports`, `methods` com corpo preservado; anexável a nós (`Node.script`). Sem runtime de execução/GDScript (metadado tipado; lacuna documentada) |
+| `.timport` | importação 3D | sidecar tipado de importação (análogo a `.import`): `source`, `importer`, `options`, `dest`, `hash`, `uid` e `needs_reimport`; hash determinístico e detecção de reimportação |
 | `.tsch` | esquema | pacote snapshot (`manifest.json` + `content.json`) de componentes, fios, rótulos e pegadas atribuídas |
 | `.tpcb` | placa | pacote snapshot de pegadas, pads, trilhas, vias, contorno e dados preservados |
 | `.twork` | obra | produtos ligados (reservado) |
@@ -49,7 +53,7 @@ Implementado e testado neste repositório:
 | **KiCad** | `.kicad_pcb` KiCad 6–10 (`version` até `20260206`): pegadas, pads (número, rede, forma retângulo/arredondado/oval/círculo, furo THT/NPTH, rotação), trilhas F.Cu/B.Cu, vias passantes, contorno por `gr_rect`/`gr_line`/`gr_poly`/`gr_arc`/`gr_circle` em `Edge.Cuts`, origem; zonas, gráficos, textos, dimensões, grupos, camadas internas, arcos e vias cegas ficam **preservados** (re-emitidos) e listados na cobertura; lê `.kicad_mod`/`.kicad_sym` como biblioteca aproximada, Gerber X2/RS-274X e Excellon produzidos pelo app | `.kicad_pcb` KiCad 10 (`version 20260206`, `generator "techne"`), Gerber X2 (F.Cu, B.Cu, F.Mask, B.Mask, F.SilkS, B.SilkS, Edge.Cuts — seda simplificada), Excellon `furos.drl`, `.svg`, `bom.csv`, `posicao.csv`, `manifest.json`, `FABRICACAO.md`, `ibom.html` opcional, `Dev/historico/*.json` e (verificação) `Dev/relatorio-verificacao.md`; o visualizador Gerber relê o pacote e confere contra a netlist |
 | **Altium / Proteus** | — (formatos binários proprietários) | Gerber X2 + Excellon + BOM/posição para fabricação, netlist CSV e SPICE; KiCad como ponte |
 | **ngspice / LTspice / Proteus** | — | `.cir` SPICE |
-| **Godot 4 (texto)** | `project.godot`, `.tscn`, `.tres` → `.tanima`/`.tcena`/`.tmat`; `.gd`, `.glb` e demais assets copiados; `.res` binário opaco | `.tscn`, `.tres`, `project.godot` e assets (detalhes e limites em [GODOT.md](GODOT.md)) |
+| **Godot 4 (texto) — ponte opcional** | `project.godot`, `.tscn`, `.tres` → `.tanima`/`.tcena`/`.tmat` via `godot_ponte` (importador/exportador externo opcional; a tipagem nativa **não** depende de Godot); `.gd`, `.glb` e demais assets copiados; `.res` binário opaco | `.tscn`, `.tres`, `project.godot` e assets (detalhes e limites em [GODOT.md](GODOT.md)) |
 | **SolidCraft / Blender / CAD** | OBJ/glTF/GLB (incluindo skins e morph targets no cinema) na modelagem; `.clip`/PSD na pintura | OBJ e STL da cena avaliada; o `.tmodel` guarda a cena inteira; o palco 3D com rig/morph/animação vive no `.tcinema` |
 | **Sistemas de áudio** | WAV/RF64/AIFF (leitura direta), MP3/FLAC/OGG/M4A/AAC/Opus (ffmpeg) | WAV 16/24/float 32 (mix, stems, corte), MP3 |
 | **Vídeo** | MP4/MOV/MKV/WebM/AVI/M4V | MP4 H.264 pelo ffmpeg |
@@ -112,16 +116,25 @@ derived/...            derivados/caches (por exemplo relatórios DRC/ERC, render
 
 ## Engine de jogos 3D (motor)
 
-O projeto é uma pasta com um `.tanima` (`anima.projeto`), cenas `.tcena`
-(`anima.cena`), materiais `.tmat` e assets (`.glb`, `.tmodel`, texturas e
-scripts copiados sem execução). O `motor` lê e grava esses arquivos, resolve
-caminhos confinados à raiz do projeto (`assets_dir` incluído), roda física 3D
-determinística em passo de 1/60 s e gera prévia em CPU sem janela/GPU.
-Os materiais `.tmat` aceitam `albedo_texture` e os mapas opcionais
-`normal_texture` (OpenGL), `roughness_texture`, `ao_texture` e
-`height_texture`; a aba **peel** e a aba **mapsynth** gravam esses PNGs em
-`assets/texturas/` e atualizam o `.tmat` do nó alvo (veja `docs/PEEL.md` e
-`docs/MAPSYNTH.md`).
+O projeto é uma pasta com um `.tanima` (projeto nativo tipado em texto novo;
+JSON `anima.projeto` v1 legado ainda abre e migra ao salvar), cenas `.tcena`
+(`[tcena format=2]`; JSON `anima.cena` v1 legado ainda abre e migra), recursos
+`.trec`, materiais `.tmat` (alias legado de Material) e scripts `.tscript`,
+além dos sidecars `.timport` e assets (`.glb`, `.tmodel`, texturas). A tipagem
+nativa é semanticamente equivalente à do Godot — projeto em seções, cena com
+raiz/nós/propriedades tipadas, `ext_resource`/`sub_resource`, instância de
+subcena, `Variant`, `NodePath`, UIDs estáveis e `ResourceLoader`/`ResourceSaver`
+com cache —, mas é própria do motor, sem interoperabilidade nem dependência de
+Godot; detalhes em [TIPAGEM_ARQUIVOS.md](TIPAGEM_ARQUIVOS.md). O `motor` lê e
+grava esses arquivos, resolve caminhos confinados à raiz do projeto
+(`assets_dir` incluído), roda física 3D determinística em passo de 1/60 s e
+gera prévia em CPU sem janela/GPU. Os materiais `.tmat` aceitam
+`albedo_texture` e os mapas opcionais `normal_texture` (OpenGL),
+`roughness_texture`, `ao_texture` e `height_texture`; a aba **peel** e a aba
+**mapsynth** gravam esses PNGs em `assets/texturas/` e atualizam o `.tmat` do
+nó alvo (veja `docs/PEEL.md` e `docs/MAPSYNTH.md`). O `godot_ponte` permanece
+como importador/exportador **externo opcional** (ponte Godot), fora da
+tipagem nativa.
 
 O bundle de distribuição é uma pasta `anima.game` v2 com `manifest.json`
 (`format: "anima.game"`, `version: 2`, `engine: "anima-engine-3d"`, projeto,
@@ -144,8 +157,10 @@ configuração, sem locks:
 - `.anima/ateliet/` — preferências e índice do ateliet;
 - `.anima/techne/` — preferências, obras, LLM, OpenCode, dev, beat;
 - `.md`, `.canvas`, `.base`, `.pdf` — as notas do ateliet;
-- `.t*`, `.storyboard`, `.ecproj`, `.forma`, `.kicad_pcb`, Gerber — os
-  produtos do techne;
+- `.t*` (`.ttext`, `.tbook`, `.tmodel`, `.tanima`, `.tcena`, `.tcidade`,
+  `.trec`, `.tmat`, `.tscript`, `.timport`, `.tcinema`, `.tsch`, `.tpcb`,
+  `.twork`, `.tlight`…), `.storyboard`, `.ecproj`, `.forma`, `.kicad_pcb`,
+  Gerber — os produtos do techne;
 - imagens, áudio e vídeo — mídia compartilhada.
 
 `core/src/vault_layout.rs` classifica cada arquivo e o hub mostra a contagem.

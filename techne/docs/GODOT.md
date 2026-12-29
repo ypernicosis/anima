@@ -6,16 +6,26 @@ Anima (`.tanima`, `.tcena`, `.tmat`) e exporta de volta um projeto Godot 4
 válido.
 
 - Crate: `techne/godot` (pacote `godot_ponte`, membro `godot` do workspace).
-- Dependências: apenas `serde` e `serde_json`.
+- Dependências: `serde`, `serde_json` e `motor` (só para **ler** os formatos
+  nativos em texto novo; a direção engine → Godot continua sem depender da
+  ponte: `motor` não conhece `godot_ponte`).
 - Binário/CLI: `godot-ponte`.
-- Não depende de `motor` nem de `techne_core`: a integração com a UI/runtime lê
-  os mesmos arquivos JSON gerados aqui.
+- **Ponte opcional**: a tipagem nativa da engine (`.tanima`/`.tcena`/`.trec`/
+  `.tmat`/`.tscript`/`.timport`) funciona sem Godot e sem `godot_ponte`. A UI
+  expõe estas ações no menu `ponte Godot (opcional)` da barra da cena.
+- Leitura: a ponte aceita tanto o JSON legado (`format:"anima.cena"` etc.)
+  quanto o texto novo do `motor` (`[tanima format=2]`, `[tcena format=2]`,
+  `[trec ... type="Material"]`, inclusive `.tmat`). Ao registrar uma cena ou
+  origem num `.tanima` que já está em texto novo, a ponte regrava em texto
+  preservando `uid`, `settings`, `autoloads`, `input_map` e `rendering`.
+  Arquivos novos criados por importação/exportação da ponte ainda saem em JSON
+  legado (o `motor` lê e migra ao salvar).
 
 ## Uso rápido
 
 ### Na UI (Dev Studio → Engine → Jogo 3D)
 
-Na barra da cena, o menu **Godot…** tem:
+Na barra da cena, o menu **ponte Godot (opcional)** tem:
 
 - **importar projeto Godot…** — escolha a pasta que contém `project.godot`.
   A ponte cria o projeto Anima em `<cofre>/Dev/godot/<slug>` (pasta nova) e o
@@ -138,7 +148,10 @@ nome customizado ou quando há vários na pasta, a UI deve chamar
 
 ## Formatos nativos do Anima
 
-O JSON é exatamente o contrato lido pelo motor:
+O contrato histórico da ponte é JSON, ainda aceito pelo `motor` e por esta
+crate. A engine também grava o texto tipado novo descrito em
+`docs/TIPAGEM_ARQUIVOS.md`; a ponte lê os dois. O JSON abaixo é exatamente o
+contrato DTO interno usado na importação/exportação:
 
 ### Projeto — `projeto.tanima`
 
@@ -406,6 +419,12 @@ Regras de propriedades na exportação:
   layout/âncoras nem transform 2D.
 - **Cenas instanciadas** não são expandidas: o `instance=ExtResource(...)` é
   preservado e o `.tscn` referenciado é convertido como cena separada.
+- **Extras do formato texto novo** (instâncias de subcena, `groups`, `owner`,
+  `unique_name_in_owner`, `node_paths`, propriedades extras desconhecidas,
+  `[ext_resource]`/`[sub_resource]` embutidos e recursos `.trec`/`.tscript`/
+  `.timport` que não sejam Material) são preservados pela engine (`motor`),
+  mas a ponte opcional só mapeia o subconjunto histórico do DTO ao exportar
+  para Godot; eles não são recriados no `.tscn`.
 - **Formas de colisão** fora de box/sphere/capsule/cylinder/world_boundary/
   convex/concave (ex.: `SeparationRayShape3D`, `HeightMapShape3D`) viram
   `collision.shape = "unknown"` com o tipo original em
@@ -437,7 +456,9 @@ cargo fmt -p godot_ponte -- --check
 
 - `src/*.rs`: testes unitários de `Variant`, `Documento` (`.tscn`),
   `ProjetoGodot` (`project.godot` com comentários/seções desconhecidas),
-  `Transform3D` <-> quaternion/escala, `formato` (JSON exato), `fs_util`.
+  `Transform3D` <-> quaternion/escala, `formato` (JSON exato), `fs_util` e
+  `nativo` (leitura de `.tanima`/`.tcena`/`.tmat` em texto novo e gravação
+  que preserva o formato texto do `.tanima`).
 - `tests/roundtrip.rs`: fixture Godot com todos os tipos de nó mapeados,
   primitivas, materiais externos/inline, `.tres` de ambiente, `.res` opaco,
   plugin, shaders, conexão/editable, nó desconhecido e instância;

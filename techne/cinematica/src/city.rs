@@ -4935,7 +4935,7 @@ struct CidadeGeom {
     rnd_ruas: f32,
 }
 
-/// Parametric city — "criar uma cidade cinemática". `params` (all optional, PT names; numbers or
+/// Cidade procedural para cenários de jogo (origem: kit cinematic-blender-shots). `params` (all optional, PT names; numbers or
 /// numeric strings): `colunas` (blocks in X, 4), `filas` (blocks in Y, 4), `quarteirao` (block side
 /// in m, 70), `rua` (street width, 16), `andares_min` (4), `andares_max` (18), `andar` (floor
 /// height, 3.6), `recuo` (setback from the lot line, 0.4), `predios_por_lado` (lots per block

@@ -6,13 +6,17 @@ use motor::cena::{
 };
 use motor::game::{export_game, import_game, import_project, import_world, GameManifest};
 use motor::gltf::Glb;
+use motor::import::ImportSidecar;
 use motor::material::Material;
 use motor::math::{v3, M4};
 use motor::mesh3d;
 use motor::preview3d::render_preview;
 use motor::project::Project;
 use motor::render::{self, Camera, Look};
+use motor::resource::ResourceDoc;
+use motor::script::ScriptDoc;
 use motor::world::{resolve_mover, PlayerInput, Shape, World, FIXED_DT};
+use motor::Uid;
 use motor::{load_glb, Compose, Engine};
 use serde_json::{json, Value};
 use std::fs;
@@ -54,7 +58,7 @@ fn collision_capsule(radius: f32, height: f32) -> CollisionDef {
 fn projeto_tanima_roundtrip_e_defaults() {
     let d = Project::default();
     assert_eq!(d.format, "anima.projeto");
-    assert_eq!(d.version, 1);
+    assert_eq!(d.version, 2);
     assert_eq!(d.main_scene, "cenas/main.tcena");
     assert_eq!(d.scenes, vec!["cenas/main.tcena".to_string()]);
     assert_eq!(d.assets_dir, "assets");
@@ -80,9 +84,15 @@ fn projeto_tanima_roundtrip_e_defaults() {
     assert_eq!(loaded, proj);
 
     let txt = fs::read_to_string(&path).unwrap();
-    let v: Value = serde_json::from_str(&txt).unwrap();
+    assert!(txt.starts_with("[tanima format=2 uid=\"uid://"), "{txt}");
+    assert!(txt.contains("[application]"));
+    assert!(txt.contains("config/name = \"Meu Jogo\""));
+    assert!(txt.contains("run/main_scene = \"res://cenas/main.tcena\""));
+    assert!(txt.contains("3d/default_gravity = 4.9"));
+    assert!(txt.contains("[meta]"));
+    let v: Value = serde_json::from_str(&proj.to_json_pretty().unwrap()).unwrap();
     assert_eq!(v["format"], "anima.projeto");
-    assert_eq!(v["version"], 1);
+    assert_eq!(v["version"], 2);
     assert_eq!(v["physics"]["gravity"], 4.9);
 
     let errado =
@@ -178,7 +188,7 @@ fn cena_tcena_roundtrip_todos_os_kinds_e_defaults() {
     let txt = cena.to_json_pretty().unwrap();
     let v: Value = serde_json::from_str(&txt).unwrap();
     assert_eq!(v["format"], "anima.cena");
-    assert_eq!(v["version"], 1);
+    assert_eq!(v["version"], 2);
     let kinds: Vec<&str> = v["nodes"]
         .as_array()
         .unwrap()
@@ -223,7 +233,21 @@ fn cena_tcena_roundtrip_todos_os_kinds_e_defaults() {
     let path = tmp.path().join("main.tcena");
     cena.save(&path).unwrap();
     let loaded = Cena::load(&path).unwrap();
-    assert_eq!(loaded, cena);
+    assert_eq!(loaded.name, cena.name);
+    assert_eq!(loaded.uid, cena.uid);
+    assert_eq!(loaded.nodes, cena.nodes);
+    assert_eq!(loaded.meta, cena.meta);
+    assert!(
+        loaded.ext_resources.len() >= 3,
+        "to_text gera ext_resource para mesh/material/script: {:?}",
+        loaded.ext_resources
+    );
+    let disk = fs::read_to_string(&path).unwrap();
+    assert!(disk.starts_with("[tcena format=2 uid=\"uid://"), "{disk}");
+    assert!(disk.contains("[ext_resource"));
+    assert!(disk.contains("mesh = ExtResource("));
+    assert!(disk.contains("material = ExtResource("));
+    assert!(disk.contains("script = ExtResource("));
 
     // defaults num nó mínimo
     let minimo = r#"{"format":"anima.cena","version":1,"name":"m","nodes":[{"id":"n0","name":"Main","kind":"node3d"}]}"#;
@@ -292,7 +316,12 @@ fn material_tmat_roundtrip_e_defaults() {
     mat.save(&path).unwrap();
     assert_eq!(Material::load(&path).unwrap(), mat);
 
-    let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let txt = fs::read_to_string(&path).unwrap();
+    assert!(txt.starts_with("[trec format=1 uid=\"uid://"), "{txt}");
+    assert!(txt.contains("type=\"Material\""));
+    assert!(txt.contains("albedo = Color(0.2, 0.3, 0.8, 1.0)"));
+    assert!(txt.contains("[ext_resource type=\"Texture\""));
+    let v: Value = serde_json::from_str(&mat.to_json_pretty().unwrap()).unwrap();
     assert_eq!(v["format"], "anima.material");
     assert_eq!(v["version"], 1);
     assert_eq!(v["albedo"], json!([0.2, 0.3, 0.8, 1.0]));
@@ -1573,22 +1602,25 @@ fn cena_da_ponte_com_formas_de_colisao_camera_e_spot_valida_no_motor() {
     cena.save(&path).unwrap();
     let relida = Cena::load(&path).unwrap();
     assert_eq!(relida, cena);
-    let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    let no_json = |nome: &str| -> &Value {
-        v["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|n| n["name"] == nome)
-            .unwrap()
-    };
-    assert_eq!(no_json("Camera")["camera"]["active"], true);
-    assert_eq!(no_json("Camera")["camera"]["projection"], "orthogonal");
-    assert_eq!(no_json("Camera")["camera"]["size"], 4.5);
-    assert_eq!(no_json("Lanterna")["light"]["angle"], 32.0);
-    assert_eq!(no_json("Lanterna")["light"]["shadow_enabled"], true);
-    assert_eq!(no_json("Cilindro")["collision"]["shape"], "cylinder");
-    assert_eq!(no_json("Raio")["collision"]["shape"], "unknown");
+    let disk = fs::read_to_string(&path).unwrap();
+    assert!(disk.starts_with("[tcena format=2 uid=\"uid://"), "{disk}");
+    let no = |nome: &str| relida.nodes.iter().find(|n| n.name == nome).unwrap();
+    assert_eq!(no("Camera").camera.as_ref().unwrap().active, true);
+    assert_eq!(
+        no("Camera").camera.as_ref().unwrap().projection,
+        "orthogonal"
+    );
+    assert_eq!(no("Camera").camera.as_ref().unwrap().size, 4.5);
+    assert_eq!(no("Lanterna").light.as_ref().unwrap().angle, 32.0);
+    assert!(no("Lanterna").light.as_ref().unwrap().shadow_enabled);
+    assert_eq!(
+        no("Cilindro").collision.as_ref().unwrap().shape,
+        CollisionShape::Cylinder
+    );
+    assert_eq!(
+        no("Raio").collision.as_ref().unwrap().shape,
+        CollisionShape::Unknown
+    );
 
     // Alias da ponte: `current` e `spot_angle` também entram sozinhos.
     let cam_ponte: CameraDef = serde_json::from_value(json!({
@@ -1623,7 +1655,7 @@ fn cena_minima_da_ponte_sem_tscn_carrega_e_valida_no_motor() {
     let cena = Cena::from_json(texto).expect("cena mínima gerada pela ponte");
     cena.validate().unwrap();
     assert_eq!(cena.format, "anima.cena");
-    assert_eq!(cena.version, 1);
+    assert_eq!(cena.version, 2);
     assert_eq!(cena.nodes.len(), 1);
     let raiz = &cena.nodes[0];
     assert_eq!(raiz.id, "n0");
@@ -1944,4 +1976,272 @@ fn preview_mostra_a_textura_do_material_no_modelo() {
         px[1] > 90 && px[1] > px[0] + 50 && px[1] > px[2] + 50,
         "centro deveria ser verde da textura: {px:?}"
     );
+}
+
+// ── tipagem nativa: textos, settings, recursos, subcenas e bundle ────────
+
+#[test]
+fn project_settings_texto_e_uid_preservado_ao_renomear() {
+    let d = tempfile::tempdir().unwrap();
+    let mut p = Project::new("Config");
+    p.set_setting(
+        "application/config/features",
+        motor::Variant::PackedStringArray(vec!["4.3".into()]),
+    )
+    .unwrap();
+    p.set_setting(
+        "autoload/Player",
+        motor::Variant::String("*res://scripts/player.tscript".into()),
+    )
+    .unwrap();
+    p.set_setting("input/pular", motor::Variant::Int(1))
+        .unwrap();
+    p.set_setting(
+        "layer_names/3d_physics/layer_1",
+        motor::Variant::String("mundo".into()),
+    )
+    .unwrap();
+    p.set_setting(
+        "rendering/renderer/rendering_method",
+        motor::Variant::String("mobile".into()),
+    )
+    .unwrap();
+    p.set_setting("custom/chave", motor::Variant::Int(7))
+        .unwrap();
+    let before = p.clone();
+    assert!(p
+        .set_setting(
+            "physics/3d/default_gravity",
+            motor::Variant::String("x".into())
+        )
+        .is_err());
+    assert_eq!(p, before);
+    p.save(&d.path().join("jogo.tanima")).unwrap();
+    let loaded = Project::load(&d.path().join("jogo.tanima")).unwrap();
+    assert_eq!(loaded, p);
+    assert_eq!(
+        loaded.get_setting("custom/chave"),
+        Some(motor::Variant::Int(7))
+    );
+    assert_eq!(
+        loaded.autoloads.get("Player").map(String::as_str),
+        Some("*res://scripts/player.tscript")
+    );
+    assert_eq!(loaded.input_map.len(), 1);
+    assert_eq!(loaded.layer_names.len(), 1);
+    assert_eq!(loaded.rendering.len(), 1);
+
+    // JSON legado sem uid: deriva do caminho, salva em texto e mantém o uid ao renomear
+    let legado_path = d.path().join("legado.tanima");
+    fs::write(
+        &legado_path,
+        r#"{"format":"anima.projeto","version":1,"name":"Legado","main_scene":"cenas/main.tcena","meta":{"origem":"godot"}}"#,
+    )
+    .unwrap();
+    let legado = Project::load(&legado_path).unwrap();
+    assert_eq!(legado.version, 2);
+    assert_eq!(legado.meta, json!({"origem": "godot"}));
+    assert!(Uid::is_valid(legado.uid.as_str()));
+    legado.save(&legado_path).unwrap();
+    let movido = d.path().join("movido.tanima");
+    fs::rename(&legado_path, &movido).unwrap();
+    let relido = Project::load(&movido).unwrap();
+    assert_eq!(relido.uid, legado.uid);
+    let txt = fs::read_to_string(&movido).unwrap();
+    assert!(txt.starts_with("[tanima format=2 uid=\"uid://"), "{txt}");
+}
+
+#[test]
+fn cena_texto_com_ext_sub_e_instance_monta_no_world() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    fs::create_dir_all(root.join("assets/materiais")).unwrap();
+    let mat = Material::new("parede", [0.2, 0.3, 0.8, 1.0]);
+    mat.save(&root.join("assets/materiais/parede.tmat"))
+        .unwrap();
+
+    let mut sub = Cena::new("sub");
+    let mut marca = Node::new("marca", "Marca", NodeKind::Marker);
+    marca.primitive = Some(PrimitiveDef::Sphere { radius: 0.25 });
+    sub.nodes.push(marca);
+    sub.save(&root.join("sub.tcena")).unwrap();
+
+    let uid = Uid::from_seed("cena", "mundo-ext-sub");
+    let texto = format!(
+        r#"[tcena format=2 uid="{uid}" name="mundo" root="mundo"]
+[ext_resource type="Material" path="res://assets/materiais/parede.tmat" id="mat_1"]
+[sub_resource type="BoxMesh" id="Box_1"]
+size = Vector3(1, 2, 1)
+[node name="Mundo" type="Node3D" id="mundo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+visible = true
+[node name="Caixa" type="MeshInstance3D" id="caixa" parent="mundo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+visible = true
+material = ExtResource("mat_1")
+mesh = SubResource("Box_1")
+[node name="Sub" type="Node3D" id="sub_inst" parent="mundo" instance="sub.tcena"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0, 0)
+visible = true
+"#
+    );
+    let cena = Cena::from_text(&texto).unwrap();
+    assert_eq!(cena.ext_resources.len(), 1);
+    assert_eq!(cena.sub_resources.len(), 1);
+    assert_eq!(
+        cena.node("caixa").unwrap().material.as_deref(),
+        Some("assets/materiais/parede.tmat")
+    );
+    assert_eq!(
+        cena.node("caixa").unwrap().mesh.as_deref(),
+        Some("sub://Box_1")
+    );
+    assert_eq!(
+        cena.node("sub_inst").unwrap().instance.as_deref(),
+        Some("sub.tcena")
+    );
+    let packed = cena.pack().unwrap();
+    assert_eq!(packed, cena.to_text().unwrap());
+
+    let world = World::from_project_and_scene(Project::new("cena texto"), cena, root).unwrap();
+    assert_eq!(world.nodes.len(), 4, "instância expandida no mundo");
+    let caixa = world.node_state("caixa").unwrap();
+    assert!(caixa.mesh.is_some(), "SubResource BoxMesh virou malha");
+    assert!(caixa.material.is_some(), "ExtResource Material carregou");
+    assert_eq!(caixa.material.as_ref().unwrap().name, "parede");
+    assert!(world.node_state("sub_inst_marca").is_some());
+    let frame = render_preview(&world, 96, 64);
+    assert_eq!(frame.rgba.len(), 96 * 64 * 4);
+}
+
+#[test]
+fn bundle_novo_grava_texto_e_importa_bundle_legado() {
+    let src = tempfile::tempdir().unwrap();
+    let root = src.path();
+    fs::create_dir_all(root.join("cenas")).unwrap();
+    fs::create_dir_all(root.join("assets/scripts")).unwrap();
+    fs::create_dir_all(root.join("assets/texturas")).unwrap();
+    fs::create_dir_all(root.join("recursos")).unwrap();
+
+    let mut project = Project::new("Bundle Novo");
+    project.scenes = vec!["cenas/main.tcena".into()];
+    project.save(&root.join("jogo.tanima")).unwrap();
+
+    let script = ScriptDoc::parse_source(
+        "extends Node3D\nclass_name Player\n@export var vida: int = 10\nfunc _ready():\n\tprint(\"oi\")\n",
+    )
+    .unwrap();
+    script
+        .save(&root.join("assets/scripts/player.tscript"))
+        .unwrap();
+    fs::write(root.join("assets/texturas/grama.png"), b"png").unwrap();
+    let mut opts = std::collections::BTreeMap::new();
+    opts.insert("compress".into(), motor::Variant::Bool(true));
+    let side = ImportSidecar::for_source_at(
+        root,
+        "assets/texturas/grama.png",
+        "Texture",
+        "assets/texturas/grama.tres",
+        opts,
+    );
+    side.save(&root.join("assets/texturas/grama.png.timport"))
+        .unwrap();
+    let mut env = ResourceDoc::new("Environment");
+    env.set("name", motor::Variant::String("ceu".into()));
+    env.save(&root.join("recursos/ambiente.trec")).unwrap();
+
+    let mut cena = Cena::new("main");
+    cena.ext_resources.push(motor::resource::ExtResource::new(
+        "env_1",
+        "Environment",
+        Some("recursos/ambiente.trec".into()),
+        Some(env.uid.clone()),
+    ));
+    let mut logica = Node::new("logica", "Logica", NodeKind::Script);
+    logica.script = Some("scripts/player.tscript".into());
+    cena.nodes.push(logica);
+    cena.save(&root.join("cenas/main.tcena")).unwrap();
+
+    let bundle = tempfile::tempdir().unwrap();
+    let manifest = export_game(&root.join("jogo.tanima"), bundle.path()).unwrap();
+    assert_eq!(
+        manifest.scripts,
+        vec!["assets/scripts/player.tscript".to_string()]
+    );
+    assert_eq!(
+        manifest.resources,
+        vec!["recursos/ambiente.trec".to_string()]
+    );
+    assert_eq!(
+        manifest.imports,
+        vec!["assets/texturas/grama.png.timport".to_string()]
+    );
+    for rel in [
+        "jogo.tanima",
+        "cenas/main.tcena",
+        "assets/scripts/player.tscript",
+        "assets/texturas/grama.png.timport",
+        "recursos/ambiente.trec",
+    ] {
+        let p = bundle.path().join(rel);
+        assert!(p.is_file(), "faltou {rel}");
+        let txt = fs::read_to_string(&p).unwrap();
+        assert!(
+            txt.starts_with('['),
+            "{rel} deveria estar em texto tipado, veio: {txt}"
+        );
+    }
+    assert!(fs::read_to_string(bundle.path().join("jogo.tanima"))
+        .unwrap()
+        .starts_with("[tanima "));
+    assert!(fs::read_to_string(bundle.path().join("cenas/main.tcena"))
+        .unwrap()
+        .starts_with("[tcena "));
+    assert!(
+        fs::read_to_string(bundle.path().join("assets/scripts/player.tscript"))
+            .unwrap()
+            .starts_with("[tscript ")
+    );
+    assert!(
+        fs::read_to_string(bundle.path().join("recursos/ambiente.trec"))
+            .unwrap()
+            .starts_with("[trec ")
+    );
+
+    let imported = import_game(bundle.path()).unwrap();
+    assert_eq!(imported.project, project);
+    assert_eq!(imported.manifest, manifest);
+    assert_eq!(imported.world.cena.nodes.len(), 1);
+    assert_eq!(
+        motor::game::load_bundle_project(bundle.path()).unwrap(),
+        project
+    );
+    assert_eq!(import_project(bundle.path()).unwrap(), project);
+
+    // Bundle antigo (manifest + projeto/cena em JSON legado) continua importando
+    let legado = tempfile::tempdir().unwrap();
+    let manifest = GameManifest {
+        name: "Legado".into(),
+        main_scene: "cenas/main.tcena".into(),
+        project: "jogo.tanima".into(),
+        nodes: 1,
+        ..GameManifest::default()
+    };
+    manifest.save(legado.path()).unwrap();
+    fs::write(
+        legado.path().join("jogo.tanima"),
+        r#"{"format":"anima.projeto","version":1,"name":"Legado","main_scene":"cenas/main.tcena"}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(legado.path().join("cenas")).unwrap();
+    fs::write(
+        legado.path().join("cenas/main.tcena"),
+        r#"{"format":"anima.cena","version":1,"name":"main","nodes":[{"id":"n0","name":"Main","kind":"node3d"}]}"#,
+    )
+    .unwrap();
+    let p = import_project(legado.path()).unwrap();
+    assert_eq!(p.name, "Legado");
+    assert_eq!(p.version, 2);
+    let g = import_game(legado.path()).unwrap();
+    assert_eq!(g.world.cena.nodes.len(), 1);
 }

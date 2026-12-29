@@ -2654,6 +2654,7 @@ dependencies = [
 name = "godot_ponte"
 version = "0.1.0"
 dependencies = [
+ "motor",
  "serde",
  "serde_json",
 ]

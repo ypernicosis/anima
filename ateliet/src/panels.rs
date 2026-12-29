@@ -210,12 +210,23 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
             }
             ribbon_rule(ui, p);
             if icon_button(ui, icons::NOTEBOOK_PEN, "Journal (Ctrl+Shift+J)", app.journal_mode, p).clicked() {
-                app.journal_mode = !app.journal_mode;
+                app.close_film();
+                if app.journal_mode {
+                    app.journal_mode = false;
+                } else {
+                    if app.webcanvas_mode {
+                        app.close_webcanvas();
+                    }
+                    app.journal_mode = true;
+                }
                 app.tracker_mode = false;
             }
             app.tracker_ribbon_button(ui);
-            let reading = !app.journal_mode && !app.tracker_mode && app.active_tab().is_some_and(|t| t.reader.is_some());
+            app.film_ribbon_button(ui);
+            app.webcanvas_ribbon_button(ui);
+            let reading = !app.journal_mode && !app.tracker_mode && !app.film_mode && !app.webcanvas_mode && app.active_tab().is_some_and(|t| t.reader.is_some());
             if icon_button(ui, icons::BOOK_OPEN, "Leitor: estante de EPUB, PDF e quadrinhos", reading, p).clicked() {
+                app.close_film();
                 app.journal_mode = false;
                 app.tracker_mode = false;
                 app.open_book(crate::reader_ui::SHELF, None, true);
@@ -348,10 +359,6 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                 }
                 if kit::icon_button_sized(ui, icons::SQUARE_KANBAN, "Novo quadro", false, p, 24.0, 14.0).clicked() {
                     app.new_quadro("", false);
-                }
-                if kit::icon_button_sized(ui, icons::GLOBE, "webcanvas", false, p, 24.0, 14.0).clicked() {
-                    let name = app.webcanvas_names().first().cloned().unwrap_or_else(|| "pesquisa".into());
-                    app.open_webcanvas(&name, true);
                 }
                 if kit::icon_button_sized(ui, icons::FOLDER_PLUS, "Nova pasta", false, p, 24.0, 14.0).clicked() {
                     app.ask = Some(Ask { title: "Nova pasta".into(), value: String::new(), kind: AskKind::NewFolder(String::new()) });
@@ -1580,9 +1587,9 @@ fn fmt_n(n: i64) -> String {
 /// button (Occam: no repeated mode label).
 pub(crate) fn status_parts(app: &App, ctx: &egui::Context) -> (Option<String>, &'static str, Option<usize>) {
     let vault = app.vault.as_ref().map(|v| v.name.clone());
-    // the Journal and the tracker fill the window; the note behind them is
-    // not what is on the screen, so its count would lie
-    let words = if app.journal_mode || app.tracker_mode {
+    // the Journal, the tracker and the WebCanvas fill the window; the note
+    // behind them is not what is on the screen, so its count would lie
+    let words = if app.journal_mode || app.tracker_mode || app.webcanvas_mode {
         None
     } else {
         app.tabs.get(app.active).filter(|t| t.is_note()).map(|t| t.words(ctx))
@@ -1754,7 +1761,7 @@ pub fn ask_dialog(app: &mut App, ctx: &egui::Context) {
                     app.vault.as_mut().unwrap().rescan();
                 }
             }
-            AskKind::WebCanvas if !value.is_empty() => app.open_webcanvas(&value, true),
+            AskKind::WebCanvas if !value.is_empty() => app.open_webcanvas(&value),
             AskKind::ConfirmDelete(path) => app.delete(&path),
             AskKind::ConfirmDeleteMany(items) => {
                 // a folder's contents go with it

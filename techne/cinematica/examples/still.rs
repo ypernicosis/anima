@@ -1,14 +1,14 @@
-//! CLI: render one still of a `.tcena` project with the engine, the same chain the dev studio runs.
-//!   cargo run -p cinematica --release --example still -- --project cena.tcena --out saida.png [--width 1280] [--spp 16] [--frame 120] [--no-haze] [--no-grade] [--bits 16] [--maps DIR]
-//! Também aceita `--root DIR` (pasta raiz dos `.tmodel` relativos; padrão: a pasta do `.tcena`),
+//! CLI: render one still of a `.tcidade` project with the engine, the same chain the dev studio runs.
+//!   cargo run -p cinematica --release --example still -- --project cena.tcidade --out saida.png [--width 1280] [--spp 16] [--frame 120] [--no-haze] [--no-grade] [--bits 16] [--maps DIR]
+//! Também aceita `--root DIR` (pasta raiz dos `.tmodel` relativos; padrão: a pasta do `.tcidade`),
 //! `--progress` (progresso no stderr) e `--help`. OWNER: artista ESTÚDIO.
 
 use cinematica::{Project, StillOpts};
 use std::path::PathBuf;
 use std::time::Instant;
 
-const USAGE: &str = "uso: still --project cena.tcena --out saida.png [--width 1280] [--spp 16] [--frame 120] [--no-haze] [--no-grade] [--bits 16] [--maps DIR] [--root DIR] [--progress]\n\
-  --project ARQ   projeto .tcena (obrigatório)\n\
+const USAGE: &str = "uso: still --project cena.tcidade --out saida.png [--width 1280] [--spp 16] [--frame 120] [--no-haze] [--no-grade] [--bits 16] [--maps DIR] [--root DIR] [--progress]\n\
+  --project ARQ   projeto .tcidade (obrigatório; .tcena antigo também é lido)\n\
   --out ARQ       PNG de saída (padrão: saida.png)\n\
   --width PX      largura em pixels (padrão: 1280; a altura segue o aspecto do shot)\n\
   --spp N         amostras por pixel (padrão: 16)\n\
@@ -17,7 +17,7 @@ const USAGE: &str = "uso: still --project cena.tcena --out saida.png [--width 12
   --no-grade      desliga o grau de filme\n\
   --bits N        8 ou 16 bits por canal no PNG (padrão: 16)\n\
   --maps DIR      grava também os 15 mapas procedurais em PNG 16-bit em DIR\n\
-  --root DIR      pasta raiz dos modelos .tmodel relativos (padrão: a pasta do .tcena)\n\
+  --root DIR      pasta raiz dos modelos .tmodel relativos (padrão: a pasta do .tcidade)\n\
   --progress      mostra o progresso no stderr\n\
   --help          mostra esta ajuda";
 

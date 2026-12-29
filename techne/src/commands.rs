@@ -106,10 +106,10 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::ChangeVault, "app:open-vault", "Abrir outro cofre"),
     (Cmd::JournalMode, "journal:toggle-mode", "Journal: Abrir os cadernos"),
     (Cmd::TrackerMode, "tracker:open", "Ateliê: abrir os projetos, os hábitos e as tarefas"),
-    (Cmd::ImageMode, "images:toggle-mode", "Visual: Abrir o estúdio de imagens e storyboard"),
+    (Cmd::ImageMode, "images:toggle-mode", "References: abrir a biblioteca e os moodboards no Visual studio"),
     (Cmd::Studio, "studio:open", "Techne: abrir os estúdios"),
     (Cmd::StudioLiterature, "techne:literature", "Techne: Literature studio (livros e fanfics)"),
-    (Cmd::StudioVisual, "techne:visual", "Techne: Visual studio (imagens e storyboard)"),
+    (Cmd::StudioVisual, "techne:visual", "Techne: Visual studio (pintura, references e modelagem)"),
     (Cmd::StudioCinema, "techne:cinema", "Techne: Cinema studio (edição e montagem)"),
     (Cmd::StudioAudio, "techne:audio", "Techne: Audio studio (edição, gravação, beats)"),
     (Cmd::StudioDev, "techne:dev", "Techne: Dev studio (código, circuitos, placas)"),
@@ -143,7 +143,7 @@ pub(crate) const COMMANDS: &[(Cmd, &str, &str)] = &[
     (Cmd::Back, "app:go-back", "Voltar"),
     (Cmd::Forward, "app:go-forward", "Avançar"),
     (Cmd::InsertPicture, "ateliet:insert-picture", "Inserir imagem ou vídeo…"),
-    (Cmd::Pinterest, "ateliet:pinterest", "Imagens: Trazer do Pinterest…"),
+    (Cmd::Pinterest, "ateliet:pinterest", "References: Trazer do Pinterest…"),
     (Cmd::SplitRight, "workspace:split-vertical", "Dividir à direita"),
     (Cmd::SplitDown, "workspace:split-horizontal", "Dividir abaixo"),
     (Cmd::SplitSame, "ateliet:split-same", "Abrir a mesma nota à direita"),
@@ -362,8 +362,8 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             if let Some(root) = app.vault.as_ref().map(|v| v.root.clone()) {
                 app.images.open(&root, ctx);
             }
-            app.images_mode = true;
             app.journal_mode = false;
+            app.enter_visual_references();
             app.images.open_pinterest();
         }
         Cmd::InsertPicture => {
@@ -502,7 +502,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.right_open = true;
             app.right_tab = crate::app::RightTab::Calendar;
         }
-        Cmd::ImageMode => app.enter_studio_kind(crate::studios::Kind::Visual),
+        Cmd::ImageMode => app.enter_visual_references(),
         Cmd::Studio => {
             if app.studio.is_some() {
                 if let (Some(st), Some(root)) = (app.studio.as_mut(), app.vault.as_ref().map(|v| v.root.clone())) {

@@ -6,7 +6,7 @@
 //! Two looks share one canvas: "Estúdio" floats the tools in islands over
 //! the board, "Foco" hides them so only the references remain (PureRef).
 
-use super::ImagesState;
+use super::{BoardUse, ImagesState};
 use crate::icons;
 use crate::kit;
 use crate::theme::Palette;
@@ -218,13 +218,13 @@ impl Moodboards {
         self.board.is_some()
     }
 
-    /// Saves now what is waiting to be saved.
-    pub fn flush(&mut self) {
+    /// Saves now what is waiting to be saved. Returns whether it wrote.
+    pub fn flush(&mut self) -> bool {
         if self.dirty_at.is_none() {
-            return;
+            return false;
         }
         self.dirty_at = None;
-        let (Some(store), Some(b)) = (&self.store, &mut self.board) else { return };
+        let (Some(store), Some(b)) = (&self.store, &mut self.board) else { return false };
         b.cam = Some(self.cam);
         match store.save(b) {
             Ok(()) => {
@@ -235,8 +235,12 @@ impl Moodboards {
                     None => self.boards.push(meta),
                 }
                 self.boards.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
+                true
             }
-            Err(_) => self.save = Save::Error,
+            Err(_) => {
+                self.save = Save::Error;
+                false
+            }
         }
     }
 
@@ -807,9 +811,87 @@ impl ImagesState {
         }
     }
 
+    /// Creates a new moodboard and opens it right away (one click from the
+    /// references bar).
+    pub fn new_moodboard(&mut self) {
+        self.mb_ready();
+        self.mb.open = true;
+        self.viewer = None;
+        self.mb.new_board();
+    }
+
+    /// Creates a moodboard already holding the chosen pictures.
+    pub fn new_moodboard_with(&mut self, idx: Vec<usize>) {
+        self.new_moodboard();
+        if let Some(id) = self.mb.board.as_ref().map(|b| b.id.clone()) {
+            self.add_to_board(&id, &idx);
+        }
+    }
+
+    /// Keys of the image items selected on the open moodboard.
+    fn moodboard_image_keys(&self) -> Vec<String> {
+        self.mb
+            .selected()
+            .into_iter()
+            .filter(|i| i.kind == Kind::Image)
+            .filter_map(|i| self.known(i))
+            .filter_map(|k| self.entries.get(k).map(|e| e.key.clone()))
+            .collect()
+    }
+
+    /// Asks the references mode to send the selected moodboard pictures to
+    /// the open storyboard.
+    fn moodboard_to_storyboard(&mut self, use_: BoardUse, notice: &mut Option<String>) {
+        let keys = self.moodboard_image_keys();
+        if keys.is_empty() {
+            *notice = Some("Selecione imagens do quadro para enviar ao storyboard.".into());
+            return;
+        }
+        self.send_to_storyboard = Some((keys, use_));
+    }
+
+    /// Exports the open board as a self-contained SVG in `Moodboards/` inside
+    /// the vault (images embedded, notes, swatches and frames as vectors).
+    fn export_board_svg(&mut self, notice: &mut Option<String>) {
+        let Some(b) = self.mb.board.as_ref() else { return };
+        if self.root.as_os_str().is_empty() {
+            *notice = Some("Abra um cofre antes de exportar o moodboard.".into());
+            return;
+        }
+        let (svg, w, h) = board_svg(b, |it| self.known(it).map(|i| self.entries[i].abs.clone()));
+        let dir = self.root.join("Moodboards");
+        let _ = std::fs::create_dir_all(&dir);
+        let base = techne_core::techne::slug(&b.name);
+        let mut path = dir.join(format!("{base}.svg"));
+        let mut n = 1;
+        while path.exists() {
+            n += 1;
+            path = dir.join(format!("{base} {n}.svg"));
+        }
+        match std::fs::write(&path, svg) {
+            Ok(()) => {
+                *notice = Some(format!(
+                    "Moodboard exportado: Moodboards/{} ({} × {} px)",
+                    path.file_name().and_then(|n| n.to_str()).unwrap_or("moodboard.svg"),
+                    w,
+                    h
+                ));
+            }
+            Err(e) => *notice = Some(format!("Não foi possível exportar o moodboard: {e}")),
+        }
+    }
+
     pub fn close_moodboards(&mut self) {
         self.mb.leave_board();
         self.mb.open = false;
+    }
+
+    /// Writes a moodboard waiting for its debounce (leaving the mode, saving
+    /// the studio or closing the app).
+    pub fn flush_moodboards(&mut self) {
+        if self.mb.flush() {
+            self.file_board_pictures();
+        }
     }
 
     pub fn moodboard_list(&mut self) -> Vec<Meta> {
@@ -2123,6 +2205,33 @@ impl ImagesState {
                 let one = self.mb.one();
                 let imgs = self.mb.selected().iter().any(|i| i.kind == Kind::Image);
                 let locked = self.mb.selected().iter().all(|i| i.locked);
+                if imgs {
+                    if kit::menu_entry(ui, icons::CLAPPERBOARD, "Enviar ao storyboard (referência)", "", true, false, p) {
+                        let mut n = None;
+                        self.moodboard_to_storyboard(BoardUse::Reference, &mut n);
+                        if let Some(n) = n {
+                            self.notice = Some(n);
+                        }
+                        ui.close();
+                    }
+                    if kit::menu_entry(ui, icons::SCAN_SEARCH, "Enviar ao storyboard (decalque)", "", true, false, p) {
+                        let mut n = None;
+                        self.moodboard_to_storyboard(BoardUse::Trace, &mut n);
+                        if let Some(n) = n {
+                            self.notice = Some(n);
+                        }
+                        ui.close();
+                    }
+                    if kit::menu_entry(ui, icons::IMAGE, "Enviar ao storyboard (camada)", "", true, false, p) {
+                        let mut n = None;
+                        self.moodboard_to_storyboard(BoardUse::Place, &mut n);
+                        if let Some(n) = n {
+                            self.notice = Some(n);
+                        }
+                        ui.close();
+                    }
+                    kit::menu_sep(ui, p);
+                }
                 if imgs && kit::menu_entry(ui, icons::FLIP_HORIZONTAL_2, "Espelhar", "⇧H", true, false, p) {
                     self.mb.toggle_image(false);
                     ui.close();
@@ -2378,8 +2487,9 @@ impl ImagesState {
             }
         });
         // top right
-        let r = egui::Rect::from_min_size(egui::pos2(canvas.right() - 12.0 - 4.0 * 30.0 - 12.0, canvas.top() + 12.0), egui::vec2(4.0 * 30.0 + 12.0, ISLAND));
+        let r = egui::Rect::from_min_size(egui::pos2(canvas.right() - 12.0 - 5.0 * 30.0 - 12.0, canvas.top() + 12.0), egui::vec2(5.0 * 30.0 + 12.0, ISLAND));
         let mut look_btn: Option<egui::Response> = None;
+        let mut export_svg = false;
         Self::island(ui, r, p, |ui| {
             if kit::icon_button(ui, icons::IMAGES, "Biblioteca — L", self.mb.tray_open, p).clicked() {
                 self.mb.toggle_tray();
@@ -2389,6 +2499,9 @@ impl ImagesState {
                 self.mb.look_open = !self.mb.look_open;
             }
             look_btn = Some(lb);
+            if kit::icon_button(ui, icons::DOWNLOAD, "Exportar o quadro em SVG", false, p).clicked() {
+                export_svg = true;
+            }
             if kit::icon_button(ui, icons::FOCUS, "Modo foco — Tab", false, p).clicked() {
                 self.mb.set_mode(true, notice);
             }
@@ -2396,6 +2509,9 @@ impl ImagesState {
                 self.mb.help_open = true;
             }
         });
+        if export_svg {
+            self.export_board_svg(notice);
+        }
         // bottom left: zoom
         let r = egui::Rect::from_min_size(egui::pos2(canvas.left() + 12.0 + if self.mb.tray_open && canvas.width() > 760.0 { TRAY_W + 16.0 } else { 0.0 }, canvas.bottom() - 12.0 - ISLAND), egui::vec2(4.0 * 30.0 + 56.0, ISLAND));
         Self::island(ui, r, p, |ui| {
@@ -2462,6 +2578,9 @@ impl ImagesState {
         // the bar's width: measured from what goes in it
         let n_buttons = if self.mb.crop.is_some() { 0 } else {
             let mut n = 5;
+            if sel.iter().any(|i| i.kind == Kind::Image) {
+                n += 1;
+            }
             match only {
                 Some(Kind::Image) => n += if sel.len() == 1 { 5 } else { 2 },
                 Some(Kind::Note) => n += 2 + mb::NOTE_FILLS.len(),
@@ -2533,6 +2652,13 @@ impl ImagesState {
                             if let Some(i) = known {
                                 reveal(Path::new(&self.entries[i].abs));
                             }
+                        }
+                    }
+                    if kit::icon_button(ui, icons::CLAPPERBOARD, "Enviar ao storyboard (referência)", false, p).clicked() {
+                        let mut n = None;
+                        self.moodboard_to_storyboard(BoardUse::Reference, &mut n);
+                        if let Some(n) = n {
+                            self.notice = Some(n);
                         }
                     }
                     sep(ui);
@@ -3075,5 +3201,310 @@ impl ImagesState {
                 }
             }
         }
+    }
+}
+
+/// A self-contained SVG of the board: background, frames, pictures (embedded
+/// as data URIs), notes, swatches and guides. Returns `(svg, width, height)`.
+fn board_svg(b: &Board, abs_of: impl Fn(&Item) -> Option<String>) -> (String, u32, u32) {
+    let (bx, by, bw, bh) = if b.items.is_empty() {
+        (0.0, 0.0, 800.0, 600.0)
+    } else {
+        let bb = mb::bbox(&b.items);
+        (bb.x, bb.y, bb.w.max(1.0), bb.h.max(1.0))
+    };
+    let pad = 40.0;
+    let (vx, vy) = (bx - pad, by - pad);
+    let (vw, vh) = (bw + pad * 2.0, bh + pad * 2.0);
+    let bg = mb::background(&b.bg);
+    let ink = if bg.dark { "#ececf1" } else { "#1d1d22" };
+    let mut out = String::new();
+    out.push_str(&format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vx:.2} {vy:.2} {vw:.2} {vh:.2}" width="{:.0}" height="{:.0}">"#,
+        (vw.min(2400.0)).ceil(),
+        (vh * (vw.min(2400.0) / vw)).ceil()
+    ));
+    out.push_str(&format!(
+        r#"<rect x="{vx:.2}" y="{vy:.2}" width="{vw:.2}" height="{vh:.2}" fill="{}"/>"#,
+        mb::hex(bg.color)
+    ));
+    for it in &b.items {
+        let (cx, cy) = it.center();
+        let rot = if it.r.abs() > 0.01 {
+            format!(r#" transform="rotate({:.2} {:.2} {:.2})""#, it.r, cx, cy)
+        } else {
+            String::new()
+        };
+        match it.kind {
+            Kind::Frame => {
+                let tint = it
+                    .tint
+                    .and_then(|t| mb::FRAME_TINTS.get(t).copied().flatten())
+                    .map(|c| format!(r#" fill="{}" fill-opacity="0.16""#, c))
+                    .unwrap_or_else(|| r#" fill="none""#.into());
+                out.push_str(&format!(
+                    r#"<g{rot}><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="10"{tint} stroke="{}" stroke-opacity="0.32" stroke-width="1.5"/>"#,
+                    it.x,
+                    it.y,
+                    it.w,
+                    it.h,
+                    ink
+                ));
+                out.push_str(&format!(
+                    r#"<text x="{:.2}" y="{:.2}" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="{}">{}</text></g>"#,
+                    it.x + 2.0,
+                    it.y - 8.0,
+                    ink,
+                    xml_escape(it.title())
+                ));
+            }
+            Kind::Image => {
+                let mut content = String::new();
+                if let Some(abs) = abs_of(it) {
+                    if let Ok(bytes) = std::fs::read(&abs) {
+                        let mime = match abs.rsplit('.').next().unwrap_or("").to_lowercase().as_str() {
+                            "jpg" | "jpeg" => "image/jpeg",
+                            "webp" => "image/webp",
+                            "gif" => "image/gif",
+                            _ => "image/png",
+                        };
+                        let data = base64(&bytes);
+                        let c = it.crop.unwrap_or(mb::Crop { x: 0.0, y: 0.0, w: 1.0, h: 1.0 });
+                        let filter = if it.gray { r#" style="filter:grayscale(1)""# } else { "" };
+                        if (c.x - 0.0).abs() > 1e-6 || (c.y - 0.0).abs() > 1e-6 || (c.w - 1.0).abs() > 1e-6 || (c.h - 1.0).abs() > 1e-6 {
+                            content.push_str(&format!(
+                                r#"<svg x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" viewBox="{:.4} {:.4} {:.4} {:.4}" preserveAspectRatio="none"{filter}><image x="0" y="0" width="100" height="100" preserveAspectRatio="none" href="data:{mime};base64,{data}"/></svg>"#,
+                                it.x,
+                                it.y,
+                                it.w,
+                                it.h,
+                                c.x * 100.0,
+                                c.y * 100.0,
+                                c.w * 100.0,
+                                c.h * 100.0
+                            ));
+                        } else {
+                            content.push_str(&format!(
+                                r#"<image x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" preserveAspectRatio="none"{filter} href="data:{mime};base64,{data}"/>"#,
+                                it.x, it.y, it.w, it.h
+                            ));
+                        }
+                    }
+                }
+                if content.is_empty() {
+                    content.push_str(&format!(
+                        r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="{}" fill-opacity="0.08"/>"#,
+                        it.x,
+                        it.y,
+                        it.w,
+                        it.h,
+                        ink
+                    ));
+                }
+                let flip = if it.flip {
+                    format!(r#" transform="translate({cx:.2} 0) scale(-1 1) translate({neg:.2} 0)""#, cx = cx, neg = -cx)
+                } else {
+                    String::new()
+                };
+                out.push_str(&format!(r#"<g{rot}><g{flip}>{content}</g></g>"#));
+            }
+            Kind::Note => {
+                let fs = it.fs.unwrap_or(20.0);
+                let filled = it.fill.as_deref();
+                let (padx, pady) = if filled.is_some() { (0.9 * fs, 0.8 * fs) } else { (0.6 * fs, 0.45 * fs) };
+                let color = if filled.is_some() { "#1d1d22" } else { ink };
+                if let Some(f) = filled {
+                    out.push_str(&format!(
+                        r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="2" fill="{f}" fill-opacity="0.96"/>"#,
+                        it.x, it.y, it.w, it.h
+                    ));
+                }
+                out.push_str(&format!(r#"<g{rot}>"#));
+                let max_chars = ((it.w - padx * 2.0) / (fs * 0.56)).max(4.0) as usize;
+                let mut line_y = it.y + pady + fs;
+                for para in it.text().lines() {
+                    let mut line = String::new();
+                    for word in para.split_whitespace() {
+                        if !line.is_empty() && line.chars().count() + word.chars().count() + 1 > max_chars {
+                            out.push_str(&format!(
+                                r#"<text x="{:.2}" y="{:.2}" font-family="Inter,sans-serif" font-size="{:.2}" fill="{color}">{}</text>"#,
+                                it.x + padx,
+                                line_y,
+                                fs,
+                                xml_escape(&line)
+                            ));
+                            line_y += fs * 1.32;
+                            line.clear();
+                        }
+                        if !line.is_empty() {
+                            line.push(' ');
+                        }
+                        line.push_str(word);
+                    }
+                    out.push_str(&format!(
+                        r#"<text x="{:.2}" y="{:.2}" font-family="Inter,sans-serif" font-size="{:.2}" fill="{color}">{}</text>"#,
+                        it.x + padx,
+                        line_y,
+                        fs,
+                        xml_escape(&line)
+                    ));
+                    line_y += fs * 1.32;
+                }
+                out.push_str("</g>");
+            }
+            Kind::Swatch => {
+                let pad = it.w * 0.05;
+                let fs = (it.w * 0.11).max(6.0);
+                let chip_bottom = it.y + it.h - pad - fs * 1.45;
+                out.push_str(&format!(
+                    r##"<g{rot}><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="#ffffff"/><rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="{}" stroke="#000000" stroke-opacity="0.1"/><text x="{:.2}" y="{:.2}" font-family="monospace" font-size="{:.2}" fill="#2a2a30">{}</text></g>"##,
+                    it.x,
+                    it.y,
+                    it.w,
+                    it.h,
+                    it.x + pad,
+                    it.y + pad,
+                    it.w - pad * 2.0,
+                    chip_bottom - (it.y + pad),
+                    it.color(),
+                    it.x + pad,
+                    chip_bottom + fs * 0.85,
+                    fs,
+                    xml_escape(&it.color().to_uppercase())
+                ));
+            }
+        }
+    }
+    out.push_str("</svg>\n");
+    (out, vw.ceil().max(1.0) as u32, vh.ceil().max(1.0) as u32)
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scanned(root: &Path, ctx: &egui::Context) -> ImagesState {
+        crate::fonts::install(ctx);
+        let mut st = ImagesState::default();
+        st.references = true;
+        st.open(root, ctx);
+        st.show_vault = true;
+        for _ in 0..200 {
+            st.poll(ctx);
+            if !st.entries.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        st
+    }
+
+    fn render_board(st: &mut ImagesState, ctx: &egui::Context, size: egui::Vec2) {
+        let p = Palette::new(&Default::default());
+        let bounds = egui::Rect::from_min_size(Pos2::ZERO, size);
+        for _ in 0..3 {
+            let _ = crate::testutil::run_ui(
+                ctx,
+                egui::RawInput { screen_rect: Some(bounds), ..Default::default() },
+                |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| st.moodboard_ui(ui, p));
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn moodboard_creates_draws_saves_reopens_and_exports_inside_references() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 30, 30, 255]))
+            .save(root.join("img/1.png"))
+            .unwrap();
+        super::super::ImagesState::save_settings(
+            root,
+            serde_json::json!({ "shared": "", "show_vault": true }),
+        );
+        let ctx = egui::Context::default();
+        let mut st = scanned(root, &ctx);
+        assert_eq!(st.entries.len(), 1);
+        st.new_moodboard();
+        assert!(st.mb.board_open(), "new moodboard opens right away");
+        render_board(&mut st, &ctx, egui::vec2(1280.0, 800.0));
+        // draw the board: a picture from the library and a note.
+        let at = st.mb.view_center_world();
+        st.place_images(&[0], at);
+        st.mb.create_note((at.0 + 280.0, at.1));
+        if let Some(ed) = st.mb.edit.as_mut() {
+            ed.buf = "ideia do quadro".into();
+        }
+        st.mb.commit_edit();
+        st.mb.mark(false);
+        st.mb.flush();
+        let id = st.mb.board.as_ref().unwrap().id.clone();
+        let items = st.mb.items().len();
+        assert!(items >= 2, "picture and note on the board: {items}");
+        render_board(&mut st, &ctx, egui::vec2(900.0, 600.0));
+        // focus mode renders without islands and comes back.
+        let mut notice = None;
+        st.mb.set_mode(true, &mut notice);
+        render_board(&mut st, &ctx, egui::vec2(1280.0, 800.0));
+        st.mb.set_mode(false, &mut notice);
+        // export a self-contained SVG in the vault.
+        st.export_board_svg(&mut notice);
+        assert!(notice.as_deref().is_some_and(|n| n.contains("Moodboard exportado")), "{notice:?}");
+        let exported = std::fs::read_dir(root.join("Moodboards")).unwrap().filter_map(|e| e.ok()).collect::<Vec<_>>();
+        assert_eq!(exported.len(), 1);
+        let svg = std::fs::read_to_string(exported[0].path()).unwrap();
+        assert!(svg.contains("<svg") && svg.contains("data:image/png;base64,"), "svg embeds the picture");
+        // reopen from the store in a fresh library state (roundtrip).
+        let mut st2 = scanned(root, &ctx);
+        st2.show_moodboards(Some(&id));
+        assert!(st2.mb.board_open(), "board reopens by id");
+        assert_eq!(st2.mb.items().len(), items);
+        assert!(st2.mb.items().iter().any(|i| i.kind == Kind::Image));
+        assert!(st2.mb.items().iter().any(|i| i.kind == Kind::Note && i.text() == "ideia do quadro"));
+        render_board(&mut st2, &ctx, egui::vec2(1280.0, 800.0));
+        // the selected picture can be sent to the storyboard from the board.
+        let mut found = None;
+        for it in st2.mb.items() {
+            if it.kind == Kind::Image {
+                found = Some(it.id.clone());
+            }
+        }
+        st2.mb.sel = found.into_iter().collect();
+        let mut notice = None;
+        st2.moodboard_to_storyboard(BoardUse::Reference, &mut notice);
+        assert!(st2.send_to_storyboard.is_some_and(|(k, u)| k.len() == 1 && u == BoardUse::Reference));
     }
 }

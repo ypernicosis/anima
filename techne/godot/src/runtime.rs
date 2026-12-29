@@ -585,10 +585,7 @@ pub fn assar_cena_godot(
     let godot = detectar_godot().ok_or_else(|| {
         Erro::formato("Godot não encontrado (instale o Godot 4 ou defina GODOT=/caminho/do/Godot)")
     })?;
-    let texto_projeto = fs::read_to_string(&projeto_path)
-        .map_err(|e| Erro::io(format!("não consegui ler {}", projeto_path.display()), e))?;
-    let mut projeto: ProjetoAnima = serde_json::from_str(&texto_projeto)
-        .map_err(|e| Erro::json(format!("projeto inválido em {}", projeto_path.display()), e))?;
+    let mut projeto: ProjetoAnima = crate::nativo::ler_projeto(&projeto_path)?;
     let assets_dir = crate::fs_util::relativa_segura(&projeto.assets_dir)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .filter(|s| !s.is_empty())
@@ -1027,7 +1024,7 @@ pub fn assar_cena_godot(
         projeto.scenes.push(cena_rel.clone());
         projeto.scenes.sort();
     }
-    escrever_json(&projeto_path, &projeto)?;
+    crate::nativo::escrever_projeto(&projeto_path, &projeto)?;
 
     let mut todos_avisos = avisos;
     todos_avisos.extend(rec.avisos);

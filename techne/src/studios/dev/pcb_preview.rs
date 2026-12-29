@@ -388,6 +388,10 @@ impl PcbPreviewState {
         }
     }
 
+    pub(crate) fn pick_fab_zip(&mut self, pcb_text: &str) {
+        self.pick_fab_zip_and_start(pcb_text);
+    }
+
     fn pick_fab_zip_and_start(&mut self, pcb_text: &str) {
         if pcb_text.trim().is_empty() {
             self.fab_status = None;
@@ -457,7 +461,7 @@ impl PcbPreviewState {
         }
     }
 
-    fn poll_fab(&mut self) {
+    pub(crate) fn poll_fab(&mut self) {
         let received = match self.fab_receiver.as_ref() {
             Some(rx) => match rx.try_recv() {
                 Ok(msg) => Ok(Some(msg)),
@@ -538,7 +542,7 @@ impl PcbPreviewState {
             .set_file_name(default_name)
             .save_file()
         {
-            match std::fs::write(&path, &self.png) {
+            match techne_core::vault::write_atomic_bytes(&path, &self.png) {
                 Ok(()) => {
                     self.status = Some(format!("PNG salvo em {}", path.display()));
                     self.error = None;
@@ -568,14 +572,15 @@ impl PcbPreviewState {
         }
 
         let screen = ctx.content_rect();
-        let win_w = (screen.width() * 0.78).clamp(520.0, 1180.0);
-        let win_h = (screen.height() * 0.84).clamp(380.0, 860.0);
+        let max_w = (screen.width() - 32.0).max(280.0);
+        let max_h = (screen.height() - 32.0).max(240.0);
+        let win_w = (screen.width() * 0.78).clamp(520.0_f32.min(max_w), 1180.0_f32.min(max_w));
+        let win_h = (screen.height() * 0.84).clamp(380.0_f32.min(max_h), 860.0_f32.min(max_h));
         let texture = self.texture.clone();
         let mut close = false;
         let mut rerender = false;
         let mut reset_view = false;
         let mut save_png = false;
-        let mut fab_clicked = false;
 
         egui::Window::new("pré-visualização da placa")
             .id(egui::Id::unique("pcb-preview"))
@@ -797,17 +802,11 @@ impl PcbPreviewState {
                             save_png = true;
                         }
                     });
-                    let can_fab = !board_text.trim().is_empty() && !self.fabricating;
-                    ui.add_enabled_ui(can_fab, |ui| {
-                        if kit::button(ui, Some(icons::ARCHIVE), "fabricar ZIP…", p)
-                            .on_hover_text(
-                                "exporta Gerber X2, furos, posição, BOM, CPL, SVG e manifesto num ZIP (techne_eda_fab)",
-                            )
-                            .clicked()
-                        {
-                            fab_clicked = true;
-                        }
-                    });
+                    ui.label(
+                        egui::RichText::new("fabricação fica na folha «fabricar…»")
+                            .size(9.0)
+                            .color(p.faint),
+                    );
                 });
                 ui.add_space(4.0);
                 kit::hairline(ui, p);
@@ -1028,9 +1027,6 @@ impl PcbPreviewState {
         }
         if save_png {
             self.save_png_dialog();
-        }
-        if fab_clicked {
-            self.pick_fab_zip_and_start(board_text);
         }
         if close {
             self.close();

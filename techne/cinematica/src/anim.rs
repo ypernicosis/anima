@@ -1,4 +1,4 @@
-//! Animação da cidade cinemática: leitura fiel de `camera.json` do kit, amostragem da câmera
+//! Animação de câmera da ferramenta de cidade/cenários: leitura fiel de `camera.json` do kit, amostragem da câmera
 //! por quadro e timeline. OWNER: artista ESTÚDIO.
 //!
 //! Port nativo (CPU, sem Blender/Python) de `source/matchmove/camera.json` e de

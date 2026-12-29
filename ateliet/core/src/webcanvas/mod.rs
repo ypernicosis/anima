@@ -40,6 +40,17 @@ pub const MAX_CLOSED: usize = 50;
 
 pub type Id = u64;
 
+/// Como o estúdio apresenta os quadros: no canvas espacial livre, numa grade
+/// de páginas vivas lado a lado, ou numa mesa de comparação das fixas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutMode {
+    #[default]
+    Canvas,
+    Tiles,
+    Compare,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FrameState {
@@ -76,6 +87,12 @@ pub struct Frame {
     /// Último uso (contador monotônico do canvas), para o LRU de vivacidade.
     #[serde(default)]
     pub used: u64,
+    /// Nota de pesquisa presa a esta página.
+    #[serde(default)]
+    pub note: String,
+    /// Fixada na mesa de comparação (e destacada na lista).
+    #[serde(default)]
+    pub pinned: bool,
     /// Campos de versões futuras, preservados na ida e volta.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -155,6 +172,12 @@ pub struct Canvas {
     pub next_id: Id,
     #[serde(default)]
     pub clock: u64,
+    /// Nota geral da pesquisa (o fio que une as páginas).
+    #[serde(default)]
+    pub notes: String,
+    /// Modo de apresentação escolhido por último.
+    #[serde(default)]
+    pub layout: LayoutMode,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -171,6 +194,8 @@ impl Canvas {
             closed: Vec::new(),
             next_id: 1,
             clock: 0,
+            notes: String::new(),
+            layout: LayoutMode::Canvas,
             extra: Default::default(),
         }
     }
@@ -210,6 +235,8 @@ impl Canvas {
             parent: parent.filter(|p| self.frame(*p).is_some()),
             state: FrameState::Dormant,
             used,
+            note: String::new(),
+            pinned: false,
             extra: Default::default(),
         });
         if let Some(p) = parent {
@@ -296,6 +323,97 @@ impl Canvas {
                 f.title = t.chars().take(300).collect();
             }
         }
+    }
+
+    pub fn set_note(&mut self, id: Id, note: &str) -> bool {
+        match self.frame_mut(id) {
+            Some(f) => {
+                f.note = note.to_string();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_notes(&mut self, notes: &str) {
+        self.notes = notes.to_string();
+    }
+
+    /// Alterna o estado fixado do quadro; devolve o novo estado.
+    pub fn toggle_pin(&mut self, id: Id) -> Option<bool> {
+        let f = self.frame_mut(id)?;
+        f.pinned = !f.pinned;
+        Some(f.pinned)
+    }
+
+    pub fn pinned(&self) -> Vec<Id> {
+        self.frames.iter().filter(|f| f.pinned).map(|f| f.id).collect()
+    }
+
+    pub fn set_layout(&mut self, layout: LayoutMode) {
+        self.layout = layout;
+    }
+
+    /// Duplica um quadro (mesma URL, título e nota) deslocado alguns pontos.
+    /// A cópia nasce solta, não fixada e dormente.
+    pub fn duplicate_frame(&mut self, id: Id) -> Option<Id> {
+        let src = self.frame(id)?.clone();
+        let new_id = self.alloc();
+        let used = self.tick();
+        let mut copy = src;
+        copy.id = new_id;
+        copy.parent = None;
+        copy.state = FrameState::Dormant;
+        copy.used = used;
+        copy.pinned = false;
+        copy.x += 40.0;
+        copy.y += 40.0;
+        self.frames.push(copy);
+        Some(new_id)
+    }
+
+    /// Move o quadro para outra posição na ordem da lista (a ordem que a
+    /// grade e a comparação usam). `to` é o índice final, limitado ao fim.
+    pub fn reorder_frame(&mut self, id: Id, to: usize) -> bool {
+        let Some(from) = self.frames.iter().position(|f| f.id == id) else { return false };
+        let to = to.min(self.frames.len().saturating_sub(1));
+        if from == to {
+            return false;
+        }
+        let frame = self.frames.remove(from);
+        self.frames.insert(to, frame);
+        true
+    }
+
+    /// Organiza os quadros em grade no mundo (ordem espacial determinística:
+    /// y, x, id), com o tamanho padrão, a partir de `origin`. Devolve quantos
+    /// quadros existem (todos são reposicionados).
+    pub fn arrange_grid(&mut self, cols: usize, origin: (f64, f64), gap: f64) -> usize {
+        let cols = cols.max(1);
+        let gap = gap.max(0.0);
+        let mut ids: Vec<Id> = self.frames.iter().map(|f| f.id).collect();
+        ids.sort_by(|a, b| {
+            let (fa, fb) = (self.frame(*a), self.frame(*b));
+            match (fa, fb) {
+                (Some(fa), Some(fb)) => fa
+                    .y
+                    .total_cmp(&fb.y)
+                    .then(fa.x.total_cmp(&fb.x))
+                    .then(a.cmp(b)),
+                _ => a.cmp(b),
+            }
+        });
+        for (i, id) in ids.iter().enumerate() {
+            let col = i % cols;
+            let row = i / cols;
+            if let Some(f) = self.frame_mut(*id) {
+                f.x = origin.0 + col as f64 * (FRAME_W + gap);
+                f.y = origin.1 + row as f64 * (FRAME_H + gap);
+                f.w = FRAME_W;
+                f.h = FRAME_H;
+            }
+        }
+        ids.len()
     }
 
     /// Fecha um quadro: vai para a pilha de fechados, os filhos sobem para
@@ -457,11 +575,32 @@ impl Canvas {
         if zoom < LIVE_MIN_ZOOM && focus.is_none() {
             return Vec::new();
         }
-        let mut cand: Vec<&Frame> = self
+        let visible: Vec<(Id, Rect)> = self
             .frames
             .iter()
             .filter(|f| f.rect().intersects(&viewport) || Some(f.id) == focus)
+            .map(|f| (f.id, f.rect()))
             .collect();
+        self.live_set_with(&visible, false, focus)
+    }
+
+    /// A mesma política de vivacidade, mas a partir de retângulos de tela
+    /// (grade e comparação): entram os quadros cujo retângulo intersecta a
+    /// viewport, mais o foco; o teto e o LRU são os mesmos do mapa.
+    pub fn live_set_with(&self, visible: &[(Id, Rect)], covered: bool, focus: Option<Id>) -> Vec<Id> {
+        if covered {
+            return Vec::new();
+        }
+        let mut cand: Vec<&Frame> = self
+            .frames
+            .iter()
+            .filter(|f| {
+                Some(f.id) == focus
+                    || visible.iter().any(|(id, r)| *id == f.id && r.w > 0.0 && r.h > 0.0)
+            })
+            .collect();
+        // o foco vem primeiro; depois os mais usados e, no empate, a ordem
+        // estável da lista (id crescente)
         cand.sort_by(|a, b| {
             let fa = Some(a.id) == focus;
             let fb = Some(b.id) == focus;
@@ -623,7 +762,56 @@ impl Canvas {
         }
     }
 
-    /// Busca no canvas por título ou URL (sem caixa): ids em ordem de uso.
+    /// A pesquisa inteira em Markdown para o cofre: nota do canvas, cada
+    /// página com a sua nota, as trilhas e as zonas. Diferente de
+    /// `export_markdown` (que é a lista de leitura em árvore), aqui entra
+    /// tudo o que foi anotado.
+    pub fn export_research_markdown(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("# webcanvas · {}\n\n", self.name));
+        if !self.notes.trim().is_empty() {
+            out.push_str(self.notes.trim());
+            out.push_str("\n\n");
+        }
+        if !self.frames.is_empty() {
+            out.push_str("## páginas\n\n");
+            for f in &self.frames {
+                out.push_str(&format!("### {}\n\n", md_link(f)));
+                out.push_str(&format!("<{}>\n\n", f.url));
+                if f.pinned {
+                    out.push_str("_fixada para comparação_\n\n");
+                }
+                if !f.note.trim().is_empty() {
+                    out.push_str(f.note.trim());
+                    out.push_str("\n\n");
+                }
+            }
+        }
+        if !self.trails.is_empty() {
+            out.push_str("## trilhas\n\n");
+            for t in &self.trails {
+                if let (Some(a), Some(b)) = (self.frame(t.from), self.frame(t.to)) {
+                    out.push_str(&format!("- {} → {}\n", md_link(a), md_link(b)));
+                }
+            }
+            out.push('\n');
+        }
+        if !self.zones.is_empty() {
+            out.push_str("## zonas\n\n");
+            for z in &self.zones {
+                out.push_str(&format!("### {}\n\n", z.name.trim()));
+                for id in self.zone_members(z.id) {
+                    if let Some(f) = self.frame(id) {
+                        out.push_str(&format!("- {}\n", md_link(f)));
+                    }
+                }
+                out.push('\n');
+            }
+        }
+        out.trim_end().to_string() + "\n"
+    }
+
+    /// Busca no canvas por título, URL ou nota (sem caixa): ids em ordem de uso.
     pub fn search(&self, query: &str) -> Vec<Id> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -632,7 +820,11 @@ impl Canvas {
         let mut hits: Vec<&Frame> = self
             .frames
             .iter()
-            .filter(|f| f.title.to_lowercase().contains(&q) || f.url.to_lowercase().contains(&q))
+            .filter(|f| {
+                f.title.to_lowercase().contains(&q)
+                    || f.url.to_lowercase().contains(&q)
+                    || f.note.to_lowercase().contains(&q)
+            })
             .collect();
         hits.sort_by(|a, b| b.used.cmp(&a.used));
         hits.iter().map(|f| f.id).collect()
@@ -683,6 +875,111 @@ impl Canvas {
         canvas.wake();
         Ok(canvas)
     }
+}
+
+fn frame_label(f: &Frame) -> String {
+    if f.title.trim().is_empty() {
+        host_of(&f.url)
+    } else {
+        f.title.trim().to_string()
+    }
+}
+
+fn md_link(f: &Frame) -> String {
+    let label = frame_label(f).replace('[', "\\[").replace(']', "\\]");
+    format!("[{}]({})", label, f.url)
+}
+
+/// Resultado de colar endereços no omnibox: URLs válidas (normalizadas, sem
+/// repetição, na ordem digitada) e os pedaços que não eram endereço.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UrlBatch {
+    pub urls: Vec<String>,
+    pub invalid: Vec<String>,
+}
+
+/// Separa um texto em endereços por espaço, quebra de linha, vírgula ou
+/// ponto e vírgula; cada pedaço passa pela mesma política de URL dos quadros.
+pub fn parse_url_batch(input: &str) -> UrlBatch {
+    let mut batch = UrlBatch::default();
+    for token in input.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        let t = token.trim();
+        if t.is_empty() {
+            continue;
+        }
+        match normalize_url(t) {
+            Some(url) => {
+                if !batch.urls.contains(&url) {
+                    batch.urls.push(url);
+                }
+            }
+            None => batch.invalid.push(t.to_string()),
+        }
+    }
+    batch
+}
+
+/// Quantas colunas a grade automática usa para `count` quadros numa área com
+/// a proporção dada. Determinístico: 2 lado a lado em tela larga, 4 em 2×2,
+/// 5–6 em 3 colunas, depois a raiz quadrada arredondada para cima.
+pub fn auto_columns(count: usize, area: Rect) -> usize {
+    if count <= 1 {
+        return 1;
+    }
+    let wide = area.w >= area.h * 1.1;
+    let cols = match count {
+        2 => {
+            if wide {
+                2
+            } else {
+                1
+            }
+        }
+        3 => {
+            if wide {
+                3
+            } else {
+                2
+            }
+        }
+        4 => 2,
+        5..=6 => {
+            if wide {
+                3
+            } else {
+                2
+            }
+        }
+        7..=9 => 3,
+        n => ((n as f64).sqrt().ceil() as usize).max(2),
+    };
+    cols.clamp(1, count)
+}
+
+/// Células de uma grade determinística (ordem: linha por linha, da esquerda
+/// para a direita), dentro de `area`, com `gap` entre células. `cols` zero
+/// pede as colunas automáticas pela proporção da área.
+pub fn grid_cells(count: usize, area: Rect, gap: f64, cols: usize) -> Vec<Rect> {
+    if count == 0 || area.w <= 0.0 || area.h <= 0.0 {
+        return Vec::new();
+    }
+    let cols = if cols == 0 { auto_columns(count, area) } else { cols.clamp(1, count) };
+    let rows = count.div_ceil(cols);
+    let gap = gap.max(0.0);
+    let cell_w = ((area.w - gap * (cols.saturating_sub(1)) as f64) / cols as f64).max(1.0);
+    let cell_h = ((area.h - gap * (rows.saturating_sub(1)) as f64) / rows as f64).max(1.0);
+    (0..count)
+        .map(|i| {
+            let c = i % cols;
+            let r = i / cols;
+            Rect {
+                x: area.x + c as f64 * (cell_w + gap),
+                y: area.y + r as f64 * (cell_h + gap),
+                w: cell_w,
+                h: cell_h,
+            }
+        })
+        .collect()
 }
 
 /// A política de navegação, num lugar só: `http`, `https` e `about:blank`.
@@ -950,6 +1247,148 @@ mod tests {
         assert_eq!(file_stem("///"), None);
         assert_eq!(tab_name(&tab_path("pesquisa")), Some("pesquisa"));
         assert_eq!(tab_name("nota.md"), None);
+    }
+
+    #[test]
+    fn omnibox_aceita_varias_urls_em_varios_separadores() {
+        let b = parse_url_batch("example.com, https://a.org/x\nhttps://b.io  example.com; texto");
+        assert_eq!(b.urls, vec!["https://example.com/", "https://a.org/x", "https://b.io/"]);
+        assert_eq!(b.invalid, vec!["texto"]);
+        let b = parse_url_batch("  ,, \n ");
+        assert!(b.urls.is_empty() && b.invalid.is_empty());
+        // esquema proibido não entra, mesmo parecendo endereço
+        let b = parse_url_batch("file:///etc/passwd example.com");
+        assert_eq!(b.urls, vec!["https://example.com/"]);
+        assert_eq!(b.invalid, vec!["file:///etc/passwd"]);
+    }
+
+    #[test]
+    fn grade_deterministica_e_sem_sobreposicao() {
+        let area = Rect { x: 10.0, y: 20.0, w: 1000.0, h: 600.0 };
+        assert_eq!(auto_columns(4, area), 2);
+        assert_eq!(auto_columns(3, area), 3);
+        assert_eq!(auto_columns(6, area), 3);
+        assert_eq!(auto_columns(1, area), 1);
+        let cells = grid_cells(5, area, 10.0, 0);
+        assert_eq!(cells.len(), 5);
+        // linha por linha: as duas primeiras na mesma linha, a quarta na segunda
+        assert!((cells[0].y - cells[1].y).abs() < 1e-9);
+        assert!(cells[3].y > cells[0].y);
+        assert!(cells[0].x < cells[1].x && cells[1].x < cells[2].x);
+        assert!((cells[3].x - cells[0].x).abs() < 1e-9);
+        for (i, a) in cells.iter().enumerate() {
+            assert!(a.x >= area.x - 1e-9 && a.y >= area.y - 1e-9);
+            assert!(a.x + a.w <= area.x + area.w + 1e-9 && a.y + a.h <= area.y + area.h + 1e-9);
+            for b in cells.iter().skip(i + 1) {
+                assert!(!a.intersects(b), "{a:?} vs {b:?}");
+            }
+        }
+        // a mesma entrada dá exatamente as mesmas células
+        assert_eq!(cells, grid_cells(5, area, 10.0, 0));
+    }
+
+    #[test]
+    fn arrange_grid_usa_ordem_espacial_e_arruma_a_grade() {
+        let mut c = Canvas::new("x");
+        let a = c.add_frame("https://a.example/", (300.0, 200.0), None).unwrap();
+        let b = c.add_frame("https://b.example/", (10.0, 10.0), None).unwrap();
+        let d = c.add_frame("https://d.example/", (0.0, 500.0), None).unwrap();
+        assert_eq!(c.arrange_grid(2, (0.0, 0.0), 48.0), 3);
+        let r = |id| c.frame(id).unwrap().rect();
+        // b (y=10) vem antes de a (y=200), que vem antes de d (y=500)
+        assert_eq!((r(b).x, r(b).y), (0.0, 0.0));
+        assert_eq!((r(a).x, r(a).y), (FRAME_W + 48.0, 0.0));
+        assert_eq!((r(d).x, r(d).y), (0.0, FRAME_H + 48.0));
+        assert_eq!((r(b).w, r(b).h), (FRAME_W, FRAME_H));
+    }
+
+    #[test]
+    fn notas_fixar_duplicar_e_reordenar() {
+        let (mut c, ids) = canvas_with(&["https://a.example/", "https://b.example/", "https://c.example/"]);
+        assert!(c.set_note(ids[0], "primeira observação"));
+        assert_eq!(c.frame(ids[0]).unwrap().note, "primeira observação");
+        assert_eq!(c.toggle_pin(ids[1]), Some(true));
+        assert_eq!(c.pinned(), vec![ids[1]]);
+        assert_eq!(c.toggle_pin(ids[1]), Some(false));
+        assert!(c.pinned().is_empty());
+        let copy = c.duplicate_frame(ids[0]).unwrap();
+        assert_eq!(c.frame(copy).unwrap().url, "https://a.example/");
+        assert_eq!(c.frame(copy).unwrap().note, "primeira observação");
+        assert_eq!(c.frame(copy).unwrap().parent, None);
+        assert_ne!(c.frame(copy).unwrap().x, c.frame(ids[0]).unwrap().x);
+        assert!(c.reorder_frame(ids[2], 0));
+        assert_eq!(c.frames[0].id, ids[2]);
+        assert!(!c.reorder_frame(ids[2], 0), "já está nessa posição");
+        let hits = c.search("observação");
+        assert_eq!(hits.len(), 2, "a busca acha original e cópia pela nota");
+        assert!(hits.contains(&ids[0]) && hits.contains(&copy));
+        assert_eq!(hits[0], copy, "a cópia é mais recente no LRU");
+    }
+
+    #[test]
+    fn exporta_pesquisa_com_notas_trilhas_e_zonas() {
+        let mut c = Canvas::new("lisboa");
+        let a = c.add_frame("https://a.example/guia", (0.0, 0.0), None).unwrap();
+        c.set_title(a, "Guia");
+        c.set_note(a, "abrir de manhã");
+        let b = c.fork(a, "https://b.example/comida").unwrap();
+        c.set_title(b, "Restaurantes");
+        c.set_notes("pergunta: onde comer");
+        c.add_zone("comida", "#7a9e7e", Rect { x: -10.0, y: -10.0, w: 2000.0, h: 1000.0 });
+        let md = c.export_research_markdown();
+        assert!(md.starts_with("# webcanvas · lisboa"), "{md}");
+        assert!(md.contains("pergunta: onde comer"), "{md}");
+        assert!(md.contains("### [Guia](https://a.example/guia)"), "{md}");
+        assert!(md.contains("abrir de manhã"), "{md}");
+        assert!(md.contains("### [Restaurantes](https://b.example/comida)"), "{md}");
+        assert!(md.contains("- [Guia](https://a.example/guia) → [Restaurantes](https://b.example/comida)"), "{md}");
+        assert!(md.contains("### comida") && md.contains("- [Restaurantes](https://b.example/comida)"), "{md}");
+        // a exportação antiga (trilha em árvore) continua valendo
+        assert!(c.export_markdown().contains("- [Guia](https://a.example/guia)"));
+    }
+
+    #[test]
+    fn ida_e_volta_preserva_notas_fixacao_e_layout() {
+        let (mut c, ids) = canvas_with(&["https://a.example/"]);
+        c.set_note(ids[0], "nota da página");
+        c.toggle_pin(ids[0]);
+        c.set_notes("nota do canvas");
+        c.set_layout(LayoutMode::Compare);
+        let back = Canvas::from_json(&c.to_json()).unwrap();
+        assert_eq!(back.notes, "nota do canvas");
+        assert_eq!(back.layout, LayoutMode::Compare);
+        let f = back.frame(ids[0]).unwrap();
+        assert_eq!(f.note, "nota da página");
+        assert!(f.pinned);
+        // JSON antigo sem os campos novos continua abrindo
+        let old = Canvas::from_json(
+            r#"{"schema":1,"name":"x","frames":[{"id":1,"url":"https://a.example/","x":0,"y":0,"w":720,"h":520}]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.layout, LayoutMode::Canvas);
+        assert_eq!(old.notes, "");
+        assert!(!old.frame(1).unwrap().pinned);
+        assert_eq!(old.frame(1).unwrap().note, "");
+    }
+
+    #[test]
+    fn vivacidade_por_retangulos_respeita_foco_teto_e_cobertura() {
+        let mut c = Canvas::new("x");
+        let mut ids = Vec::new();
+        for i in 0..10 {
+            ids.push(c.add_frame("https://a.example/", (i as f64 * 10.0, 0.0), None).unwrap());
+        }
+        let visible: Vec<(Id, Rect)> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (*id, Rect { x: i as f64 * 100.0, y: 0.0, w: 80.0, h: 80.0 }))
+            .collect();
+        assert!(c.live_set_with(&visible, true, Some(ids[3])).is_empty());
+        let live = c.live_set_with(&visible, false, Some(ids[9]));
+        assert_eq!(live.len(), MAX_LIVE);
+        assert_eq!(live[0], ids[9], "o foco vem primeiro mesmo fora da ordem");
+        let none = c.live_set_with(&[], false, None);
+        assert!(none.is_empty());
     }
 
     /// Mede o custo de `live_set` e `search` com 1000 quadros em grade

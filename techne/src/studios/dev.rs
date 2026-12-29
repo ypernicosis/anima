@@ -1,11 +1,12 @@
 //! Dev studio: três áreas com a gramática de suas referências.
 //!
-//! - **engine** — a engine 3D própria (`motor`), dividida em dois workspaces:
-//!   **jogo 3d** (`.tanima`/`.tcena`/`.tmat`, árvore, inspetor, preview
-//!   software, play e bundle `anima.game` v2, em `jogo3d.rs`) e **cidade
-//!   cinemática** (o crate `cinematica`, `.tcena` de filme em `Dev/cenas/`,
-//!   look, texturas procedurais, render em CPU e exportação de
-//!   `.tmodel`/`.obj`, em `cine.rs`).
+//! - **techne engine** — a engine 3D própria (`motor`): editor de **jogo 3d**
+//!   (`.tanima`/`.tcena`/`.tmat`, árvore, inspetor, preview software, play e
+//!   bundle `anima.game` v2, em `jogo3d.rs`) com a ferramenta interna de
+//!   **construção de cidade/cenários** (crate `cinematica`, `.tcidade` em
+//!   `Dev/cenas/`, árvores, quarteirões, cidade, texturas procedurais, render
+//!   em CPU e exportação de `.tmodel`/`.obj` para os cenários do jogo, em
+//!   `cine.rs`; a origem na skill cinematic-blender-shots é só referência).
 //! - **ide** — Zed: file tree, tabs, breadcrumbs, line numbers, real syntax
 //!   colour, modification gutter, command palette, find, terminal e LSP.
 //! - **pcb** — KiCad: `esquema | placa | biblioteca | simulação`, rail de
@@ -110,8 +111,8 @@ impl Mode {
 
     /// Aceita as chaves novas (`engine`, `ide`, `pcb`) e as antigas do
     /// `dev.json`: `jogo`/`game` caem em Engine/Jogo 3D, `motor`/`cinematica`
-    /// em Engine/Cidade cinemática, `codigo`/`code` em IDE e `placa`/`pcb` em
-    /// PCB (veja `EngineWorkspace::from_legacy_key`).
+    /// abrem a ferramenta de construção de cidade/cenários, `codigo`/`code` em
+    /// IDE e `placa`/`pcb` em PCB (veja `EngineWorkspace::from_legacy_key`).
     #[allow(dead_code)]
     pub fn from_key(s: &str) -> Option<Mode> {
         decode_mode_key(s).map(|(mode, _)| mode)
@@ -156,7 +157,7 @@ impl EngineWorkspace {
     pub fn label(self) -> &'static str {
         match self {
             EngineWorkspace::Jogo3D => "jogo 3d",
-            EngineWorkspace::Cidade => "cidade cinemática",
+            EngineWorkspace::Cidade => "construção de cidade",
         }
     }
 
@@ -267,6 +268,16 @@ pub(crate) struct PcbSnap {
     pub pcb: Pcb,
     pub rules: DrcRules,
     pub montagem: BTreeMap<String, bool>,
+    pub user_library: board_lib::UserLibrary,
+}
+
+/// A board object picked on the canvas (for repeated-click candidate cycling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoardPick {
+    Pad(usize, usize),
+    Via(usize),
+    Track(usize),
+    Fp(usize),
 }
 
 /// External on-disk change to the PCB documents waiting for the user's
@@ -295,6 +306,8 @@ pub struct HistoryDoc {
     pub rules: DrcRules,
     #[serde(default)]
     pub montagem: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub user_library: board_lib::UserLibrary,
 }
 
 /// Editor state for a new footprint or symbol in the project library.
@@ -416,7 +429,8 @@ pub struct Dev {
     pub placa_view: PlacaView,
     /// Workspace Jogo 3D da Engine (projeto `.tanima`, cena `.tcena`, preview e play).
     pub jogo3d: jogo3d::Jogo3D,
-    /// Cidade cinemática da Engine (`cinematica`), em `cine.rs`.
+    /// Ferramenta de construção de cidade/cenários da Engine (`cinematica`, originada da skill
+    /// cinematic-blender-shots), em `cine.rs`.
     pub cine: cine::CineState,
     /// Aviso discreto quando o antigo `Dev/jogo.json` ainda existe no cofre.
     pub legacy_notice: Option<String>,
@@ -445,7 +459,12 @@ pub struct Dev {
     pub pcb_layer: Layer,
     pub drc: Vec<DrcError>,
     pub show_ratsnest: bool,
+    /// Reference designators overlay (refs), separate from silkscreen.
     pub show_refs: bool,
+    /// F.SilkS silkscreen visibility, separate from references.
+    pub show_silk: bool,
+    /// B.SilkS silkscreen visibility.
+    pub show_silk_bottom: bool,
     pub show_grid: bool,
     /// Edge.Cuts visibility, separate from the grid.
     pub show_edge: bool,
@@ -504,6 +523,29 @@ pub struct Dev {
     pub sch_place_value: String,
     /// Footprint armed for placement (name, template).
     pub arm_fp: Option<(String, techne_core::eda::Footprint)>,
+    /// Inline feedback shown inside the current sheet/drawer (text, is_error).
+    pub(crate) sheet_msg: Option<(String, bool)>,
+    /// Inspector width (drag handle) and collapsed state (`⌘\`).
+    pub(crate) inspector_w: f32,
+    pub inspector_open: bool,
+    /// One-shot focus request for the first inspector field (`E`).
+    pub(crate) inspector_focus: bool,
+    /// Debounced preference writes (`Dev/preferencias-pcb.json`).
+    pub(crate) prefs_dirty: bool,
+    prefs_last_edit: Option<std::time::Instant>,
+    /// Revision counter for derived board caches (ratsnest, nets).
+    pub(crate) pcb_rev: u64,
+    pub(crate) ratsnest_cache: Option<(u64, Vec<((f32, f32), (f32, f32), String)>)>,
+    /// (name, pads, islands, routed length mm) per board net, cached by rev.
+    pub(crate) nets_cache: Option<(u64, Vec<(String, usize, usize, f32)>)>,
+    /// Repeated-click candidate on the board canvas.
+    pub(crate) click_pick: Option<(egui::Pos2, BoardPick)>,
+    /// Multi-selection of footprints (marquee) and its drag rectangle.
+    pub(crate) sel_fps: BTreeSet<usize>,
+    pub(crate) marquee: Option<(egui::Pos2, egui::Pos2)>,
+    /// Cached S-expression passed to the preview modal (regenerated on edit).
+    pub(crate) preview_text: String,
+    pub(crate) preview_text_rev: u64,
     /// Simulation drawer in the schematic.
     pub sim_open: bool,
     pub sim_derived: Option<techne_core::eda::sim::Derived>,
@@ -541,6 +583,8 @@ pub struct Dev {
     pub gerber_show_drills: bool,
     pub gerber_verify: Option<techne_core::eda::gerber::VerifyReport>,
     pub gerber_msg: Option<String>,
+    /// True when the fab package on disk differs from the current board.
+    pub gerber_stale: bool,
     pub gerber_zoom: f32,
     pub gerber_pan: egui::Vec2,
     /// One-shot focus for the library search field when the drawer opens.
@@ -686,6 +730,8 @@ impl Default for Dev {
             drc,
             show_ratsnest: true,
             show_refs: true,
+            show_silk: true,
+            show_silk_bottom: true,
             show_grid: true,
             show_edge: true,
             show_top: true,
@@ -731,6 +777,20 @@ impl Default for Dev {
             library_open: false,
             sch_place_value: String::new(),
             arm_fp: None,
+            sheet_msg: None,
+            inspector_w: 328.0,
+            inspector_open: true,
+            inspector_focus: false,
+            prefs_dirty: false,
+            prefs_last_edit: None,
+            pcb_rev: 0,
+            ratsnest_cache: None,
+            nets_cache: None,
+            click_pick: None,
+            sel_fps: BTreeSet::new(),
+            marquee: None,
+            preview_text: String::new(),
+            preview_text_rev: u64::MAX,
             sim_open: false,
             sim_derived: None,
             sim_manual: false,
@@ -756,6 +816,7 @@ impl Default for Dev {
             gerber_show_drills: true,
             gerber_verify: None,
             gerber_msg: None,
+            gerber_stale: false,
             gerber_zoom: 1.0,
             gerber_pan: egui::Vec2::ZERO,
             library_focus: false,
@@ -950,7 +1011,44 @@ impl Dev {
             if let Some(f) = v["montage_pitch"].as_f64() {
                 self.montage_pitch = (f as f32).clamp(5.0, 85.0);
             }
+            if let Some(b) = v["show_refs"].as_bool() {
+                self.show_refs = b;
+            }
+            if let Some(b) = v["show_silk"].as_bool() {
+                self.show_silk = b;
+            }
+            if let Some(b) = v["show_silk_bottom"].as_bool() {
+                self.show_silk_bottom = b;
+            }
+            if let Some(b) = v["show_grid"].as_bool() {
+                self.show_grid = b;
+            }
+            if let Some(b) = v["show_edge"].as_bool() {
+                self.show_edge = b;
+            }
+            if let Some(b) = v["show_top"].as_bool() {
+                self.show_top = b;
+            }
+            if let Some(b) = v["show_bottom"].as_bool() {
+                self.show_bottom = b;
+            }
+            if let Some(b) = v["show_ratsnest"].as_bool() {
+                self.show_ratsnest = b;
+            }
+            if let Some(f) = v["inspector_w"].as_f64() {
+                self.inspector_w = (f as f32).clamp(260.0, 420.0);
+            }
+            if let Some(b) = v["inspector_open"].as_bool() {
+                self.inspector_open = b;
+            }
         }
+        self.sheet_msg = None;
+        self.prefs_dirty = false;
+        self.prefs_last_edit = None;
+        self.click_pick = None;
+        self.sim_derived = None;
+        self.gerber_stale = false;
+        self.bump_pcb_rev();
         self.recompute_checks();
         self.pcb_dirty = false;
         self.pcb_last_edit = None;
@@ -1206,6 +1304,7 @@ impl Dev {
             pcb: self.pcb.clone(),
             rules: self.drc_rules.clone(),
             montagem: self.montagem.clone(),
+            user_library: self.user_library.clone(),
         }
     }
 
@@ -1222,6 +1321,7 @@ impl Dev {
                 && last.pcb == snap.pcb
                 && last.rules == snap.rules
                 && last.montagem == snap.montagem
+                && last.user_library == snap.user_library
             {
                 return;
             }
@@ -1231,6 +1331,7 @@ impl Dev {
         }
         self.pcb_undo.push(snap);
         self.pcb_redo.clear();
+        self.edit_label = label.to_string();
         self.pcb_history.push(label);
     }
 
@@ -1242,7 +1343,15 @@ impl Dev {
         }
         self.pcb_undo.push(snap);
         self.pcb_redo.clear();
+        self.edit_label = label.to_string();
         self.pcb_history.push(label);
+    }
+
+    /// Invalidates cached derived board data (ratsnest, net metrics).
+    pub(crate) fn bump_pcb_rev(&mut self) {
+        self.pcb_rev = self.pcb_rev.wrapping_add(1);
+        self.ratsnest_cache = None;
+        self.nets_cache = None;
     }
 
     /// Marks the PCB document changed and arms autosave + idle checks.
@@ -1250,7 +1359,14 @@ impl Dev {
         self.pcb_dirty = true;
         self.pcb_last_edit = Some(std::time::Instant::now());
         self.checks_stale = true;
+        self.bump_pcb_rev();
         self.schedule_checks();
+    }
+
+    /// Marks a UI preference as changed; writes are debounced by `pcb_poll`.
+    pub(crate) fn mark_prefs_dirty(&mut self) {
+        self.prefs_dirty = true;
+        self.prefs_last_edit = Some(std::time::Instant::now());
     }
 
     /// Marks a field edit as changed; the snapshot captured on focus becomes
@@ -1302,11 +1418,13 @@ impl Dev {
         self.parity_report = DrcReport::from_violations(parity);
         self.checks_stale = false;
         self.pcb_check_due = None;
+        // Derived caches may have been invalidated by direct edits.
+        self.ratsnest_cache = None;
+        self.nets_cache = None;
     }
 
-    /// Saves the small UI preferences (tool widths, library recents, tab).
-    pub(crate) fn save_pcb_prefs(&self, root: &Path) {
-        let doc = serde_json::json!({
+    fn prefs_json(&self) -> serde_json::Value {
+        serde_json::json!({
             "track_width": self.track_width,
             "via_size": self.via_size,
             "via_drill": self.via_drill,
@@ -1315,11 +1433,40 @@ impl Dev {
             "montage_3d": self.montage_3d,
             "montage_yaw": self.montage_yaw,
             "montage_pitch": self.montage_pitch,
-        });
+            "show_refs": self.show_refs,
+            "show_silk": self.show_silk,
+            "show_silk_bottom": self.show_silk_bottom,
+            "show_grid": self.show_grid,
+            "show_edge": self.show_edge,
+            "show_top": self.show_top,
+            "show_bottom": self.show_bottom,
+            "show_ratsnest": self.show_ratsnest,
+            "inspector_w": self.inspector_w,
+            "inspector_open": self.inspector_open,
+        })
+    }
+
+    /// Saves the small UI preferences (tool widths, library recents, tab).
+    pub(crate) fn save_pcb_prefs(&self, root: &Path) {
         let _ = write_atomic(
             &root.join("Dev/preferencias-pcb.json"),
-            &serde_json::to_string_pretty(&doc).unwrap_or_default(),
+            &serde_json::to_string_pretty(&self.prefs_json()).unwrap_or_default(),
         );
+    }
+
+    /// Flushes deferred preference writes on release/timeout/force.
+    pub(crate) fn flush_pcb_prefs(&mut self, root: &Path, force: bool) {
+        if !self.prefs_dirty {
+            return;
+        }
+        let due = self
+            .prefs_last_edit
+            .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(450));
+        if force || due {
+            self.save_pcb_prefs(root);
+            self.prefs_dirty = false;
+            self.prefs_last_edit = None;
+        }
     }
 
     #[allow(dead_code)]
@@ -1328,65 +1475,76 @@ impl Dev {
     }
 
     /// Writes every PCB-area file that belongs to the project, atomically.
-    /// Keeps the dirty flag and surfaces the error when a write fails.
+    /// Files whose bytes did not change are skipped; errors keep the dirty state.
     pub(crate) fn pcb_save_now(&mut self, root: &Path) -> bool {
         let _ = std::fs::create_dir_all(root.join("Dev"));
         let mut errors: Vec<String> = Vec::new();
-        let write = |errors: &mut Vec<String>, rel: &str, text: &str| {
-            if let Err(e) = write_atomic(&root.join(rel), text) {
-                errors.push(format!("{rel}: {e}"));
+        let mut dirty_files = false;
+        let write = |rel: &str, text: &str, errors: &mut Vec<String>| -> bool {
+            let path = root.join(rel);
+            let same = std::fs::read(&path)
+                .ok()
+                .is_some_and(|old| old.as_slice() == text.as_bytes());
+            if same {
+                return false;
             }
+            if let Err(e) = write_atomic(&path, text) {
+                errors.push(format!("{rel}: {e}"));
+                return false;
+            }
+            true
         };
-        write(
-            &mut errors,
+        dirty_files |= write(
             "Dev/esquema.json",
             &serde_json::to_string_pretty(&self.schematic).unwrap_or_default(),
-        );
-        write(
             &mut errors,
+        );
+        dirty_files |= write(
             "Dev/circuito.json",
             &serde_json::to_string_pretty(&self.circuit).unwrap_or_default(),
-        );
-        if let Err(e) = self.user_library.save(root) {
-            errors.push(e);
-        }
-        if let Err(e) = board_drc::save(root, &self.drc_rules) {
-            errors.push(e);
-        }
-        write(
             &mut errors,
+        );
+        dirty_files |= write(
+            "Dev/biblioteca.json",
+            &serde_json::to_string_pretty(&self.user_library).unwrap_or_default(),
+            &mut errors,
+        );
+        dirty_files |= write(
+            board_drc::RULES_REL,
+            &serde_json::to_string_pretty(&self.drc_rules).unwrap_or_default(),
+            &mut errors,
+        );
+        dirty_files |= write(
             "Dev/montagem.json",
             &serde_json::to_string_pretty(&serde_json::json!({
                 "soldados": self.montagem,
             }))
             .unwrap_or_default(),
-        );
-        write(
             &mut errors,
+        );
+        dirty_files |= write(
             "Dev/preferencias-pcb.json",
-            &serde_json::to_string_pretty(&serde_json::json!({
-                "track_width": self.track_width,
-                "via_size": self.via_size,
-                "via_drill": self.via_drill,
-                "library_recent": self.library_recent,
-                "inspector_tab": self.inspector_tab,
-                "montage_3d": self.montage_3d,
-                "montage_yaw": self.montage_yaw,
-                "montage_pitch": self.montage_pitch,
-            }))
-            .unwrap_or_default(),
+            &serde_json::to_string_pretty(&self.prefs_json()).unwrap_or_default(),
+            &mut errors,
         );
         let rel = self
             .pcb_rel
             .clone()
             .unwrap_or_else(|| "Dev/placa.json".into());
-        match self.pcb.save(root, &rel) {
-            Ok(()) => {
-                if self.pcb_rel.is_none() {
+        match serde_json::to_string_pretty(&self.pcb) {
+            Ok(text) => {
+                if write(&rel, &text, &mut errors) {
+                    dirty_files = true;
+                    if self.pcb_rel.is_none() {
+                        self.pcb_rel = Some(rel);
+                    }
+                } else if !errors.is_empty() {
+                    // error captured by `write`
+                } else if self.pcb_rel.is_none() {
                     self.pcb_rel = Some(rel);
                 }
             }
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(format!("{rel}: {e}")),
         }
         if let Some(e) = errors.first() {
             self.pcb_save_error = Some(e.clone());
@@ -1394,10 +1552,14 @@ impl Dev {
             false
         } else {
             self.pcb_dirty = false;
+            self.prefs_dirty = false;
+            self.prefs_last_edit = None;
             self.pcb_save_error = None;
             self.pcb_saved_at = Some(chrono::Local::now().format("%H:%M").to_string());
             self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
-            self.record_history(root);
+            if dirty_files {
+                self.record_history(root);
+            }
             true
         }
     }
@@ -1412,6 +1574,7 @@ impl Dev {
             pcb: self.pcb.clone(),
             rules: self.drc_rules.clone(),
             montagem: self.montagem.clone(),
+            user_library: self.user_library.clone(),
         };
         let Ok(text) = serde_json::to_string(&doc) else {
             return;
@@ -1482,6 +1645,8 @@ impl Dev {
         self.pcb = doc.pcb;
         self.drc_rules = doc.rules;
         self.montagem = doc.montagem;
+        self.user_library = doc.user_library;
+        self.bump_pcb_rev();
         self.sel_comp = None;
         self.sel_label = None;
         self.sel_fp = None;
@@ -1643,6 +1808,8 @@ impl Dev {
         self.pcb_saved_at = Some("recarregado".into());
         self.pcb_disk_state = Some(ch.state);
         self.pcb_disk_poll = Some(std::time::Instant::now());
+        self.sheet_msg = None;
+        self.bump_pcb_rev();
         self.recompute_checks();
         let _ = root;
         self.status = Some(format!(
@@ -1661,6 +1828,20 @@ impl Dev {
         }
     }
 
+    /// Whether any PCB sheet/drawer/modal is covering the stage.
+    pub(crate) fn pcb_modal_open(&self) -> bool {
+        self.pcb_palette_open
+            || self.sync_preview.is_some()
+            || self.import_preview.is_some()
+            || self.new_project_open
+            || self.fab_open
+            || self.gerber_open
+            || self.external_change.is_some()
+            || self.part_editor.is_some()
+            || self.history_open
+            || self.pcb_preview.is_open()
+    }
+
     pub(crate) fn pcb_poll(&mut self, ctx: &egui::Context, root: &Path) {
         let now = std::time::Instant::now();
         if self.pcb_dirty
@@ -1670,15 +1851,27 @@ impl Dev {
         {
             self.pcb_save_now(root);
         }
+        // Preferences: flush on mouse release, blur or short debounce.
+        if self.prefs_dirty {
+            let released = ctx.input(|i| i.pointer.any_released());
+            if released {
+                self.flush_pcb_prefs(root, true);
+            } else {
+                self.flush_pcb_prefs(root, false);
+                if self.prefs_dirty {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(160));
+                }
+            }
+        }
         if let Some(due) = self.pcb_check_due {
             if now >= due {
                 self.recompute_checks();
             }
         }
-        if self.pcb_dirty || self.pcb_check_due.is_some() {
+        if self.pcb_dirty || self.pcb_check_due.is_some() || self.prefs_dirty {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
-        if self.external_change.is_none() && !self.pcb_dirty {
+        if self.external_change.is_none() && !self.pcb_dirty && !self.pcb_modal_open() {
             let due = self
                 .pcb_disk_poll
                 .map(|t| now.duration_since(t) >= std::time::Duration::from_millis(800))
@@ -1738,6 +1931,8 @@ impl Dev {
         self.pcb = prev.pcb;
         self.drc_rules = prev.rules;
         self.montagem = prev.montagem;
+        self.user_library = prev.user_library;
+        self.bump_pcb_rev();
         self.sanitize_selection();
         self.recompute_checks();
         self.pcb_save_now(root);
@@ -1756,6 +1951,8 @@ impl Dev {
         self.pcb = next.pcb;
         self.drc_rules = next.rules;
         self.montagem = next.montagem;
+        self.user_library = next.user_library;
+        self.bump_pcb_rev();
         self.sanitize_selection();
         self.recompute_checks();
         self.pcb_save_now(root);
@@ -1774,6 +1971,14 @@ impl Dev {
         }
         if self.sel_fp.is_some_and(|i| i >= self.pcb.footprints.len()) {
             self.sel_fp = None;
+        }
+        let fps_len = self.pcb.footprints.len();
+        self.sel_fps.retain(|i| *i < fps_len);
+        if self.sel_fps.len() <= 1 {
+            self.sel_fps.clear();
+        }
+        if self.sel_pad.is_some() {
+            self.sel_fps.clear();
         }
         if self.sel_track.is_some_and(|i| i >= self.pcb.tracks.len()) {
             self.sel_track = None;
@@ -1845,14 +2050,77 @@ impl Dev {
         self.buffers.iter().filter(|b| b.dirty()).count()
     }
 
-    fn has_unsaved_work(&self) -> bool {
-        self.unsaved_buffers() > 0 || self.jogo3d.has_unsaved()
+    pub(crate) fn has_unsaved_work(&self) -> bool {
+        self.unsaved_buffers() > 0
+            || self.jogo3d.has_unsaved()
+            || self.pcb_dirty
+            || self.sch_dirty
+            || self.edit_changed
     }
 
     fn discard_buffers(&mut self) {
         for b in &mut self.buffers {
             b.discard_changes();
         }
+    }
+
+    /// Discards uncommitted PCB edits by reloading the saved project files.
+    pub(crate) fn discard_pcb_changes(&mut self, root: &Path) {
+        if let Ok(text) = std::fs::read_to_string(root.join("Dev/esquema.json")) {
+            if let Ok(s) = serde_json::from_str::<Schematic>(&text) {
+                self.schematic = s;
+            }
+        }
+        let rel = self
+            .pcb_rel
+            .clone()
+            .unwrap_or_else(|| "Dev/placa.json".into());
+        if let Ok(text) = std::fs::read_to_string(root.join(&rel)) {
+            if let Ok(p) = serde_json::from_str::<Pcb>(&text) {
+                self.pcb = p;
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(root.join("Dev/circuito.json")) {
+            if let Ok(c) = serde_json::from_str::<Circuit>(&text) {
+                self.circuit = c;
+            }
+        }
+        self.user_library = board_lib::UserLibrary::load(root);
+        self.drc_rules = board_drc::load(root);
+        self.montagem = std::fs::read_to_string(root.join("Dev/montagem.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| serde_json::from_value(v["soldados"].clone()).ok())
+            .unwrap_or_default();
+        self.sch_dirty = false;
+        self.pcb_dirty = false;
+        self.edit_changed = false;
+        self.edit_before = None;
+        self.pcb_last_edit = None;
+        self.pcb_check_due = None;
+        self.pcb_save_error = None;
+        self.sheet_msg = None;
+        self.prefs_dirty = false;
+        self.prefs_last_edit = None;
+        self.click_pick = None;
+        self.sel_comp = None;
+        self.sel_label = None;
+        self.sel_fp = None;
+        self.sel_pad = None;
+        self.sel_track = None;
+        self.sel_via = None;
+        self.sel_net = None;
+        self.montagem_sel = None;
+        self.sim_derived = None;
+        self.solution = None;
+        self.circuit_error = None;
+        self.sim_lines.clear();
+        self.sim_plot = None;
+        self.bump_pcb_rev();
+        self.sanitize_selection();
+        self.recompute_checks();
+        self.pcb_saved_at = Some("salvo".into());
+        self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
     }
 
     /// The `salvar / descartar / cancelar` door. Returns the answer and keeps
@@ -1869,6 +2137,9 @@ impl Dev {
             .collect();
         if self.jogo3d.has_unsaved() {
             names.push("projeto 3D".into());
+        }
+        if self.pcb_dirty || self.sch_dirty || self.edit_changed {
+            names.push("projeto PCB (esquema/placa)".into());
         }
         let n = names.len();
         let extra = n.saturating_sub(5);
@@ -3367,6 +3638,7 @@ impl App {
                     AskChoice::Discard => {
                         st.dev.discard_buffers();
                         st.dev.discard_jogo3d();
+                        st.dev.discard_pcb_changes(&root);
                     }
                     AskChoice::Cancel => return true,
                 }

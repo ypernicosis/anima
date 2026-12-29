@@ -49,8 +49,6 @@ pub struct Tab {
     pub quadro: Option<Box<crate::quadro_ui::QuadroEditor>>,
     /// A book (EPUB, PDF, comic) open in the reader, or the shelf.
     pub reader: Option<Box<crate::reader_ui::Reader>>,
-    /// A webcanvas (`webcanvas:<nome>`): páginas web como quadros vivos.
-    pub webcanvas: Option<Box<crate::webcanvas_ui::WebCanvasEditor>>,
     /// Paths this tab showed before (back) and after going back (forward).
     pub back: Vec<String>,
     pub fwd: Vec<String>,
@@ -61,9 +59,6 @@ impl Tab {
         if let Some(q) = &self.quadro {
             return q.dirty;
         }
-        if let Some(w) = &self.webcanvas {
-            return w.dirty;
-        }
         self.text != self.saved
     }
 
@@ -73,9 +68,6 @@ impl Tab {
         }
         if let Some(r) = &self.reader {
             return r.title();
-        }
-        if let Some(w) = &self.webcanvas {
-            return w.title();
         }
         vault::basename(&self.path).to_string()
     }
@@ -125,7 +117,7 @@ impl Tab {
 
     /// A plain note (not a drawing or a book).
     pub fn is_note(&self) -> bool {
-        self.quadro.is_none() && self.reader.is_none() && self.webcanvas.is_none()
+        self.quadro.is_none() && self.reader.is_none()
     }
 
     fn text_hash(&self) -> u64 {
@@ -272,6 +264,12 @@ pub struct App {
     /// The tracker's habits and tasks fill the window (the fourth mode).
     pub tracker_mode: bool,
     pub tracker: crate::tracker_ui::Tracker,
+    /// Filme: pré-produção (lista de planos, locações, referências, diárias).
+    pub film_mode: bool,
+    pub film: crate::film_mode::FilmMode,
+    /// O WebCanvas: estúdio de pesquisa visual em tela cheia (não é aba).
+    pub webcanvas_mode: bool,
+    pub webcanvas: crate::webcanvas_ui::WebCanvasWorkspace,
     /// The reader beside the Journal or the notes ("Ler ao lado").
     pub side_reader: Option<Box<crate::reader_ui::Reader>>,
     /// The vault's pictures for the Journal's material panel.
@@ -364,6 +362,10 @@ impl App {
             journal: Default::default(),
             tracker_mode: false,
             tracker: Default::default(),
+            film_mode: false,
+            film: Default::default(),
+            webcanvas_mode: false,
+            webcanvas: Default::default(),
             side_reader: None,
             nav: None,
             unlinked: None,
@@ -440,19 +442,33 @@ impl App {
         self.journal_mode = false;
         self.tracker = Default::default();
         self.tracker_mode = false;
+        self.close_film();
+        self.film = Default::default();
+        self.webcanvas_mode = false;
+        self.webcanvas.shutdown();
+        self.webcanvas = Default::default();
         self.vault = Some(Vault::open(&root, ctx.clone()));
         self.cfg = Some(cfg);
         self.themed = false;
+        // Sessões antigas guardavam o webcanvas como aba `webcanvas:<nome>`.
+        // Agora ele vira o modo de tela cheia, sem criar aba de nota no topo.
+        let mut webcanvas_restore: Option<String> = None;
         // reopen the tabs of the last session
         if let Some(tabs) = session["tabs"].as_array() {
             // the saved tab at each place, by uid (a note open twice comes back twice)
             let mut uids: Vec<Option<u64>> = Vec::new();
             for t in tabs.iter().map(|t| t.as_str().unwrap_or("")) {
+                if let Some(name) = ateliet_core::webcanvas::tab_name(t) {
+                    if webcanvas_restore.is_none() {
+                        webcanvas_restore = Some(name.to_string());
+                    }
+                    uids.push(None);
+                    continue;
+                }
                 let mut uid = None;
                 if !t.is_empty()
                     && (self.vault.as_ref().unwrap().abs(t).is_file()
-                        || t == crate::reader_ui::SHELF
-                        || ateliet_core::webcanvas::tab_name(t).is_some())
+                        || t == crate::reader_ui::SHELF)
                 {
                     if let Some(j) = self.tabs.iter().position(|x| x.path == t && x.is_note()) {
                         uid = self.clone_tab(j).map(|k| self.tabs[k].uid);
@@ -474,10 +490,15 @@ impl App {
                 })
                 .unwrap_or_default();
             for p in win_paths {
+                if let Some(name) = ateliet_core::webcanvas::tab_name(&p) {
+                    if webcanvas_restore.is_none() {
+                        webcanvas_restore = Some(name.to_string());
+                    }
+                    continue;
+                }
                 if !p.is_empty()
                     && (self.vault.as_ref().unwrap().abs(&p).is_file()
-                        || p == crate::reader_ui::SHELF
-                        || ateliet_core::webcanvas::tab_name(&p).is_some())
+                        || p == crate::reader_ui::SHELF)
                 {
                     self.open_in_window(&p);
                 }
@@ -528,6 +549,10 @@ impl App {
                 t.focus_pending = false;
             }
         }
+        // a sessão antiga abria o webcanvas como aba: agora entra no modo.
+        if let Some(name) = webcanvas_restore {
+            self.open_webcanvas(&name);
+        }
         // for tests and scripts: ATELIET_OPEN=<note> [ATELIET_MODE=read]
         if let Ok(p) = std::env::var("ATELIET_OPEN") {
             self.open(&p, true);
@@ -550,6 +575,25 @@ impl App {
         // for tests and screenshots: ATELIET_TRACKER=1 opens the tracker
         if std::env::var("ATELIET_TRACKER").as_deref() == Ok("1") {
             self.open_tracker();
+        }
+        // for tests and screenshots: ATELIET_FILM=1 opens the film pre-production mode
+        if std::env::var("ATELIET_FILM").as_deref() == Ok("1") {
+            self.open_film();
+        }
+        // for tests and screenshots: ATELIET_WEBCANVAS=<nome> opens the studio
+        if let Ok(name) = std::env::var("ATELIET_WEBCANVAS") {
+            if !name.is_empty() {
+                self.open_webcanvas(&name);
+                if let Ok(view) = std::env::var("ATELIET_WEBCANVAS_VIEW") {
+                    if let Some(w) = self.active_webcanvas() {
+                        w.set_layout(match view.to_lowercase().as_str() {
+                            "tiles" | "grade" => ateliet_core::webcanvas::LayoutMode::Tiles,
+                            "compare" | "comparar" => ateliet_core::webcanvas::LayoutMode::Compare,
+                            _ => ateliet_core::webcanvas::LayoutMode::Canvas,
+                        });
+                    }
+                }
+            }
         }
         if std::env::var("ATELIET_FOCUS").as_deref() == Ok("1") {
             self.left_open = false;
@@ -642,7 +686,11 @@ impl App {
     /// The mode the status bar names: the note (the default), the Journal,
     /// the tracker or a book in the reader.
     pub fn mode_label(&self) -> &'static str {
-        if self.journal_mode {
+        if self.webcanvas_mode {
+            "webcanvas"
+        } else if self.film_mode {
+            "filme"
+        } else if self.journal_mode {
             "journal"
         } else if self.tracker_mode {
             "tracker"
@@ -659,13 +707,17 @@ impl App {
     /// A `.storyboard` or `.clip` opens in the techne's visual studio;
     /// other non-markdown files open in the system app.
     pub fn open(&mut self, path: &str, new_tab: bool) {
-        let Some(v) = &self.vault else { return };
-        self.tracker_mode = false;
         if let Some(name) = ateliet_core::webcanvas::tab_name(path) {
             let name = name.to_string();
-            self.open_webcanvas(&name, new_tab);
+            self.open_webcanvas(&name);
             return;
         }
+        if self.webcanvas_mode {
+            self.close_webcanvas();
+        }
+        self.close_film();
+        let Some(v) = &self.vault else { return };
+        self.tracker_mode = false;
         if path == crate::reader_ui::SHELF || ateliet_core::reader::format_of(path).is_some() {
             self.open_book(path, None, new_tab);
             return;
@@ -744,7 +796,6 @@ impl App {
             live: Default::default(),
             quadro: None,
             reader: None,
-            webcanvas: None,
             back: Vec::new(),
             fwd: Vec::new(),
         };
@@ -761,79 +812,198 @@ impl App {
         self.save_session();
     }
 
-    /// Abre (ou cria) um webcanvas nomeado; o arquivo fica em
-    /// `.anima/ateliet/webcanvas/<nome>.json`.
-    pub fn open_webcanvas(&mut self, name: &str, new_tab: bool) {
-        let path = ateliet_core::webcanvas::tab_path(name);
-        if let Some(i) = self.tabs.iter().position(|t| t.path == path) {
-            self.focus_tab(i);
+    /// Entra no WebCanvas (modo de tela cheia, não é aba) no canvas `name`
+    /// (ou cria se não existir), em `.anima/ateliet/webcanvas/<nome>.json`.
+    pub fn open_webcanvas(&mut self, name: &str) {
+        let Some(cfg) = &self.cfg else {
+            self.toast("abra um cofre para usar o webcanvas");
+            return;
+        };
+        let dir = cfg.dir.join("ateliet").join("webcanvas");
+        if self.tracker_mode {
+            self.close_tracker();
+        }
+        self.close_film();
+        self.journal_mode = false;
+        self.save_all();
+        self.webcanvas_mode = true;
+        self.webcanvas.open(dir, Some(name));
+        if self.webcanvas.active_editor().is_none() {
+            self.webcanvas_mode = false;
             return;
         }
-        let Some(cfg) = &self.cfg else { return };
-        let dir = cfg.dir.join("ateliet").join("webcanvas");
-        let editor = match crate::webcanvas_ui::WebCanvasEditor::open(name, dir) {
-            Ok(e) => e,
-            Err(e) => {
-                self.toast(e);
-                return;
-            }
-        };
-        let mut tab = Tab {
-            uid: next_uid(),
-            sync: 0,
-            path,
-            text: String::new(),
-            saved: String::new(),
-            mode: Mode::Read,
-            doc: None,
-            last_edit: None,
-            cursor: 0,
-            highlight: Default::default(),
-            find: Default::default(),
-            scroll_to: None,
-            focus_pending: false,
-            live: Default::default(),
-            quadro: None,
-            reader: None,
-            webcanvas: None,
-            back: Vec::new(),
-            fwd: Vec::new(),
-        };
-        tab.webcanvas = Some(Box::new(editor));
-        if new_tab || self.tabs.is_empty() {
-            self.tabs.push(tab);
-            self.active = self.tabs.len() - 1;
-        } else {
-            self.replace_active(tab);
+        if let Some(ctx) = &self.ctx {
+            ctx.memory_mut(|m| m.stop_text_input());
         }
         self.save_session();
     }
 
-    /// Os webcanvases salvos, para a paleta/explorador oferecerem abrir.
+    /// Sai do WebCanvas salvando o canvas aberto e soltando as views nativas.
+    pub fn close_webcanvas(&mut self) {
+        if self.webcanvas_mode {
+            self.webcanvas.shutdown();
+            self.webcanvas_mode = false;
+        }
+    }
+
+    /// O canvas salvo mais recente, ou "pesquisa" quando ainda não há nenhum.
+    pub fn webcanvas_default_name(&self) -> String {
+        let Some(cfg) = &self.cfg else {
+            return "pesquisa".into();
+        };
+        let dir = cfg.dir.join("ateliet").join("webcanvas");
+        crate::webcanvas_ui::latest_canvas(&dir)
+            .or_else(|| self.webcanvas_names().first().cloned())
+            .unwrap_or_else(|| "pesquisa".into())
+    }
+
+    /// O botão do WebCanvas na ribbon, ao lado do Ateliê.
+    pub fn webcanvas_ribbon_button(&mut self, ui: &mut egui::Ui) {
+        let p = self.palette;
+        if crate::kit::icon_button(
+            ui,
+            crate::icons::GLOBE,
+            "WebCanvas: pesquisa visual multi-site",
+            self.webcanvas_mode,
+            p,
+        )
+        .clicked()
+        {
+            self.toggle_webcanvas();
+        }
+    }
+
+    pub fn toggle_webcanvas(&mut self) {
+        if self.webcanvas_mode {
+            self.close_webcanvas();
+        } else {
+            let name = self.webcanvas_default_name();
+            self.open_webcanvas(&name);
+        }
+    }
+
+    /// O botão do modo Filme na ribbon, ao lado do Ateliê.
+    pub fn film_ribbon_button(&mut self, ui: &mut egui::Ui) {
+        let p = self.palette;
+        if crate::kit::icon_button(
+            ui,
+            crate::icons::CLAPPERBOARD,
+            "Filme: pré-produção (lista de planos, locações, referências, diárias e fontes)",
+            self.film_mode,
+            p,
+        )
+        .clicked()
+        {
+            if self.film_mode {
+                self.close_film();
+            } else {
+                self.open_film();
+            }
+        }
+    }
+
+    /// Entra no modo Filme (pré-produção), fechando os outros modos imersivos.
+    pub fn open_film(&mut self) {
+        if self.webcanvas_mode {
+            self.close_webcanvas();
+        }
+        if self.tracker_mode {
+            self.close_tracker();
+        }
+        self.journal_mode = false;
+        self.save_all();
+        self.film_mode = true;
+        if let Some(v) = &self.vault {
+            self.film.open(v);
+        }
+        if let Some(ctx) = &self.ctx {
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
+    }
+
+    /// Sai do modo Filme gravando o projeto aberto.
+    pub fn close_film(&mut self) {
+        if self.film_mode {
+            if let Some(v) = &self.vault {
+                self.film.flush(v);
+            }
+            self.film_mode = false;
+        }
+    }
+
+    pub fn film_mode_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.film_mode {
+            return;
+        }
+        let Some(v) = &self.vault else {
+            self.film_mode = false;
+            return;
+        };
+        let palette = self.palette;
+        let locale = self.locale.clone();
+        let outs = self.film.ui(ui, v, palette, &locale);
+        for o in outs {
+            match o {
+                crate::film_mode::FilmOut::Toast(t) => self.toast(t),
+                crate::film_mode::FilmOut::OpenUrl(u) => {
+                    let _ = open::that(u);
+                }
+                crate::film_mode::FilmOut::Rescan => {
+                    if let Some(v) = self.vault.as_mut() {
+                        v.rescan();
+                    }
+                }
+                crate::film_mode::FilmOut::Close => {
+                    self.close_film();
+                }
+            }
+        }
+    }
+
+    pub fn webcanvas_mode_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.webcanvas_mode {
+            return;
+        }
+        let p = self.palette;
+        let cx = crate::webcanvas_ui::Cx { palette: p };
+        let outs = self.webcanvas.show(ui, &cx);
+        for o in outs {
+            match o {
+                crate::webcanvas_ui::Out::Toast(t) => self.toast(t),
+                crate::webcanvas_ui::Out::SaveNote { name, markdown } => {
+                    self.save_webcanvas_note(&name, &markdown);
+                }
+                crate::webcanvas_ui::Out::Close => self.close_webcanvas(),
+                _ => {}
+            }
+        }
+    }
+
+    fn save_webcanvas_note(&mut self, name: &str, markdown: &str) {
+        let Some(v) = &self.vault else { return };
+        let stem = ateliet_core::webcanvas::file_stem(name).unwrap_or_else(|| "webcanvas".into());
+        let path = v.available_path(&format!("Web/{stem}"), "md");
+        match v.write(&path, markdown) {
+            Ok(()) => {
+                self.toast(format!("pesquisa salva em {path}"));
+                if let Some(v) = self.vault.as_mut() {
+                    v.rescan();
+                }
+            }
+            Err(e) => self.toast(format!("não foi possível salvar a nota: {e}")),
+        }
+    }
+
+    /// Os webcanvases salvos (para a paleta e o seletor do modo).
     pub fn webcanvas_names(&self) -> Vec<String> {
         let Some(cfg) = &self.cfg else { return Vec::new() };
         let dir = cfg.dir.join("ateliet").join("webcanvas");
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .filter_map(|e| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .strip_suffix(".json")
-                            .map(str::to_string)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort();
-        names
+        crate::webcanvas_ui::list_canvases(&dir)
     }
 
-    /// O editor de webcanvas da aba ativa, se houver.
+    /// O editor do canvas aberto no modo WebCanvas, se houver.
     pub fn active_webcanvas(&mut self) -> Option<&mut crate::webcanvas_ui::WebCanvasEditor> {
-        self.tabs
-            .get_mut(self.active)
-            .and_then(|t| t.webcanvas.as_deref_mut())
+        self.webcanvas.active_editor_mut()
     }
 
     /// Open the vault in a studio of the techne. The palette, the ribbon and
@@ -872,9 +1042,6 @@ impl App {
             }
         }
         back.truncate(100);
-        if let Some(w) = old.webcanvas.as_mut() {
-            w.shutdown();
-        }
         tab.back = back;
         tab.fwd = fwd;
         // the same tab for the panes, showing something else
@@ -996,9 +1163,6 @@ impl App {
                 let k = l.iter().position(|u| *u == uid)?;
                 l.get(k.wrapping_sub(1)).or(l.get(k + 1)).copied()
             });
-        if let Some(w) = self.tabs[i].webcanvas.as_mut() {
-            w.shutdown();
-        }
         self.tabs.remove(i);
         if let Some(n) = self.panes.take() {
             self.panes = n.remove(uid);
@@ -1175,7 +1339,6 @@ impl App {
             live: Default::default(),
             quadro: None,
             reader: None,
-            webcanvas: None,
             back: Vec::new(),
             fwd: Vec::new(),
         };
@@ -1524,10 +1687,6 @@ impl App {
         let Some(t) = self.tabs.get_mut(i) else {
             return Ok(());
         };
-        if let Some(w) = t.webcanvas.as_mut() {
-            w.save_now();
-            return Ok(());
-        }
         if let Some(q) = t.quadro.as_mut() {
             q.save();
             let err = q.error.take();
@@ -1563,6 +1722,14 @@ impl App {
             self.save_window_tab(key);
         }
         self.journal.save_all();
+        if self.film_mode {
+            if let Some(v) = &self.vault {
+                self.film.flush(v);
+            }
+        }
+        if self.webcanvas_mode {
+            self.webcanvas.save_now();
+        }
     }
 
     /// Keep the palette's paper in step with the wallpaper settings.
@@ -2496,21 +2663,28 @@ impl eframe::App for App {
 
         let reading = !self.journal_mode
             && !self.tracker_mode
+            && !self.webcanvas_mode
             && self
                 .tabs
                 .get(self.active)
                 .and_then(|t| t.reader.as_ref())
                 .is_some_and(|r| r.immersive);
         let journal_immersive = self.journal_mode && self.journal.immersive;
-        if !journal_immersive && !reading {
+        // O WebCanvas é um estúdio de tela cheia com cromo próprio: ribbon,
+        // abas e barra de status do app dão lugar a ele.
+        if !journal_immersive && !reading && !self.webcanvas_mode {
             panels::ribbon(self, ui);
         }
         // the status bar names the vault and the mode; it stays in the
         // Journal and the tracker, and goes with the immersive views
-        if !journal_immersive && !reading {
+        if !journal_immersive && !reading && !self.webcanvas_mode {
             panels::status_bar(self, ui);
         }
-        if self.journal_mode {
+        if self.webcanvas_mode {
+            self.webcanvas_mode_ui(ui);
+        } else if self.film_mode {
+            self.film_mode_ui(ui);
+        } else if self.journal_mode {
             self.journal_mode_ui(ui);
         } else if self.tracker_mode {
             self.tracker_mode_ui(ui);
@@ -2560,21 +2734,14 @@ impl eframe::App for App {
         panels::toasts(self, ctx);
         self.video.sync(ctx, frame);
         crate::media_ui::sync(ctx, frame);
-        // As views vivas do webcanvas (WKWebView no macOS) só aparecem na aba
-        // ativa e sem diálogo/paleta por cima; nas outras abas ficam ocultas.
-        let covered = self.palette_ui.is_some()
-            || self.ask.is_some()
-            || self.settings_open
-            || self.journal_mode
-            || self.tracker_mode;
-        for (i, t) in self.tabs.iter_mut().enumerate() {
-            if let Some(w) = t.webcanvas.as_mut() {
-                if i == self.active && !covered {
-                    w.sync_native(ctx, frame, false);
-                } else {
-                    w.hide_all(ctx, frame);
-                }
-            }
+        // As views vivas do webcanvas (WKWebView no macOS) só aparecem no
+        // modo WebCanvas, sem paleta/diálogo/configurações ou overlay interno
+        // por cima; fora dele ficam ocultas.
+        let covered = self.palette_ui.is_some() || self.ask.is_some() || self.settings_open;
+        if self.webcanvas_mode {
+            self.webcanvas.sync_native(ctx, frame, covered);
+        } else {
+            self.webcanvas.hide_all(ctx, frame);
         }
     }
 
@@ -2584,11 +2751,7 @@ impl eframe::App for App {
         }
         self.video.shutdown();
         crate::media_ui::shutdown();
-        for t in &mut self.tabs {
-            if let Some(w) = t.webcanvas.as_mut() {
-                w.shutdown();
-            }
-        }
+        self.webcanvas.shutdown();
         self.save_all();
         self.save_session();
         self.save_readers();
@@ -2689,14 +2852,15 @@ impl App {
         if !dropped.is_empty() && self.video.captures_drop(ctx) {
             return;
         }
-        // in the Journal, the note behind it is not where things go
+        // in the Journal/WebCanvas, the note behind it is not where things go
         let note = !self.journal_mode
             && !self.tracker_mode
+            && !self.webcanvas_mode
             && self
                 .tabs
                 .get(self.active)
                 .is_some_and(|t| t.is_note() && t.path.to_lowercase().ends_with(".md"));
-        if !dropped.is_empty() && !self.journal_mode && !self.tracker_mode {
+        if !dropped.is_empty() && !self.journal_mode && !self.tracker_mode && !self.webcanvas_mode {
             if note || self.tabs.is_empty() {
                 let keys: Vec<String> = dropped
                     .iter()
@@ -2866,44 +3030,6 @@ impl App {
                     crate::quadro_ui::Out::Rescan => {
                         if let Some(v) = self.vault.as_mut() {
                             v.rescan();
-                        }
-                    }
-                }
-            }
-            return;
-        }
-        if self
-            .tabs
-            .get(self.active)
-            .is_some_and(|t| t.webcanvas.is_some())
-        {
-            let outs = {
-                let cx = crate::webcanvas_ui::Cx { palette: p };
-                self.tabs[self.active]
-                    .webcanvas
-                    .as_mut()
-                    .unwrap()
-                    .show(ui, &cx)
-            };
-            for o in outs {
-                match o {
-                    crate::webcanvas_ui::Out::Toast(t) => self.toast(t),
-                    crate::webcanvas_ui::Out::SaveNote { name, markdown } => {
-                        if let Some(v) = &self.vault {
-                            let stem = ateliet_core::webcanvas::file_stem(&name)
-                                .unwrap_or_else(|| "webcanvas".into());
-                            let path = v.available_path(&format!("Web/{stem}"), "md");
-                            match v.write(&path, &markdown) {
-                                Ok(()) => {
-                                    self.toast(format!("trilha salva em {path}"));
-                                    if let Some(v) = self.vault.as_mut() {
-                                        v.rescan();
-                                    }
-                                }
-                                Err(e) => {
-                                    self.toast(format!("não foi possível salvar a nota: {e}"))
-                                }
-                            }
                         }
                     }
                 }

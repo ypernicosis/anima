@@ -768,6 +768,10 @@ pub fn fabricacao_md(
         out,
         "- Máscara: `F_Mask.gbr`, `B_Mask.gbr` (aberturas +0,1 mm)."
     );
+    let _ = writeln!(
+        out,
+        "- Seda: `F_SilkS.gbr`, `B_SilkS.gbr` (contorno simplificado dos corpos e marca do pino 1)."
+    );
     let _ = writeln!(out, "- Contorno: `Edge_Cuts.gbr` (Profile, NP).");
     let _ = writeln!(out, "- Furação: `furos.drl` (Excellon, METRIC, TZ).");
     out
@@ -780,30 +784,65 @@ pub struct PreflightItem {
     pub detail: String,
 }
 
-/// Pre-manufacturing checks shown before writing the fab package.
-pub fn preflight(pcb: &Pcb, drc_errors: usize) -> Vec<PreflightItem> {
+fn point_on_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32), eps: f32) -> bool {
+    connect::seg_point(p, a, b) <= eps
+}
+
+fn point_in_poly_or_edge(p: (f32, f32), poly: &[(f32, f32)]) -> bool {
+    if poly.len() < 3 {
+        return false;
+    }
+    if (0..poly.len()).any(|i| point_on_segment(p, poly[i], poly[(i + 1) % poly.len()], 1e-3)) {
+        return true;
+    }
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        let hit =
+            ((yi > p.1) != (yj > p.1)) && (p.0 < (xj - xi) * (p.1 - yi) / (yj - yi + 1e-12) + xi);
+        if hit {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Pre-manufacturing checks shown before writing the fab package. `open`
+/// should come from the same rule-based health summary used by the top bar
+/// (so exclusions/severity stay coherent); `preflight` keeps the historical
+/// raw-ratsnest convenience wrapper for callers without rules.
+pub fn preflight_with(
+    pcb: &Pcb,
+    drc_errors: usize,
+    open: usize,
+    stale: bool,
+) -> Vec<PreflightItem> {
     let mut items = Vec::new();
 
-    // 1. DRC (always first; its ok reflects drc_errors == 0).
+    // 1. DRC (always first; its ok reflects drc_errors == 0 and fresh state).
     items.push(PreflightItem {
-        ok: drc_errors == 0,
+        ok: drc_errors == 0 && !stale,
         label: "DRC".into(),
-        detail: if drc_errors == 0 {
-            "sem erros de DRC".into()
+        detail: if stale {
+            "verificação desatualizada — rode a verificação antes".into()
+        } else if drc_errors == 0 {
+            "sem erros de verificação (DRC/ERC/paridade)".into()
         } else {
-            format!("{} erro(s) de DRC", drc_errors)
+            format!("{drc_errors} erro(s) de verificação (DRC/ERC/paridade)")
         },
     });
 
-    // 2. Open connections (ratsnest).
-    let open = connect::ratsnest(pcb).len();
+    // 2. Open connections (rule-based count passed by the UI).
     items.push(PreflightItem {
         ok: open == 0,
         label: "Conexões abertas".into(),
         detail: if open == 0 {
-            "todas as conexões roteadas".into()
+            "todas as conexões roteadas (regra DRC)".into()
         } else {
-            format!("{} conexão(ões) aberta(s)", open)
+            format!("{open} conexão(ões) aberta(s) pela regra DRC")
         },
     });
 
@@ -828,22 +867,30 @@ pub fn preflight(pcb: &Pcb, drc_errors: usize) -> Vec<PreflightItem> {
         },
     });
 
-    // 4. All pads inside [0,width] x [0,height].
-    let pads = pcb.pad_worlds();
+    // 4. All pad corners inside the real outline polygon (not only the bbox).
     let mut outside: Vec<String> = Vec::new();
-    for (x, y, p, f) in &pads {
-        if *x < 0.0 || *y < 0.0 || *x > pcb.width || *y > pcb.height {
-            outside.push(format!("{}.{}", f.reference, p.number));
+    let mut pad_count = 0usize;
+    for f in &pcb.footprints {
+        for p in &f.pads {
+            pad_count += 1;
+            let pb = connect::PadBox::new(f, p);
+            let out = pb
+                .corners()
+                .iter()
+                .any(|corner| !point_in_poly_or_edge(*corner, &pts));
+            if out {
+                outside.push(format!("{}.{}", f.reference, p.number));
+            }
         }
     }
     items.push(PreflightItem {
         ok: outside.is_empty(),
         label: "Pads dentro da placa".into(),
         detail: if outside.is_empty() {
-            format!("{} pad(s) dentro da placa", pads.len())
+            format!("{pad_count} pad(s) dentro do contorno")
         } else {
             format!(
-                "{} pad(s) fora da placa: {}",
+                "{} pad(s) fora do contorno: {}",
                 outside.len(),
                 outside.join(", ")
             )
@@ -864,6 +911,11 @@ pub fn preflight(pcb: &Pcb, drc_errors: usize) -> Vec<PreflightItem> {
     items
 }
 
+/// Pre-manufacturing checks shown before writing the fab package.
+pub fn preflight(pcb: &Pcb, drc_errors: usize) -> Vec<PreflightItem> {
+    preflight_with(pcb, drc_errors, connect::ratsnest(pcb).len(), false)
+}
+
 /// Writes the complete manufacturing package under
 /// `root/Dev/fabricacao/<slug>/` without deleting unrelated files.
 pub fn write_fab_package(
@@ -872,6 +924,20 @@ pub fn write_fab_package(
     name: &str,
     drc_errors: usize,
     unrouted: usize,
+) -> Result<FabReport, String> {
+    let items = preflight(pcb, drc_errors);
+    write_fab_package_with_preflight(root, pcb, name, drc_errors, unrouted, &items)
+}
+
+/// Like [`write_fab_package`] but records the caller's preflight verdicts
+/// (same items shown in the fabrication sheet) as manifest warnings.
+pub fn write_fab_package_with_preflight(
+    root: &Path,
+    pcb: &Pcb,
+    name: &str,
+    drc_errors: usize,
+    unrouted: usize,
+    items: &[PreflightItem],
 ) -> Result<FabReport, String> {
     let slug_raw = crate::techne::slug(name);
     let slug = if slug_raw.is_empty() {
@@ -897,8 +963,8 @@ pub fn write_fab_package(
         infos.push(file_info(file_name, data));
     }
 
-    let warnings: Vec<String> = preflight(pcb, drc_errors)
-        .into_iter()
+    let warnings: Vec<String> = items
+        .iter()
         .filter(|it| !it.ok)
         .map(|it| format!("{}: {}", it.label, it.detail))
         .collect();
@@ -1408,6 +1474,34 @@ mod tests {
         let items = preflight(&empty, 0);
         let fps = items.iter().find(|i| i.label == "Pegadas").unwrap();
         assert!(!fps.ok);
+    }
+
+    #[test]
+    fn preflight_usa_regra_e_contorno_poligonal() {
+        // DRC/rule count and stale flag come from board_health, not raw airwires.
+        let p = test_pcb();
+        let ok = preflight_with(&p, 0, 0, false);
+        assert!(ok[0].ok && ok[1].ok, "{ok:?}");
+        let stale = preflight_with(&p, 0, 0, true);
+        assert!(!stale[0].ok);
+        assert!(stale[0].detail.contains("desatualizada"), "{stale:?}");
+        let open = preflight_with(&p, 0, 3, false);
+        assert!(!open[1].ok);
+        assert!(open[1].detail.contains('3'), "{open:?}");
+
+        // A triangular outline rejects a pad inside the bbox but outside the polygon.
+        let mut tri = test_pcb();
+        tri.width = 60.0;
+        tri.height = 40.0;
+        tri.outline = vec![(0.0, 0.0), (60.0, 0.0), (0.0, 40.0)];
+        tri.footprints[0].x = 50.0;
+        tri.footprints[0].y = 35.0;
+        let items = preflight_with(&tri, 0, 0, false);
+        let pads = items
+            .iter()
+            .find(|i| i.label.contains("Pads dentro"))
+            .unwrap();
+        assert!(!pads.ok, "{pads:?}");
     }
     #[test]
     fn ibom_html_e_offline_escapa_e_persiste_marcacoes() {

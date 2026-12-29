@@ -7,10 +7,10 @@ Os dois apps compartilham o mesmo cofre e podem ficar abertos ao mesmo tempo.
 ```
 techne (hub)
 ├── letter studio       livros, fanfics, roteiros
-├── visual studio       pintura (Clip Studio) e modelagem 3D (Blender)
+├── visual studio       pintura (storyboard), references (biblioteca + moodboards) e modelagem 3D (Blender)
 ├── cinema studio       motion, animação 3D, 2D quadro a quadro, edição NLE, luz, MP4
 ├── audio studio        arranjo, mixer, corte, gravação, beat
-├── dev studio          engine (jogo 3d + cidade cinemática), ide, techne eda
+├── dev studio          engine (jogo 3d + construção de cidade/cenários), ide, techne eda
 └── obras               o pipeline que junta os cinco
 ```
 
@@ -21,7 +21,7 @@ techne (hub)
 | ![O hub](screenshots/hub.png) | ![Uma obra](screenshots/obra.png) |
 | ![Letter](screenshots/letter.png) | ![Pintura](screenshots/visual.png) |
 | ![Cinema](screenshots/cinema.png) | ![Cinema: .ecproj](screenshots/cinema-ecproj.png) |
-| ![Modelagem 3D](screenshots/modelagem-3d.png) | ![Materiais](screenshots/materiais.png) |
+| ![Modelagem 3D](screenshots/modelagem-3d.png) | ![References](screenshots/materiais.png) |
 | ![Audio](screenshots/audio-arranjo.png) | ![Cinema: luz](screenshots/cinema-luz.png) |
 | ![Dev: jogo](screenshots/dev-jogo.png) | ![Dev: esquema](screenshots/dev-esquema.png) |
 | ![Dev: placa](screenshots/dev-placa.png) | ![Baixar da internet](screenshots/download.png) |
@@ -50,19 +50,25 @@ os estúdios só dizem o que querem em cada lugar.
 O crate `motor` é a engine própria do techne e tem dois papéis que a área
 **Engine** organiza em workspaces:
 
-- **jogo 3d**: o núcleo de jogos 3D (`.tanima`, `.tcena`, `.tmat`, `World` com
-  física determinística, `render_preview` em CPU e bundle `anima.game` v2),
-  editado no workspace **Jogo 3D** (veja "Dev: três áreas, três referências");
-- **cidade cinemática**: o motor cinematográfico do crate `cinematica`, no
-  workspace **Cidade cinemática** da mesma Engine. A área Engine ocupa a
-  folha inteira (o dock inferior de obras/cofre/notas/atalhos fica oculto até
-  o botão **painéis**); a aba **cena** tem a **prévia 3D ao vivo** interativa
-  (orbitar, mover a vista, zoom, selecionar e arrastar peças no chão, com
-  sombras do sol) entre o cenário e o inspetor; **câmera & luz** e **look**
-  editam com a mesma prévia ao lado, e a câmera do shot tem barra de
-  transporte (tocar/pausar/loop/slider) e leitura de `camera.json` do kit. A
-  barra do projeto usa os menus `arquivo ▾` / `kit ▾` e um só primário
-  **salvar** (veja `docs/CINEMATICA.md`);
+- **jogo 3d**: o núcleo de jogos 3D (`.tanima`, `.tcena`, `.trec`, `.tmat`,
+  `.tscript`, `.timport`, `World` com física determinística, `render_preview`
+  em CPU e bundle `anima.game` v2), editado no workspace **Jogo 3D** (veja
+  "Dev: três áreas, três referências"). A **tipagem nativa** é própria da
+  engine (texto determinístico com seções, `Variant`, `UID`, `NodePath`,
+  `ExtResource`/`SubResource`, `pack`/`instantiate`, `ResourceLoader`/
+  `ResourceSaver`, `get_setting`/`set_setting`), com JSON legado aceito e
+  migrado ao salvar — sem depender de Godot nem de `godot_ponte` (a ponte é
+  opcional). Matriz Godot → techne e lacunas honestas em
+  [`TIPAGEM_ARQUIVOS.md`](TIPAGEM_ARQUIVOS.md);
+- **construção de cidade/cenários**: a ferramenta de mapas do crate
+  `cinematica`, originada da skill `cinematic-blender-shots` (a skill é só
+  referência/proveniência), dentro da mesma techne engine — não é um modo de
+  filme nem uma aba separada. Gera quarteirões, cidade procedural, ruas,
+  árvores detalhadas (`arvores`), pessoas, trânsito, módulos e importa `.tmodel`;
+  tem **prévia 3D ao vivo em tela cheia** com widgets flutuantes (cenário,
+  inspetor, câmera, atmosfera, texturas, Cycles, Mantaflow, exportar) e
+  exporta `.tmodel`/`.obj` para usar nos cenários do jogo (veja
+  `docs/CINEMATICA.md`);
 - **prévia de filme**: o antigo visualizador de personagem/fluidos (`.glb`,
   esqueleto, sombra e fluidos estáveis de Stam) foi acomodado como a aba
   **prévia de filme** dentro de Engine → Jogo 3D — não é mais um modo solto.
@@ -71,6 +77,12 @@ O crate `motor` é a engine própria do techne e tem dois papéis que a área
   a sequência em PPM para o ffmpeg montar o MP4 e o botão **exportar filme**
   faz o mesmo caminho. A arquitetura e as convenções estão em
   `motor/README.md`.
+
+A ponte **Godot** é opcional e externa (`godot_ponte`, menu `ponte Godot
+(opcional)` da barra da cena): abre `.tscn`/pasta Godot 4, assa cenas em
+runtime e exporta para uma pasta Godot nova; lê também o texto novo do
+`motor`, mas a engine e seus formatos funcionam sem ela (veja
+[`GODOT.md`](GODOT.md)).
 
 ## Baixar vídeos e áudio
 
@@ -120,9 +132,10 @@ A ferramenta saiu do visual e vive onde o produto dela é usado:
 
 `src/studios/bridge.rs` encontra o executável do ateliet (`ATELIET_BIN`, o app
 em `/Applications`, ou o build em `ateliet/target/{debug,release}`) e o abre
-no cofre ou numa nota. O botão **ateliet** do hub abre o cofre; o **abrir no
-ateliet** do letter abre a nota do livro selecionado. O contrário também
-funciona: `techne <vault> --studio=letter` pode ser chamado de fora.
+no cofre ou numa nota. O botão **ateliet** do hub abre o cofre. O letter
+studio é nativo do techne (estante + oficina do livro) e não cria abas de
+nota; o contrário também funciona: `techne <vault> --studio=letter` pode ser
+chamado de fora.
 
 Os dois apps não usam IPC nem locks. O cofre é a fonte da verdade: o watcher
 do techne atualiza o índice e o do ateliet faz o mesmo, então o que um grava
@@ -135,12 +148,41 @@ mostra a contagem e as regras em [FORMATOS.md](FORMATOS.md).
 
 | no ateliet | no techne | código |
 | --- | --- | --- |
-| modo imagem | Visual → `materiais` (a biblioteca) | `src/images_ui.rs`, `src/studios/visual.rs` |
-| modo storyboard | Visual → `pintura` | `src/board_ui.rs`, `src/board_ui/studio.rs`, `core/src/board/` |
-| escrita de livro | Literature → estante, manuscrito, mundo, capa, diagramação… | `src/sc/`, `core/src/scriptorium/` |
+| references | Visual → `references` (biblioteca + moodboards) | `src/images_ui.rs`, `src/images_ui/moodboard.rs`, `src/studios/visual.rs` |
+| modo storyboard | Visual → `pintura` (palco em tela cheia, widgets flutuantes) | `src/board_ui.rs`, `src/board_ui/studio.rs`, `core/src/board/` |
+| escrita de livro | Literature → estante nativa + oficina (manuscrito, elenco, enredo, mundo e mapas, trilha, capa, diagramação, exportar) | `src/studios/literature.rs`, `src/studios/literature/`, `core/src/scriptorium/` |
 
 O motor é o mesmo: `.storyboard`, as notas `scriptorium: livro/capitulo`, as
 coleções e o cofre.
+
+## Literature: estante e oficina nativas
+
+O letter studio (`src/studios/literature.rs` + `src/studios/literature/`) foi
+reescrito como workspace imersivo do techne, sem sair para abas de nota do
+ateliet e sem a antiga tela de “simulando N páginas”. A **estante** é a
+entrada editorial: livro selecionado em destaque, últimos 14 dias de escrita,
+estante agrupada por série, novo livro/importar, ações rápidas e busca.
+
+Abrir um livro mantém `Kind::Literature` na tela, com um trilho persistente de
+oito ferramentas:
+
+- **manuscrito** — capítulos colapsáveis e coluna de escrita (frontmatter
+  preservado; `⌘S` salva, `esc` volta à estante);
+- **elenco** — fichas de personagem (atributos, relações, seções);
+- **enredo** — board, escaleta e linhas de cena;
+- **mundo e mapas** — código do mundo + mapa em canvas nativo;
+- **trilha** — faixas do livro, links e arquivos;
+- **capa** — capa aberta real, lombada e exportação PNG/PDF;
+- **diagramação** — estilos, formato e preview real da página;
+- **exportar** — formatos do livro, `.ttext`/`.tbook` e importação.
+
+`Alt+1…8` troca de ferramenta quando nenhum campo tem foco; os dados continuam
+nas notas `scriptorium:` do cofre (o ateliet lê e escreve as mesmas notas), o
+que preserva a interoperabilidade sem transformar o estúdio em editor de notas.
+A interface segue as leis da casa: um acento por tela, serifa de display nos
+títulos, Inter nos controles, monoespaçada nos números, agrupamento por espaço
+e fios finos em vez de cartões pesados, estados vazios com uma ação e erros que
+mantêm o buffer sujo para não perder edição.
 
 ## Cinema: EffectCraft como referência e como formato
 
@@ -277,31 +319,56 @@ clássicos (`inicial`, `composição`, `animação`, `render`):
   entrada/saída em clipes sequenciais; legendas/multicâmera não fazem parte do
   escopo.
 
-## Visual: pintura e modelagem
+## Visual: pintura, references e modelagem
 
-O visual tem **dois modos**, e as ferramentas que alimentam os dois ficam na
+O visual tem **três modos**, e as ferramentas que alimentam os modos ficam na
 barra do estúdio, não escondidas em abas:
 
 ```
-pintura   modelagem              materiais   renda   retícula
+pintura   references   modelagem              renda   retícula
 ```
 
 ### Pintura
 
-`src/board_ui/studio.rs` desenha o modo pintura com a arquitetura de informação
-do Clip Studio Paint: as **páginas** na coluna da esquerda, a **rail de
-ferramentas** ao lado do papel, a **barra de propriedades do pincel** em cima,
-a **cor** e as **camadas** à direita (com o seletor de cores e a paleta), as
-**referências** dobradas abaixo e a **linha do tempo** embaixo nas animáticas.
+`src/board_ui/studio.rs` desenha o modo pintura **canvas-first**: o palco
+ocupa toda a área útil do estúdio e as **páginas/quadros**, as
+**ferramentas**, **cor & camadas**, as **propriedades do pincel/ferramenta**,
+as **referências** e a **linha do tempo** (animáticas/pranchas) são widgets
+flutuantes em `egui::Area` (`Order::Foreground`), com cantos arredondados,
+sombra curta, cabeçalho arrastável, botão de fechar e uma barra lançadora no
+canto inferior esquerdo que abre/fecha cada widget em um clique. Widgets
+fechados não deixam área morta; o canvas continua recebendo pan/zoom/desenho.
+O padrão abre ferramentas, cor & camadas e pincel; páginas, referências e
+linha do tempo ficam a um clique. A linha do tempo é um cartão flutuante de altura
+conforme o conteúdo (não uma faixa fixa).
+
 O motor é o mesmo `.storyboard` de sempre — pincéis (lápis, caneta, pincel,
 marcador, borracha), tiles de 512 px, camadas com mescla, recorte e bloqueio,
-papel de cebola, desfazer e autosave. O editor clássico continua disponível
+papel de cebola, desfazer e autosave, páginas/quadros, balões, linha do tempo
+e exportações (PNG/PDF/contato/WebM). O editor clássico continua disponível
 para quem abre um `.storyboard` numa aba; `BoardEditor::paint_layout` escolhe
 o desenho.
 
-Novo: `.clip`/PSD entram como storyboard em camadas; a biblioteca de imagens
-(o que veio do Pinterest) entra na pintura pelo painel **materiais**; a renda
-entra como referência ou camada; a retícula continua a galeria de filtros.
+Novo: `.clip`/PSD entram como storyboard em camadas; a renda entra como
+referência ou camada; a retícula continua a galeria de filtros.
+
+### References
+
+`src/studios/visual.rs` + `src/images_ui.rs` + `src/images_ui/moodboard.rs`
+formam o modo **references**, dentro do Visual studio (não há mais tela
+paralela de modo imagem). A barra superior alterna `biblioteca` e
+`moodboards`, cria um **novo moodboard em um clique** e mostra o storyboard de
+destino. A biblioteca lê o cofre (e a biblioteca compartilhada do Pictogrep, se
+configurada): scan assíncrono, miniaturas em worker, busca por nome, coleções,
+pastas, visualizador com zoom/pan, ações de enviar ao storyboard (referência,
+camada ou decalque), inserir em nota, mandar ao Journal, retícula e Pinterest.
+O **moodboard** é um canvas infinito persistido no cofre
+(`.anima/ateliet/moodboard.json`, ou o armazenamento do Pictogrep quando há
+biblioteca compartilhada): lista/criação/duplicação/exclusão, pan/zoom,
+galeria lateral, imagens/notas/amostras de cor/seções, mover/redimensionar/
+rotacionar, crop, guias de alinhamento, paleta extraída, modo foco (Tab),
+desfazer/refazer, exportação SVG autocontida em `Moodboards/` e envio da
+seleção ao storyboard. Salvar é automático (debounce) e flush ao sair/trocar.
 
 ### Modelagem
 
@@ -368,11 +435,13 @@ render, com as ferramentas em `tools/portrait/` e o resultado em
 (textura projetada da foto), não uma cabeça fechada; o documento lista as
 tentativas de busto e por que a retopologia ainda é necessária.
 
-### Materiais, renda e retícula
+### References, renda e retícula
 
-- **Materiais**: a biblioteca do cofre, com busca por nome/pasta e miniaturas
-  em tamanho de cartão. Cada imagem pode ir para as referências, para o quadro
-  como camada, para o 3D como referência ou textura, ou para a retícula.
+- **References**: a biblioteca de imagens do cofre (e a compartilhada do
+  Pictogrep), com busca por nome, coleções, pastas, visualizador e miniaturas
+  justificadas, mais os moodboards. Cada imagem pode ir para o storyboard como
+  referência, camada (quadro) ou decalque, para o 3D como referência ou
+  textura, para a retícula, para uma nota ou para o Journal.
 - **Renda** (`core/src/lace.rs`): a mesma receita vira PNG com alfa (pintura)
   ou malha com materiais por fio (3D). O `.obj` continua entrando na obra.
 - **Retícula** (`src/studios/print.rs` + `core/src/halftone.rs`): a galeria de
@@ -422,7 +491,7 @@ O dev studio tem três áreas explícitas no seletor superior: **techne engine**
 novas e as antigas; `TECHNE_DEV_TAB` continua abrindo a aba/ferramenta certa e
 `TECHNE_DEV_PLAY` inicia o play do Jogo 3D para captura/QA.
 
-A antiga divisão `jogo 3d | cidade cinemática` **não existe mais no topo**:
+A antiga divisão de duas abas no topo **não existe mais**:
 abrir a techne engine (`mode: "engine"`) cai sempre na engine de jogo 3D; a
 cidade virou um conjunto de ferramentas de construção de mapas dentro do
 mesmo editor, aberto pelo botão `cidade` nos widgets flutuantes do Jogo 3D e
@@ -588,19 +657,23 @@ corpos com colisão `box` viram cápsula equivalente só para o personagem, e
 `cylinder`/`world_boundary`/`convex_polygon`/`concave_polygon`/`unknown` são
 aproximados na física própria (a forma original fica preservada no `.tcena`).
 
-### techne engine → ferramentas de cidade × `cinematica`
+### techne engine → construção de cidade/cenários × `cinematica`
 
-As ferramentas de construção de cidade (botão `cidade` ou
+As ferramentas de construção de cidade/cenários (botão `cidade` ou
 `TECHNE_DEV_TAB=cidade`; `engine_workspace: "cidade"`) usam o crate
 `cinematica` — CPU, sem Blender: o mesmo motor do CLI
-`cargo run -p cinematica --release --example still -- --project cena.tcena --out saida.png`.
-O projeto é um `.tcena` **de filme** (JSON `techne.tcena`: `shot`, `look`,
-`scene`, distinto do `.tcena` `anima.cena` da Engine de jogos) em
-`Dev/cenas/<slug>.tcena`. *novo quarteirão* abre o kit de dia (sol 27°, força
-6.9, céu 0.115 / 0.52, look padrão do kit); *abrir* e a lista de `Dev/cenas/`
-carregam os `.tcena` do cofre e os exemplos de `cinematica/exemplos/` (`cidade`,
-`cidade_hora_azul`, `cidade_viva`, `quarteirao`). O `.tcena` é compatível com o
-par `shot.json` + `look.json` do repositório oficial da skill: o menu **kit**
+`cargo run -p cinematica --release --example still -- --project cena.tcidade --out saida.png`.
+A origem é a skill `cinematic-blender-shots` (referência/proveniência), mas o
+produto é um **construtor de mapas e cenários para jogos**. O projeto é um
+`.tcidade` (JSON `techne.tcidade`: `shot` câmera/luz/céu, `look`
+atmosfera/grau e `scene` geradores) em `Dev/cenas/<slug>.tcidade`; arquivos
+antigos `.tcena` com `format: "techne.tcena"` são lidos e migrados ao salvar
+(a extensão `.tcena` é exclusiva das cenas nativas `anima.cena` do motor).
+*novo quarteirão* abre o kit de dia (sol 27°, força 6.9, céu 0.115 / 0.52,
+look padrão do kit); *abrir* e a lista de `Dev/cenas/` carregam os `.tcidade`
+do cofre e os exemplos de `cinematica/exemplos/` (`cidade`,
+`cidade_hora_azul`, `cidade_viva`, `quarteirao`). O `.tcidade` é compatível com
+o par `shot.json` + `look.json` do repositório oficial da skill (referência): o menu **kit**
 (`icons::GLOBE`) da barra do projeto aplica shot+look ao projeto atual sem mexer
 na cena, abre um projeto novo do kit (cena vazia, nome da pasta, extras em
 `meta["kit"]`, com confirmação se houver edições não salvas) e exporta
@@ -616,7 +689,7 @@ do kit* e o tráfego fiel (`traffic`) ao lado do card de veículos (ver
 `src/studios/dev/cine.rs` usa o mesmo palco de tela cheia com widgets
 flutuantes: projeto e doca de ferramentas no topo, ferramentas de visão no
 canto inferior esquerdo e câmera/medidas no canto inferior direito. A doca tem
-**cena**, **câmera & luz**, **look**, **texturas**, **cycles**, **mantaflow** e
+**cena**, **câmera & luz**, **atmosfera**, **texturas**, **cycles**, **mantaflow** e
 **exportar**. Em **cena**, o viewport 3D ocupa toda a área e os painéis de
 cenário (olho, nome, posição/rotação/escala), inspetor e «adicionar peça» são
 widgets flutuantes fecháveis; o rasterizador do viewport (`viewport.rs`) agora
@@ -637,27 +710,28 @@ modo calçadas/área — as árvores detalhadas de `assets/trees.rs`, com galhos
 cachos de folhas compartilhados por `InstanceSet`, substituem os antigos blobs
 low-poly de `city.rs`; o módulo de kit `trees` continua intacto). O inspetor
 mantém posição/rotação/escala e params editáveis; importar `.tmodel` do
-modelagem copia o modelo para `modelos/` ao lado do `.tcena`. O construtor de
+modelagem copia o modelo para `modelos/` ao lado do `.tcidade`. O construtor de
 cena passou a consumir `Collection`/`InstanceSet` antes do registry `Vec<Part>`,
 então `village`/floresta mostra a floresta real (~28 mil instâncias em 14
 malhas-fonte compartilhadas) em vez de 14 peças. **câmera & luz** cobre lente, aspecto, chaves, sol, céu e presets
-dia / hora azul; **look** cobre os dials de névoa e grau; **texturas** gera e
+dia / hora azul; **atmosfera** cobre os dials de névoa e grau; **texturas** gera e
 exporta os 15 mapas procedurais em thread; **cycles** é o render final em path
-tracing (Cycles-Rust) com largura, spp, quadro, névoa, grau de filme ou view
+tracing (Cycles-Rust) com largura, spp, quadro, névoa, grau de imagem ou view
 transform **AgX**, amostragem adaptativa (erro 2%) e denoise nativo À-Trous,
 em thread com barra de progresso e PNG 16-bit; **mantaflow** assa
 fumaça/vapor com o solver Mantaflow-Rust (presets exaustor grande / chaminé /
 vazamento largo, resolução em voxels, quadros, quadro alvo, spp, semente,
 estilo `steam.py`) em thread, mostra a prévia volumétrica e exporta o cache
-`.tsteam`; **exportar** grava `.tmodel` e `.obj` + `.mtl` em `Modelos/`,
-mapas, `.tcena` e *enviar para obra*. *abrir no modelagem* leva o `.tmodel`
-exportado direto para o visual → modelagem.
+`.tsteam`; **exportar** grava `.tmodel` e `.obj` + `.mtl` em `Modelos/`
+(para levar o cenário ao jogo), mapas, `.tcidade` e *enviar para obra*.
+*abrir no modelagem* leva o `.tmodel` exportado direto para o visual →
+modelagem.
 
-Os produtos circulam pelo cofre: `.tcena` de filme em `Dev/cenas/`, PNGs em
-`Dev/cenas/saidas/` e mapas em `Dev/cenas/texturas/` (mídia compartilhada,
-visível no cinema e nas referências do visual); `.tmodel` e `.obj` em
-`Modelos/` (modelagem, jogo e obra). As ferramentas de cidade continuam
-produzindo os mesmos artefatos, agora dentro da techne engine ao lado do
+Os produtos circulam pelo cofre: `.tcidade` (projeto de cidade/cenário) em
+`Dev/cenas/`, PNGs em `Dev/cenas/saidas/` e mapas em `Dev/cenas/texturas/`
+(mídia compartilhada, visível nos estúdios); `.tmodel` e `.obj` em
+`Modelos/` (modelagem, jogo e obra). As ferramentas de construção de cidade
+continuam produzindo os mesmos artefatos, dentro da techne engine ao lado do
 Jogo 3D e sem uma aba/divisão fixa no topo.
 
 ### IDE × Zed
@@ -671,8 +745,8 @@ busca global e o LSP opcional continuam no modo IDE.
 
 - `Cmd/Ctrl+Shift+P` abre a paleta de comandos com ações reais: salvar, abrir
   arquivo/pasta, rodar comando do projeto (`command`), parar, fechar aba, busca
-  global, terminal e trocar de área/workspace (Engine → Jogo 3D, Engine →
-  Cidade cinemática, IDE, Techne EDA);
+  global, terminal e trocar de área/ferramenta (techne engine → Jogo 3D ou
+  construção de cidade/cenários, IDE, Techne EDA);
 - `Cmd/Ctrl+F` abre a busca no arquivo, com contagem e salto para a ocorrência;
 - `Cmd/Ctrl+S` salva o buffer; não há mais ciclo automático de cena 2D nem
   criação de script pelo inspetor (scripts do Jogo 3D são só caminhos).
@@ -808,7 +882,7 @@ existe no cabeçalho de cada estúdio, **usar atual** em cada etapa da obra, e
 | KiCad/Gerber/SVG | `Dev/placas/` |
 | projeto/jogo 3D | `.tanima` + cenas `.tcena` (`anima.cena`) + `.tmat` (raiz do projeto ou `assets_dir`) |
 | bundle de jogo | pasta `anima.game` v2 com `manifest.json` |
-| cidade cinemática | `.tcena` de filme (`techne.tcena`) em `Dev/cenas/` |
+| construção de cidade/cenário | `.tcidade` (`techne.tcidade`) em `Dev/cenas/` (legado `.tcena` de cidade migra ao salvar) |
 | projeto 2D antigo | `Dev/jogo.json` (aposentado, preservado sem ser carregado) |
 | livro | notas `.md` do Scriptorium |
 | obra coletada | `Obras/<slug>/` |

@@ -743,6 +743,10 @@ pub struct MetaProjetoGodot {
     pub assets: Vec<AssetGodot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recursos_opacos: Vec<String>,
+    /// Pasta do projeto Godot original (caminho canônico), quando conhecida.
+    /// Permite reabrir um `.tscn` reutilizando o projeto Anima já importado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

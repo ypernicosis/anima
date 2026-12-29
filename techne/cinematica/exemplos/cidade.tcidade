@@ -1,7 +1,7 @@
 {
-  "format": "techne.tcena",
+  "format": "techne.tcidade",
   "version": 1,
-  "name": "quarteirão do cais",
+  "name": "cidade do cais",
   "shot": {
     "fps": 24.0,
     "frames": 240,
@@ -66,15 +66,15 @@
   },
   "look": {
     "haze": {
-      "dens": 0.0009,
+      "dens": 0.00055,
       "h0": 0.0,
-      "hs": 44.0,
-      "floor": 0.1,
-      "lo": 0.35,
+      "hs": 90.0,
+      "floor": 0.05,
+      "lo": 0.18,
       "y0": 100.0,
-      "y1": 330.0,
-      "near": 60.0,
-      "far": 520.0,
+      "y1": 520.0,
+      "near": 110.0,
+      "far": 1500.0,
       "x_clear": 40.0,
       "g": 0.35,
       "noise": 0.34,
@@ -120,10 +120,10 @@
   "scene": {
     "objects": [
       {
-        "name": "quarteirão",
-        "generator": "quarteirao",
+        "name": "cidade",
+        "generator": "cidade",
         "model": null,
-        "seed": 7,
+        "seed": 11,
         "location": [
           0.0,
           0.0,
@@ -140,7 +140,19 @@
           1.0
         ],
         "visible": true,
-        "params": {}
+        "params": {
+          "colunas": 4,
+          "filas": 4,
+          "quarteirao": 70.0,
+          "rua": 16.0,
+          "andares_min": 4,
+          "andares_max": 18,
+          "andar": 3.6,
+          "recuo": 0.4,
+          "avenida": 0.0,
+          "praca": 1,
+          "semente": 11
+        }
       }
     ]
   }

@@ -191,6 +191,23 @@ pub struct ImagesState {
     pub show_vault: bool,
     /// The order of the pictures: saved last first, saved first first, or shuffled.
     pub order: Order,
+    /// True while the library is drawn inside the Visual Studio's references
+    /// mode: labels and primary actions send pictures to the storyboard.
+    pub references: bool,
+    /// A request from the moodboard screen to send pictures to the storyboard,
+    /// consumed by the references mode.
+    pub send_to_storyboard: Option<(Vec<String>, BoardUse)>,
+}
+
+/// How a picture from the library or a moodboard lands in the open storyboard.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BoardUse {
+    /// In the storyboard's reference shelf, to look at or trace later.
+    Reference,
+    /// As a picture layer on the current frame.
+    Place,
+    /// As a tracing layer under a new drawing layer.
+    Trace,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -255,11 +272,13 @@ impl Default for ImagesState {
             pending_similar: None,
             show_vault: false,
             order: Order::Newest,
+            references: false,
+            send_to_storyboard: None,
         }
     }
 }
 
-/// What image mode asks the app to do.
+/// What the picture library asks the app to do.
 pub enum ImageAction {
     Insert(Vec<String>),
     /// Move vault pictures into a vault folder (their links follow).
@@ -274,11 +293,17 @@ pub enum ImageAction {
     SendToJournal(Vec<String>),
     /// Open the picture in the visual studio's print filter gallery.
     Print(String),
+    /// Send pictures to the open storyboard (keys or absolute paths).
+    ToStoryboard(Vec<String>, BoardUse),
 }
 
 impl ImagesState {
     pub fn open(&mut self, root: &Path, ctx: &egui::Context) {
-        if self.root == root && (!self.entries.is_empty() || self.scanning.is_some()) {
+        if self.root == root {
+            // Already opened: an empty vault must not scan again every frame.
+            if self.loader.is_none() {
+                self.loader = Some(Loader::start(ctx.clone()));
+            }
             return;
         }
         self.root = root.to_path_buf();
@@ -286,6 +311,13 @@ impl ImagesState {
         if self.loader.is_none() {
             self.loader = Some(Loader::start(ctx.clone()));
         }
+    }
+
+    /// Draws the Pinterest window (and ticks its downloads) wherever the
+    /// library is shown, even when the collections sidebar is closed.
+    pub fn pinterest_ui(&mut self, ctx: &egui::Context, p: crate::theme::Palette) {
+        self.pin_tick(ctx);
+        self.pin_ui(ctx, p);
     }
 
     /// The image settings kept by Techne (`ateliet/images.json`).
@@ -340,7 +372,8 @@ impl ImagesState {
             "auto" => techne_core::pictogrep::detect(),
             path => Some(techne_core::pictogrep::Home::new(PathBuf::from(path))).filter(|h| h.root.is_dir()),
         };
-        self.show_vault = st["show_vault"].as_bool().unwrap_or(false);
+        // The references studio is always the vault's own library.
+        self.show_vault = self.references || st["show_vault"].as_bool().unwrap_or(false);
         if self.order.setting() != st["order"].as_str().unwrap_or("newest") {
             self.order = Order::from_setting(&st["order"]);
         }
@@ -411,12 +444,6 @@ impl ImagesState {
     /// The small colour preview of a picture.
     fn thumb(&mut self, i: usize) -> Option<egui::TextureId> {
         self.thumb_sized(i, THUMB as f32, false, false)
-    }
-
-    /// A preview for another studio (visual's material shelf), at the size it
-    /// will be drawn. Keeps the same loader and cache as the image mode.
-    pub(crate) fn thumb_for(&mut self, i: usize, px: f32) -> Option<egui::TextureId> {
-        self.thumb_sized(i, px, false, false)
     }
 
     /// The best preview loaded for a picture drawn `px` physical pixels long,
@@ -600,10 +627,8 @@ impl ImagesState {
     pub fn collections_ui(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette) -> Option<ImageAction> {
         let mut action = None;
         self.poll(ui.ctx());
-        self.pin_tick(ui.ctx());
-        self.pin_ui(ui.ctx(), p);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Imagens").font(kit::medium(13.5)).color(p.text));
+            ui.label(RichText::new("biblioteca").font(kit::medium(13.5)).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let running = self.pin.downloads.snapshot().state == "running";
                 if kit::icon_button_sized(ui, icons::DOWNLOAD, if running { "Baixando do Pinterest…" } else { "Trazer do Pinterest" }, running, p, 24.0, 13.0).clicked() {
@@ -822,14 +847,18 @@ impl ImagesState {
         // flexible search field, the thumbnail size and the order. The notes
         // toggle is reserved at the right edge, outside the row's flow.
         let bar = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 30.0));
-        let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 38.0, bar.top()), bar.max);
-        let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
-            action = Some(a);
+        // The references library has no note column: the right corner stays
+        // free instead of offering an action that would do nothing.
+        if !self.references {
+            let right = egui::Rect::from_min_max(egui::pos2(bar.right() - 38.0, bar.top()), bar.max);
+            let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            if let Some(a) = panel_toggle(&mut corner, self.panels, false, p) {
+                action = Some(a);
+            }
         }
         let mut pick = None;
         ui.scope(|ui| {
-            ui.set_max_width(ui.available_width() - 46.0);
+            ui.set_max_width(if self.references { ui.available_width() } else { ui.available_width() - 46.0 });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(a) = panel_toggle(ui, self.panels, true, p) {
@@ -879,15 +908,30 @@ impl ImagesState {
             let folder_note = self.folder.clone().filter(|f| !f.is_empty() && !Path::new(f).is_absolute());
             if !self.selection.is_empty() {
                 ui.add_space(6.0);
+                let keys = self.selected_keys();
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(RichText::new(format!("{} {}", self.selection.len(), if self.selection.len() == 1 { "selecionada" } else { "selecionadas" })).color(p.muted));
-                    if kit::primary(ui, "Inserir na nota", p).clicked() {
-                        let keys = self.selected_keys();
-                        action = Some(ImageAction::Insert(keys));
-                    }
-                    if kit::button(ui, Some(icons::FILE_PLUS), "Nova nota", p).clicked() {
-                        action = Some(ImageAction::NewNote(self.selected_keys()));
+                    if self.references {
+                        if kit::primary(ui, "enviar ao storyboard", p).clicked() {
+                            action = Some(ImageAction::ToStoryboard(keys.clone(), BoardUse::Reference));
+                        }
+                        if kit::button(ui, Some(icons::IMAGE), "colocar no quadro", p).clicked() {
+                            action = Some(ImageAction::ToStoryboard(keys.clone(), BoardUse::Place));
+                        }
+                        if kit::quiet(ui, Some(icons::SCAN_SEARCH), "decalcar", p).clicked() {
+                            action = Some(ImageAction::ToStoryboard(keys.clone(), BoardUse::Trace));
+                        }
+                        if kit::quiet(ui, Some(icons::FILE_PLUS), "nova nota", p).clicked() {
+                            action = Some(ImageAction::NewNote(keys.clone()));
+                        }
+                    } else {
+                        if kit::primary(ui, "Inserir na nota", p).clicked() {
+                            action = Some(ImageAction::Insert(keys.clone()));
+                        }
+                        if kit::button(ui, Some(icons::FILE_PLUS), "Nova nota", p).clicked() {
+                            action = Some(ImageAction::NewNote(keys.clone()));
+                        }
                     }
                     if kit::quiet(ui, None, "Limpar", p).clicked() {
                         self.selection.clear();
@@ -980,6 +1024,22 @@ impl ImagesState {
                     }
                 }
                 resp.context_menu(|ui| {
+                    if self.references {
+                        let key = self.entries[i].key.clone();
+                        if kit::menu_item(ui, icons::CLAPPERBOARD, "enviar ao storyboard", p) {
+                            action = Some(ImageAction::ToStoryboard(vec![key.clone()], BoardUse::Reference));
+                            ui.close();
+                        }
+                        if kit::menu_item(ui, icons::IMAGE, "colocar no quadro", p) {
+                            action = Some(ImageAction::ToStoryboard(vec![key.clone()], BoardUse::Place));
+                            ui.close();
+                        }
+                        if kit::menu_item(ui, icons::SCAN_SEARCH, "decalcar no quadro", p) {
+                            action = Some(ImageAction::ToStoryboard(vec![key.clone()], BoardUse::Trace));
+                            ui.close();
+                        }
+                        kit::menu_sep(ui, p);
+                    }
                     if kit::menu_item(ui, icons::SCAN_SEARCH, "Imagens semelhantes", p) {
                         self.similar_to = Some(i);
                         self.query.clear();
@@ -1000,6 +1060,14 @@ impl ImagesState {
                                 self.queue_add_to_board(&b.id, idx);
                                 ui.close();
                             }
+                        }
+                        if !boards.is_empty() {
+                            ui.separator();
+                        }
+                        if ui.button("Novo moodboard com esta…").clicked() {
+                            let idx = self.dragged(i);
+                            self.new_moodboard_with(idx);
+                            ui.close();
                         }
                     });
                     if self.shared.is_some() {
@@ -1364,7 +1432,15 @@ impl ImagesState {
                     action = Some(ImageAction::Print(e.key.clone()));
                 }
                 ui.add_space(6.0);
-                if kit::primary(ui, "Inserir na nota", p).clicked() {
+                if self.references {
+                    if kit::icon_button(ui, icons::IMAGE, "Colocar no quadro (camada de imagem)", false, p).clicked() {
+                        action = Some(ImageAction::ToStoryboard(vec![e.key.clone()], BoardUse::Place));
+                    }
+                    ui.add_space(4.0);
+                    if kit::primary(ui, "enviar ao storyboard", p).clicked() {
+                        action = Some(ImageAction::ToStoryboard(vec![e.key.clone()], BoardUse::Reference));
+                    }
+                } else if kit::primary(ui, "Inserir na nota", p).clicked() {
                     action = Some(ImageAction::Insert(vec![e.key.clone()]));
                 }
                 ui.add_space(6.0);

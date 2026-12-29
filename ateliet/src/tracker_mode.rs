@@ -17,6 +17,10 @@ impl App {
             self.toast("Não foi possível salvar todas as notas; o Ateliê não foi aberto.");
             return;
         }
+        self.close_film();
+        if self.webcanvas_mode {
+            self.close_webcanvas();
+        }
         self.journal_mode = false;
         self.tracker_mode = true;
         self.tracker.editor = None;

@@ -1,6 +1,6 @@
 //! CLI da ponte Godot 4 <-> Anima.
 
-use godot_ponte::{assar_cena_godot, exportar_anima, importar_godot, Relatorio};
+use godot_ponte::{abrir_tscn, assar_cena_godot, exportar_anima, importar_godot, Relatorio};
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,6 +11,7 @@ godot-ponte — ponte de compatibilidade Godot 4 <-> Anima
 uso:
   godot-ponte importar <origem_godot> <destino_anima>
   godot-ponte exportar <origem_anima> <destino_godot>
+  godot-ponte abrir <cena.tscn> <destino_anima>
   godot-ponte assar <origem_godot> <destino_anima> <cena_res://...tscn>
   godot-ponte ajuda | --help | --version
 ";
@@ -33,6 +34,7 @@ fn main() -> ExitCode {
         }
         "importar" => executar(&args, true),
         "exportar" => executar(&args, false),
+        "abrir" => abrir(&args),
         "assar" => assar(&args),
         outro => {
             eprintln!("comando desconhecido: {outro}");
@@ -65,6 +67,43 @@ fn executar(args: &[OsString], importar: bool) -> ExitCode {
                 },
                 &relatorio,
             );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("erro: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn abrir(args: &[OsString]) -> ExitCode {
+    if args.len() != 3 {
+        eprintln!("uso: godot-ponte abrir <cena.tscn> <destino_anima>");
+        return ExitCode::from(2);
+    }
+    let cena = Path::new(&args[1]);
+    let destino = Path::new(&args[2]);
+    match abrir_tscn(cena, destino) {
+        Ok((rel, resolucao, tcena)) => {
+            imprimir_relatorio("abertura", &rel);
+            println!("projeto: {}", destino.join("projeto.tanima").display());
+            match tcena {
+                Some(rel_cena) => {
+                    println!("cena: {rel_cena} ({})", resolucao.cena_res);
+                }
+                None => {
+                    println!(
+                        "aviso: cena {} não encontrada no projeto importado",
+                        resolucao.cena_res
+                    );
+                }
+            }
+            if !resolucao.tem_projeto {
+                println!(
+                    "origem: .tscn isolado (sem project.godot), raiz res:// {}",
+                    resolucao.raiz.display()
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

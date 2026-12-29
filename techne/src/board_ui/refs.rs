@@ -53,6 +53,11 @@ impl BoardEditor {
         self.rf.tex.get(&id).and_then(|x| x.as_ref()).map(|(t, s)| (t.id(), *s))
     }
 
+    /// How many references the storyboard holds.
+    pub fn refs_count(&self) -> usize {
+        self.references().len()
+    }
+
     /// Pictures added to the storyboard (kept inside it).
     fn add_reference_bytes(&mut self, name: &str, ext: &str, bytes: Vec<u8>, from: &str) {
         self.add_references(vec![(name.to_string(), ext.to_string(), bytes)], from);
@@ -217,6 +222,14 @@ impl BoardEditor {
     pub fn place_current_reference(&mut self) {
         if let Some((_, r)) = self.shown_ref() {
             self.place(&r, false);
+        }
+    }
+
+    /// Put the current reference under a fresh drawing layer, as a tracing
+    /// guide (the "decalque" action from the references library and boards).
+    pub fn place_current_reference_trace(&mut self) {
+        if let Some((_, r)) = self.shown_ref() {
+            self.place(&r, true);
         }
     }
 

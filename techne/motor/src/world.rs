@@ -13,11 +13,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::cena::{BodyDef, Cena, CollisionDef, CollisionShape, NodeKind};
+use super::cena::{BodyDef, Cena, CollisionDef, CollisionShape, NodeKind, PrimitiveDef};
 use super::material::Material;
 use super::math::{v3, M4, V3};
 use super::mesh3d::{self, Mesh3d};
 use super::project::{resolve_existing, Project};
+use super::resource::{ResourceDoc, SubResource};
+use super::uid::Uid;
+use super::variant::Variant;
 
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 
@@ -234,6 +237,7 @@ impl World {
         root: &Path,
     ) -> Result<World, String> {
         cena.validate()?;
+        let cena = cena.instantiate_in(root)?;
         project.normalize();
         project.validate()?;
         let root = root.to_path_buf();
@@ -270,19 +274,43 @@ impl World {
                 if let Some(cached) = mesh_cache.get(rel) {
                     mesh_slot = *cached;
                 } else {
-                    let loaded = match mesh3d::load_mesh_resolved(&root, &project.assets_dir, rel) {
-                        Ok(m) if !m.is_empty() => {
-                            let idx = meshes.len();
-                            meshes.push(m);
-                            Some(idx)
+                    let loaded = if let Some(sub_id) = rel.strip_prefix("sub://") {
+                        match cena.sub_resource(sub_id) {
+                            Some(sr) => match mesh_from_sub_resource(sr) {
+                                Ok(m) if !m.is_empty() => {
+                                    let idx = meshes.len();
+                                    meshes.push(m);
+                                    Some(idx)
+                                }
+                                Ok(_) => {
+                                    missing_assets.push(format!("malha vazia: {rel}"));
+                                    None
+                                }
+                                Err(e) => {
+                                    missing_assets.push(e);
+                                    None
+                                }
+                            },
+                            None => {
+                                missing_assets.push(format!("SubResource não encontrado: {rel}"));
+                                None
+                            }
                         }
-                        Ok(_) => {
-                            missing_assets.push(format!("malha vazia: {rel}"));
-                            None
-                        }
-                        Err(e) => {
-                            missing_assets.push(e);
-                            None
+                    } else {
+                        match mesh3d::load_mesh_resolved(&root, &project.assets_dir, rel) {
+                            Ok(m) if !m.is_empty() => {
+                                let idx = meshes.len();
+                                meshes.push(m);
+                                Some(idx)
+                            }
+                            Ok(_) => {
+                                missing_assets.push(format!("malha vazia: {rel}"));
+                                None
+                            }
+                            Err(e) => {
+                                missing_assets.push(e);
+                                None
+                            }
                         }
                     };
                     mesh_cache.insert(rel.clone(), loaded);
@@ -291,12 +319,22 @@ impl World {
             }
             let mut material_slot = None;
             if let Some(rel) = &node.material {
-                match resolve_existing(&root, &project.assets_dir, rel) {
-                    Some(path) => match Material::load(&path) {
-                        Ok(m) => material_slot = Some(m),
-                        Err(e) => missing_assets.push(e),
-                    },
-                    None => missing_assets.push(format!("material não encontrado: {rel}")),
+                if let Some(sub_id) = rel.strip_prefix("sub://") {
+                    match cena.sub_resource(sub_id) {
+                        Some(sr) => match material_from_sub_resource(sr, &cena) {
+                            Ok(m) => material_slot = Some(m),
+                            Err(e) => missing_assets.push(e),
+                        },
+                        None => missing_assets.push(format!("SubResource não encontrado: {rel}")),
+                    }
+                } else {
+                    match resolve_existing(&root, &project.assets_dir, rel) {
+                        Some(path) => match Material::load(&path) {
+                            Ok(m) => material_slot = Some(m),
+                            Err(e) => missing_assets.push(e),
+                        },
+                        None => missing_assets.push(format!("material não encontrado: {rel}")),
+                    }
                 }
             }
             nodes.push(NodeState {
@@ -1118,6 +1156,91 @@ fn push_box_from_inside(p: &mut V3, half: V3, sc: V3, extra: f32) -> Option<V3> 
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
     *p += n * amount;
     Some(n)
+}
+
+fn v_vec3(v: &Variant) -> Option<[f32; 3]> {
+    match v {
+        Variant::Vector3(a) => Some(*a),
+        Variant::Color(a) | Variant::Vector4(a) => Some([a[0], a[1], a[2]]),
+        Variant::Array(items) if items.len() >= 3 => {
+            Some([items[0].as_f32()?, items[1].as_f32()?, items[2].as_f32()?])
+        }
+        _ => None,
+    }
+}
+
+fn v_vec2(v: &Variant) -> Option<[f32; 2]> {
+    match v {
+        Variant::Vector2(a) => Some(*a),
+        Variant::Array(items) if items.len() >= 2 => Some([items[0].as_f32()?, items[1].as_f32()?]),
+        _ => None,
+    }
+}
+
+fn mesh_from_sub_resource(sr: &SubResource) -> Result<Mesh3d, String> {
+    let tipo = sr.type_.to_ascii_lowercase();
+    let color = [0.72, 0.73, 0.76, 1.0];
+    let prim = match tipo.as_str() {
+        "boxmesh" | "box" | "box_mesh" => {
+            let size = sr
+                .properties
+                .get("size")
+                .and_then(v_vec3)
+                .unwrap_or([1.0, 1.0, 1.0]);
+            PrimitiveDef::Box { size }
+        }
+        "spheremesh" | "sphere" | "sphere_mesh" => {
+            let radius = sr
+                .properties
+                .get("radius")
+                .and_then(Variant::as_f32)
+                .unwrap_or(0.5);
+            PrimitiveDef::Sphere { radius }
+        }
+        "capsulemesh" | "capsule" | "capsule_mesh" => {
+            let radius = sr
+                .properties
+                .get("radius")
+                .and_then(Variant::as_f32)
+                .unwrap_or(0.5);
+            let height = sr
+                .properties
+                .get("height")
+                .and_then(Variant::as_f32)
+                .unwrap_or(1.8);
+            PrimitiveDef::Capsule { radius, height }
+        }
+        "planemesh" | "plane" | "plane_mesh" => {
+            let size = sr
+                .properties
+                .get("size")
+                .and_then(v_vec2)
+                .unwrap_or([1.0, 1.0]);
+            PrimitiveDef::Plane { size }
+        }
+        outro => {
+            return Err(format!(
+                "sub_resource \"{}\" de malha não suportado: {outro}",
+                sr.id
+            ))
+        }
+    };
+    Ok(mesh3d::primitive_mesh(&prim, color))
+}
+
+fn material_from_sub_resource(sr: &SubResource, cena: &Cena) -> Result<Material, String> {
+    let doc = ResourceDoc {
+        uid: sr
+            .uid
+            .clone()
+            .unwrap_or_else(|| Uid::from_seed("subresource", &sr.id)),
+        type_: sr.type_.clone(),
+        properties: sr.properties.clone(),
+        ext_resources: cena.ext_resources.clone(),
+        sub_resources: cena.sub_resources.clone(),
+        ..ResourceDoc::default()
+    };
+    Material::from_resource_doc(&doc)
 }
 
 fn push_box_capsule(p: &mut V3, half: V3, cc: V3, cr: f32, chalf: f32) -> Option<V3> {

@@ -277,9 +277,8 @@ impl Studio {
                     st.visual.tab = visual::Tab::Paint;
                     st.visual.tool = Some(visual::Tool::Print);
                 }
-                "materiais" | "materials" => {
-                    st.visual.tab = visual::Tab::Paint;
-                    st.visual.tool = Some(visual::Tool::Materials);
+                "references" | "referências" | "references_tab" | "materiais" | "materials" | "imagens" | "images" => {
+                    st.visual.tab = visual::Tab::References;
                 }
                 _ => st.visual.tab = visual::Tab::Paint,
             }

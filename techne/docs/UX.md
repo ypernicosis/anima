@@ -113,14 +113,16 @@ observações honestas:
 - **dev** (`studios/dev.rs`, `studios/dev/jogo3d.rs`,
   `studios/dev/cine.rs`): três áreas no seletor superior — **techne engine**
   (abre direto na engine de jogo 3D), **ide** e **techne eda**; a antiga
-  divisão `jogo 3d | cidade cinemática` saiu do topo. A **cidade** é uma
-  ferramenta de construção de mapas dentro da techne engine, aberta pelo
-  botão `cidade` nos widgets flutuantes do editor 3D (e fechada por
-  `← jogo 3d`); o palco 3D é tela cheia e projeto, abas, cenário, inspetor,
+  divisão de duas abas no topo saiu. A **cidade** é uma
+  ferramenta de **construção de cidade/cenários para jogos** (quarteirões,
+  cidade, árvores, trânsito, pessoas, módulos) dentro da techne engine: a
+  origem na skill `cinematic-blender-shots` é só referência — o produto não é
+  um formato de filme. Abre pelo botão `cidade` nos widgets flutuantes do
+  editor 3D (e fecha por `← jogo 3d`); o palco 3D é tela cheia e projeto, abas, cenário, inspetor,
   câmera, transporte e ferramentas são widgets flutuantes que podem ser
   fechados sem encolher a prévia (o `viewport` rasteriza em paralelo por
   faixas e reduz a resolução interna só durante arrasto/play). A doca de
-  ferramentas da cidade tem `cena · câmera & luz · look · texturas · cycles ·
+  ferramentas da cidade tem `cena · câmera & luz · atmosfera · texturas · cycles ·
   mantaflow · exportar`; `cycles` expõe amostragem adaptativa, denoise
   nativo, AgX e névoa/grau; `mantaflow` assa fumaça/vapor em thread com
   preview e exporta `.tsteam`. Paleta com `↑/↓`/PgUp/PgDn e `enter` sobre o
@@ -145,6 +147,18 @@ observações honestas:
 - **visual** (`studios/visual.rs`): sem subtítulo no cabeçalho, sem a
   segunda porta para a biblioteca, sem a fileira de micro-ações (tudo no
   menu de contexto do cartão), diálogo de saída com uma frase.
+- **visual: references e pintura** (`studios/visual.rs`, `images_ui.rs`,
+  `images_ui/moodboard.rs`, `board_ui/studio.rs`): o antigo modo imagem saiu
+  da tela paralela e virou o modo **references** ao lado de pintura e
+  modelagem (biblioteca do cofre + moodboards; novo moodboard em 1 clique,
+  canvas com pan/zoom/notas/cores/seções/crop/foco/exportação SVG, salvar
+  automático no cofre, enviar ao storyboard como referência, camada ou
+  decalque). A pintura virou **canvas-first**: palco full-bleed e widgets
+  flutuantes (páginas/quadros, ferramentas, cor & camadas, pincel,
+  referências, linha do tempo) em `egui::Area(Foreground)`, com cabeçalho
+  arrastável, fechar, barra lançadora de um clique e layout testado em
+  1280×800 e 900×600; sem colunas fixas. O canvas continua recebendo
+  desenho/pan quando os widgets estão fechados.
 - **áudio** (`studios/audio.rs`, `audio/arrange.rs`, `audio/beat_ui.rs`):
   M/S 28×22 com vão 6; passos do beat 28×28; transporte em `Frame` próprio
   com play/pause 34×30; «tocar beat» secundário; `done_row` «exportado».

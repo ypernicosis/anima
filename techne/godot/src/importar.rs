@@ -159,10 +159,13 @@ pub fn importar_godot(origem_godot: &Path, destino_anima: &Path) -> Resultado<Re
     assets.sort_by(|a, b| a.anima.cmp(&b.anima));
     let mut recursos_opacos = imp.recursos_opacos.clone();
     recursos_opacos.sort();
+    let origem_can =
+        std::fs::canonicalize(origem_godot).unwrap_or_else(|_| origem_godot.to_path_buf());
     let meta_godot = MetaProjetoGodot {
         projeto_godot,
         assets,
         recursos_opacos,
+        origem: Some(origem_can.to_string_lossy().into_owned()),
     };
 
     let mut projeto = ProjetoAnima::novo(nome_projeto, main_scene);

@@ -217,7 +217,7 @@ pub fn ribbon(app: &mut App, ui: &mut egui::Ui) {
             if icon_button(ui, icons::LIBRARY_BIG, "Literature studio: livros e fanfics", app.studio.as_ref().is_some_and(|s| s.kind == crate::studios::Kind::Literature), p).clicked() {
                 app.enter_studio_kind(crate::studios::Kind::Literature);
             }
-            if icon_button(ui, icons::IMAGES, "Visual studio: imagens e storyboard (Ctrl+Shift+I)", app.studio.as_ref().is_some_and(|s| s.kind == crate::studios::Kind::Visual), p).clicked() {
+            if icon_button(ui, icons::IMAGES, "Visual studio: pintura, references e modelagem (Ctrl+Shift+I)", app.studio.as_ref().is_some_and(|s| s.kind == crate::studios::Kind::Visual), p).clicked() {
                 app.enter_studio_kind(crate::studios::Kind::Visual);
             }
             if icon_button(ui, icons::FILM, "Cinema studio: edição e montagem", app.studio.as_ref().is_some_and(|s| s.kind == crate::studios::Kind::Cinema), p).clicked() {
@@ -450,9 +450,10 @@ fn files(app: &mut App, ui: &mut egui::Ui) {
                         app.images.open(&root, &c);
                     }
                 }
+                app.images.references = true;
                 app.images.show_similar(&path);
-                app.images_mode = true;
                 app.journal_mode = false;
+                app.enter_visual_references();
             }
             FileCmd::Reveal | FileCmd::External => {
                 if let Some(v) = &app.vault {
@@ -2009,7 +2010,7 @@ pub fn settings_window(app: &mut App, ctx: &egui::Context) {
                             };
                             ui.add_space(6.0);
                             let mut show_vault = st["show_vault"].as_bool().unwrap_or(false);
-                            kit::setting(ui, "Imagens do cofre no modo imagens", "Desligado, o modo imagens mostra só a biblioteca (os downloads do Pinterest) e as pastas de fora do cofre. O painel de imagens da escrita continua com todas.", p, |ui| {
+                            kit::setting(ui, "Imagens do cofre na biblioteca", "Desligado, a biblioteca compartilhada mostra só as coleções, os downloads do Pinterest e as pastas de fora do cofre. O references do Visual studio sempre mostra o cofre inteiro.", p, |ui| {
                                 if kit::toggle(ui, &mut show_vault, p).changed() {
                                     crate::images_ui::ImagesState::save_settings(&root, serde_json::json!({ "show_vault": show_vault }));
                                     app.images.show_vault = show_vault;

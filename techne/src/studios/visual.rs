@@ -1,18 +1,20 @@
-//! Visual studio: two modes, one workshop.
+//! Visual studio: three modes, one workshop.
 //!
-//! **pintura** is the Clip Studio-shaped workspace around the storyboard
-//! engine: canvas, brushes, layers, pages and references. **modelagem** is the
+//! **pintura** is the storyboard workspace: a full-bleed canvas surrounded by
+//! floating, collapsible widgets (tools, pages, colour and layers, brush,
+//! references, timeline). **references** is the vault's picture library and
+//! the moodboards, the infinite reference canvases. **modelagem** is the
 //! Blender-shaped one: object/edit modes, a BMesh cage, a modifier stack and a
-//! software viewport. The two tools that feed both — the picture library
-//! (Pinterest imports included) and the procedural lace — live above the
-//! modes, not beside them, so switching mode never loses them.
+//! software viewport. The tools that feed the modes — the procedural lace and
+//! the print halftone — live above them, not beside them, so switching mode
+//! never loses them.
 
 use crate::app::App;
 use crate::icons;
 use crate::kit;
 use crate::studios::{header, Studio};
 use eframe::egui;
-use egui::{Color32, RichText, Sense};
+use egui::RichText;
 use std::path::{Path, PathBuf};
 use techne_core::board::pages::{self, KindOptions};
 use techne_core::board::tile::encode_png;
@@ -22,12 +24,12 @@ use techne_core::lace;
 pub enum Tab {
     #[default]
     Paint,
+    References,
     Model,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
-    Materials,
     Lace,
     Print,
 }
@@ -35,7 +37,6 @@ pub enum Tool {
 impl Tool {
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Materials => "materiais",
             Tool::Lace => "renda",
             Tool::Print => "retícula",
         }
@@ -51,11 +52,6 @@ pub struct Visual {
     /// The vault's storyboards, in path order.
     pub boards: Vec<String>,
     pub print: crate::studios::print::PrintRoom,
-    pub material_query: String,
-    #[allow(dead_code)]
-    pub material_note: String,
-    /// The last picture sent to the library, for the "send" shortcuts.
-    pub last_material: Option<String>,
 }
 
 impl Default for Visual {
@@ -67,9 +63,6 @@ impl Default for Visual {
             path: None,
             boards: Vec::new(),
             print: crate::studios::print::PrintRoom::default(),
-            material_query: String::new(),
-            material_note: String::new(),
-            last_material: None,
         }
     }
 }
@@ -186,18 +179,27 @@ impl App {
         }
 
         ui.add_space(6.0);
-        // mode row: two modes, then the tools that feed both
+        // mode row: the three modes, then the tools that feed them
         let mut open_tab = false;
         let root = self.vault.as_ref().map(|v| v.root.clone());
         ui.horizontal(|ui| {
             ui.add_space(2.0);
+            let selected = match st.visual.tab {
+                Tab::Paint => 0,
+                Tab::References => 1,
+                Tab::Model => 2,
+            };
             if let Some(i) = kit::segmented(
                 ui,
-                &[("", "pintura"), ("", "modelagem")],
-                if st.visual.tab == Tab::Paint { 0 } else { 1 },
+                &[("", "pintura"), ("", "references"), ("", "modelagem")],
+                selected,
                 p,
             ) {
-                st.visual.tab = if i == 0 { Tab::Paint } else { Tab::Model };
+                st.visual.tab = match i {
+                    0 => Tab::Paint,
+                    1 => Tab::References,
+                    _ => Tab::Model,
+                };
                 st.visual.tool = None;
             }
             if st.visual.tab == Tab::Paint {
@@ -255,12 +257,6 @@ impl App {
                 }
             }
             ui.add_space(10.0);
-            if kit::quiet(ui, Some(icons::IMAGES), "materiais", p)
-                .on_hover_text("A biblioteca de imagens do cofre (Pinterest incluído)")
-                .clicked()
-            {
-                st.visual.tool = Some(Tool::Materials);
-            }
             if kit::quiet(ui, Some(icons::FEATHER), "renda", p)
                 .on_hover_text("Gerar renda: vira referência na pintura ou malha no 3D")
                 .clicked()
@@ -302,7 +298,6 @@ impl App {
             crate::kit::rule(ui, p);
             ui.add_space(4.0);
             match tool {
-                Tool::Materials => self.visual_materials(st, ui),
                 Tool::Lace => self.visual_lace_tool(st, ui),
                 Tool::Print => self.visual_print_tool(st, ui),
             }
@@ -310,8 +305,13 @@ impl App {
         }
         crate::kit::rule(ui, p);
         ui.add_space(4.0);
+        if st.visual.tab != Tab::References {
+            self.images.flush_moodboards();
+            self.images.references = false;
+        }
         match st.visual.tab {
             Tab::Paint => self.visual_paint(st, ui),
+            Tab::References => self.visual_references(st, ui),
             Tab::Model => self.model_ui(st, ui),
         }
         true
@@ -510,205 +510,276 @@ impl App {
         });
     }
 
-    // ── the shared library ───────────────────────────────────────────────
+    // ── references: the picture library and moodboards ────────────────────
 
-    fn visual_materials(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
+    fn visual_references(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
         let ctx = ui.ctx().clone();
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
             return;
         };
+        self.images.references = true;
         self.images.open(&root, &ctx);
         self.images.show_vault = true;
-        // The scan is asynchronous; consume its result before deciding the
-        // grid is empty (otherwise the first frame's "empty" return would
-        // leave the receiver unread forever).
         self.images.poll(&ctx);
-        let top =
-            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 34.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
-            ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(250.0, 28.0), |ui| {
-                    let mut q = st.visual.material_query.clone();
-                    if kit::search_field(ui, &mut q, "Buscar por nome ou pasta", p).changed() {
-                        st.visual.material_query = q;
+
+        let mut go_paint = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let selected = if self.images.mb.open { 1 } else { 0 };
+            if let Some(i) =
+                kit::segmented(ui, &[("", "biblioteca"), ("", "moodboards")], selected, p)
+            {
+                if i == 0 {
+                    self.images.close_moodboards();
+                } else {
+                    self.images.show_moodboards(None);
+                }
+            }
+            if kit::button(ui, Some(icons::PLUS), "novo moodboard", p)
+                .on_hover_text("Criar um moodboard e abrir o quadro")
+                .clicked()
+            {
+                self.images.new_moodboard();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(rel) = st.visual.path.as_deref() {
+                    let title = st.visual.title();
+                    let chip = kit::button(ui, Some(icons::CLAPPERBOARD), &title, p).on_hover_text(
+                        format!("Storyboard aberto: {rel}\nClique para ir à pintura"),
+                    );
+                    if chip.clicked() {
+                        go_paint = true;
                     }
-                });
+                } else if kit::quiet(
+                    ui,
+                    Some(icons::CLAPPERBOARD),
+                    "abrir um storyboard na pintura",
+                    p,
+                )
+                .on_hover_text("A biblioteca envia imagens para o storyboard aberto na pintura")
+                .clicked()
+                {
+                    go_paint = true;
+                }
             });
         });
-        ui.add_space(6.0);
-        let q = st.visual.material_query.to_lowercase();
-        let shown: Vec<usize> = self
-            .images
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                q.is_empty()
-                    || e.name.to_lowercase().contains(&q)
-                    || e.folder.to_lowercase().contains(&q)
-            })
-            .map(|(i, _)| i)
-            .take(400)
-            .collect();
-        if shown.is_empty() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(200));
-            ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
-                ui.label(
-                    RichText::new("nenhuma imagem na biblioteca")
-                        .size(14.0)
-                        .color(p.text),
-                );
-                ui.add_space(6.0);
-                if kit::primary(ui, "abrir a biblioteca", p).clicked() {
-                    self.images_mode = true;
-                    self.journal_mode = false;
-                    self.tracker_mode = false;
-                }
-            });
+        if go_paint {
+            st.visual.tab = Tab::Paint;
             return;
         }
-        let mut action: Option<(usize, &'static str)> = None;
-        egui::ScrollArea::vertical()
-            .id_salt("materials-grid")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let card_w = 176.0;
-                let cols = ((ui.available_width() + 8.0) / (card_w + 8.0))
-                    .floor()
-                    .max(1.0) as usize;
-                for chunk in shown.chunks(cols) {
-                    ui.horizontal(|ui| {
-                        for &i in chunk {
-                            let (name, w, h) = {
-                                let e = &self.images.entries[i];
-                                (e.name.clone(), e.width, e.height)
-                            };
-                            let card = egui::vec2(card_w, card_w * 0.82 + 42.0);
-                            let (rect, resp) = ui.allocate_exact_size(card, Sense::click());
-                            ui.painter().rect_filled(rect, 8.0, p.bg_secondary);
-                            ui.painter().rect_stroke(
-                                rect,
-                                8.0,
-                                egui::Stroke::new(
-                                    1.0_f32,
-                                    if resp.hovered() {
-                                        p.border_strong
-                                    } else {
-                                        p.border
-                                    },
-                                ),
-                                egui::StrokeKind::Inside,
-                            );
-                            let img = egui::Rect::from_min_size(
-                                rect.min + egui::vec2(4.0, 4.0),
-                                egui::vec2(card.x - 8.0, card.y - 46.0),
-                            );
-                            if let Some(t) = self.images.thumb_for(i, img.width() * 2.0) {
-                                painter_image_cover(ui, t, img, &name, &w, &h);
-                            } else {
-                                ui.painter().rect_filled(img, 5.0, p.bg_hover);
-                            }
-                            let label = egui::Rect::from_min_max(
-                                egui::pos2(rect.left() + 7.0, img.bottom() + 3.0),
-                                egui::pos2(rect.right() - 7.0, rect.bottom() - 3.0),
-                            );
-                            ui.painter().text(
-                                label.left_top(),
-                                egui::Align2::LEFT_TOP,
-                                truncate(&name, 24),
-                                egui::FontId::proportional(11.0),
-                                p.text,
-                            );
-                            let resp = resp.on_hover_text(if st.visual.tab == Tab::Model {
-                                "Clique: usar como referência no 3D · botão direito: mais ações"
-                            } else {
-                                "Clique: pôr nas referências · botão direito: mais ações"
-                            });
-                            if resp.clicked() && action.is_none() {
-                                action = Some((
-                                    i,
-                                    if st.visual.tab == Tab::Model {
-                                        "3D"
-                                    } else {
-                                        "ref"
-                                    },
-                                ));
-                            }
-                            resp.context_menu(|ui| {
-                                if kit::menu_item(ui, icons::IMAGE, "pôr nas referências", p) {
-                                    action = Some((i, "ref"));
-                                    ui.close();
-                                }
-                                if kit::menu_item(ui, icons::LAYERS, "colocar no quadro", p) {
-                                    action = Some((i, "quadro"));
-                                    ui.close();
-                                }
-                                if kit::menu_item(ui, icons::SHAPES, "referência no 3D", p) {
-                                    action = Some((i, "3D"));
-                                    ui.close();
-                                }
-                                if kit::menu_item(ui, icons::PALETTE, "textura do material 3D", p) {
-                                    action = Some((i, "textura"));
-                                    ui.close();
-                                }
-                                if kit::menu_item(ui, icons::FILTER, "abrir na retícula", p) {
-                                    action = Some((i, "retícula"));
-                                    ui.close();
+        ui.add_space(2.0);
+
+        let mut action: Option<crate::images_ui::ImageAction> = None;
+        let rest = ui.available_rect_before_wrap();
+        if rest.width() > 10.0 && rest.height() > 10.0 {
+            if self.images.mb.open && self.images.mb.board_open() {
+                // The board is an infinite canvas: it takes the whole area,
+                // its own islands float over it.
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                    self.images.moodboard_ui(ui, p);
+                });
+            } else if self.images.mb.open {
+                let inner = rest.shrink2(egui::vec2(16.0, 10.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    self.images.moodboard_ui(ui, p);
+                });
+            } else {
+                let show_side = self.images.panels[0] && rest.width() >= 700.0;
+                let side_w = (rest.width() * 0.26).clamp(190.0, 232.0);
+                let side_rect =
+                    egui::Rect::from_min_max(rest.min, egui::pos2(rest.min.x + side_w, rest.max.y));
+                let center_rect = if show_side {
+                    egui::Rect::from_min_max(
+                        egui::pos2(side_rect.max.x + 12.0, rest.min.y + 10.0),
+                        egui::pos2(rest.max.x - 12.0, rest.max.y - 8.0),
+                    )
+                } else {
+                    rest.shrink2(egui::vec2(14.0, 10.0))
+                };
+                if show_side {
+                    ui.painter().rect_filled(side_rect, 0.0, p.bg_secondary);
+                    ui.painter().vline(
+                        side_rect.max.x + 0.5,
+                        side_rect.y_range(),
+                        egui::Stroke::new(1.0_f32, p.border),
+                    );
+                    let inner = side_rect.shrink2(egui::vec2(10.0, 8.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("references-side")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if let Some(a) = self.images.collections_ui(ui, p) {
+                                    action = Some(a);
                                 }
                             });
+                    });
+                }
+                if let Some(v) = self.vault.as_ref() {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(center_rect), |ui| {
+                        if let Some(a) = self.images.center_ui(ui, p, v) {
+                            action = Some(a);
                         }
                     });
-                    ui.add_space(8.0);
-                }
-            });
-        if let Some((i, what)) = action {
-            let e = self.images.entries[i].clone();
-            st.visual.last_material = Some(e.key.clone());
-            let path = PathBuf::from(&e.abs);
-            match what {
-                "ref" => self.material_to_paint(st, &path, false),
-                "quadro" => self.material_to_paint(st, &path, true),
-                "3D" => match st.model.set_reference(&ctx, &path) {
-                    Ok(()) => {
-                        st.visual.tab = Tab::Model;
-                        st.toast = Some(format!("referência no 3D: {}", e.name));
-                    }
-                    Err(err) => st.toast = Some(err),
-                },
-                "textura" => {
-                    st.model.use_texture(&path);
-                    st.visual.tab = Tab::Model;
-                }
-                _ => {
-                    st.visual.tool = Some(Tool::Print);
-                    st.visual.print.open(&e.key);
                 }
             }
         }
-        self.images.poll(&ctx);
+        self.images.pinterest_ui(&ctx, p);
+        if let Some((keys, use_)) = self.images.send_to_storyboard.take() {
+            action = Some(crate::images_ui::ImageAction::ToStoryboard(keys, use_));
+        }
+        if let Some(n) = self.images.notice.take() {
+            st.toast = Some(n);
+        }
+        if let Some(a) = action {
+            self.references_action(st, a);
+        }
     }
 
-    fn material_to_paint(&mut self, st: &mut Studio, path: &Path, place: bool) {
-        if let Some(b) = st.visual.board.as_mut() {
-            b.add_reference_paths(&[path.to_path_buf()]);
-            if place {
-                b.place_current_reference();
-            }
-            st.toast = Some(
-                if place {
-                    "imagem colocada no quadro"
-                } else {
-                    "imagem nas referências"
+    fn references_action(&mut self, st: &mut Studio, action: crate::images_ui::ImageAction) {
+        use crate::images_ui::ImageAction;
+        match action {
+            ImageAction::ToStoryboard(keys, use_) => self.keys_to_storyboard(st, &keys, use_),
+            ImageAction::Insert(keys) => {
+                self.insert_pictures(&keys);
+                if let Some(p) = self.active_path() {
+                    st.dock.open_note = Some(p);
                 }
-                .into(),
-            );
-            st.visual.tab = Tab::Paint;
-        } else {
-            st.toast = Some("abra um storyboard na pintura para receber a imagem".into());
+            }
+            ImageAction::NewNote(keys) => {
+                let folder = self
+                    .images
+                    .folder
+                    .clone()
+                    .filter(|f| !Path::new(f).is_absolute())
+                    .unwrap_or_default();
+                self.new_note(&folder);
+                self.ask = None;
+                self.insert_pictures(&keys);
+                if let Some(p) = self.active_path() {
+                    st.dock.open_note = Some(p);
+                }
+            }
+            ImageAction::OpenNote(n) => st.dock.open_note = Some(n),
+            ImageAction::MoveTo(keys, folder) => self.move_pictures(keys, &folder),
+            ImageAction::CollectionNote(folder) => {
+                let name = folder.rsplit('/').next().unwrap_or(&folder);
+                let path = format!("{folder}/{name}.md");
+                if let Some(v) = &self.vault {
+                    if !v.abs(&path).exists() {
+                        if let Err(e) = v.write(&path, &format!("# {name}\n\n")) {
+                            self.toast(format!("Não foi possível criar a nota: {e}"));
+                            return;
+                        }
+                        self.vault.as_mut().unwrap().rescan();
+                    }
+                }
+                st.dock.open_note = Some(path);
+            }
+            ImageAction::TogglePanel(left) => {
+                let i = if left { 0 } else { 1 };
+                self.images.panels[i] = !self.images.panels[i];
+            }
+            ImageAction::SendToJournal(keys) => {
+                if self.journal.book.is_some() {
+                    self.journal.pending_pictures.extend(keys);
+                    self.images_mode = false;
+                    self.journal_mode = true;
+                    self.tracker_mode = false;
+                } else {
+                    st.toast = Some("Abra um caderno no Journal para mandar imagens a ele.".into());
+                }
+            }
+            ImageAction::Print(key) => {
+                st.visual.tool = Some(Tool::Print);
+                st.visual.print.open(&key);
+            }
         }
+    }
+
+    /// Opens the Visual Studio in references mode, even when another studio
+    /// or no studio is open.
+    pub(crate) fn enter_visual_references(&mut self) {
+        self.enter_studio_kind(crate::studios::Kind::Visual);
+        if let Some(st) = self.studio.as_mut() {
+            st.visual.tab = Tab::References;
+            st.visual.tool = None;
+        }
+    }
+
+    /// Sends pictures to the storyboard open in the Visual Studio, entering
+    /// references if it is not open yet.
+    pub(crate) fn send_keys_to_storyboard(
+        &mut self,
+        keys: Vec<String>,
+        use_: crate::images_ui::BoardUse,
+    ) {
+        if !self
+            .studio
+            .as_ref()
+            .is_some_and(|s| s.kind == crate::studios::Kind::Visual)
+        {
+            self.enter_studio_kind(crate::studios::Kind::Visual);
+        }
+        if let Some(mut st) = self.studio.take() {
+            self.keys_to_storyboard(&mut st, &keys, use_);
+            self.studio = Some(st);
+        }
+    }
+
+    fn keys_to_storyboard(
+        &mut self,
+        st: &mut Studio,
+        keys: &[String],
+        use_: crate::images_ui::BoardUse,
+    ) {
+        use crate::images_ui::BoardUse;
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+            return;
+        };
+        let paths: Vec<PathBuf> = keys
+            .iter()
+            .map(|k| {
+                let p = Path::new(k);
+                if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    root.join(k)
+                }
+            })
+            .collect();
+        let Some(b) = st.visual.board.as_mut() else {
+            st.toast = Some("abra um storyboard na pintura para receber a imagem".into());
+            return;
+        };
+        let before = b.refs_count();
+        b.add_reference_paths(&paths);
+        let added = b.refs_count().saturating_sub(before);
+        if added == 0 {
+            let msg = b
+                .error
+                .take()
+                .unwrap_or_else(|| "Nenhuma imagem válida para enviar ao storyboard.".into());
+            st.toast = Some(msg);
+            return;
+        }
+        let _ = b.error.take();
+        match use_ {
+            BoardUse::Reference => {}
+            BoardUse::Place => b.place_current_reference(),
+            BoardUse::Trace => b.place_current_reference_trace(),
+        }
+        let msg = match use_ {
+            BoardUse::Reference => format!(
+                "{added} {} nas referências do storyboard",
+                if added == 1 { "imagem" } else { "imagens" }
+            ),
+            BoardUse::Place => "imagem colocada no quadro".into(),
+            BoardUse::Trace => "imagem decalcada no quadro".into(),
+        };
+        st.toast = Some(msg);
+        st.visual.tab = Tab::Paint;
     }
 
     // ── lace as a tool ───────────────────────────────────────────────────
@@ -798,40 +869,114 @@ impl App {
     }
 }
 
-fn truncate(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        let t: String = s.chars().take(n.saturating_sub(1)).collect();
-        format!("{t}…")
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::images_ui::{BoardUse, ImagesState};
 
-/// Draw a picture filling `rect`, cropped to its aspect (the library's mosaic
-/// uses the same trick). `w` and `h` come from the index so even a picture
-/// without a loaded preview keeps its proportions.
-fn painter_image_cover(
-    ui: &egui::Ui,
-    tex: egui::TextureId,
-    rect: egui::Rect,
-    _name: &str,
-    w: &u32,
-    h: &u32,
-) {
-    let aspect = if *h > 0 { *w as f32 / *h as f32 } else { 1.0 };
-    let target = rect.width() / rect.height().max(1.0);
-    let uv = if aspect > target {
-        let k = target / aspect;
-        egui::Rect::from_min_max(
-            egui::pos2((1.0 - k) * 0.5, 0.0),
-            egui::pos2(1.0 - (1.0 - k) * 0.5, 1.0),
-        )
-    } else {
-        let k = aspect / target;
-        egui::Rect::from_min_max(
-            egui::pos2(0.0, (1.0 - k) * 0.5),
-            egui::pos2(1.0, 1.0 - (1.0 - k) * 0.5),
-        )
-    };
-    ui.painter().image(tex, rect, uv, Color32::WHITE);
+    fn pass(app: &mut App, ctx: &egui::Context, size: egui::Vec2, t: &mut f64) {
+        *t += 0.05;
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let _ = crate::testutil::run_pass(
+            ctx,
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                time: Some(*t),
+                ..Default::default()
+            },
+            |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()),
+        );
+    }
+
+    #[test]
+    fn visual_references_renders_library_and_moodboard_and_sends_to_storyboard() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("img")).unwrap();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([30, 120, 200, 255]))
+            .save(root.join("img/a.png"))
+            .unwrap();
+        ImagesState::save_settings(
+            &root,
+            serde_json::json!({ "shared": "", "show_vault": true }),
+        );
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
+        app.sc = Some(crate::sc::Sc::load(&techne_core::vault::config_dir(&root)));
+        app.enter_studio_kind(crate::studios::Kind::Visual);
+        {
+            let st = app.studio.as_mut().unwrap();
+            st.visual
+                .create(&root, "Storyboard.storyboard", "animatic")
+                .unwrap();
+            st.visual.tab = Tab::References;
+        }
+        let mut t = 1.0;
+        let mut seen = false;
+        for _ in 0..150 {
+            pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+            if app.images.entries.len() == 1 {
+                seen = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(seen, "the vault picture is indexed in references");
+        assert!(
+            !app.images_mode,
+            "references lives inside the Visual Studio"
+        );
+        assert!(app
+            .studio
+            .as_ref()
+            .is_some_and(|s| s.visual.tab == Tab::References));
+        // the library renders at the two supported test sizes.
+        pass(&mut app, &ctx, egui::vec2(900.0, 600.0), &mut t);
+        pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+        // one click opens a moodboard and the board canvas draws over the studio.
+        app.images.new_moodboard();
+        assert!(app.images.mb.board_open());
+        pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+        pass(&mut app, &ctx, egui::vec2(900.0, 600.0), &mut t);
+        // sending from the library/moodboard to the storyboard keeps the
+        // board open, adds the reference and switches to paint.
+        app.send_keys_to_storyboard(vec!["img/a.png".into()], BoardUse::Reference);
+        let st = app.studio.as_ref().expect("studio still open");
+        assert_eq!(st.visual.tab, Tab::Paint);
+        assert_eq!(st.visual.board.as_ref().unwrap().refs_count(), 1);
+        // and the paint studio renders full-bleed with floating widgets.
+        pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+        pass(&mut app, &ctx, egui::vec2(900.0, 600.0), &mut t);
+    }
+
+    #[test]
+    fn references_library_with_no_storyboard_still_renders_empty_state() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        ImagesState::save_settings(
+            &root,
+            serde_json::json!({ "shared": "", "show_vault": true }),
+        );
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
+        app.sc = Some(crate::sc::Sc::load(&techne_core::vault::config_dir(&root)));
+        app.enter_visual_references();
+        let mut t = 1.0;
+        for _ in 0..4 {
+            pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+        }
+        assert!(app
+            .studio
+            .as_ref()
+            .is_some_and(|s| s.visual.tab == Tab::References));
+        assert!(!app.images_mode);
+        app.images.new_moodboard();
+        pass(&mut app, &ctx, egui::vec2(1280.0, 800.0), &mut t);
+        assert!(app.images.mb.board_open());
+    }
 }

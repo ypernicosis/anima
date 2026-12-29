@@ -7,6 +7,7 @@
 
 mod align;
 mod app;
+mod film_mode;
 mod find;
 mod clipboard;
 mod commands;

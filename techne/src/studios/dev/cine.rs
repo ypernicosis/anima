@@ -1,14 +1,17 @@
-//! Modo **motor** do estúdio dev: a cidade cinemática (crate `cinematica`).
+//! Ferramenta de **construção de cidade/cenários** da techne engine (crate `cinematica`,
+//! originado da skill cinematic-blender-shots — o objetivo é gerar mapas e cenários para jogos).
 //!
-//! O projeto é um documento `.tcena` (JSON): `shot` (câmera, sol, céu), `look`
+//! O projeto é um documento `.tcidade` (JSON `techne.tcidade`; arquivos antigos
+//! `.tcena` com `format: "techne.tcena"` ainda são lidos e migram ao salvar):
+//! `shot` (câmera, sol, céu), `look`
 //! (névoa + grau) e `scene` (geradores `cidade`/`quarteirao` + modelos `.tmodel`
-//! vindos do modo modelagem do visual). As abas seguem o desenho do estúdio:
-//! cena, câmera & luz, look, texturas, render, exportar.
+//! vindos do modo modelagem do visual). As ferramentas seguem o desenho do estúdio:
+//! cena, câmera & luz, atmosfera, texturas, cycles, mantaflow, exportar.
 //!
 //! Nada aqui bloqueia a interface: os 15 mapas procedurais e o render rodam em
 //! threads de fundo e chegam por `mpsc`; a construção da cena (rápida) é
 //! síncrona. Os arquivos do cofre ficam em:
-//! - `Dev/cenas/<slug>.tcena` — o projeto (e `modelos/` ao lado, com os `.tmodel` importados)
+//! - `Dev/cenas/<slug>.tcidade` — o projeto de cidade/cenário (e `modelos/` ao lado, com os `.tmodel` importados)
 //! - `Dev/cenas/texturas/` — os 15 mapas em PNG 16-bit
 //! - `Dev/cenas/saidas/` — os PNGs do render
 //! - `Modelos/<slug>.tmodel` e `Modelos/<slug>.obj` (+ `.mtl`) — as exportações
@@ -95,7 +98,7 @@ impl CineTab {
 const TABS: [(&str, &str); 7] = [
     ("", "cena"),
     ("", "câmera & luz"),
-    ("", "look"),
+    ("", "atmosfera"),
     ("", "texturas"),
     ("", "cycles"),
     ("", "mantaflow"),
@@ -1256,6 +1259,32 @@ fn list_ext(dir: &Path, ext: &str, depth: usize) -> Vec<PathBuf> {
     out
 }
 
+/// Um `.tcena` antigo só é listado como projeto de cidade/cenário se o conteúdo disser
+/// `techne.tcena` (ou tiver o formato antigo sem `format`); `.tcena` do motor
+/// (`anima.cena`) e cenas nativas em texto ficam de fora.
+fn is_legacy_film_file(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    match v.get("format").and_then(|x| x.as_str()) {
+        Some("techne.tcena") => true,
+        Some(_) => false,
+        None => v.get("shot").is_some() && v.get("scene").is_some(),
+    }
+}
+
+fn list_film_projects(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut out = list_ext(dir, cinematica::EXT, depth);
+    let legacy = list_ext(dir, cinematica::EXT_LEGACY, depth);
+    out.extend(legacy.into_iter().filter(|p| is_legacy_film_file(p)));
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn f2u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
@@ -1410,9 +1439,9 @@ impl CineState {
     }
 
     fn refresh_files(&mut self, root: &Path) {
-        self.files = list_ext(&cenas_dir(root), "tcena", 2);
+        self.files = list_film_projects(&cenas_dir(root), 2);
         self.examples = exemplos_dir()
-            .map(|d| list_ext(&d, "tcena", 1))
+            .map(|d| list_film_projects(&d, 1))
             .unwrap_or_default();
         self.kit_presets = kit_presets_dir()
             .map(|d| list_kit_presets(&d))
@@ -1722,14 +1751,14 @@ impl CineState {
                 }
             }
         }
-        let name = format!("{}.tcena", self.slug());
+        let name = format!("{}.tcidade", self.slug());
         let mut out = rfd::FileDialog::new()
-            .add_filter("cena cinemática (.tcena)", &["tcena"])
+            .add_filter("projeto de cidade/cenário (.tcidade)", &["tcidade"])
             .set_directory(&dir)
             .set_file_name(&name)
             .save_file()?;
         if out.extension().is_none() {
-            out.set_extension("tcena");
+            out.set_extension("tcidade");
         }
         Some(out)
     }
@@ -1748,9 +1777,20 @@ impl CineState {
         }
     }
 
-    /// Grava o `.tcena`; se mudou de pasta, leva junto os `.tmodel` de `modelos/`
-    /// para que os caminhos relativos continuem resolvendo.
+    /// Grava o `.tcidade`; se veio de um arquivo antigo `.tcena`, migra o
+    /// destino para `.tcidade` sem apagar o antigo (a extensão `.tcena` é
+    /// exclusiva das cenas da engine 3D). Se mudou de pasta, leva junto os
+    /// `.tmodel` de `modelos/` para que os caminhos relativos continuem resolvendo.
     fn save_to(&mut self, root: &Path, path: PathBuf) -> bool {
+        let path = if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tcena"))
+        {
+            path.with_extension("tcidade")
+        } else {
+            path
+        };
         let old_dir = self.project_dir(root);
         let new_dir = path
             .parent()
@@ -2163,7 +2203,7 @@ impl CineState {
     }
 
     /// Exporta `shot.json` + `look.json` do projeto em memória para `dir`
-    /// (funciona mesmo sem o `.tcena` estar salvo).
+    /// (funciona mesmo sem o `.tcidade` estar salvo).
     fn export_kit_to(&mut self, root: &Path, dir: &Path) -> bool {
         match self.project.save_kit(dir) {
             Ok((shot, look)) => {
@@ -3377,7 +3417,7 @@ impl CineState {
                         kit::eyebrow(ui, "exemplos do kit", p);
                         if self.examples.is_empty() {
                             ui.label(
-                                RichText::new("nenhum .tcena de exemplo encontrado")
+                                RichText::new("nenhum .tcidade de exemplo encontrado")
                                     .size(11.0)
                                     .color(p.faint),
                             );
@@ -3481,7 +3521,10 @@ impl CineState {
                 .map(Path::to_path_buf)
                 .unwrap_or(dir);
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("cena cinemática (.tcena)", &["tcena"])
+                .add_filter(
+                    "projeto de cidade/cenário (.tcidade; .tcena antigo)",
+                    &["tcidade", "tcena"],
+                )
                 .set_directory(start)
                 .pick_file()
             {
@@ -5172,7 +5215,7 @@ impl CineState {
                     ui.add_space(4.0);
                     let g = &mut look.grade;
                     ui.horizontal(|ui| {
-                        chrome::panel_head(ui, Some(icons::CONTRAST), "grau de filme", p);
+                        chrome::panel_head(ui, Some(icons::CONTRAST), "grau de imagem", p);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if kit::quiet(ui, Some(icons::ROTATE_CCW), "padrão", p).clicked() {
                                 *g = Grade::default();
@@ -5430,11 +5473,11 @@ impl CineState {
                         ui.checkbox(&mut self.opt_denoise, "denoise nativo (à-trous)");
                         ui.checkbox(&mut self.opt_agx, "view transform AgX (Blender)");
                         ui.add_enabled_ui(!self.opt_agx, |ui| {
-                            ui.checkbox(&mut self.opt_grade, "grau de filme");
+                            ui.checkbox(&mut self.opt_grade, "grau de imagem");
                         });
                         if self.opt_agx {
                             ui.label(
-                                RichText::new("AgX substitui o grau de filme; a névoa continua antes do view transform.")
+                                RichText::new("AgX substitui o grau de imagem; a névoa continua antes do view transform.")
                                     .size(9.5)
                                     .color(p.faint),
                             );
@@ -6160,7 +6203,7 @@ impl CineState {
                                 .color(p.muted),
                         );
                     } else {
-                        ui.label(RichText::new(format!("projeto ainda não salvo — «salvar» grava em Dev/cenas/{}.tcena.", slug_s)).size(10.5).color(p.muted));
+                        ui.label(RichText::new(format!("projeto ainda não salvo — «salvar» grava em Dev/cenas/{}.tcidade.", slug_s)).size(10.5).color(p.muted));
                     }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -6174,7 +6217,7 @@ impl CineState {
                             send_work = true;
                         }
                     });
-                    ui.label(RichText::new("o .tcena fica em Dev/cenas/; PNGs em Dev/cenas/saidas/ e mapas em Dev/cenas/texturas/ (mídia do cofre, visível no cinema e no visual); .tmodel e .obj em Modelos/ (modelagem e jogo). «enviar para obra» leva o .tcena para a obra aberta no hub.").size(9.5).color(p.faint));
+                    ui.label(RichText::new("o .tcidade fica em Dev/cenas/ (arquivos antigos .tcena de cidade ainda abrem e migram ao salvar); PNGs em Dev/cenas/saidas/ e mapas em Dev/cenas/texturas/ (mídia do cofre, visível nos estúdios); .tmodel e .obj em Modelos/ (modelagem e jogo). «enviar para obra» leva o .tcidade para a obra aberta no hub.").size(9.5).color(p.faint));
                 });
                 ui.add_space(8.0);
             });
@@ -6212,7 +6255,7 @@ impl CineState {
                     Ok(rel) => {
                         let rel = rel.to_string_lossy().replace('\\', "/");
                         let title = if self.project.name.trim().is_empty() {
-                            "cidade cinemática".to_string()
+                            "construção de cidade".to_string()
                         } else {
                             self.project.name.clone()
                         };
@@ -6220,11 +6263,11 @@ impl CineState {
                             techne_core::techne::Studio::Dev,
                             rel,
                             title,
-                            "cidade cinemática",
+                            "construção de cidade",
                         )));
                     }
                     Err(_) => {
-                        self.status = "salve o .tcena dentro do cofre para enviar à obra.".into();
+                        self.status = "salve o .tcidade dentro do cofre para enviar à obra.".into();
                     }
                 }
             }
@@ -6531,18 +6574,47 @@ mod tests {
     }
 
     #[test]
-    fn o_modo_salva_e_reabre_o_tcena_no_cofre() {
+    fn o_modo_salva_e_reabre_o_tcidade_no_cofre() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
         let mut s = CineState::default();
-        assert!(s.save_to(root, cenas_dir(root).join("quarteirao-do-cais.tcena")));
+        assert!(s.save_to(root, cenas_dir(root).join("quarteirao-do-cais.tcidade")));
         assert!(!s.dirty);
-        assert!(root.join("Dev/cenas/quarteirao-do-cais.tcena").is_file());
+        assert!(root.join("Dev/cenas/quarteirao-do-cais.tcidade").is_file());
         let mut back = CineState::default();
-        back.load_from(root, root.join("Dev/cenas/quarteirao-do-cais.tcena"));
+        back.load_from(root, root.join("Dev/cenas/quarteirao-do-cais.tcidade"));
         assert_eq!(back.project.scene.objects.len(), 1);
         assert_eq!(back.project.name, "quarteirão do cais");
         assert_eq!(back.project.format, cinematica::FORMAT);
+    }
+
+    #[test]
+    fn cidade_legada_tcena_abre_e_salva_migrando_para_tcidade() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let cenas = cenas_dir(root);
+        std::fs::create_dir_all(&cenas).unwrap();
+        let legacy = cenas.join("cidade-antiga.tcena");
+        let mut proj = starter_project();
+        proj.format = cinematica::FORMAT_LEGACY.into();
+        proj.name = "cidade antiga".into();
+        std::fs::write(&legacy, serde_json::to_string_pretty(&proj).unwrap()).unwrap();
+
+        let mut s = CineState::default();
+        s.init = true;
+        s.load_from(root, legacy.clone());
+        assert_eq!(s.project.name, "cidade antiga");
+        assert_eq!(s.project.format, cinematica::FORMAT);
+        // salvar no mesmo caminho antigo migra para .tcidade sem apagar o antigo
+        s.project.name = "cidade migrada".into();
+        assert!(s.save_to(root, legacy.clone()));
+        let migrated = cenas.join("cidade-antiga.tcidade");
+        assert!(migrated.is_file());
+        assert!(legacy.is_file(), "o arquivo antigo é preservado");
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&migrated).unwrap()).unwrap();
+        assert_eq!(raw["format"], cinematica::FORMAT);
+        assert_eq!(raw["name"], "cidade migrada");
     }
 
     #[test]
@@ -6589,7 +6661,7 @@ mod tests {
         assert!(root.join("Dev/cenas/modelos/torre.tmodel").is_file());
         assert!(s.dirty);
         // salvar em outra pasta leva os modelos junto
-        let other = root.join("Dev/cenas/copia/cidade.tcena");
+        let other = root.join("Dev/cenas/copia/cidade.tcidade");
         assert!(s.save_to(root, other));
         assert!(root.join("Dev/cenas/copia/modelos/torre.tmodel").is_file());
     }

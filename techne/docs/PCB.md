@@ -616,7 +616,7 @@ cabelo; barra de status ensina) e acrescenta seis regras do Techne EDA:
 
 ```text
 dev studio
-├─ engine   (jogo 3d · cidade cinemática)
+├─ engine   (jogo 3d · construção de cidade/cenários)
 ├─ ide
 └─ techne eda
    ├─ barra do projeto:   placa · 100×80 mm · salvo 14:32   [esquema|placa|montagem]      [biblioteca B] [✓ 0 e · 1 a] [fabricar…]
@@ -1006,7 +1006,8 @@ depois:  ✓ exportado · 11 arquivos · 0 erros        [abrir pasta] [revelar]
   `Dev/montagem.json`. o HTML/CSS/JS é inline; nomes/valores são escapados.
 - **visualizador Gerber** (`arquivo › visualizador Gerber…`, `⌘K ›
   visualizador Gerber` ou `ver Gerbers` depois de exportar): abre uma janela
-  sobre o palco com as cinco camadas Gerber e `furos.drl` do pacote em
+  sobre o palco com as sete camadas Gerber (F.Cu, B.Cu, F.Mask, B.Mask,
+  F.SilkS, B.SilkS, Edge.Cuts) e `furos.drl` do pacote em
   `Dev/fabricacao/<slug>/`; chips ligam/desligam camada e furos, arraste faz
   pan, roda faz zoom (a 1:1 no enquadramento inicial), `Esc` fecha e
   `recarregar do disco` relê os arquivos. abaixo do desenho, a **conferência
@@ -1661,7 +1662,7 @@ validação visual: o app foi aberto com `ATELIET_SCREENSHOT` em 1440×900
 anteriores estão em `techne/docs/screenshots/dev-esquema.png` e
 `dev-placa.png`, e nesta continuação foram conferidas capturas do palco
 `montagem` em 3D (placa extrudada + caixas de pegada + lista 0/4) e do
-`visualizador Gerber` (cinco camadas + furos, conferência com veredito
+`visualizador Gerber` (sete camadas + furos, conferência com veredito
 `PROBLEMAS` num projeto demo sem trilhas: 7 flashes, 7/7 pads, 3 abertas).
 o canvas cobre o dock inferior do shell (pintura de fundo `p.bg` em `full`)
 para não deixar vazar os painéis de obras/notas por baixo.
@@ -1708,7 +1709,7 @@ desta entrega; o feature `assets` acima isola o rascunho alheio.
   RS-274X/X2 (FS/MO/AD de C/R/O/P, D01/D02/D03, G01/G02/G03 aproximado por
   reta com aviso, regiões G36/G37, `%TF.FileFunction`, `LPD/LPC`) e parser
   Excellon (M48, METRIC/INCH, TnCdiâmetro, X/Y absolutos). `load_fab_dir`
-  lê F_Cu/B_Cu/F_Mask/B_Mask/Edge_Cuts e `furos.drl`; `verify_dir` remonta
+  lê F_Cu/B_Cu/F_Mask/B_Mask/F_SilkS/B_SilkS/Edge_Cuts e `furos.drl`; `verify_dir` remonta
   união-busca de flashes+tracos (contato círculo/retângulo com tolerância
   0,02 mm), liga pads (SMD pelo lado da pegada, PTH/NPTH nas duas camadas),
   liga vias entre camadas, marca pads sem flash, redes abertas (ilhas
@@ -1915,6 +1916,68 @@ desta entrega; o feature `assets` acima isola o rascunho alheio.
   pad, com undo), busca em `verificação` (`check_query`), aviso `furo-furo`
   nos logs, `⌥C` abre verificação, `Enter`/`Esc` em formulários simples e
   validação inline de dimensões em `novo projeto`.
+
+### 7.12 UI/UX — rodada PCB_UX (2026-12-29)
+
+Implementação das fatias P0 do estudo `PCB_UX.md` (e alguns itens P1 de baixo
+risco), preservando os três palcos, o inspetor de quatro abas, os drawers e
+os arquivos de `Dev/`:
+
+- **teclado**: dispatcher global puro (`pcb_key_action`) + `Esc` em dois
+  estágios (`pcb_esc_action`: gesto → ferramenta/arma → seleção → achado →
+  simulação → biblioteca). Esc cancela rota/fio restaurando o snapshot,
+  desarma ferramenta, limpa seleção e só então fecha drawer; texto focado,
+  popup e IME bloqueiam atalhos; `E` foca o inspetor, `⌘\` recolhe/expande,
+  `⌥C` alterna verificação; atalhos `W/L/A/X/V/R/PgUp/PgDn/Del/F/⌘K` mantidos.
+- **placa**: arrastar vazio/via não move pegada selecionada; arrastar pad
+  move a pegada (Alt+arrasto edita o pad); `Del` em pad não apaga pad nem
+  pegada; candidato alterna no mesmo ponto (pad→via→trilha→pegada); hit-test
+  de pad é retângulo girado com tolerância em pixels e `fp_at` usa o bbox dos
+  cantos girados; marquee básico (arrastar vazio seleciona pegadas: esq→dir
+  contém, dir→esq toca; Del apaga a seleção múltipla sem tocar pads); grade
+  visual/snap/status em 1,25 mm (Shift 0,25 mm); rota
+  faz snap a pad/via/extremidade de trilha com alvo visual; `F.SilkS`/`B.SilkS`
+  separados de `referências` e camadas respeitadas em placa, montagem, bancada
+  e 3D.
+- **esquema**: ímã de pino com raio de 8 px e feedback (anel + `R1.2`) para
+  fio/rótulo/colocação, priorizando pino sobre a grade 2,5 mm; Shift desliga o
+  ímã; arrasto de componente/rótulo em 2,5 mm (Shift 1,25); hit-test em
+  pixels; fios alcançam pinos ±6 mm (`fonte`/`transistor`) e a netlist une.
+- **folhas/feedback**: `sheet_rect` responsivo (margem 16 px, 640×400 cabe com
+  rolagem via `vscroll`), slot `sheet_msg` inline em fabricação/importação/
+  novo projeto/histórico/biblioteca; `apply_import` mantém a folha aberta se
+  o backup falhar; textos de fabricação/Gerber listam as 7 camadas e 14
+  arquivos (F.SilkS/B.SilkS); contraste do editor de peça e “colocando…”
+  corrigidos.
+- **fabricação**: `fabricar…` é a única folha; o ZIP opcional
+  (`techne_eda_fab`) foi movido da prévia para “ZIP para fabricante…” na mesma
+  folha; `board_health` é fonte única para topo/resumo/pré-voo; pré-voo usa a
+  contagem da regra `conexoes_abertas` (severidade/exclusão coerentes), mostra
+  airwires separados, avisa relatório desatualizado e testa pads contra o
+  contorno poligonal real; Gerber mostra aviso de pacote desatualizado e
+  estado vazio com CTA “abrir fabricação…”.
+- **dados/undo**: `PcbSnap`/`HistoryDoc` incluem a biblioteca custom; importar
+  `.kicad_mod/.kicad_sym` e salvar no editor entram no undo; `has_unsaved_work`
+  inclui PCB/edit; “descartar” recarrega PCB do disco; preferências gravam com
+  debounce (release/blur/450 ms) e `pcb_save_now` pula arquivos inalterados;
+  marcar soldado/reiniciar montagem entram no undo.
+- **paleta**: ranking puro `palette_items` com `exato > prefixo > substring >
+  subsequência` (sem acento/caixa), sem truncar antes de ordenar, calculado
+  uma vez por quadro, fecha com clique fora; `board_drc::rule_label` duplicado
+  removido (fonte única em `checks::rule_label`); `/` documentado como alias
+  de comando.
+- **P1 parcial**: inspetor redimensionável (260–420 px, persistido) e
+  recolhível; cartões da biblioteca com nome acessível, anel de foco, Enter e
+  selo `minha`; biblioteca mostra resultado da importação inline; simulação
+  cacheia `derive_circuit` por revisão e o gráfico ganhou legenda; montagem
+  clica no canvas (2D) e respeita camadas; visualizador Gerber responsivo.
+- **limitações honestas**: DRC continua O(n²) síncrono no debounce (sem
+  índice espacial/incremental); ratsnest e métricas de redes têm cache por
+  `pcb_rev`, mas não há revisão incremental item a item; o marquee básico
+  seleciona pegadas, mas Shift+clique, nudge, arrasto em grupo e rotação de
+  seleção múltipla ficam para a P1.3; watcher externo ainda cobre só
+  esquema/placa/regras; ZIP `techne_eda_fab` não roda o pré-voo do pacote do
+  projeto; `manifest.json` mantém timestamp.
 
 ### 7.11 UI/UX — Techne EDA (revisão aplicada)
 

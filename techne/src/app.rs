@@ -1918,8 +1918,16 @@ impl eframe::App for App {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        // the same for a moodboard (studio and focus looks)
-        if self.images_mode && self.images.mb.open && self.images.mb.board_open() {
+        // the same for a moodboard (references studio and focus looks)
+        let moodboard_here = self.images.mb.open
+            && self.images.mb.board_open()
+            && (self.images_mode
+                || self.images.references
+                    && self.studio.as_ref().is_some_and(|s| {
+                        s.kind == crate::studios::Kind::Visual
+                            && s.visual.tab == crate::studios::visual::Tab::References
+                    }));
+        if moodboard_here {
             raw.events.retain(|e| match e {
                 egui::Event::Key { key: egui::Key::Tab, pressed, modifiers, .. } if !modifiers.any() => {
                     if *pressed {
@@ -1930,6 +1938,25 @@ impl eframe::App for App {
                 _ => true,
             });
             return;
+        }
+        // Tab in the studio's paint board toggles its focus mode too.
+        if let Some(st) = self.studio.as_mut() {
+            if st.kind == crate::studios::Kind::Visual
+                && st.visual.tab == crate::studios::visual::Tab::Paint
+            {
+                if let Some(b) = st.visual.board.as_mut() {
+                    raw.events.retain(|e| match e {
+                        egui::Event::Key { key: egui::Key::Tab, pressed, modifiers, .. } => {
+                            if *pressed {
+                                b.tab_pressed = Some(modifiers.shift);
+                            }
+                            false
+                        }
+                        _ => true,
+                    });
+                    return;
+                }
+            }
         }
         let Some(b) = self.tabs.get_mut(self.active).and_then(|t| t.board.as_mut()) else { return };
         raw.events.retain(|e| match e {
@@ -2149,6 +2176,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.images.flush_moodboards();
         if let (Some(st), Some(root)) = (self.studio.as_mut(), self.vault.as_ref().map(|v| v.root.clone())) {
             st.save(&root);
             // The live undo stacks die with the process; the journal on disk
@@ -2196,7 +2224,9 @@ impl App {
                 st.save(&root);
             }
         }
+        self.images.flush_moodboards();
         self.studio = None;
+        self.images.references = false;
     }
 
     /// Abre a casa dos estúdios. Sem `kind`, abre o hub.
@@ -2239,10 +2269,14 @@ impl App {
                 }
             }
         }
+        if kind != crate::studios::Kind::Visual {
+            self.images.flush_moodboards();
+        }
         if kind == crate::studios::Kind::Visual {
             // the studio is the vault's own library, always
             self.images.show_vault = true;
         }
+        self.images.references = false;
         self.images_mode = false;
         self.journal_mode = false;
         self.tracker_mode = false;
@@ -2332,6 +2366,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         let p = self.palette;
+        self.images.references = false;
         let mut moves: Option<(Vec<String>, String)> = None;
         let mut dropped: Vec<String> = Vec::new();
         let mut drop_line: Option<usize> = None;
@@ -2342,6 +2377,7 @@ impl App {
             let root = v.root.clone();
             self.images.open(&root, ctx);
         }
+        self.images.pinterest_ui(ctx, p);
         let mut collections_shown = self.images.panels[0] && !(self.video.docked() && ctx.input(|i| i.viewport_rect()).width() < 960.0);
         let collections_wanted = collections_shown;
         egui::Panel::left("collections").resizable(true).show_separator_line(false).default_size(248.0).frame(egui::Frame::new().fill(if p.wallpaper { egui::Color32::TRANSPARENT } else { p.bg_secondary }).inner_margin(egui::Margin { left: 10, right: 10, top: 12, bottom: 10 })).show_collapsible(ui, &mut collections_shown, |ui| {
@@ -2472,6 +2508,10 @@ impl App {
                     st.visual.print.open(&key);
                 }
             }
+            Some(crate::images_ui::ImageAction::ToStoryboard(keys, use_)) => {
+                self.enter_visual_references();
+                self.send_keys_to_storyboard(keys, use_);
+            }
             Some(crate::images_ui::ImageAction::TogglePanel(left)) => {
                 let i = if left { 0 } else { 1 };
                 self.images.panels[i] = !self.images.panels[i];
@@ -2562,10 +2602,21 @@ impl App {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() && self.video.captures_drop(ctx) { return; }
         let board = self.tabs.get(self.active).is_some_and(|t| t.board.is_some());
+        // The Visual studio's paint board receives dropped pictures as
+        // references, like a storyboard tab does.
+        let studio_board = self.studio.as_ref().is_some_and(|s| {
+            s.kind == crate::studios::Kind::Visual
+                && s.visual.tab == crate::studios::visual::Tab::Paint
+                && s.visual.board.is_some()
+        });
         // in the Journal, the note behind it is not where things go
         let note = !self.journal_mode && !self.tracker_mode && self.tabs.get(self.active).is_some_and(|t| t.board.is_none() && t.quadro.is_none() && t.view.is_none() && t.path.to_lowercase().ends_with(".md"));
         if !dropped.is_empty() && !self.images_mode && !self.journal_mode && !self.tracker_mode {
-            if board {
+            if studio_board {
+                if let Some(b) = self.studio.as_mut().and_then(|s| s.visual.board.as_mut()) {
+                    b.add_reference_paths(&dropped);
+                }
+            } else if board {
                 if let Some(b) = self.tabs.get_mut(self.active).and_then(|t| t.board.as_mut()) {
                     b.add_reference_paths(&dropped);
                 }

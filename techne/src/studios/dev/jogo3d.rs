@@ -1,8 +1,11 @@
 //! Workspace **Jogo 3D** da área Engine do dev studio.
 //!
-//! O projeto é um `.tanima` (`anima.projeto`) com cenas `.tcena` (`anima.cena`)
-//! e materiais `.tmat` (`anima.material`), todos lidos e gravados pelo crate
-//! `motor`. A árvore de cena é por `parent`/`id`; o inspetor edita transform,
+//! O projeto é um `.tanima` (projeto nativo tipado `[tanima format=2]`), com
+//! cenas `.tcena` (`[tcena format=2]`, cenas tipadas com UID, nós, ExtResource/
+//! SubResource e instâncias), recursos `.trec`, materiais `.tmat` (alias legado
+//! de Material) e scripts `.tscript`/`.timport`, todos lidos e gravados pelo
+//! crate `motor` (JSON antigo abre e migra ao salvar). A árvore de cena é por
+//! `parent`/`id`; o inspetor edita transform,
 //! câmera, luz, colisão, corpo, primitiva, caminhos de asset e o material
 //! referenciado. O viewport usa `motor::render_preview` em CPU numa thread de
 //! fundo (640×360) e o play roda `motor::World` em passo fixo com
@@ -12,10 +15,11 @@
 //! `techne_core::engine`) foi acomodada como a segunda aba deste workspace:
 //! continua abrindo `.glb` e exportando MP4, sem ficar solta fora da Engine.
 //!
-//! As ações **Godot** ficam no menu `Godot…` da barra da cena e usam a crate
-//! `godot_ponte`: importar um projeto Godot 4 vira um projeto Anima novo no
-//! cofre (`Dev/godot/...`), e exportar escreve o projeto atual numa pasta
-//! Godot nova, sem sobrescrever a origem.
+//! As ações **Godot** ficam no menu `ponte Godot (opcional)` da barra da cena e
+//! usam a crate externa opcional `godot_ponte`: importar um projeto Godot 4
+//! vira um projeto Anima novo no cofre (`Dev/godot/...`), exportar escreve o
+//! projeto atual numa pasta Godot nova, sem sobrescrever a origem. A tipagem
+//! nativa da engine não depende de Godot nem de `godot_ponte`.
 
 use super::peel;
 use super::synth;
@@ -24,7 +28,11 @@ use crate::kit;
 use crate::studios::chrome;
 use crate::theme::Palette;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
-use godot_ponte::{assar_cena_godot, exportar_anima_de, importar_godot, ProjetoGodot};
+use godot_ponte::{
+    assar_cena_godot, encontrar_cena_por_res, exportar_anima_cena_de, exportar_anima_de,
+    importar_cena_isolada, importar_godot, localizar_raiz_godot, origem_do_projeto,
+    procurar_projeto_importado_com_cena, resolver_tscn, ProjetoGodot, Relatorio,
+};
 use motor::cena::{
     BodyDef, CameraDef, Cena, CollisionDef, CollisionShape, LightDef, Node, NodeKind, PrimitiveDef,
 };
@@ -447,6 +455,7 @@ impl Jogo3D {
         active_scene: String,
     ) -> Jogo3D {
         let selected = cena.nodes.first().map(|n| n.id.clone());
+        let godot_origem = godot_origem_do_projeto(&project);
         Jogo3D {
             project,
             cena,
@@ -474,7 +483,7 @@ impl Jogo3D {
             open_city_tool: false,
             show_tree: false,
             show_inspector: false,
-            godot_origem: None,
+            godot_origem,
             godot_bake_rx: None,
             scene_undo: Vec::new(),
             scene_redo: Vec::new(),
@@ -560,11 +569,9 @@ impl Jogo3D {
         let motor = std::mem::take(&mut self.motor);
         let peel = std::mem::take(&mut self.peel);
         let synth = std::mem::take(&mut self.synth);
-        let godot_origem = self.godot_origem.clone();
         loaded.motor = motor;
         loaded.peel = peel;
         loaded.synth = synth;
-        loaded.godot_origem = godot_origem;
         *self = loaded;
     }
 
@@ -1602,7 +1609,8 @@ impl Jogo3D {
         } else {
             840.0_f32.min(full.width() - 24.0)
         };
-        floating_area(
+        let mut bake_now = false;
+        let top_h = floating_area(
             &ctx,
             "jogo3d-top-widget",
             full.min + egui::vec2(12.0, 12.0),
@@ -1612,11 +1620,44 @@ impl Jogo3D {
                 self.project_bar(ui, root, p);
                 ui.add_space(2.0);
                 self.scene_bar(ui, root, p);
+                if !self.status.is_empty() {
+                    ui.add_space(3.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.status).size(9.5).color(p.faint))
+                            .wrap(),
+                    );
+                }
+                if self.pode_assar_cena_godot() {
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("cena shell Godot (mundo gerado em GDScript)")
+                                .size(9.5)
+                                .color(p.accent_strong),
+                        );
+                        if kit::quiet(ui, Some(icons::SPARKLES), "assar cena em runtime…", p)
+                            .on_hover_text(
+                                "executa o projeto Godot headless numa cópia temporária e abre a cena assada",
+                            )
+                            .clicked()
+                        {
+                            bake_now = true;
+                        }
+                    });
+                }
+                ui.min_rect().height()
             },
         );
+        if bake_now {
+            self.assar_godot_ui(root);
+        }
+        let top_bottom = full.top() + 12.0 + top_h + 16.0;
         let dock_w = 350.0_f32.min(full.width() - 24.0);
         let dock_pos = if narrow {
-            egui::pos2(full.left() + 12.0, full.top() + 104.0)
+            egui::pos2(
+                full.left() + 12.0,
+                (top_bottom + 8.0).max(full.top() + 104.0),
+            )
         } else {
             egui::pos2(full.right() - dock_w - 12.0, full.top() + 12.0)
         };
@@ -1629,9 +1670,9 @@ impl Jogo3D {
         }
 
         let top_clear = if narrow {
-            full.top() + 164.0
+            (top_bottom + 10.0).max(full.top() + 164.0)
         } else {
-            full.top() + 106.0
+            (top_bottom + 10.0).max(full.top() + 106.0)
         };
         let tools_pos = egui::pos2(
             full.left() + 12.0,
@@ -1783,8 +1824,8 @@ impl Jogo3D {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| root.to_path_buf());
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Abrir projeto (.tanima) ou cena (.tcena)")
-            .add_filter("projeto/cena 3D", &["tanima", "tcena"])
+            .set_title("Abrir projeto (.tanima) ou cena nativa (.tcena)")
+            .add_filter("projeto/cena 3D nativo", &["tanima", "tcena"])
             .set_directory(start)
             .pick_file()
         else {
@@ -1993,30 +2034,76 @@ impl Jogo3D {
         }
     }
 
-    /// Ações Godot via `godot_ponte`: importar um projeto Godot 4 para o
-    /// cofre (`Dev/godot/<nome>`), assar em runtime a cena ativa (mundo
-    /// gerado por GDScript vira `.tcena`/`.tmat`/GLB) ou exportar o projeto
-    /// Anima atual para uma pasta Godot nova (`<pai escolhido>/<slug>-godot`).
+    /// Ponte opcional `godot_ponte`: abrir `.tscn` diretamente (projeto ou
+    /// cena isolada), importar projeto Godot 4 (pasta), assar em runtime a
+    /// cena ativa (mundo gerado por GDScript) ou exportar o projeto Anima
+    /// atual para uma pasta Godot nova (`<pai>/<slug>-godot`).
     /// Nada é sobrescrito: a ponte recusa destino existente/igual à origem e
     /// cria pasta nova.
     fn godot_actions(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+        let mut abrir_cena = false;
         let mut import = false;
         let mut assar = false;
         let mut export = false;
-        glyph_menu(ui, icons::GLOBE, "Godot", p, |ui| {
-            if kit::menu_item(ui, icons::DOWNLOAD, "importar projeto Godot…", p) {
+        let mut export_cena = false;
+        glyph_menu(ui, icons::GLOBE, "ponte Godot (opcional)", p, |ui| {
+            if kit::menu_item(
+                ui,
+                icons::FOLDER_OPEN,
+                "abrir cena Godot (.tscn) via ponte…",
+                p,
+            ) {
+                abrir_cena = true;
+                ui.close();
+            }
+            if kit::menu_item(
+                ui,
+                icons::DOWNLOAD,
+                "importar projeto Godot… via ponte (pasta)",
+                p,
+            ) {
                 import = true;
                 ui.close();
             }
-            if kit::menu_item(ui, icons::SPARKLES, "assar cena em runtime…", p) {
+            if kit::menu_item(
+                ui,
+                icons::SPARKLES,
+                "assar cena em runtime… (ponte Godot)",
+                p,
+            ) {
                 assar = true;
                 ui.close();
             }
-            if kit::menu_item(ui, icons::UPLOAD, "exportar para Godot…", p) {
+            if kit::menu_item(
+                ui,
+                icons::UPLOAD,
+                "exportar para Godot… via ponte (projeto)",
+                p,
+            ) {
                 export = true;
                 ui.close();
             }
+            if kit::menu_item(
+                ui,
+                icons::UPLOAD,
+                "exportar cena atual (.tscn) via ponte…",
+                p,
+            ) {
+                export_cena = true;
+                ui.close();
+            }
+            ui.separator();
+            ui.label(
+                RichText::new(
+                    "ponte externa opcional (godot_ponte): os formatos nativos do Jogo 3D continuam .tanima/.tcena",
+                )
+                .size(9.0)
+                .color(p.faint),
+            );
         });
+        if abrir_cena {
+            self.abrir_godot_tscn_ui(root);
+        }
         if import {
             self.importar_godot_ui(root);
         }
@@ -2026,6 +2113,205 @@ impl Jogo3D {
         if export {
             self.exportar_godot_ui(root);
         }
+        if export_cena {
+            self.exportar_godot_cena_ui(root);
+        }
+    }
+
+    /// Abre um `.tscn` pela ponte opcional: localiza `project.godot`
+    /// ancestral (ou importa a cena isolada), reutiliza um projeto já
+    /// importado no cofre quando possível e abre o `.tcena` correspondente.
+    pub fn open_godot_scene(&mut self, path: &Path, root: &Path) -> Result<(), String> {
+        let resolucao = resolver_tscn(path).map_err(|e| e.to_string())?;
+        let raiz_godot = resolucao.raiz.clone();
+        let cena_res = resolucao.cena_res.clone();
+        let tem_projeto = resolucao.tem_projeto;
+        self.save_before_switch(Some(root), "abrir cena Godot")?;
+        let base = root.join("Dev").join("godot");
+        std::fs::create_dir_all(&base)
+            .map_err(|e| format!("não consegui criar {}: {e}", base.display()))?;
+        let origem_can = std::fs::canonicalize(&raiz_godot).unwrap_or_else(|_| raiz_godot.clone());
+
+        // 1) O projeto aberto já é a importação desta origem Godot?
+        if let Some(proj) = self.project_path.clone() {
+            if origem_do_projeto(&proj).as_deref() == Some(origem_can.as_path()) {
+                if let Some(rel) =
+                    encontrar_cena_por_res(&proj, &cena_res).map_err(|e| e.to_string())?
+                {
+                    self.load_scene(&rel, root)?;
+                    let shell = cena_e_shell_godot(&self.cena);
+                    self.godot_origem = if tem_projeto {
+                        Some(raiz_godot.clone())
+                    } else {
+                        None
+                    };
+                    self.status = format!(
+                        "cena Godot aberta pela ponte: {cena_res} → {rel} (projeto já importado){}",
+                        dica_shell_godot(shell)
+                    );
+                    return Ok(());
+                }
+            }
+        }
+
+        // 2) Já existe no cofre um projeto importado desta origem com a cena?
+        if let Some((proj, rel)) =
+            procurar_projeto_importado_com_cena(&base, &raiz_godot, &cena_res)
+        {
+            let mut loaded = Jogo3D::load_project(&proj)?;
+            if loaded.active_scene != rel {
+                loaded.load_scene(&rel, root)?;
+            }
+            let shell = cena_e_shell_godot(&loaded.cena);
+            let projeto_dir = project_root_of(&proj);
+            self.replace_with(loaded);
+            self.godot_origem = if tem_projeto {
+                Some(raiz_godot.clone())
+            } else {
+                None
+            };
+            self.status = format!(
+                "cena Godot aberta pela ponte: {cena_res} → {rel} (reutilizado projeto já importado em {}){}",
+                short_path(root, &projeto_dir),
+                dica_shell_godot(shell)
+            );
+            return Ok(());
+        }
+
+        // 3) Importa pela ponte para uma pasta nova no cofre.
+        let (destino, relatorio) = if tem_projeto {
+            importar_godot_para_cofre(&raiz_godot, root)?
+        } else {
+            importar_cena_isolada_para_cofre(path, root)?
+        };
+        let projeto_path = destino.join("projeto.tanima");
+        let mut loaded = Jogo3D::load_project(&projeto_path).map_err(|e| {
+            format!(
+                "importei o Godot em {}, mas não consegui abrir o projeto: {e}",
+                destino.display()
+            )
+        })?;
+        let rel =
+            match encontrar_cena_por_res(&projeto_path, &cena_res).map_err(|e| e.to_string())? {
+                Some(rel) => rel,
+                None if !tem_projeto => loaded.active_scene.clone(),
+                None => {
+                    return Err(format!(
+                        "cena {cena_res} não foi encontrada no projeto importado em {}",
+                        destino.display()
+                    ));
+                }
+            };
+        if loaded.active_scene != rel {
+            loaded.load_scene(&rel, root)?;
+        }
+        let shell = cena_e_shell_godot(&loaded.cena);
+        self.replace_with(loaded);
+        self.godot_origem = if tem_projeto {
+            Some(raiz_godot.clone())
+        } else {
+            None
+        };
+        let avisos = if relatorio.avisos.is_empty() {
+            String::new()
+        } else {
+            format!(" · {} aviso(s)", relatorio.avisos.len())
+        };
+        let isolada = if tem_projeto {
+            ""
+        } else {
+            " · .tscn isolado (sem project.godot)"
+        };
+        self.status = format!(
+            "cena Godot aberta pela ponte: {cena_res} → {rel} · importado em {}{} · {}{}{}",
+            short_path(root, &destino),
+            isolada,
+            relatorio.resumo("importação"),
+            avisos,
+            dica_shell_godot(shell)
+        );
+        Ok(())
+    }
+
+    fn abrir_godot_tscn_ui(&mut self, root: &Path) {
+        let start = self
+            .godot_origem
+            .clone()
+            .filter(|p| p.is_dir())
+            .or_else(|| {
+                let d = self.project_dir(root);
+                d.is_dir().then_some(d)
+            })
+            .unwrap_or_else(|| root.to_path_buf());
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Abrir cena Godot 4 (.tscn) pela ponte opcional godot_ponte")
+            .add_filter("cena Godot (.tscn)", &["tscn"])
+            .set_directory(start)
+            .pick_file()
+        else {
+            return;
+        };
+        if let Err(e) = self.open_godot_scene(&path, root) {
+            self.status = format!("não consegui abrir {}: {e}", path.display());
+        }
+    }
+
+    fn pode_assar_cena_godot(&self) -> bool {
+        self.godot_bake_rx.is_none()
+            && self.project_path.is_some()
+            && cena_e_shell_godot(&self.cena)
+    }
+
+    /// Exporta o projeto atual para `<pai>/<slug>-godot` (pasta nova),
+    /// salvando o `.tanima`/cena/materiais antes. Usa exatamente o `.tanima`
+    /// aberto (`exportar_anima_de`).
+    fn exportar_godot_para_pasta(&mut self, root: &Path, pai: &Path) -> Result<PathBuf, String> {
+        let projeto_path = self
+            .project_path
+            .clone()
+            .ok_or_else(|| "salve o projeto (.tanima) antes de exportar para Godot.".to_string())?;
+        self.save(root)
+            .map_err(|e| format!("não consegui salvar antes de exportar para Godot: {e}"))?;
+        let origem = self.project_dir(root);
+        verificar_pasta_pai_fora_do_projeto(&origem, pai)?;
+        let nome = format!("{}-godot", slug_arquivo(&self.project.name));
+        let destino = unique_dir(pai, &nome);
+        let rel = exportar_anima_de(&origem, &projeto_path, &destino)
+            .map_err(|e| format!("não consegui exportar Godot: {e}"))?;
+        self.status = format!(
+            "Godot exportado pela ponte em {} · {}",
+            short_path(root, &destino),
+            rel.resumo("exportação")
+        );
+        Ok(destino)
+    }
+
+    /// Exporta só a cena ativa como um projeto Godot mínimo cujo
+    /// `run/main_scene` aponta para o `.tscn` dela (`<pai>/<slug>-cena-godot`).
+    fn exportar_godot_cena_para_pasta(
+        &mut self,
+        root: &Path,
+        pai: &Path,
+    ) -> Result<PathBuf, String> {
+        let projeto_path = self.project_path.clone().ok_or_else(|| {
+            "salve o projeto (.tanima) antes de exportar a cena para Godot.".to_string()
+        })?;
+        self.save(root)
+            .map_err(|e| format!("não consegui salvar antes de exportar a cena para Godot: {e}"))?;
+        let origem = self.project_dir(root);
+        verificar_pasta_pai_fora_do_projeto(&origem, pai)?;
+        let cena_rel = self.active_scene_rel();
+        let nome = format!("{}-cena-godot", slug_arquivo(&self.project.name));
+        let destino = unique_dir(pai, &nome);
+        let rel = exportar_anima_cena_de(&origem, &projeto_path, &cena_rel, &destino)
+            .map_err(|e| format!("não consegui exportar a cena para Godot: {e}"))?;
+        self.status = format!(
+            "cena Godot exportada pela ponte em {} · {} · {}",
+            short_path(root, &destino),
+            cena_rel,
+            rel.resumo("exportação")
+        );
+        Ok(destino)
     }
 
     /// Roda o projeto Godot original em cópia temporária e assa a cena ativa
@@ -2157,62 +2443,49 @@ impl Jogo3D {
                 root.to_path_buf()
             }
         };
-        let Some(src) = rfd::FileDialog::new()
-            .set_title("Importar projeto Godot 4 (pasta com project.godot)")
+        let Some(escolhida) = rfd::FileDialog::new()
+            .set_title("Importar projeto Godot 4 pela ponte opcional (pasta com project.godot)")
             .set_directory(start)
             .pick_folder()
         else {
             return;
         };
-        if !src.join("project.godot").is_file() {
-            self.status = format!("não há project.godot em {}", src.display());
+        let src = if escolhida.join("project.godot").is_file() {
+            escolhida
+        } else if let Some(raiz) = localizar_raiz_godot(&escolhida) {
+            raiz
+        } else {
+            self.status = format!(
+                "não há project.godot em {} (nem nas pastas acima); escolha a pasta do projeto ou use «abrir cena Godot (.tscn) via ponte…»",
+                escolhida.display()
+            );
             return;
-        }
+        };
         if let Err(e) = self.save_before_switch(Some(root), "importar o projeto Godot") {
             self.status = e;
             return;
         }
-        let base = root.join("Dev").join("godot");
-        if let Err(e) = std::fs::create_dir_all(&base) {
-            self.status = format!("não consegui criar {}: {e}", base.display());
-            return;
-        }
-        let nome = std::fs::read_to_string(src.join("project.godot"))
-            .ok()
-            .and_then(|texto| ProjetoGodot::analisar(&texto).ok())
-            .and_then(|pg| pg.nome())
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| {
-                src.file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("godot")
-                    .to_string()
-            });
-        let destino = unique_dir(&base, &slug_arquivo(&nome));
-        self.godot_origem = Some(src.clone());
-        match importar_godot(&src, &destino) {
-            Ok(rel) => {
+        match importar_godot_para_cofre(&src, root) {
+            Ok((destino, rel)) => {
                 let projeto = destino.join("projeto.tanima");
                 match Jogo3D::load_project(&projeto) {
                     Ok(loaded) => {
-                        let shell = loaded.cena.nodes.len() == 1
-                            && loaded.cena.nodes[0].script.is_some()
-                            && loaded.cena.nodes[0].mesh.is_none()
-                            && loaded.cena.nodes[0].primitive.is_none();
+                        let shell = cena_e_shell_godot(&loaded.cena);
                         self.replace_with(loaded);
-                        self.godot_origem = Some(src.clone());
+                        self.godot_origem =
+                            Some(std::fs::canonicalize(&src).unwrap_or_else(|_| src.clone()));
                         let avisos = if rel.avisos.is_empty() {
                             String::new()
                         } else {
                             format!(" · {} aviso(s)", rel.avisos.len())
                         };
                         let dica = if shell {
-                            " · cena shell gerada por GDScript: abra a cena desejada e use Godot… → assar cena em runtime…"
+                            " · cena shell gerada por GDScript: use «assar cena em runtime… (ponte Godot)»"
                         } else {
                             ""
                         };
                         self.status = format!(
-                            "Godot importado em {}{} · {}{}",
+                            "Godot importado pela ponte em {}{} · {}{}",
                             short_path(root, &destino),
                             avisos,
                             rel.resumo("importação"),
@@ -2227,20 +2500,14 @@ impl Jogo3D {
                     }
                 }
             }
-            Err(e) => self.status = format!("não consegui importar Godot: {e}"),
+            Err(e) => self.status = e,
         }
     }
 
     fn exportar_godot_ui(&mut self, root: &Path) {
-        let Some(projeto_path) = self.project_path.clone() else {
+        if self.project_path.is_none() {
             self.status = "salve o projeto (.tanima) antes de exportar para Godot.".into();
             return;
-        };
-        if self.has_unsaved() {
-            if let Err(e) = self.save(root) {
-                self.status = format!("não consegui salvar antes de exportar para Godot: {e}");
-                return;
-            }
         }
         let origem = self.project_dir(root);
         let start = origem
@@ -2249,23 +2516,41 @@ impl Jogo3D {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| root.to_path_buf());
         let Some(pai) = rfd::FileDialog::new()
-            .set_title("Exportar para Godot 4 — escolha a pasta onde criar o projeto")
+            .set_title(
+                "Exportar para Godot 4 pela ponte opcional — escolha a pasta PAI (fora do projeto; será criada <pasta>/<slug>-godot)",
+            )
             .set_directory(start)
             .pick_folder()
         else {
             return;
         };
-        let nome = format!("{}-godot", slug_arquivo(&self.project.name));
-        let destino = unique_dir(&pai, &nome);
-        match exportar_anima_de(&origem, &projeto_path, &destino) {
-            Ok(rel) => {
-                self.status = format!(
-                    "Godot exportado em {} · {}",
-                    short_path(root, &destino),
-                    rel.resumo("exportação")
-                );
-            }
-            Err(e) => self.status = format!("não consegui exportar Godot: {e}"),
+        if let Err(e) = self.exportar_godot_para_pasta(root, &pai) {
+            self.status = e;
+        }
+    }
+
+    fn exportar_godot_cena_ui(&mut self, root: &Path) {
+        if self.project_path.is_none() {
+            self.status = "salve o projeto (.tanima) antes de exportar a cena para Godot.".into();
+            return;
+        }
+        let origem = self.project_dir(root);
+        let start = origem
+            .parent()
+            .filter(|p| p.is_dir())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| root.to_path_buf());
+        let Some(pai) = rfd::FileDialog::new()
+            .set_title(
+                "Exportar cena atual (.tscn) pela ponte opcional — escolha a pasta PAI (fora do projeto; será criada <pasta>/<slug>-cena-godot)",
+            )
+            .set_directory(start)
+            .pick_folder()
+        else {
+            return;
+        };
+        if let Err(e) = self.exportar_godot_cena_para_pasta(root, &pai) {
+            self.status = e;
         }
     }
 
@@ -2770,8 +3055,8 @@ impl Jogo3D {
                         ui,
                         "material",
                         &mut node.material,
-                        "material (.tmat)",
-                        &["tmat"],
+                        "recurso Material (.trec/.tmat)",
+                        &["trec", "tmat"],
                         &root_dir,
                         p,
                     ) {
@@ -2781,8 +3066,8 @@ impl Jogo3D {
                         ui,
                         "script",
                         &mut node.script,
-                        "script",
-                        &["gd", "rs", "js"],
+                        "script (.tscript/.gd)",
+                        &["tscript", "gd"],
                         &root_dir,
                         p,
                     ) {
@@ -2838,13 +3123,15 @@ impl Jogo3D {
             };
             let mut changed = false;
             let mut save = false;
-            kit::section(ui, "material .tmat", p);
+            kit::section(ui, "material (recurso)", p);
             ui.label(RichText::new(rel).monospace().size(9.5).color(p.muted));
             if edit.missing {
                 ui.label(
-                    RichText::new("arquivo ainda não existe · salvar cria o .tmat")
-                        .size(9.5)
-                        .color(p.accent_strong),
+                    RichText::new(
+                        "arquivo ainda não existe · salvar cria o recurso Material (.tmat/.trec)",
+                    )
+                    .size(9.5)
+                    .color(p.accent_strong),
                 );
             }
             let m = &mut edit.material;
@@ -2950,6 +3237,29 @@ impl Jogo3D {
         let mut changed = false;
         ui.add_space(8.0);
         kit::section(ui, "projeto .tanima", p);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("uid").size(10.0).color(p.faint));
+            ui.label(
+                RichText::new(self.project.uid.to_string())
+                    .monospace()
+                    .size(9.0)
+                    .color(p.faint),
+            )
+            .on_hover_text("UID estável do projeto (preservado ao renomear/mover no cofre)");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} autoload(s) · {} ação(ões) de input · {} camada(s) nomeada(s) · {} render",
+                    self.project.autoloads.len(),
+                    self.project.input_map.len(),
+                    self.project.layer_names.len(),
+                    self.project.rendering.len()
+                ))
+                .size(9.5)
+                .color(p.faint),
+            );
+        });
         ui.horizontal(|ui| {
             ui.label(RichText::new("gravidade").size(10.0).color(p.faint));
             if drag_f32(ui, &mut self.project.physics.gravity, 0.1, 0.0..=100.0) {
@@ -3502,6 +3812,128 @@ fn collision_shape_label(shape: CollisionShape) -> &'static str {
         CollisionShape::ConcavePolygon => "polígono côncavo",
         CollisionShape::Unknown => "desconhecida",
     }
+}
+
+/// Pasta do projeto Godot original registrada em `meta.godot.origem` de um
+/// projeto importado, se ela ainda tiver `project.godot`.
+fn godot_origem_do_projeto(project: &Project) -> Option<PathBuf> {
+    let origem = project.meta.get("godot")?.get("origem")?.as_str()?;
+    let path = PathBuf::from(origem);
+    path.join("project.godot").is_file().then_some(path)
+}
+
+/// Cena shell gerada por GDScript: um único nó com script, sem malha nem
+/// primitiva, vinda de um `.tscn` (pode ser assada em runtime).
+fn cena_e_shell_godot(cena: &Cena) -> bool {
+    let shell = cena.nodes.len() == 1
+        && cena.nodes[0].script.is_some()
+        && cena.nodes[0].mesh.is_none()
+        && cena.nodes[0].primitive.is_none();
+    shell
+        && cena
+            .meta
+            .get("godot")
+            .and_then(|v| v.get("path"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|p| p.ends_with(".tscn"))
+}
+
+fn dica_shell_godot(shell: bool) -> &'static str {
+    if shell {
+        " · cena shell gerada por GDScript: use «assar cena em runtime… (ponte Godot)»"
+    } else {
+        ""
+    }
+}
+
+/// A exportação nunca grava dentro da origem Anima (o destino é uma pasta
+/// nova `<pai>/<slug>-godot`); explica isso quando a pasta escolhida está
+/// dentro do projeto.
+fn canonico_aproximado(path: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(path) {
+        return c;
+    }
+    let mut atual = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut sufixo = Vec::new();
+    loop {
+        if let Ok(c) = std::fs::canonicalize(&atual) {
+            let mut out = c;
+            for parte in sufixo.iter().rev() {
+                out.push(parte);
+            }
+            return out;
+        }
+        let Some(nome) = atual.file_name().map(|n| n.to_os_string()) else {
+            return path.to_path_buf();
+        };
+        sufixo.push(nome);
+        if !atual.pop() {
+            return path.to_path_buf();
+        }
+    }
+}
+
+fn verificar_pasta_pai_fora_do_projeto(origem: &Path, pai: &Path) -> Result<(), String> {
+    let origem_can = canonico_aproximado(origem);
+    let pai_can = canonico_aproximado(pai);
+    if pai_can == origem_can || pai_can.starts_with(&origem_can) {
+        return Err(format!(
+            "a pasta escolhida está dentro do projeto ({}); escolha uma pasta fora de {} (por exemplo, a pasta acima)",
+            pai.display(),
+            origem.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Importa pela ponte opcional um projeto Godot 4 para
+/// `<root>/Dev/godot/<slug>` (pasta nova, sem sobrescrever).
+fn importar_godot_para_cofre(origem: &Path, root: &Path) -> Result<(PathBuf, Relatorio), String> {
+    let base = root.join("Dev").join("godot");
+    std::fs::create_dir_all(&base)
+        .map_err(|e| format!("não consegui criar {}: {e}", base.display()))?;
+    let nome = std::fs::read_to_string(origem.join("project.godot"))
+        .ok()
+        .and_then(|texto| ProjetoGodot::analisar(&texto).ok())
+        .and_then(|pg| pg.nome())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| {
+            origem
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("godot")
+                .to_string()
+        });
+    let destino = unique_dir(&base, &slug_arquivo(&nome));
+    let rel = importar_godot(origem, &destino)
+        .map_err(|e| format!("não consegui importar Godot: {e}"))?;
+    Ok((destino, rel))
+}
+
+/// Importa pela ponte opcional um `.tscn` sem `project.godot` (cena
+/// isolada) para `<root>/Dev/godot/<slug>` (pasta nova).
+fn importar_cena_isolada_para_cofre(
+    tscn: &Path,
+    root: &Path,
+) -> Result<(PathBuf, Relatorio), String> {
+    let base = root.join("Dev").join("godot");
+    std::fs::create_dir_all(&base)
+        .map_err(|e| format!("não consegui criar {}: {e}", base.display()))?;
+    let nome = tscn
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("cena");
+    let destino = unique_dir(&base, &slug_arquivo(nome));
+    let rel = importar_cena_isolada(tscn, &destino)
+        .map_err(|e| format!("não consegui importar a cena .tscn: {e}"))?;
+    Ok((destino, rel))
 }
 
 /// Nome de pasta seguro para importar/exportar Godot (ex.: "Lady of Steel —
@@ -4105,14 +4537,13 @@ mod tests {
         assert!(path.is_file());
         assert!(d.path().join("Dev/jogo3d/cenas/main.tcena").is_file());
         assert!(!j.dirty_project && !j.dirty_scene);
-        let raw: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(raw["format"], "anima.projeto");
-        let cena_raw: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(d.path().join("Dev/jogo3d/cenas/main.tcena")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(cena_raw["format"], "anima.cena");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.starts_with("[tanima format=2"), "{raw}");
+        assert!(raw.contains("uid=\"uid://"), "{raw}");
+        let cena_raw =
+            std::fs::read_to_string(d.path().join("Dev/jogo3d/cenas/main.tcena")).unwrap();
+        assert!(cena_raw.starts_with("[tcena format=2"), "{cena_raw}");
+        assert!(cena_raw.contains("uid=\"uid://"), "{cena_raw}");
 
         let back = Jogo3D::load_project(&path).unwrap();
         assert_eq!(back.project.name, "Meu Jogo 3D");
@@ -4122,6 +4553,99 @@ mod tests {
         assert!(back.cena.node("chao").is_some());
         assert_eq!(back.active_scene, "cenas/main.tcena");
         assert!(!back.dirty_project && !back.dirty_scene);
+    }
+
+    #[test]
+    fn materiais_e_scripts_sao_salvos_em_texto_tipado_e_reabrem_no_jogo() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut j = Jogo3D::new_starter("tipado");
+        let projeto = root.join("tipado.tanima");
+        j.save_as(&projeto).unwrap();
+
+        j.cena
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "chao")
+            .unwrap()
+            .material = Some("materiais/pedra.tmat".into());
+        j.sync_material(root, "chao").unwrap();
+        {
+            let edit = j.materials.get_mut("materiais/pedra.tmat").unwrap();
+            edit.material.albedo = [0.3, 0.4, 0.5, 1.0];
+            edit.dirty = true;
+        }
+        j.dirty_scene = true;
+        j.save(root).unwrap();
+
+        let tmat = root.join("materiais/pedra.tmat");
+        let texto_mat = std::fs::read_to_string(&tmat).unwrap();
+        assert!(texto_mat.starts_with("[trec"), "{texto_mat}");
+        assert!(texto_mat.contains("type=\"Material\""), "{texto_mat}");
+        let mat = Material::load(&tmat).unwrap();
+        assert_eq!(mat.albedo, [0.3, 0.4, 0.5, 1.0]);
+
+        // Script nativo `.tscript` é aceito no campo do nó e no save/reabertura.
+        let script = root.join("scripts/porta.tscript");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        let script_doc = motor::ScriptDoc::parse_source(
+            "extends Node3D\n@export var aberta: bool = false\nfunc abrir():\n\tpass\n",
+        )
+        .unwrap();
+        script_doc.save(&script).unwrap();
+        assert!(std::fs::read_to_string(&script)
+            .unwrap()
+            .starts_with("[tscript"));
+        j.cena
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "heroi")
+            .unwrap()
+            .script = Some("scripts/porta.tscript".into());
+        j.dirty_scene = true;
+        j.save(root).unwrap();
+
+        // O UID do projeto é estável ao reabrir e salvar de novo.
+        let uid_antes = Project::load(&projeto).unwrap().uid;
+        let mut back = Jogo3D::load_project(&projeto).unwrap();
+        assert_eq!(back.project.uid, uid_antes);
+        assert_eq!(
+            back.cena.node("heroi").unwrap().script.as_deref(),
+            Some("scripts/porta.tscript")
+        );
+        assert_eq!(
+            back.cena.node("chao").unwrap().material.as_deref(),
+            Some("materiais/pedra.tmat")
+        );
+        back.sync_material(root, "chao").unwrap();
+        assert!(back.materials.contains_key("materiais/pedra.tmat"));
+        assert_eq!(
+            back.materials["materiais/pedra.tmat"].material.albedo,
+            [0.3, 0.4, 0.5, 1.0]
+        );
+    }
+
+    #[test]
+    fn inspetor_mostra_uid_e_contagens_do_projeto_tipado_sem_janela() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let p = Palette::new(&Default::default());
+        let mut j = Jogo3D::new_starter("ui tipada");
+        let marca = j.add_node(NodeKind::Marker, None);
+        j.selected = Some(marca);
+        j.show_inspector = true;
+        j.show_tree = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            j.ui(ui, d.path(), p);
+        });
+        assert_eq!(j.tab, JogoTab::Cena);
     }
 
     #[test]
@@ -4776,7 +5300,7 @@ mod tests {
     fn godot_slug_e_pasta_unica() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(slug_arquivo("Lady of Steel — Godot"), "lady-of-steel-godot");
-        assert_eq!(slug_arquivo("cidade cinemática"), "cidade-cinematica");
+        assert_eq!(slug_arquivo("cidade cenário"), "cidade-cenario");
         assert_eq!(slug_arquivo("  "), "projeto");
         let p = unique_dir(d.path(), "x");
         assert_eq!(p, d.path().join("x"));
@@ -5031,6 +5555,212 @@ mod tests {
             .any(|s| s == "cenas/ferradura_assado.tcena"));
         assert!(jogo.godot_bake_rx.is_none());
         assert!(jogo.status.contains("cena assada"), "{}", jogo.status);
+    }
+
+    fn escrever_fixture_godot(base: &Path, rel: &str, texto: &str) {
+        let p = base.join(rel);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(p, texto).unwrap();
+    }
+
+    #[test]
+    fn ponte_godot_abre_tscn_reutiliza_projeto_e_preserva_edicao() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let godot = root.join("Godot de Origem");
+        escrever_fixture_godot(
+            &godot,
+            "project.godot",
+            "config_version=5\n\n[application]\n\nconfig/name=\"Projeto Ponte\"\nrun/main_scene=\"res://main.tscn\"\n",
+        );
+        escrever_fixture_godot(
+            &godot,
+            "main.tscn",
+            "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
+        );
+        escrever_fixture_godot(
+            &godot,
+            "main.gd",
+            "extends Node3D\nfunc _ready():\n\tpass\n",
+        );
+        escrever_fixture_godot(
+            &godot,
+            "cenas/casa.tscn",
+            "[gd_scene load_steps=2 format=3]\n\n[sub_resource type=\"BoxMesh\" id=\"BoxMesh_casa\"]\nsize = Vector3(3, 2, 4)\n\n[node name=\"Casa\" type=\"Node3D\"]\n\n[node name=\"Parede\" type=\"MeshInstance3D\" parent=\".\"]\nmesh = SubResource(\"BoxMesh_casa\")\n",
+        );
+        let casa = godot.join("cenas/casa.tscn");
+        let main = godot.join("main.tscn");
+
+        let mut jogo = Jogo3D::default();
+        jogo.open_godot_scene(&casa, root).expect("abrir casa.tscn");
+        assert_eq!(jogo.active_scene, "cenas/cenas/casa.tcena");
+        assert_eq!(jogo.project.name, "Projeto Ponte");
+        assert!(jogo.cena.nodes.iter().any(|n| n.name == "Casa"));
+        assert!(jogo.status.contains("ponte"), "{}", jogo.status);
+        let projeto_path = jogo.project_path.clone().unwrap();
+        assert_eq!(
+            projeto_path,
+            root.join("Dev/godot/projeto-ponte/projeto.tanima")
+        );
+        assert_eq!(
+            jogo.godot_origem.as_deref(),
+            Some(std::fs::canonicalize(&godot).unwrap().as_path())
+        );
+
+        // Edita e salva no projeto importado: reabrir o mesmo .tscn reutiliza o
+        // projeto e preserva o trabalho (não reimporta por cima).
+        jogo.cena.nodes[0].name = "CasaEditada".into();
+        jogo.dirty_scene = true;
+        jogo.save(root).unwrap();
+        jogo.open_godot_scene(&main, root).expect("abrir main.tscn");
+        assert_eq!(jogo.active_scene, "cenas/main.tcena");
+        assert_eq!(jogo.project_path.as_ref(), Some(&projeto_path));
+        assert!(jogo.status.contains("shell"), "{}", jogo.status);
+        assert!(jogo.pode_assar_cena_godot());
+
+        jogo.open_godot_scene(&casa, root).expect("reabrir casa");
+        assert_eq!(jogo.active_scene, "cenas/cenas/casa.tcena");
+        assert_eq!(jogo.project_path.as_ref(), Some(&projeto_path));
+        assert!(
+            jogo.cena.nodes.iter().any(|n| n.name == "CasaEditada"),
+            "a edição salva no .tcena precisa sobreviver"
+        );
+        assert!(!jogo.pode_assar_cena_godot());
+    }
+
+    #[test]
+    fn ponte_godot_abre_tscn_isolado_e_erros_nao_panica() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let pasta = root.join("Avulsa com Ação");
+        escrever_fixture_godot(
+            &pasta,
+            "Minha Cena.tscn",
+            "[gd_scene format=3]\n\n[node name=\"Raiz\" type=\"Node3D\"]\n\n[node name=\"Caixa\" type=\"MeshInstance3D\" parent=\".\"]\n",
+        );
+        let tscn = pasta.join("Minha Cena.tscn");
+        let mut jogo = Jogo3D::default();
+        jogo.open_godot_scene(&tscn, root)
+            .expect("abrir cena isolada");
+        assert_eq!(jogo.active_scene, "cenas/Minha Cena.tcena");
+        assert!(jogo.cena.nodes.iter().any(|n| n.name == "Raiz"));
+        assert!(jogo.status.contains("isolado"), "{}", jogo.status);
+        assert!(jogo
+            .project_path
+            .as_ref()
+            .unwrap()
+            .starts_with(root.join("Dev/godot")));
+
+        let erro = jogo
+            .open_godot_scene(&pasta.join("nao-existe.tscn"), root)
+            .unwrap_err();
+        assert!(erro.contains("não encontrada"), "{erro}");
+    }
+
+    #[test]
+    fn ponte_godot_exporta_projeto_e_cena_novos_e_reabre_pelos_tscn() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let mut jogo = Jogo3D::new_starter("Cidade Alta — Ação");
+        let projeto_path = root.join("Dev/jogo3d/meu jogo.tanima");
+        jogo.save_as(&projeto_path).unwrap();
+        let id = jogo.add_node(NodeKind::Marker, None);
+        let nome_no = jogo.cena.node(&id).unwrap().name.clone();
+        jogo.dirty_scene = true;
+
+        let pai = root.join("Saída com Ação");
+        std::fs::create_dir_all(&pai).unwrap();
+        let exportado = jogo
+            .exportar_godot_para_pasta(root, &pai)
+            .expect("exportar projeto pela ponte");
+        assert_eq!(
+            exportado.file_name().and_then(|n| n.to_str()),
+            Some("cidade-alta-acao-godot")
+        );
+        assert!(exportado.join("project.godot").is_file());
+        assert!(exportado.join("main.tscn").is_file());
+        assert!(!jogo.has_unsaved(), "exportar salva o projeto antes");
+
+        // Segunda exportação no mesmo pai cria pasta nova, sem sobrescrever.
+        let exportado2 = jogo.exportar_godot_para_pasta(root, &pai).unwrap();
+        assert_eq!(
+            exportado2.file_name().and_then(|n| n.to_str()),
+            Some("cidade-alta-acao-godot-2")
+        );
+
+        // Escolher pasta dentro do projeto dá erro claro e não grava.
+        let erro = jogo
+            .exportar_godot_para_pasta(root, &root.join("Dev/jogo3d"))
+            .unwrap_err();
+        assert!(erro.contains("dentro do projeto"), "{erro}");
+
+        // O .tscn exportado reabre pela ponte preservando nome e nó editado.
+        let mut reaberto = Jogo3D::default();
+        reaberto
+            .open_godot_scene(&exportado.join("main.tscn"), root)
+            .expect("reabrir .tscn exportado");
+        assert_eq!(reaberto.project.name, "Cidade Alta — Ação");
+        assert_eq!(reaberto.cena.nodes.len(), 6);
+        assert!(
+            reaberto.cena.nodes.iter().any(|n| n.name == nome_no),
+            "nó editado antes de exportar precisa estar no .tscn"
+        );
+
+        // Exportar só a cena ativa (nova cena) gera um projeto com ela como main.
+        let extra = jogo.new_scene().unwrap();
+        let so_cena = jogo
+            .exportar_godot_cena_para_pasta(root, &pai)
+            .expect("exportar cena atual");
+        assert_eq!(
+            so_cena.file_name().and_then(|n| n.to_str()),
+            Some("cidade-alta-acao-cena-godot")
+        );
+        assert_eq!(extra, "cenas/cena1.tcena");
+        assert!(so_cena.join("cena1.tscn").is_file());
+        assert!(!so_cena.join("main.tscn").exists());
+        let pg = ProjetoGodot::analisar(
+            &std::fs::read_to_string(so_cena.join("project.godot")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pg.cena_principal().as_deref(), Some("res://cena1.tscn"));
+        let mut cena_reaberta = Jogo3D::default();
+        cena_reaberta
+            .open_godot_scene(&so_cena.join("cena1.tscn"), root)
+            .expect("abrir cena1.tscn exportada");
+        assert_eq!(cena_reaberta.active_scene, "cenas/cena1.tcena");
+    }
+
+    #[test]
+    fn ponte_godot_helpers_de_shell_e_origem() {
+        let d = tempfile::tempdir().unwrap();
+        let godot = d.path().join("origem");
+        std::fs::create_dir_all(&godot).unwrap();
+        std::fs::write(godot.join("project.godot"), "config_version=5\n").unwrap();
+        let mut projeto = Project::new("ponte");
+        projeto.meta = serde_json::json!({
+            "godot": { "origem": godot.to_string_lossy() }
+        });
+        assert_eq!(godot_origem_do_projeto(&projeto), Some(godot.clone()));
+        projeto.meta = serde_json::json!({});
+        assert_eq!(godot_origem_do_projeto(&projeto), None);
+
+        let mut shell = Cena::new("shell");
+        let mut no = Node::new("n0", "Main", NodeKind::Node3d);
+        no.script = Some("scripts/main.gd".into());
+        shell.nodes.push(no);
+        shell.meta = serde_json::json!({
+            "godot": { "path": "res://main.tscn" }
+        });
+        assert!(cena_e_shell_godot(&shell));
+        shell.nodes[0].script = None;
+        assert!(!cena_e_shell_godot(&shell));
+
+        let erro =
+            verificar_pasta_pai_fora_do_projeto(&godot, &godot.join("sub/mais")).unwrap_err();
+        assert!(erro.contains("dentro do projeto"), "{erro}");
+        assert!(verificar_pasta_pai_fora_do_projeto(&godot, d.path()).is_ok());
     }
 
     #[test]

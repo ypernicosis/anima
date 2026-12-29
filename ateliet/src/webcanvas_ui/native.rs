@@ -98,15 +98,23 @@ mod platform {
 
     impl Backend {
         pub fn available() -> bool {
-            true
+            // AppKit/WKWebView exige a thread principal com uma NSApplication;
+            // os testes de UI rodam em threads de teste, sem janela.
+            !cfg!(test)
         }
 
         pub fn new() -> Result<Self, String> {
+            if cfg!(test) {
+                return Err("página viva não sobe em teste headless".into());
+            }
             // SAFETY: criado só de App::update, na thread principal do
             // AppKit; create devolve um controlador retido, nosso.
             let handle = std::ptr::NonNull::new(unsafe { ateliet_webcanvas_create() })
                 .ok_or("não foi possível criar a página viva")?;
-            Ok(Self { handle, _main_thread: PhantomData })
+            Ok(Self {
+                handle,
+                _main_thread: PhantomData,
+            })
         }
 
         pub fn load(&mut self, url: &str) {
@@ -150,8 +158,12 @@ mod platform {
         /// egui; o nativo converte para as coordenadas da NSView do eframe.
         pub fn place(&mut self, frame: &eframe::Frame, screen: eframe::egui::Rect, at: Placement) {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            let Ok(window) = frame.window_handle() else { return };
-            let RawWindowHandle::AppKit(handle) = window.as_raw() else { return };
+            let Ok(window) = frame.window_handle() else {
+                return;
+            };
+            let RawWindowHandle::AppKit(handle) = window.as_raw() else {
+                return;
+            };
             let (r, c) = (at.rect, at.clip);
             // SAFETY: o eframe empresta a NSView viva na thread principal
             // durante a chamada; o nativo guarda referência fraca.
@@ -230,6 +242,6 @@ mod platform {
     }
 }
 
-pub use platform::{Backend, CMD_BACK, CMD_FORWARD, CMD_RELOAD};
 #[allow(unused_imports)]
 pub use platform::CMD_STOP;
+pub use platform::{Backend, CMD_BACK, CMD_FORWARD, CMD_RELOAD};

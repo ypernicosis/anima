@@ -6,7 +6,7 @@ use crate::documento::{Bloco, Campo, Documento};
 use crate::erro::{Erro, Resultado};
 use crate::formato::*;
 use crate::fs_util::{
-    caminhar_arquivos, copiar_arquivo, escrever_texto, ler_json, preparar_destino, relativa_segura,
+    caminhar_arquivos, copiar_arquivo, escrever_texto, preparar_destino, relativa_segura,
     res_para_relativa, sanitizar_nome,
 };
 use crate::projeto_godot::ProjetoGodot;
@@ -41,6 +41,43 @@ pub fn exportar_anima_de(
     projeto_path: &Path,
     destino_godot: &Path,
 ) -> Resultado<Relatorio> {
+    let projeto = carregar_projeto_especifico(origem_anima, projeto_path)?;
+    exportar_projeto(origem_anima, projeto, destino_godot)
+}
+
+/// Exporta somente a cena `cena_rel` (relativa à origem Anima, ex.:
+/// `cenas/main.tcena`) como um projeto Godot novo em `destino_godot`, com
+/// `run/main_scene` apontando para o `.tscn` dela. Os demais `.tscn` do
+/// projeto ficam de fora; materiais e assets referenciados são exportados
+/// pelo mesmo núcleo de [`exportar_anima_de`].
+pub fn exportar_anima_cena_de(
+    origem_anima: &Path,
+    projeto_path: &Path,
+    cena_rel: &str,
+    destino_godot: &Path,
+) -> Resultado<Relatorio> {
+    let projeto = carregar_projeto_especifico(origem_anima, projeto_path)?;
+    let Some(seguro) = relativa_segura(cena_rel) else {
+        return Err(Erro::formato(format!(
+            "caminho de cena inválido para exportação: {cena_rel:?}"
+        )));
+    };
+    if !origem_anima.join(&seguro).is_file() {
+        return Err(Erro::formato(format!(
+            "cena não encontrada em {}: {cena_rel}",
+            origem_anima.display()
+        )));
+    }
+    let mut filtrado = projeto;
+    filtrado.main_scene = cena_rel.to_string();
+    filtrado.scenes = vec![cena_rel.to_string()];
+    exportar_projeto(origem_anima, filtrado, destino_godot)
+}
+
+fn carregar_projeto_especifico(
+    origem_anima: &Path,
+    projeto_path: &Path,
+) -> Resultado<ProjetoAnima> {
     if !origem_anima.is_dir() {
         return Err(Erro::formato(format!(
             "origem Anima não é um diretório: {}",
@@ -88,11 +125,8 @@ pub fn exportar_anima_de(
             candidato.display()
         )));
     }
-    let projeto: ProjetoAnima = ler_json(&candidato_can)?;
-    projeto
-        .validar()
-        .map_err(|e| Erro::formato(format!("{}: {e}", candidato_can.display())))?;
-    exportar_projeto(origem_anima, projeto, destino_godot)
+    let projeto: ProjetoAnima = crate::nativo::ler_projeto(&candidato_can)?;
+    Ok(projeto)
 }
 
 fn exportar_projeto(
@@ -151,10 +185,7 @@ fn carregar_projeto_anima(origem: &Path) -> Resultado<(ProjetoAnima, PathBuf)> {
             }
         }
     };
-    let projeto: ProjetoAnima = ler_json(&caminho)?;
-    projeto
-        .validar()
-        .map_err(|e| Erro::formato(format!("{}: {e}", caminho.display())))?;
+    let projeto: ProjetoAnima = crate::nativo::ler_projeto(&caminho)?;
     Ok((projeto, caminho))
 }
 
@@ -313,9 +344,7 @@ impl Exportador {
                     "cena listada em scenes não existe: {rel}"
                 )));
             }
-            let cena: CenaAnima = ler_json(&path)?;
-            cena.validar()
-                .map_err(|e| Erro::formato(format!("{rel}: {e}")))?;
+            let cena: CenaAnima = crate::nativo::ler_cena(&path)?;
             let meta_cena: MetaCenaGodot = meta_godot(&cena.meta);
             let cena_res = resolver_res_cena(&rel, &meta_cena.path, &mut |msg| self.avisar(msg));
             self.cena_res_por_anima.insert(rel.clone(), cena_res);
@@ -337,10 +366,7 @@ impl Exportador {
                 )));
             };
             let path = self.origem.join(&seguro);
-            let material: MaterialAnima = ler_json(&path)?;
-            material
-                .validar()
-                .map_err(|e| Erro::formato(format!("{rel}: {e}")))?;
+            let material: MaterialAnima = crate::nativo::ler_material(&path)?;
             let meta_mat: MetaMaterialGodot = meta_godot(&material.meta);
             let inline_valido = match (&meta_mat.inline_scene, &meta_mat.inline_id) {
                 (Some(cena), Some(_)) if meta_mat.path.is_none() && cenas_res.contains(cena) => {

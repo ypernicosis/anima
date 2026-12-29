@@ -115,9 +115,11 @@ pub struct BoardEditor {
     fx: focus::FocusState,
     /// The view mirrored (a check of proportions, not a change).
     mirror: bool,
-    /// The Clip Studio-shaped layout used by visual → pintura. Standalone
-    /// storyboard tabs keep the classic layout.
+    /// The canvas-first layout used by visual → pintura: full-bleed canvas
+    /// with floating widgets. Standalone storyboard tabs keep the classic
+    /// layout.
     pub paint_layout: bool,
+    paint_widgets: studio::PaintWidgets,
 }
 
 impl BoardEditor {
@@ -153,6 +155,7 @@ impl BoardEditor {
             doc.board["page"]["joined"] = json!(pairs);
         }
         let pg = pages::PageState::new(doc.kind());
+        let paint_widgets = studio::PaintWidgets::new(doc.kind());
         let settings = BrushKind::ALL.iter().map(|k| (*k, BrushSettings::defaults(*k))).collect();
         let color = [0x23, 0x22, 0x1f];
         BoardEditor {
@@ -192,6 +195,7 @@ impl BoardEditor {
             fx: focus::FocusState::default(),
             mirror: false,
             paint_layout: false,
+            paint_widgets,
         }
     }
 

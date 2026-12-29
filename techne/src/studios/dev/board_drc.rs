@@ -20,49 +20,82 @@ pub fn run(pcb: &Pcb, rules: &DrcRules) -> DrcReport {
     pcb.drc_report(rules)
 }
 
-/// Human-readable label (lowercase, house voice) for each rule id.
-#[allow(dead_code)]
-pub fn rule_label(rule: &str) -> &'static str {
-    match rule {
-        "fora_da_placa" => "fora da placa",
-        "clearance_trilha_trilha" => "clearance trilha-trilha",
-        "clearance_trilha_pad" => "clearance trilha-pad",
-        "clearance_pad_pad" => "clearance pad-pad",
-        "largura_trilha" => "largura mínima de trilha",
-        "via_tamanho" => "tamanho mínimo de via",
-        "via_furo" => "furo mínimo de via",
-        "via_anel" => "anel mínimo de via",
-        "pad_tamanho" => "tamanho mínimo de pad",
-        "borda" => "distância da borda",
-        "ratsnest" | "conexoes_abertas" => "conexões abertas",
-        "curto" => "curto entre redes",
-        "clearance_trilha_via" => "clearance trilha-via",
-        "clearance_via_pad" => "clearance via-pad",
-        "clearance_via_via" => "clearance via-via",
-        "furo" => "furo de pad inválido",
-        "furo_furo" => "clearance furo-furo",
-        "ref_duplicada" => "referência duplicada",
-        "pino_solto" => "pino solto",
-        "fio_solto" => "fio solto",
-        "rotulo_solto" => "rótulo solto",
-        "conflito_de_driver" => "conflito de driver",
-        "rede_sem_driver" => "rede sem driver",
-        "paridade_sem_pegada" => "componente sem pegada",
-        "paridade_extra" => "pegada fora do esquema",
-        "paridade_rede" => "rede divergente",
-        "paridade_valor" => "valor divergente",
-        _ => "outra regra",
-    }
-}
-
 /// One line per rule with at least one violation, sorted by rule id.
+/// Labels come from the single source in `techne_core::eda::checks`.
 #[allow(dead_code)]
 pub fn report_lines(report: &DrcReport) -> Vec<String> {
     report
         .by_rule
         .iter()
-        .map(|(rule, n)| format!("{n} × {}", rule_label(rule)))
+        .map(|(rule, n)| format!("{n} × {}", techne_core::eda::checks::rule_label(rule)))
         .collect()
+}
+
+/// One coherent health summary for the top bar, board summary and preflight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardHealth {
+    pub errors: usize,
+    pub warnings: usize,
+    /// Open connections counted by the DRC rule (respects severity/exclusions).
+    pub open_connections: usize,
+    pub stale: bool,
+    pub sch_dirty: bool,
+    pub empty: bool,
+}
+
+impl BoardHealth {
+    /// Clean enough to fabricate: fresh checks, no errors, no open rule findings
+    /// and at least one footprint.
+    pub fn clean(&self) -> bool {
+        self.errors == 0 && self.open_connections == 0 && !self.stale && !self.empty
+    }
+
+    /// Top-bar state line.
+    pub fn chip_label(&self) -> String {
+        if self.stale {
+            "verificação desatualizada".into()
+        } else if self.errors > 0 {
+            format!(
+                "{} erro{} · {} aviso{}",
+                self.errors,
+                if self.errors == 1 { "" } else { "s" },
+                self.warnings,
+                if self.warnings == 1 { "" } else { "s" }
+            )
+        } else if self.warnings > 0 {
+            format!(
+                "0 erros · {} aviso{}",
+                self.warnings,
+                if self.warnings == 1 { "" } else { "s" }
+            )
+        } else {
+            "sem problemas".into()
+        }
+    }
+}
+
+/// Source of truth for PCB health: merges ERC, DRC and parity reports with
+/// the stale and schematic-dirty flags. `open_connections` always comes from
+/// the DRC rule `conexoes_abertas` so exclusions and `off` severity agree
+/// across the chip, summary and preflight.
+pub fn board_health(
+    pcb: &Pcb,
+    erc: &DrcReport,
+    drc: &DrcReport,
+    parity: &DrcReport,
+    stale: bool,
+    sch_dirty: bool,
+) -> BoardHealth {
+    let e = erc.errors() + drc.errors() + parity.errors();
+    let w = erc.warnings() + drc.warnings() + parity.warnings();
+    BoardHealth {
+        errors: e,
+        warnings: w,
+        open_connections: drc.count("conexoes_abertas"),
+        stale,
+        sch_dirty,
+        empty: pcb.footprints.is_empty(),
+    }
 }
 
 /// Short summary of the active rules for the panel header.
@@ -83,7 +116,7 @@ pub fn rules_summary(rules: &DrcRules) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use techne_core::eda::{Layer, Pcb, Track};
+    use techne_core::eda::{DrcReport, Layer, Pcb, Track};
 
     #[test]
     fn as_regras_persistem_em_json_e_o_padrao_volta_quando_falta() {
@@ -125,7 +158,44 @@ mod tests {
             "{lines:?}"
         );
         assert!(rules_summary(&rules).contains("trilha 0.25"));
-        assert_eq!(rule_label("desconhecida"), "outra regra");
+        assert_eq!(
+            techne_core::eda::checks::rule_label("desconhecida"),
+            "outra regra"
+        );
         assert_eq!(report.errors(), 1);
+    }
+
+    #[test]
+    fn saude_da_placa_usa_regra_e_coerencia_de_relatorios() {
+        let mut pcb = Pcb::new("t", 50.0, 50.0);
+        pcb.footprints.push(techne_core::eda::Footprint {
+            reference: "R1".into(),
+            value: "1k".into(),
+            x: 10.0,
+            y: 10.0,
+            rotation: 0,
+            pads: vec![
+                techne_core::eda::Pad::smd("1", "A", -2.0, 0.0, 1.2, 1.2, false),
+                techne_core::eda::Pad::smd("2", "A", 2.0, 0.0, 1.2, 1.2, false),
+            ],
+        });
+        let mut rules = DrcRules::default();
+        let drc = run(&pcb, &rules);
+        let empty = DrcReport::default();
+        let h = board_health(&pcb, &empty, &drc, &empty, false, false);
+        assert_eq!(h.open_connections, 1);
+        assert!(!h.clean());
+        assert_eq!(h.chip_label(), "0 erros · 1 aviso");
+        rules.severity.insert(
+            "conexoes_abertas".into(),
+            techne_core::eda::RuleSeverity::Off,
+        );
+        let drc_off = run(&pcb, &rules);
+        let h_off = board_health(&pcb, &empty, &drc_off, &empty, false, false);
+        assert_eq!(h_off.open_connections, 0);
+        assert!(h_off.clean());
+        let h_stale = board_health(&pcb, &empty, &drc_off, &empty, true, false);
+        assert!(!h_stale.clean());
+        assert_eq!(h_stale.chip_label(), "verificação desatualizada");
     }
 }

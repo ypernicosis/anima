@@ -55,3 +55,4 @@ pub mod journal;
 pub mod quadro;
 pub mod reader;
 pub mod tracker;
+pub mod film;

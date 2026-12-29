@@ -275,6 +275,21 @@ pub fn load_hotkeys(cfg: &VaultConfig) -> Vec<(String, KeyboardShortcut)> {
 }
 
 pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
+    if app.webcanvas_mode {
+        match c {
+            Cmd::WebCanvas
+            | Cmd::WebCanvasTidy
+            | Cmd::WebCanvasSearch
+            | Cmd::WebCanvasCopyTrail
+            | Cmd::WebCanvasReopen
+            | Cmd::Settings
+            | Cmd::Update
+            | Cmd::Video
+            | Cmd::ShowVideo
+            | Cmd::ToggleVideo => {}
+            _ => app.close_webcanvas(),
+        }
+    }
     if app.tracker_mode {
         match c {
             Cmd::TrackerMode | Cmd::Settings | Cmd::Update | Cmd::Video | Cmd::ShowVideo | Cmd::ToggleVideo => {}
@@ -305,15 +320,22 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.new_quadro(&folder, matches!(c, Cmd::NewDrawing));
         }
         Cmd::WebCanvas => {
-            app.ask = Some(crate::app::Ask {
-                title: "webcanvas".into(),
-                value: app.webcanvas_names().first().cloned().unwrap_or_else(|| "pesquisa".into()),
-                kind: crate::app::AskKind::WebCanvas,
-            });
+            if app.webcanvas_mode {
+                if let Some(w) = app.active_webcanvas() {
+                    w.open_search();
+                }
+            } else {
+                app.ask = Some(crate::app::Ask {
+                    title: "webcanvas".into(),
+                    value: app.webcanvas_default_name(),
+                    kind: crate::app::AskKind::WebCanvas,
+                });
+            }
         }
         Cmd::WebCanvasTidy | Cmd::WebCanvasSearch | Cmd::WebCanvasCopyTrail | Cmd::WebCanvasReopen => {
-            if app.active_webcanvas().is_none() {
-                app.open_webcanvas("pesquisa", true);
+            if !app.webcanvas_mode || app.active_webcanvas().is_none() {
+                let name = app.webcanvas_default_name();
+                app.open_webcanvas(&name);
             }
             if let Some(w) = app.active_webcanvas() {
                 match c {
@@ -450,12 +472,14 @@ pub fn run(app: &mut App, ctx: &egui::Context, c: Cmd) {
             app.right_tab = crate::app::RightTab::Calendar;
         }
         Cmd::JournalMode => {
+            app.close_film();
             app.journal_mode = !app.journal_mode;
             app.tracker_mode = false;
         }
         Cmd::TrackerMode => app.toggle_tracker(),
         Cmd::SendToJournal => app.send_to_journal(ctx),
         Cmd::ReaderShelf => {
+            app.close_film();
             app.journal_mode = false;
             app.tracker_mode = false;
             app.open_book(crate::reader_ui::SHELF, None, true);
@@ -503,6 +527,11 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if app.tracker_mode && ctx.egui_wants_keyboard_input() {
         return;
     }
+    // no WebCanvas, campos de texto (omnibox, notas do painel) ficam com as
+    // teclas; o próprio estúdio trata os atalhos do canvas.
+    if app.webcanvas_mode && ctx.egui_wants_keyboard_input() {
+        return;
+    }
     if let Some(tab) = app.tabs.get_mut(app.active).filter(|t| t.find.open) {
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             tab.find.close();
@@ -532,6 +561,11 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
                 return;
             }
         }
+    }
+    // No WebCanvas, os atalhos globais de nota não disparam; o estúdio tem
+    // os seus (tratados no próprio modo) e a paleta/custom hotkeys seguem.
+    if app.webcanvas_mode {
+        return;
     }
     for (c, _, _) in COMMANDS {
         if let Some(sc) = default_shortcut(*c) {

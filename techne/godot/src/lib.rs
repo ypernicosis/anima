@@ -31,21 +31,28 @@
 //! - malhas `.tmodel`/`.obj` são omitidas na exportação com aviso (o nó e o
 //!   transform ficam; o motor lê `.glb`/`.tmodel`, não `.obj`).
 
+pub mod abrir;
 pub mod documento;
 pub mod erro;
 pub mod exportar;
 pub mod formato;
 pub mod fs_util;
 pub mod importar;
+pub mod nativo;
 pub mod projeto_godot;
 pub mod recurso;
 pub mod runtime;
 pub mod transform;
 pub mod variant;
 
+pub use abrir::{
+    abrir_tscn, encontrar_cena_por_res, importar_cena_isolada, localizar_raiz_godot,
+    origem_do_projeto, procurar_projeto_importado_com_cena, projetos_importados_em, res_do_arquivo,
+    resolver_tscn, ProjetoImportado, ResolucaoTscn,
+};
 pub use documento::{Bloco, Campo, Documento};
 pub use erro::{Erro, Resultado};
-pub use exportar::{exportar_anima, exportar_anima_de};
+pub use exportar::{exportar_anima, exportar_anima_cena_de, exportar_anima_de};
 pub use formato::{
     AssetGodot, BodyAnima, CameraAnima, CampoRaw, CenaAnima, CollisionAnima, ExtResourceGodot,
     LightAnima, MaterialAnima, MaterialRefGodot, MetaCenaGodot, MetaMaterialGodot, MetaNoGodot,

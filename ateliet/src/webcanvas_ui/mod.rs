@@ -1,101 +1,140 @@
-//! webcanvas: a aba do canvas de páginas web.
+//! webcanvas: o estúdio de pesquisa visual do Ateliet.
 //!
-//! O modelo vive em `ateliet_core::webcanvas`; aqui fica a interface egui
-//! (só primitivas: `painter`, `interact`, transformação manual de vista no
-//! molde do `quadro_ui`) e a posse das views nativas do macOS
-//! (`native.rs`). Fora do macOS o quadro mostra título/URL/miniatura e um
-//! botão para abrir no navegador do sistema — canvas, trilhas, zonas e
-//! persistência funcionam igual.
+//! O modelo vive em `ateliet_core::webcanvas`; aqui ficam o ciclo de vida dos
+//! canvases nomeados (`WebCanvasWorkspace`), o editor de um canvas
+//! (`WebCanvasEditor`), as views nativas do macOS (`native.rs`) e a interface
+//! própria (`view.rs` + `chrome.rs`): barra de comando com omnibox multi-URL,
+//! mapa espacial, grade de páginas vivas, mesa de comparação, foco, painel de
+//! notas e exportação para o cofre.
 //!
-//! Gestos (docs/WEBCANVAS.md): arrastar o vazio move a vista; roda/pinça
-//! aproxima no ponteiro; duplo clique no vazio cria quadro; arrastar um
-//! quadro o move; a alça do canto redimensiona; `Espaço` sobre um quadro
-//! entra no modo foco (`Esc` ou a faixa de saída volta); Cmd+clique num
-//! link ou `target=_blank` nasce como filho ao lado do pai, com trilha.
+//! O modo é de tela cheia e não é uma aba de nota: o App guarda
+//! `webcanvas_mode` + `WebCanvasWorkspace`, e a sessão antiga com
+//! `webcanvas:<nome>` é migrada para o modo no restore.
 
+mod chrome;
 pub mod native;
+mod view;
 
 use ateliet_core::canvas::Rect as WorldRect;
 use ateliet_core::webcanvas::{
-    file_stem, host_of, normalize_url, Canvas, FrameState, Id, Trail, FRAME_H, FRAME_W,
+    auto_columns, file_stem, grid_cells, host_of, normalize_url, parse_url_batch, Canvas,
+    FrameState, Id, LayoutMode, Trail, FRAME_H, FRAME_W,
 };
-use eframe::egui::{self, pos2, Color32, Pos2, Vec2};
+use eframe::egui::{self, pos2, Pos2, Vec2};
 use native::{Backend, Placement};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
-/// Altura da barra do quadro, em unidades do mundo.
-const HEADER: f64 = 36.0;
-/// Faixa de saída do modo foco, em pontos de tela.
-const FOCUS_STRIP: f32 = 38.0;
+/// Altura do cabeçalho do quadro no mapa, em unidades do mundo.
+pub(crate) const HEADER: f64 = 36.0;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(800);
-const POLL: Duration = Duration::from_millis(500);
-/// Margem, em pontos de tela, do retângulo visível usado na virtualização:
-/// o que passa um pouco da borda continua desenhado (evita piscar no pan).
-const CULL_PAD: f32 = 160.0;
+pub(crate) const POLL: Duration = Duration::from_millis(500);
+/// Margem, em pontos de tela, do retângulo visível usado na virtualização.
+pub(crate) const CULL_PAD: f32 = 180.0;
 /// Abaixo deste zoom a tela inteira fica em lod: sem miniatura nem botões.
-const LOD_ZOOM: f32 = 0.35;
+pub(crate) const LOD_ZOOM: f32 = 0.35;
 /// Quadro mais estreito ou mais baixo que isso na tela também vira lod.
-const LOD_MIN_W: f32 = 220.0;
-const LOD_MIN_H: f32 = 120.0;
-/// Tamanho do polimento de trilha: acima disso a curva não corta a margem.
-const TRAIL_BEND: f32 = 40.0;
+pub(crate) const LOD_MIN_W: f32 = 220.0;
+pub(crate) const LOD_MIN_H: f32 = 120.0;
+/// Folga entre quadros quando um lote de URLs é aberto em grade no mundo.
+pub(crate) const BATCH_GAP: f64 = 48.0;
+const ZONE_COLORS: [&str; 6] = [
+    "#7a9e7e", "#7c8fb0", "#b08a7c", "#9a7ba8", "#b0a27c", "#7ba8a4",
+];
 
-/// O que o editor pede ao app.
+/// O que o editor/workspace pede ao App.
 pub enum Out {
     Toast(String),
-    /// Salvar a trilha como nota do cofre (`Web/<nome>.md`).
-    SaveNote { name: String, markdown: String },
+    /// Salvar a pesquisa como nota do cofre (`Web/<nome>.md`).
+    SaveNote {
+        name: String,
+        markdown: String,
+    },
+    SwitchCanvas(String),
+    CreateCanvas(String),
+    RenameCanvas {
+        from: String,
+        to: String,
+    },
+    DuplicateCanvas(String),
+    DeleteCanvas(String),
+    Close,
 }
 
-/// O que o app empresta ao editor por quadro desenhado.
+/// O que o App empresta ao desenho.
 pub struct Cx {
     pub palette: crate::theme::Palette,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Drag {
+pub enum Drag {
     Pan,
     Move(Id),
     Resize(Id),
     Zone(Id),
     Connector(Id),
+    TileOrder(Id),
 }
 
-enum Prompt {
+pub enum Prompt {
     NewFrame((f64, f64)),
     Address(Id),
     ZoneName(Id),
-    Search,
-    Pill,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum PanelTab {
+    #[default]
+    Pages,
+    Research,
 }
 
 pub struct WebCanvasEditor {
     pub name: String,
-    file: PathBuf,
-    canvas: Canvas,
+    pub(crate) file: PathBuf,
+    pub canvas: Canvas,
     pub dirty: bool,
     last_change: Option<Instant>,
-    pan: Vec2,
-    zoom: f32,
-    selected: Option<Id>,
-    focus: Option<Id>,
-    drag: Option<Drag>,
-    prompt: Option<(Prompt, String)>,
-    search_hits: Vec<Id>,
-    search_at: usize,
-    pulse: Option<(Id, Instant)>,
-    backends: HashMap<Id, Backend>,
+    // vista do mapa
+    pub(crate) pan: Vec2,
+    pub(crate) zoom: f32,
+    pub(crate) selected: Option<Id>,
+    pub(crate) focus: Option<Id>,
+    pub(crate) drag: Option<Drag>,
+    pub(crate) snap_guides: (Option<f64>, Option<f64>),
+    pub(crate) prompt: Option<(Prompt, String)>,
+    pub(crate) prompt_focus: bool,
+    // busca / omnibox
+    pub(crate) omnibox: String,
+    pub(crate) focus_omnibox: bool,
+    pub(crate) search_hits: Vec<Id>,
+    pub(crate) search_at: usize,
+    pub(crate) search_for: String,
+    pub(crate) pulse: Option<(Id, Instant)>,
+    // views nativas e miniaturas
+    pub(crate) backends: HashMap<Id, Backend>,
     loaded_url: HashMap<Id, String>,
-    thumbs: HashMap<Id, egui::TextureHandle>,
+    pub(crate) thumbs: HashMap<Id, egui::TextureHandle>,
     thumb_asked: HashSet<Id>,
-    live: Vec<Id>,
-    placements: Vec<(Id, Placement)>,
-    canvas_rect: egui::Rect,
-    last_zoom_change: Option<Instant>,
+    pub(crate) live: Vec<Id>,
+    pub(crate) placements: Vec<(Id, Placement)>,
+    pub(crate) canvas_rect: egui::Rect,
+    pub(crate) last_zoom_change: Option<Instant>,
     last_poll: Instant,
-    pub out: Vec<Out>,
+    // estado de interface (sessão do estúdio, não vai para o JSON)
+    pub(crate) layout_ready: bool,
+    pub(crate) left_open: bool,
+    pub(crate) panel_tab: PanelTab,
+    pub(crate) manager_open: bool,
+    pub(crate) new_canvas_name: String,
+    pub(crate) rename_open: bool,
+    pub(crate) rename_name: String,
+    pub(crate) rename_focus: bool,
+    pub(crate) delete_confirm: Option<String>,
+    pub(crate) help_open: bool,
+    pub(crate) tile_drag: Option<Id>,
+    pub(crate) out: Vec<Out>,
 }
 
 impl WebCanvasEditor {
@@ -132,9 +171,14 @@ impl WebCanvasEditor {
             selected: None,
             focus: None,
             drag: None,
+            snap_guides: (None, None),
             prompt: None,
+            prompt_focus: false,
+            omnibox: String::new(),
+            focus_omnibox: false,
             search_hits: Vec::new(),
             search_at: 0,
+            search_for: String::new(),
             pulse: None,
             backends: HashMap::new(),
             loaded_url: HashMap::new(),
@@ -145,6 +189,17 @@ impl WebCanvasEditor {
             canvas_rect: egui::Rect::NOTHING,
             last_zoom_change: None,
             last_poll: Instant::now(),
+            layout_ready: false,
+            left_open: true,
+            panel_tab: PanelTab::Pages,
+            manager_open: false,
+            new_canvas_name: String::new(),
+            rename_open: false,
+            rename_name: String::new(),
+            rename_focus: false,
+            delete_confirm: None,
+            help_open: false,
+            tile_drag: None,
             out: Vec::new(),
         };
         if let Some(n) = notice {
@@ -153,84 +208,94 @@ impl WebCanvasEditor {
         Ok(editor)
     }
 
+    #[allow(dead_code)]
     pub fn title(&self) -> String {
         format!("webcanvas · {}", self.name)
     }
 
-    fn changed(&mut self) {
+    pub(crate) fn changed(&mut self) {
         self.dirty = true;
         self.last_change = Some(Instant::now());
     }
 
-    /// Grava já (fechar aba, sair do app): JSON atômico, um arquivo por
-    /// canvas. A vista vai junto; estado de carregamento, não importa —
-    /// ao reabrir tudo nasce dormente.
+    /// Grava já: JSON atômico, um arquivo por canvas. A vista vai junto;
+    /// estado de carregamento não importa — ao reabrir tudo nasce dormente.
     pub fn save_now(&mut self) {
         self.canvas.view.x = self.pan.x as f64;
         self.canvas.view.y = self.pan.y as f64;
         self.canvas.view.zoom = self.zoom as f64;
+        if let Some(dir) = self.file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
         match ateliet_core::vault::write_atomic(&self.file, &self.canvas.to_json()) {
             Ok(()) => self.dirty = false,
-            Err(e) => self
-                .out
-                .push(Out::Toast(format!("não foi possível salvar o webcanvas: {e}"))),
+            Err(e) => self.out.push(Out::Toast(format!(
+                "não foi possível salvar o webcanvas: {e}"
+            ))),
         }
     }
 
-    fn maybe_save(&mut self) {
-        if self.dirty && self.last_change.is_some_and(|t| t.elapsed() > SAVE_DEBOUNCE) {
+    pub(crate) fn maybe_save(&mut self, ctx: &egui::Context) {
+        if !self.dirty {
+            return;
+        }
+        let Some(at) = self.last_change else { return };
+        let elapsed = at.elapsed();
+        if elapsed > SAVE_DEBOUNCE {
             self.save_now();
+        } else {
+            ctx.request_repaint_after(SAVE_DEBOUNCE - elapsed);
         }
     }
 
-    // ── coordenadas ──────────────────────────────────────────────────────
+    pub(crate) fn overlay_open(&self) -> bool {
+        self.manager_open || self.prompt.is_some() || self.help_open
+    }
 
-    fn origin(&self) -> Pos2 {
+    // ── coordenadas do mapa ──────────────────────────────────────────────
+
+    pub(crate) fn origin(&self) -> Pos2 {
         self.canvas_rect.min + self.pan
     }
-    fn to_screen(&self, x: f64, y: f64) -> Pos2 {
+    pub(crate) fn to_screen(&self, x: f64, y: f64) -> Pos2 {
         let o = self.origin();
         pos2(o.x + x as f32 * self.zoom, o.y + y as f32 * self.zoom)
     }
-    fn to_world(&self, q: Pos2) -> (f64, f64) {
+    pub(crate) fn to_world(&self, q: Pos2) -> (f64, f64) {
         let o = self.origin();
-        (((q.x - o.x) / self.zoom) as f64, ((q.y - o.y) / self.zoom) as f64)
+        (
+            ((q.x - o.x) / self.zoom) as f64,
+            ((q.y - o.y) / self.zoom) as f64,
+        )
     }
-    fn frame_rect(&self, id: Id) -> Option<egui::Rect> {
+    pub(crate) fn frame_rect(&self, id: Id) -> Option<egui::Rect> {
         let f = self.canvas.frame(id)?;
         Some(egui::Rect::from_min_size(
             self.to_screen(f.x, f.y),
             egui::vec2(f.w as f32 * self.zoom, f.h as f32 * self.zoom),
         ))
     }
-    #[allow(dead_code)] // usado na sincronização nativa do macOS
-    fn body_rect(&self, id: Id) -> Option<egui::Rect> {
-        let r = self.frame_rect(id)?;
-        Some(egui::Rect::from_min_max(
-            pos2(r.min.x, r.min.y + HEADER as f32 * self.zoom),
-            r.max,
-        ))
-    }
-    fn viewport_world(&self) -> WorldRect {
+    pub(crate) fn viewport_world(&self) -> WorldRect {
         let (x0, y0) = self.to_world(self.canvas_rect.min);
         let (x1, y1) = self.to_world(self.canvas_rect.max);
-        WorldRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+        WorldRect {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        }
     }
-
     /// Retângulo de tela que ainda vale desenhar: a área do canvas mais uma
     /// margem pequena, para nada aparecer com um degrau ao arrastar a vista.
-    fn visible_rect(&self) -> egui::Rect {
+    pub(crate) fn visible_rect(&self) -> egui::Rect {
         self.canvas_rect.expand(CULL_PAD)
     }
-
-    /// Lod por zoom e por tamanho: com a vista afastada, ou com o quadro
-    /// pequeno na tela, basta retângulo, título e host.
-    fn lod(&self, r: egui::Rect) -> bool {
+    /// Lod por zoom e por tamanho: longe, ou pequeno na tela, basta um
+    /// retângulo com título e host.
+    pub(crate) fn lod(&self, r: egui::Rect) -> bool {
         self.zoom < LOD_ZOOM || r.width() < LOD_MIN_W || r.height() < LOD_MIN_H
     }
-
-    fn frame_at(&self, q: Pos2) -> Option<Id> {
-        // o último desenhado é o de cima
+    pub(crate) fn frame_at(&self, q: Pos2) -> Option<Id> {
         self.canvas
             .frames
             .iter()
@@ -239,49 +304,295 @@ impl WebCanvasEditor {
             .map(|f| f.id)
     }
 
-    fn fit(&mut self) {
+    pub(crate) fn fit(&mut self) {
+        if !self.canvas_rect.is_positive() {
+            self.zoom = 1.0;
+            self.pan = egui::vec2(360.0, 260.0);
+            return;
+        }
         let Some(b) = self.canvas.bounds() else {
             self.zoom = 1.0;
             self.pan = self.canvas_rect.size() / 2.0 - egui::vec2(360.0, 260.0);
             return;
         };
-        let b = WorldRect { x: b.x - 60.0, y: b.y - 60.0, w: b.w + 120.0, h: b.h + 120.0 };
+        let b = WorldRect {
+            x: b.x - 60.0,
+            y: b.y - 60.0,
+            w: b.w + 120.0,
+            h: b.h + 120.0,
+        };
         self.zoom = (self.canvas_rect.width() / b.w as f32)
             .min(self.canvas_rect.height() / b.h as f32)
             .clamp(0.05, 1.5);
         self.pan = self.canvas_rect.size() / 2.0
             - egui::vec2((b.x + b.w / 2.0) as f32, (b.y + b.h / 2.0) as f32) * self.zoom;
+        self.last_zoom_change = Some(Instant::now());
         self.changed();
     }
 
-    fn go_to(&mut self, id: Id) {
-        if !self.canvas_rect.is_positive() {
-            self.selected = Some(id);
-            self.pulse = Some((id, Instant::now()));
+    pub(crate) fn go_to(&mut self, id: Id) {
+        if self.canvas.layout == LayoutMode::Canvas && self.canvas_rect.is_positive() {
+            if let Some(f) = self.canvas.frame(id) {
+                let c = egui::vec2((f.x + f.w / 2.0) as f32, (f.y + f.h / 2.0) as f32);
+                if self.zoom < 0.6 {
+                    self.zoom = 0.8;
+                }
+                self.pan = self.canvas_rect.size() / 2.0 - c * self.zoom;
+                self.last_zoom_change = Some(Instant::now());
+                self.changed();
+            }
+        }
+        self.selected = Some(id);
+        self.pulse = Some((id, Instant::now()));
+    }
+
+    // ── ações ────────────────────────────────────────────────────────────
+
+    /// Abre um lote de URLs (já normalizadas) no canvas atual. No mapa elas
+    /// nascem numa grade centralizada na vista; na grade e na comparação
+    /// entram no fim da ordem. Devolve os ids criados.
+    pub fn add_urls(&mut self, urls: &[String]) -> Vec<Id> {
+        if urls.is_empty() {
+            return Vec::new();
+        }
+        let was_empty = self.canvas.frames.is_empty();
+        let n = urls.len();
+        let cols = if self.canvas_rect.is_positive() {
+            auto_columns(
+                n,
+                WorldRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: self.canvas_rect.width() as f64,
+                    h: self.canvas_rect.height() as f64,
+                },
+            )
+        } else {
+            auto_columns(
+                n,
+                WorldRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1280.0,
+                    h: 720.0,
+                },
+            )
+        };
+        let rows = n.div_ceil(cols.max(1));
+        let block_w = cols as f64 * FRAME_W + cols.saturating_sub(1) as f64 * BATCH_GAP;
+        let block_h = rows as f64 * FRAME_H + rows.saturating_sub(1) as f64 * BATCH_GAP;
+        let (cx, cy) = if self.canvas_rect.is_positive() {
+            let vp = self.viewport_world();
+            (vp.x + vp.w / 2.0, vp.y + vp.h / 2.0)
+        } else {
+            (block_w / 2.0, block_h / 2.0)
+        };
+        let x0 = cx - block_w / 2.0;
+        let y0 = cy - block_h / 2.0;
+        let mut ids = Vec::new();
+        for (i, url) in urls.iter().enumerate() {
+            let col = i % cols.max(1);
+            let row = i / cols.max(1);
+            let at = (
+                x0 + col as f64 * (FRAME_W + BATCH_GAP),
+                y0 + row as f64 * (FRAME_H + BATCH_GAP),
+            );
+            if let Some(id) = self.canvas.add_frame(url, at, None) {
+                ids.push(id);
+            }
+        }
+        if let Some(&first) = ids.first() {
+            self.canvas.touch(first);
+            self.selected = Some(first);
+            self.pulse = Some((first, Instant::now()));
+            self.changed();
+            if was_empty && self.canvas.layout == LayoutMode::Canvas {
+                self.fit();
+            }
+        }
+        ids
+    }
+
+    /// Ações de página selecionada.
+    pub fn toggle_pin(&mut self, id: Id) {
+        if let Some(on) = self.canvas.toggle_pin(id) {
+            self.changed();
+            self.out.push(Out::Toast(if on {
+                "página fixada para comparação".into()
+            } else {
+                "página desafixada".into()
+            }));
+        }
+    }
+    pub fn duplicate_frame(&mut self, id: Id) {
+        if let Some(copy) = self.canvas.duplicate_frame(id) {
+            self.selected = Some(copy);
+            self.pulse = Some((copy, Instant::now()));
+            self.changed();
+            self.out.push(Out::Toast("página duplicada".into()));
+        }
+    }
+    pub fn close_frame(&mut self, id: Id) {
+        if self.canvas.close_frame(id) {
+            if self.selected == Some(id) {
+                self.selected = None;
+            }
+            if self.focus == Some(id) {
+                self.focus = None;
+            }
+            self.thumb_asked.remove(&id);
+            self.thumbs.remove(&id);
+            self.changed();
+        }
+    }
+    pub fn open_external(&mut self, id: Id) {
+        if let Some(f) = self.canvas.frame(id) {
+            if let Err(e) = open::that(&f.url) {
+                self.out.push(Out::Toast(format!(
+                    "não foi possível abrir no navegador: {e}"
+                )));
+            }
+        }
+    }
+    pub fn enter_focus(&mut self, id: Id) {
+        if self.canvas.frame(id).is_none() {
             return;
         }
-        if let Some(f) = self.canvas.frame(id) {
-            let c = egui::vec2((f.x + f.w / 2.0) as f32, (f.y + f.h / 2.0) as f32);
-            if self.zoom < 0.6 {
-                self.zoom = 0.8;
-            }
-            self.pan = self.canvas_rect.size() / 2.0 - c * self.zoom;
-            self.selected = Some(id);
-            self.pulse = Some((id, Instant::now()));
+        self.canvas.touch(id);
+        self.selected = Some(id);
+        self.focus = Some(id);
+        self.changed();
+    }
+    pub fn exit_focus(&mut self) {
+        self.focus = None;
+    }
+    pub(crate) fn backend_command(&mut self, id: Id, command: i32) {
+        if let Some(b) = self.backends.get_mut(&id) {
+            b.command(command);
+        }
+    }
+    pub(crate) fn reload_frame(&mut self, id: Id) {
+        self.loaded_url.remove(&id);
+        self.backend_command(id, native::CMD_RELOAD);
+        if let Some(f) = self.canvas.frame_mut(id) {
+            f.state = FrameState::Loading;
+        }
+        self.pulse = Some((id, Instant::now()));
+    }
+
+    pub fn set_layout(&mut self, layout: LayoutMode) {
+        if self.canvas.layout != layout {
+            self.canvas.layout = layout;
+            self.selected = None;
+            self.drag = None;
+            self.tile_drag = None;
+            self.snap_guides = (None, None);
             self.changed();
         }
     }
 
-    // ── quadros vivos ────────────────────────────────────────────────────
-
-    /// Decide quem vive, cria/destrói backends e pede miniaturas de quem
-    /// saiu de vista. Nada carrega antes de existir quadro visível.
-    fn update_live(&mut self) {
-        if !Backend::available() {
-            self.live.clear();
+    /// "Organizar em grade" no mapa: posiciona os quadros em grade a partir
+    /// do canto do conteúdo atual e enquadra a vista.
+    pub fn arrange_canvas_grid(&mut self) {
+        let n = self.canvas.frames.len();
+        if n == 0 {
             return;
         }
-        let live = self.canvas.live_set(self.viewport_world(), self.zoom as f64, false, self.focus);
+        let area = WorldRect {
+            x: 0.0,
+            y: 0.0,
+            w: self.canvas_rect.width().max(800.0) as f64,
+            h: self.canvas_rect.height().max(500.0) as f64,
+        };
+        let cols = auto_columns(n, area);
+        let origin = self
+            .canvas
+            .bounds()
+            .map(|b| (b.x, b.y))
+            .unwrap_or((0.0, 0.0));
+        self.canvas.arrange_grid(cols, origin, BATCH_GAP);
+        self.fit();
+        self.changed();
+        self.out
+            .push(Out::Toast("quadros organizados em grade".into()));
+    }
+
+    /// Adiciona uma zona no centro da vista do mapa.
+    pub fn new_zone(&mut self) {
+        let (wx, wy) = if self.canvas.layout == LayoutMode::Canvas && self.canvas_rect.is_positive()
+        {
+            let vp = self.viewport_world();
+            (vp.x + vp.w / 2.0, vp.y + vp.h / 2.0)
+        } else {
+            let b = self.canvas.bounds();
+            match b {
+                Some(b) => (b.x + b.w + 80.0 + 420.0, b.y + 320.0),
+                None => (0.0, 0.0),
+            }
+        };
+        let color = ZONE_COLORS[self.canvas.zones.len() % ZONE_COLORS.len()];
+        let id = self.canvas.add_zone(
+            "zona",
+            color,
+            WorldRect {
+                x: wx - 420.0,
+                y: wy - 320.0,
+                w: 840.0,
+                h: 640.0,
+            },
+        );
+        self.prompt = Some((Prompt::ZoneName(id), "zona".into()));
+        self.prompt_focus = true;
+        self.changed();
+    }
+
+    /// Comandos da paleta e da barra de status.
+    pub fn tidy(&mut self) {
+        self.canvas.tidy();
+        self.changed();
+    }
+    pub fn open_search(&mut self) {
+        self.omnibox.clear();
+        self.search_hits.clear();
+        self.focus_omnibox = true;
+    }
+    pub fn copy_trail(&mut self, ctx: &egui::Context) {
+        ctx.copy_text(self.canvas.export_markdown());
+        self.out
+            .push(Out::Toast("trilha copiada como markdown".into()));
+    }
+    pub fn copy_research(&mut self, ctx: &egui::Context) {
+        ctx.copy_text(self.canvas.export_research_markdown());
+        self.out
+            .push(Out::Toast("pesquisa copiada como markdown".into()));
+    }
+    pub fn save_note(&mut self) {
+        self.out.push(Out::SaveNote {
+            name: self.name.clone(),
+            markdown: self.canvas.export_research_markdown(),
+        });
+    }
+    pub fn reopen_closed(&mut self) {
+        if let Some(id) = self.canvas.reopen_closed(None) {
+            self.go_to(id);
+            self.changed();
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.save_now();
+        self.backends.clear();
+        self.focus = None;
+    }
+
+    // ── views vivas ──────────────────────────────────────────────────────
+
+    fn apply_live(&mut self, live: Vec<Id>) {
+        if !Backend::available() {
+            self.live.clear();
+            self.backends.clear();
+            return;
+        }
         for id in &live {
             self.thumb_asked.remove(id);
             if !self.backends.contains_key(id) {
@@ -330,17 +641,55 @@ impl WebCanvasEditor {
         self.live = live;
     }
 
+    /// Vivacidade do mapa: viewport do mundo, zoom e foco.
+    pub(crate) fn update_live_canvas(&mut self) {
+        if !Backend::available() {
+            self.live.clear();
+            return;
+        }
+        let live = self
+            .canvas
+            .live_set(self.viewport_world(), self.zoom as f64, false, self.focus);
+        self.apply_live(live);
+    }
+
+    /// Vivacidade da grade/comparação/foco: retângulos de tela visíveis.
+    pub(crate) fn update_live_rects(&mut self, visible: &[(Id, egui::Rect)], focus: Option<Id>) {
+        if !Backend::available() {
+            self.live.clear();
+            return;
+        }
+        let rects: Vec<(Id, WorldRect)> = visible
+            .iter()
+            .map(|(id, r)| {
+                (
+                    *id,
+                    WorldRect {
+                        x: r.min.x as f64,
+                        y: r.min.y as f64,
+                        w: r.width() as f64,
+                        h: r.height() as f64,
+                    },
+                )
+            })
+            .collect();
+        let live = self.canvas.live_set_with(&rects, false, focus);
+        self.apply_live(live);
+    }
+
     /// Lê os snapshots: título, URL, erro, bifurcações, bloqueios,
     /// miniatura pronta, saída do foco. Bifurcar de um pai que já tem o
     /// destino aberto pula para o quadro existente em vez de duplicar.
-    fn poll_native(&mut self, ctx: &egui::Context) {
+    pub(crate) fn poll_native(&mut self, ctx: &egui::Context) {
         let due = self.last_poll.elapsed() > POLL;
         if due {
             self.last_poll = Instant::now();
         }
         let ids: Vec<Id> = self.backends.keys().copied().collect();
         for id in ids {
-            let Some(b) = self.backends.get(&id) else { continue };
+            let Some(b) = self.backends.get(&id) else {
+                continue;
+            };
             if !due && !b.has_event() {
                 continue;
             }
@@ -386,13 +735,15 @@ impl WebCanvasEditor {
                 let _ = std::fs::remove_file(&snap.thumbnail);
             }
             for blocked in &snap.blocked {
-                self.out.push(Out::Toast(format!("bloqueado no webcanvas: {blocked}")));
+                self.out
+                    .push(Out::Toast(format!("bloqueado no webcanvas: {blocked}")));
             }
             for fork_url in &snap.forks {
                 if let Some(existing) = self.canvas.find_by_url(fork_url) {
                     if existing != id {
                         self.go_to(existing);
-                        self.out.push(Out::Toast("esse link já está aberto no canvas".into()));
+                        self.out
+                            .push(Out::Toast("esse link já está aberto no canvas".into()));
                         continue;
                     }
                 }
@@ -410,22 +761,24 @@ impl WebCanvasEditor {
         }
     }
 
-    /// Posiciona as views nativas depois de desenhar painéis e diálogos
-    /// (o app chama no fim do quadro, como `video.sync`). `covered` —
-    /// paleta, configurações, diálogo abertos — esconde tudo: menu egui
-    /// nunca fica por baixo de view nativa.
+    /// Posiciona as views nativas depois de desenhar painéis e diálogos.
+    /// `covered` — paleta, configurações, diálogo (ou overlay interno) —
+    /// esconde tudo: menu egui nunca fica por baixo de view nativa.
     pub fn sync_native(&mut self, ctx: &egui::Context, frame: &eframe::Frame, covered: bool) {
         let screen = ctx.content_rect();
         // durante o zoom, miniatura no lugar da view: redimensionar a
         // WKWebView a cada passo é reflow da página; transladar (pan) é
         // barato e acompanha o gesto.
-        let zooming = self
-            .last_zoom_change
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(140));
+        let zooming = self.canvas.layout == LayoutMode::Canvas
+            && self.focus.is_none()
+            && self
+                .last_zoom_change
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(140));
         if zooming {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
-        let placements: HashMap<Id, Placement> = self.placements.iter().copied().collect();
+        let placements: HashMap<Id, Placement> =
+            self.placements.iter().map(|(id, at)| (*id, *at)).collect();
         for (id, b) in &mut self.backends {
             match placements.get(id) {
                 Some(at) if !covered && !zooming && self.live.contains(id) => {
@@ -436,7 +789,8 @@ impl WebCanvasEditor {
         }
     }
 
-    /// Aba trocada/fechada, app saindo: nenhuma view fica sobre outra tela.
+    /// Modo desligado, overlay por cima ou app saindo: nenhuma view fica
+    /// sobre outra tela.
     pub fn hide_all(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let screen = ctx.content_rect();
         for b in self.backends.values_mut() {
@@ -444,737 +798,770 @@ impl WebCanvasEditor {
         }
         self.focus = None;
     }
+}
 
-    // ── comandos da paleta ───────────────────────────────────────────────
+// ── workspace: vários canvases nomeados ──────────────────────────────────
 
-    pub fn tidy(&mut self) {
-        self.canvas.tidy();
-        self.changed();
+/// Lista os canvases salvos no diretório (nomes sem `.json`, ordenados).
+pub fn list_canvases(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    name.strip_suffix(".json").map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// O canvas modificado mais recentemente (para abrir ao entrar pelo botão).
+pub fn latest_canvas(dir: &Path) -> Option<String> {
+    let mut best: Option<(SystemTime, String)> = None;
+    let rd = std::fs::read_dir(dir).ok()?;
+    for e in rd.filter_map(|e| e.ok()) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".json") else {
+            continue;
+        };
+        let modified = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(t, _)| modified > *t) {
+            best = Some((modified, stem.to_string()));
+        }
     }
-    pub fn open_search(&mut self) {
-        self.prompt = Some((Prompt::Search, String::new()));
+    best.map(|(_, n)| n)
+}
+
+#[derive(Default)]
+pub struct WebCanvasWorkspace {
+    pub editor: Option<WebCanvasEditor>,
+    dir: Option<PathBuf>,
+    names: Vec<String>,
+    pub out: Vec<Out>,
+}
+
+impl WebCanvasWorkspace {
+    fn refresh_names(&mut self) {
+        self.names = self.dir.as_deref().map(list_canvases).unwrap_or_default();
     }
-    pub fn copy_trail(&mut self, ctx: &egui::Context) {
-        ctx.copy_text(self.canvas.export_markdown());
-        self.out.push(Out::Toast("trilha copiada como markdown".into()));
+
+    /// Abre o modo no diretório do cofre, no canvas `name` (ou no mais
+    /// recente; se não houver nenhum, cria "pesquisa").
+    pub fn open(&mut self, dir: PathBuf, name: Option<&str>) {
+        if let Some(mut old) = self.editor.take() {
+            old.shutdown();
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        self.dir = Some(dir.clone());
+        self.refresh_names();
+        let chosen = match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => match file_stem(n) {
+                Some(_) => n.to_string(),
+                None => {
+                    self.out
+                        .push(Out::Toast("nome de webcanvas inválido".into()));
+                    self.default_name(&dir)
+                }
+            },
+            None => self.default_name(&dir),
+        };
+        match WebCanvasEditor::open(&chosen, dir) {
+            Ok(e) => self.editor = Some(e),
+            Err(e) => self.out.push(Out::Toast(e)),
+        }
+        self.refresh_names();
     }
-    pub fn reopen_closed(&mut self) {
-        if let Some(id) = self.canvas.reopen_closed(None) {
-            self.go_to(id);
-            self.changed();
+
+    fn default_name(&self, dir: &Path) -> String {
+        latest_canvas(dir)
+            .or_else(|| list_canvases(dir).into_iter().next())
+            .unwrap_or_else(|| "pesquisa".into())
+    }
+
+    pub fn active_editor_mut(&mut self) -> Option<&mut WebCanvasEditor> {
+        self.editor.as_mut()
+    }
+
+    pub fn active_editor(&self) -> Option<&WebCanvasEditor> {
+        self.editor.as_ref()
+    }
+
+    #[allow(dead_code)]
+    pub fn overlay_open(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(WebCanvasEditor::overlay_open)
+    }
+
+    pub fn save_now(&mut self) {
+        if let Some(e) = self.editor.as_mut() {
+            e.save_now();
+        }
+    }
+
+    pub fn hide_all(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if let Some(e) = self.editor.as_mut() {
+            e.hide_all(ctx, frame);
+        }
+    }
+
+    pub fn sync_native(&mut self, ctx: &egui::Context, frame: &eframe::Frame, covered: bool) {
+        if let Some(e) = self.editor.as_mut() {
+            let covered = covered || e.overlay_open();
+            e.sync_native(ctx, frame, covered);
         }
     }
 
     pub fn shutdown(&mut self) {
-        self.save_now();
-        self.backends.clear();
+        if let Some(mut e) = self.editor.take() {
+            e.shutdown();
+        }
     }
 
-    // ── interface ────────────────────────────────────────────────────────
-
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &Cx) -> Vec<Out> {
-        let ctx = ui.ctx().clone();
-        self.poll_native(&ctx);
-        self.toolbar(ui, cx);
-        let rect = ui.available_rect_before_wrap();
-        self.canvas_rect = rect;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.set_clip_rect(rect);
-            self.canvas_ui(ui, cx, rect);
-        });
-        self.maybe_save();
+        if self.editor.as_ref().is_some_and(|e| e.manager_open) {
+            self.refresh_names();
+        }
+        let names = self.names.clone();
+        let Some(mut editor) = self.editor.take() else {
+            return std::mem::take(&mut self.out);
+        };
+        let outs = editor.show(ui, cx, &names);
+        self.editor = Some(editor);
+        for o in outs {
+            self.handle(o, cx);
+        }
         std::mem::take(&mut self.out)
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, cx: &Cx) {
-        let p = cx.palette;
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&self.name).color(p.text).strong());
-            ui.separator();
-            if ui.button("novo quadro").clicked() {
-                let at = if self.canvas_rect.is_positive() {
-                    let (x, y) = self.to_world(self.canvas_rect.center());
-                    (x - FRAME_W / 2.0, y - FRAME_H / 2.0)
-                } else {
-                    (0.0, 0.0)
-                };
-                self.prompt = Some((Prompt::NewFrame(at), String::new()));
-            }
-            if ui.button("nova zona").clicked() {
-                let (x, y) = if self.canvas_rect.is_positive() { self.to_world(self.canvas_rect.center()) } else { (0.0, 0.0) };
-                let id = self.canvas.add_zone("zona", "#7a9e7e", WorldRect { x: x - 420.0, y: y - 320.0, w: 840.0, h: 640.0 });
-                self.prompt = Some((Prompt::ZoneName(id), "zona".into()));
-                self.changed();
-            }
-            if ui.button("arrumar").clicked() {
-                self.canvas.tidy();
-                self.changed();
-            }
-            if ui.button("enquadrar").clicked() {
-                self.fit();
-            }
-            if ui.button("copiar trilha").clicked() {
-                ui.ctx().copy_text(self.canvas.export_markdown());
-                self.out.push(Out::Toast("trilha copiada como markdown".into()));
-            }
-            if ui.button("salvar como nota").clicked() {
-                self.out.push(Out::SaveNote {
-                    name: self.name.clone(),
-                    markdown: format!("# webcanvas · {}\n\n{}", self.name, self.canvas.export_markdown()),
-                });
-            }
-            if !self.canvas.closed.is_empty() && ui.button("reabrir fechado").clicked() {
-                if let Some(id) = self.canvas.reopen_closed(None) {
-                    self.go_to(id);
-                    self.changed();
-                }
-            }
-            if ui.button("buscar").clicked() {
-                self.prompt = Some((Prompt::Search, String::new()));
-            }
-            ui.separator();
-            ui.label(egui::RichText::new(format!("{} quadros · {:.0}%", self.canvas.frames.len(), self.zoom * 100.0)).color(p.muted));
-            if !Backend::available() {
-                ui.label(egui::RichText::new("página viva só no macOS — aqui o quadro abre no navegador").color(p.faint));
-            }
-        });
-    }
-
-    fn canvas_ui(&mut self, ui: &mut egui::Ui, cx: &Cx, rect: egui::Rect) {
-        let p = cx.palette;
-        let ctx = ui.ctx().clone();
-        if let Some(focus) = self.focus {
-            self.focus_ui(ui, cx, rect, focus);
+    fn handle(&mut self, out: Out, cx: &Cx) {
+        let Some(dir) = self.dir.clone() else {
+            self.out.push(Out::Toast("o cofre não está aberto".into()));
             return;
-        }
-        let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-        self.input(ui, &resp, rect);
-        self.update_live();
-        self.placements.clear();
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.bg);
-        self.draw_grid(&painter, rect, p);
-        self.draw_zones(&painter, p);
-        self.draw_trails(&painter, p);
-        // quadros: miniatura/placeholder primeiro; a view nativa cobre o
-        // corpo depois, em sync_native (pós-diálogos).
-        let frames: Vec<Id> = self.canvas.frames.iter().map(|f| f.id).collect();
-        for id in frames {
-            self.draw_frame(ui, &painter, id, p);
-        }
-        if let Some(Drag::Connector(from)) = self.drag {
-            if let (Some(r), Some(q)) = (self.frame_rect(from), ui.input(|i| i.pointer.hover_pos())) {
-                painter.line_segment([pos2(r.max.x, r.center().y), q], egui::Stroke::new(1.5_f32, p.accent_strong));
-            }
-        }
-        if self.canvas.frames.is_empty() {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "duplo clique no vazio cria um quadro\nvocê não quer abrir menos abas; quer lembrar por que as abriu",
-                egui::FontId::proportional(14.0),
-                p.muted,
-            );
-        }
-        self.draw_minimap(ui, &painter, rect, p);
-        self.pill_ui(ui, rect, p);
-        self.prompt_ui(ui, rect, p);
-        let _ = ctx;
-    }
-
-    fn draw_grid(&self, painter: &egui::Painter, rect: egui::Rect, p: crate::theme::Palette) {
-        // pontos a cada 80 unidades do mundo; longe demais, some
-        let step = 80.0 * self.zoom;
-        if step < 18.0 {
-            return;
-        }
-        let o = self.origin();
-        let mut x = rect.min.x + (o.x - rect.min.x).rem_euclid(step);
-        while x < rect.max.x {
-            let mut y = rect.min.y + (o.y - rect.min.y).rem_euclid(step);
-            while y < rect.max.y {
-                painter.circle_filled(pos2(x, y), 1.2, p.border);
-                y += step;
-            }
-            x += step;
-        }
-    }
-
-    fn zone_color(hex: &str, p: crate::theme::Palette) -> Color32 {
-        let h = hex.trim_start_matches('#');
-        if h.len() == 6 {
-            if let Ok(v) = u32::from_str_radix(h, 16) {
-                return Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
-            }
-        }
-        p.accent
-    }
-
-    fn draw_zones(&self, painter: &egui::Painter, p: crate::theme::Palette) {
-        for z in &self.canvas.zones {
-            let r = egui::Rect::from_min_size(
-                self.to_screen(z.x, z.y),
-                egui::vec2(z.w as f32 * self.zoom, z.h as f32 * self.zoom),
-            );
-            if !r.intersects(self.visible_rect()) {
-                continue;
-            }
-            let c = Self::zone_color(&z.color, p);
-            painter.rect(r, 10.0, c.gamma_multiply(0.10), egui::Stroke::new(1.0_f32, c.gamma_multiply(0.55)), egui::StrokeKind::Inside);
-            painter.text(
-                r.min + egui::vec2(10.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                &z.name,
-                egui::FontId::proportional(12.0),
-                c,
-            );
-        }
-    }
-
-    fn draw_trails(&self, painter: &egui::Painter, p: crate::theme::Palette) {
-        for t in &self.canvas.trails {
-            let (Some(a), Some(b)) = (self.frame_rect(t.from), self.frame_rect(t.to)) else { continue };
-            if !a.intersects(self.visible_rect()) && !b.intersects(self.visible_rect()) {
-                continue;
-            }
-            let start = pos2(a.max.x, a.center().y);
-            let end = pos2(b.min.x, b.center().y);
-            let bend = ((end.x - start.x).abs() * 0.4).max(40.0);
-            let hot = self.selected == Some(t.from) || self.selected == Some(t.to);
-            let stroke = egui::Stroke::new(if hot { 2.0_f32 } else { 1.2_f32 }, if hot { p.accent_strong } else { p.muted });
-            painter.add(egui::Shape::CubicBezier(egui::epaint::CubicBezierShape::from_points_stroke(
-                [start, pos2(start.x + bend, start.y), pos2(end.x - bend, end.y), end],
-                false,
-                Color32::TRANSPARENT,
-                stroke,
-            )));
-            painter.circle_filled(end, 3.0, stroke.color);
-        }
-    }
-
-    /// Botões da barra do quadro: (rótulo, retângulo) da direita para a
-    /// esquerda. O clique é resolvido à mão em `input`, antes do arrasto.
-    fn header_buttons(&self, r: egui::Rect) -> Vec<(&'static str, egui::Rect)> {
-        let h = (HEADER as f32 * self.zoom).min(r.height());
-        let side = h.min(30.0);
-        let mut x = r.max.x - 4.0;
-        let mut out = Vec::new();
-        for label in ["fechar", "fora", "foco", "recarregar", "avançar", "voltar"] {
-            x -= side;
-            out.push((label, egui::Rect::from_min_size(pos2(x, r.min.y + (h - side) / 2.0), egui::vec2(side, side))));
-        }
-        out
-    }
-
-    fn draw_frame(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, id: Id, p: crate::theme::Palette) {
-        let Some(f) = self.canvas.frame(id).cloned() else { return };
-        let Some(r) = self.frame_rect(id) else { return };
-        if !r.intersects(self.visible_rect()) {
-            return;
-        }
-        let selected = self.selected == Some(id);
-        let header_h = (HEADER as f32 * self.zoom).min(r.height());
-        let header = egui::Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + header_h));
-        let body = egui::Rect::from_min_max(pos2(r.min.x, header.max.y), r.max);
-        painter.rect(r, 8.0, p.bg_secondary, egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { p.accent_strong } else { p.border }), egui::StrokeKind::Inside);
-        painter.rect_filled(header, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, if selected { p.bg_active } else { p.bg_hover });
-        if let Some((pid, at)) = self.pulse {
-            if pid == id && at.elapsed() < Duration::from_millis(700) {
-                let a = 1.0 - at.elapsed().as_secs_f32() / 0.7;
-                painter.rect(r.expand(3.0), 10.0, Color32::TRANSPARENT, egui::Stroke::new(2.5_f32, p.accent_strong.gamma_multiply(a)), egui::StrokeKind::Outside);
-                ui.ctx().request_repaint();
-            }
-        }
-        if header_h > 16.0 {
-            let label = if f.title.trim().is_empty() { host_of(&f.url) } else { f.title.clone() };
-            let glyph = match f.state {
-                FrameState::Loading => "… ",
-                FrameState::Error => "! ",
-                _ => "",
-            };
-            painter.text(
-                header.min + egui::vec2(10.0, header_h / 2.0),
-                egui::Align2::LEFT_CENTER,
-                format!("{glyph}{label}"),
-                egui::FontId::proportional(12.5),
-                p.text,
-            );
-            if (selected || ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q))) && !self.lod(r) {
-                for (label, br) in self.header_buttons(r) {
-                    let glyph = match label {
-                        "voltar" => crate::icons::ARROW_LEFT,
-                        "avançar" => crate::icons::ARROW_RIGHT,
-                        "recarregar" => crate::icons::ROTATE_CW,
-                        "foco" => crate::icons::MAXIMIZE_2,
-                        "fora" => crate::icons::EXTERNAL_LINK,
-                        _ => crate::icons::X,
-                    };
-                    painter.text(br.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(13.0), p.muted);
-                }
-            }
-        }
-        // corpo: miniatura ou placeholder; a view viva cobre depois
-        let live_here = self.live.contains(&id) && Backend::available();
-        if let Some(tex) = if self.lod(r) { None } else { self.thumbs.get(&id) } {
-            painter.image(tex.id(), body, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        } else {
-            painter.rect_filled(body, 0.0, p.bg);
-            if body.height() > 60.0 {
-                painter.text(body.center() + egui::vec2(0.0, -12.0), egui::Align2::CENTER_CENTER, host_of(&f.url), egui::FontId::proportional(15.0), p.muted);
-                let sub = match f.state {
-                    FrameState::Error => "não carregou — recarregar na barra, ou abrir fora",
-                    FrameState::Loading => "carregando…",
-                    _ if !Backend::available() => "abrir no navegador do sistema (botão fora)",
-                    _ => "aproxime para a página ficar viva",
-                };
-                painter.text(body.center() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.5), p.faint);
-            }
-        }
-        if live_here {
-            self.placements.push((id, Placement { rect: body, clip: self.canvas_rect, visible: true, interactive: false }));
-        }
-        // alça de redimensionar e conector de trilha, no selecionado
-        if selected {
-            let handle = egui::Rect::from_min_size(r.max - egui::vec2(16.0, 16.0), egui::vec2(16.0, 16.0));
-            painter.rect_filled(handle, 4.0, p.accent_soft);
-            painter.circle_filled(pos2(r.max.x, r.center().y), 6.0, p.accent_strong);
-        }
-    }
-
-    fn minimap_rect(&self, rect: egui::Rect) -> egui::Rect {
-        let size = egui::vec2(190.0, 130.0);
-        egui::Rect::from_min_size(rect.max - size - egui::vec2(14.0, 14.0), size)
-    }
-
-    fn draw_minimap(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, rect: egui::Rect, p: crate::theme::Palette) {
-        let Some(b) = self.canvas.bounds() else { return };
-        let map = self.minimap_rect(rect);
-        painter.rect(map, 8.0, p.bg_secondary.gamma_multiply(0.92), egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
-        let pad = 120.0;
-        let (x0, y0, w, h) = (b.x - pad, b.y - pad, b.w + pad * 2.0, b.h + pad * 2.0);
-        let scale = (map.width() / w as f32).min(map.height() / h as f32);
-        let at = |x: f64, y: f64| pos2(map.min.x + (x - x0) as f32 * scale, map.min.y + (y - y0) as f32 * scale);
-        for z in &self.canvas.zones {
-            let r = egui::Rect::from_min_size(at(z.x, z.y), egui::vec2(z.w as f32 * scale, z.h as f32 * scale));
-            painter.rect_filled(r, 3.0, Self::zone_color(&z.color, p).gamma_multiply(0.25));
-        }
-        for f in &self.canvas.frames {
-            let r = egui::Rect::from_min_size(at(f.x, f.y), egui::vec2((f.w as f32 * scale).max(3.0), (f.h as f32 * scale).max(3.0)));
-            painter.rect_filled(r, 2.0, if self.selected == Some(f.id) { p.accent_strong } else { p.muted });
-        }
-        let vp = self.viewport_world();
-        let vr = egui::Rect::from_min_size(at(vp.x, vp.y), egui::vec2(vp.w as f32 * scale, vp.h as f32 * scale));
-        painter.rect(vr.intersect(map), 3.0, Color32::TRANSPARENT, egui::Stroke::new(1.2_f32, p.accent_strong), egui::StrokeKind::Inside);
-        // clicar no minimapa navega
-        let resp = ui.interact(map, ui.scope_id().with(("webcanvas-minimap", &self.name)), egui::Sense::click_and_drag());
-        if resp.clicked() || resp.dragged() {
-            if let Some(q) = resp.interact_pointer_pos() {
-                let wx = x0 + ((q.x - map.min.x) / scale) as f64;
-                let wy = y0 + ((q.y - map.min.y) / scale) as f64;
-                self.pan = rect.size() / 2.0 - egui::vec2(wx as f32, wy as f32) * self.zoom;
-                self.changed();
-            }
-        }
-    }
-
-    /// Pílula de entrada: botão fixo no rodapé do canvas que abre o prompt
-    /// de busca/endereço. Some enquanto há prompt aberto.
-    fn pill_ui(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
-        if self.prompt.is_some() {
-            return;
-        }
-        egui::Area::new(egui::Id::unique(("webcanvas-pill", &self.name)))
-            .fixed_pos(pos2(rect.center().x - 150.0, rect.bottom() - 52.0))
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::new().fill(p.bg_secondary).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
-                    if ui.button("buscar ou abrir endereço").clicked() {
-                        self.prompt = Some((Prompt::Pill, String::new()));
-                    }
-                });
-            });
-    }
-
-    fn prompt_ui(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: crate::theme::Palette) {
-        let Some((kind, mut buf)) = self.prompt.take() else { return };
-        let (title, hint) = match kind {
-            Prompt::NewFrame(_) => ("endereço do quadro", "example.com ou https://…"),
-            Prompt::Address(_) => ("endereço", "example.com ou https://…"),
-            Prompt::ZoneName(_) => ("nome da zona", "tema"),
-            Prompt::Search => ("buscar no canvas", "título ou endereço"),
-            Prompt::Pill => ("buscar ou abrir endereço", "busque no canvas ou digite um endereço"),
         };
-        let mut done: Option<bool> = None;
-        egui::Area::new(egui::Id::unique(("webcanvas-prompt", &self.name)))
-            .fixed_pos(pos2(rect.center().x - 230.0, rect.top() + 18.0))
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::new().fill(p.bg_secondary).stroke(egui::Stroke::new(1.0_f32, p.border)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
-                    ui.set_width(436.0);
-                    ui.label(egui::RichText::new(title).color(p.muted));
-                    let r = ui.add(egui::TextEdit::singleline(&mut buf).hint_text(hint).desired_width(f32::INFINITY));
-                    r.request_focus();
-                    if matches!(kind, Prompt::Search | Prompt::Pill) {
-                        // busca ao vivo: Enter pula para o próximo acerto
-                        self.search_hits = self.canvas.search(&buf);
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("confirmar").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                            done = Some(true);
-                        }
-                        if ui.button("cancelar").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            done = Some(false);
-                        }
-                        if matches!(kind, Prompt::Search | Prompt::Pill) && !self.search_hits.is_empty() {
-                            ui.label(egui::RichText::new(format!("{} acertos", self.search_hits.len())).color(p.faint));
-                        }
-                    });
-                });
-            });
-        match done {
-            Some(true) => self.confirm_prompt(kind, buf),
-            Some(false) => {}
-            None => self.prompt = Some((kind, buf)),
-        }
-    }
-
-    fn confirm_prompt(&mut self, kind: Prompt, buf: String) {
-        match kind {
-            Prompt::NewFrame(at) => match self.canvas.add_frame(&buf, at, None) {
-                Some(id) => {
-                    self.selected = Some(id);
-                    self.canvas.touch(id);
-                    self.changed();
-                }
-                None => self.out.push(Out::Toast("endereço inválido — só http, https ou um domínio".into())),
-            },
-            Prompt::Address(id) => {
-                if normalize_url(&buf).is_some() && self.canvas.set_url(id, &buf) {
-                    self.loaded_url.remove(&id);
-                    self.changed();
-                } else {
-                    self.out.push(Out::Toast("endereço inválido — só http, https ou um domínio".into()));
-                }
-            }
-            Prompt::ZoneName(id) => {
-                if let Some(z) = self.canvas.zones.iter_mut().find(|z| z.id == id) {
-                    if !buf.trim().is_empty() {
-                        z.name = buf.trim().to_string();
-                    }
-                }
-                self.changed();
-            }
-            Prompt::Search => {
-                if !self.search_hits.is_empty() {
-                    let id = self.search_hits[self.search_at % self.search_hits.len()];
-                    self.search_at += 1;
-                    self.go_to(id);
-                }
-            }
-            Prompt::Pill => {
-                let texto = buf.trim().to_string();
-                let parece_endereco = texto.contains('.') || texto.to_lowercase().starts_with("http");
-                if parece_endereco && normalize_url(&texto).is_some() {
-                    let at = if self.canvas_rect.is_positive() {
-                        self.to_world(self.canvas_rect.center())
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    match self.canvas.add_frame(&texto, at, None) {
-                        Some(id) => {
-                            self.selected = Some(id);
-                            self.canvas.touch(id);
-                            self.changed();
-                        }
-                        None => self.out.push(Out::Toast("endereço inválido — só http, https ou um domínio".into())),
-                    }
-                } else if !self.search_hits.is_empty() {
-                    let id = self.search_hits[self.search_at % self.search_hits.len()];
-                    self.search_at += 1;
-                    self.go_to(id);
-                }
-            }
-        }
-    }
-
-    fn focus_ui(&mut self, ui: &mut egui::Ui, cx: &Cx, rect: egui::Rect, focus: Id) {
-        let p = cx.palette;
-        self.update_live();
-        self.placements.clear();
-        let strip = egui::Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + FOCUS_STRIP));
-        let body = egui::Rect::from_min_max(pos2(rect.min.x, strip.max.y), rect.max);
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.bg);
-        painter.rect_filled(strip, 0.0, p.bg_secondary);
-        let label = self.canvas.frame(focus).map(|f| if f.title.trim().is_empty() { host_of(&f.url) } else { f.title.clone() }).unwrap_or_default();
-        painter.text(strip.min + egui::vec2(14.0, FOCUS_STRIP / 2.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), p.text);
-        let mut exit = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(strip.width() - 300.0);
-                if ui.button("voltar").clicked() {
-                    self.backend_command(focus, native::CMD_BACK);
-                }
-                if ui.button("avançar").clicked() {
-                    self.backend_command(focus, native::CMD_FORWARD);
-                }
-                if ui.button("recarregar").clicked() {
-                    self.backend_command(focus, native::CMD_RELOAD);
-                }
-                if ui.button("voltar ao canvas (esc)").clicked() {
-                    exit = true;
-                }
-            });
-        });
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            exit = true;
-        }
-        if Backend::available() {
-            self.placements.push((focus, Placement { rect: body, clip: rect, visible: true, interactive: true }));
-        } else if let Some(f) = self.canvas.frame(focus) {
-            painter.text(body.center(), egui::Align2::CENTER_CENTER, format!("{}\n\npágina viva só no macOS", f.url), egui::FontId::proportional(14.0), p.muted);
-        }
-        if exit {
-            self.focus = None;
-        }
-    }
-
-    fn backend_command(&mut self, id: Id, command: i32) {
-        if let Some(b) = self.backends.get_mut(&id) {
-            b.command(command);
-        }
-    }
-
-    fn header_action(&mut self, id: Id, label: &str) {
-        match label {
-            "voltar" => self.backend_command(id, native::CMD_BACK),
-            "avançar" => self.backend_command(id, native::CMD_FORWARD),
-            "recarregar" => {
-                self.loaded_url.remove(&id);
-                self.backend_command(id, native::CMD_RELOAD);
-                if let Some(f) = self.canvas.frame_mut(id) {
-                    f.state = FrameState::Loading;
-                }
-            }
-            "foco" => {
-                self.canvas.touch(id);
-                self.focus = Some(id);
-            }
-            "fora" => {
-                if let Some(f) = self.canvas.frame(id) {
-                    let _ = open::that(&f.url);
-                }
-            }
-            "fechar" => {
-                if self.canvas.close_frame(id) {
-                    if self.selected == Some(id) {
-                        self.selected = None;
-                    }
-                    self.changed();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn input(&mut self, ui: &mut egui::Ui, resp: &egui::Response, rect: egui::Rect) {
-        let hover = ui.input(|i| i.pointer.hover_pos()).filter(|q| rect.contains(*q));
-        let typing = self.prompt.is_some() || ui.ctx().egui_wants_keyboard_input();
-        // zoom no ponteiro: roda e pinça, como no quadro
-        if resp.hovered() && !typing {
-            let scroll = ui.input(|i| i.smooth_scroll_delta);
-            let pinch = ui.input(|i| i.zoom_delta());
-            let factor = if pinch != 1.0 { pinch } else { (1.0 + scroll.y * 0.0025).clamp(0.5, 2.0) };
-            if factor != 1.0 {
-                if let Some(q) = hover {
-                    let before = self.to_world(q);
-                    self.zoom = (self.zoom * factor).clamp(0.05, 3.0);
-                    self.pan = q - rect.min - egui::vec2(before.0 as f32, before.1 as f32) * self.zoom;
-                    self.last_zoom_change = Some(Instant::now());
-                    self.changed();
-                }
-            }
-            if scroll.x != 0.0 && pinch == 1.0 {
-                self.pan.x += scroll.x;
-            }
-        }
-        // teclado do canvas (fora do foco e de campos de texto)
-        if !typing {
-            let (space, esc, del, find, fit, plus, minus, reopen) = ui.input(|i| {
-                (
-                    i.key_pressed(egui::Key::Space),
-                    i.key_pressed(egui::Key::Escape),
-                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
-                    i.modifiers.command && i.key_pressed(egui::Key::F),
-                    i.modifiers.shift && i.key_pressed(egui::Key::Num1),
-                    i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
-                    i.key_pressed(egui::Key::Minus),
-                    i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::T),
-                )
-            });
-            if find {
-                self.prompt = Some((Prompt::Search, String::new()));
-            } else if space {
-                // o gesto do Canvas Browser: Espaço sobre o quadro entra;
-                // sobre o vazio, Espaço+arrastar move a vista (abaixo).
-                if let Some(id) = hover.and_then(|q| self.frame_at(q)) {
-                    self.canvas.touch(id);
-                    self.selected = Some(id);
-                    self.focus = Some(id);
+        match out {
+            Out::Toast(_) | Out::SaveNote { .. } | Out::Close => self.out.push(out),
+            Out::SwitchCanvas(target) => {
+                let current = self.editor.as_ref().map(|e| e.name.clone());
+                if current.as_deref() == Some(target.as_str()) {
                     return;
                 }
-            } else if esc {
-                self.selected = None;
-            } else if del {
-                if let Some(id) = self.selected.take() {
-                    self.canvas.close_frame(id);
-                    self.changed();
+                let Some(stem) = file_stem(&target) else {
+                    self.out
+                        .push(Out::Toast("nome de webcanvas inválido".into()));
+                    return;
+                };
+                let _ = stem;
+                if let Some(e) = self.editor.as_mut() {
+                    e.save_now();
                 }
-            } else if fit {
-                self.fit();
-            } else if plus || minus {
-                let f = if plus { 1.2 } else { 1.0 / 1.2 };
-                let c = rect.center();
-                let before = self.to_world(c);
-                self.zoom = (self.zoom * f).clamp(0.05, 3.0);
-                self.pan = c - rect.min - egui::vec2(before.0 as f32, before.1 as f32) * self.zoom;
-                self.last_zoom_change = Some(Instant::now());
-                self.changed();
-            } else if reopen {
-                if let Some(id) = self.canvas.reopen_closed(None) {
-                    self.go_to(id);
-                    self.changed();
+                match WebCanvasEditor::open(&target, dir.clone()) {
+                    Ok(e) => self.editor = Some(e),
+                    Err(e) => self.out.push(Out::Toast(e)),
                 }
+                self.refresh_names();
             }
-        }
-        // ponteiro
-        let space_down = !typing && ui.input(|i| i.key_down(egui::Key::Space));
-        if resp.double_clicked() && !typing {
-            if let Some(q) = hover {
-                if let Some(id) = self.frame_at(q) {
-                    // duplo clique na barra edita o endereço; no corpo, foca
-                    let r = self.frame_rect(id).unwrap_or(rect);
-                    if q.y < r.min.y + HEADER as f32 * self.zoom {
-                        let url = self.canvas.frame(id).map(|f| f.url.clone()).unwrap_or_default();
-                        self.prompt = Some((Prompt::Address(id), url));
-                    } else {
-                        self.focus = Some(id);
+            Out::CreateCanvas(name) => {
+                let Some(stem) = file_stem(&name) else {
+                    self.out.push(Out::Toast("dê um nome ao canvas".into()));
+                    return;
+                };
+                let clean = name.trim();
+                if list_canvases(&dir).iter().any(|n| n == &stem) {
+                    self.out
+                        .push(Out::Toast(format!("já existe um canvas “{clean}”")));
+                    return;
+                }
+                if let Some(e) = self.editor.as_mut() {
+                    e.save_now();
+                }
+                match WebCanvasEditor::open(clean, dir.clone()) {
+                    Ok(mut e) => {
+                        e.save_now();
+                        self.editor = Some(e);
+                        self.out
+                            .push(Out::Toast(format!("canvas “{clean}” criado")));
                     }
-                } else if let Some(t) = self.trail_at(q) {
-                    self.canvas.disconnect(t.from, t.to);
-                    self.changed();
+                    Err(e) => self.out.push(Out::Toast(e)),
+                }
+                self.refresh_names();
+            }
+            Out::RenameCanvas { from, to } => {
+                let to = to.trim().to_string();
+                let Some(new_stem) = file_stem(&to) else {
+                    self.out
+                        .push(Out::Toast("nome de webcanvas inválido".into()));
+                    return;
+                };
+                let Some(old_stem) = file_stem(&from) else {
+                    return;
+                };
+                if old_stem == new_stem {
+                    self.out
+                        .push(Out::Toast("o canvas já tem esse nome".into()));
+                    return;
+                }
+                let old_path = dir.join(format!("{old_stem}.json"));
+                let new_path = dir.join(format!("{new_stem}.json"));
+                if new_path.exists() {
+                    self.out
+                        .push(Out::Toast(format!("já existe um canvas “{to}”")));
+                    return;
+                }
+                let is_current = self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| file_stem(&e.name).as_deref() == Some(old_stem.as_str()));
+                if is_current {
+                    if let Some(e) = self.editor.as_mut() {
+                        e.save_now();
+                    }
+                }
+                let renamed = if old_path.exists() {
+                    std::fs::rename(&old_path, &new_path).map_err(|e| e.to_string())
+                } else if is_current {
+                    // o arquivo ainda não tinha sido gravado: grava com o nome novo
+                    Ok(())
                 } else {
-                    let at = self.to_world(q);
-                    self.prompt = Some((Prompt::NewFrame(at), String::new()));
-                }
-                return;
-            }
-        }
-        if resp.drag_started() {
-            if let Some(q) = hover {
-                self.drag = Some(self.drag_target(q, space_down, ui));
-            }
-        }
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            match self.drag {
-                Some(Drag::Pan) => {
-                    self.pan += d;
-                    self.changed();
-                }
-                Some(Drag::Move(id)) => {
-                    let (dx, dy) = (d.x as f64 / self.zoom as f64, d.y as f64 / self.zoom as f64);
-                    if let Some(f) = self.canvas.frame(id) {
-                        let (x, y) = (f.x + dx, f.y + dy);
-                        self.canvas.move_frame(id, x, y);
+                    Err("canvas não encontrado".to_string())
+                };
+                match renamed {
+                    Ok(()) => {
+                        if is_current {
+                            if let Some(e) = self.editor.as_mut() {
+                                e.name = to.clone();
+                                e.file = new_path;
+                                e.canvas.name = to.clone();
+                                e.rename_open = false;
+                                e.rename_name.clear();
+                                e.save_now();
+                            }
+                        }
+                        self.refresh_names();
+                        self.out
+                            .push(Out::Toast(format!("canvas renomeado para “{to}”")));
                     }
-                    self.changed();
+                    Err(e) => self
+                        .out
+                        .push(Out::Toast(format!("não foi possível renomear: {e}"))),
                 }
-                Some(Drag::Resize(id)) => {
-                    if let Some(f) = self.canvas.frame(id) {
-                        let (w, h) = (f.w + d.x as f64 / self.zoom as f64, f.h + d.y as f64 / self.zoom as f64);
-                        self.canvas.resize_frame(id, w, h);
-                    }
-                    self.last_zoom_change = Some(Instant::now()); // miniatura durante o gesto
-                    self.changed();
-                }
-                Some(Drag::Zone(id)) => {
-                    self.canvas.move_zone(id, d.x as f64 / self.zoom as f64, d.y as f64 / self.zoom as f64);
-                    self.changed();
-                }
-                Some(Drag::Connector(_)) | None => {}
             }
-        }
-        if resp.drag_stopped() {
-            if let Some(Drag::Connector(from)) = self.drag {
-                if let Some(to) = hover.and_then(|q| self.frame_at(q)) {
-                    if self.canvas.connect(from, to) {
-                        self.changed();
+            Out::DuplicateCanvas(source) => {
+                let Some(source_stem) = file_stem(&source) else {
+                    return;
+                };
+                if self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| file_stem(&e.name).as_deref() == Some(source_stem.as_str()))
+                {
+                    if let Some(e) = self.editor.as_mut() {
+                        e.save_now();
                     }
                 }
+                let src_path = dir.join(format!("{source_stem}.json"));
+                let text = match std::fs::read_to_string(&src_path) {
+                    Ok(t) => t,
+                    Err(_) => {
+                        self.out.push(Out::Toast(
+                            "não foi possível ler o canvas para duplicar".into(),
+                        ));
+                        return;
+                    }
+                };
+                let mut canvas = match Canvas::from_json(&text) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.out.push(Out::Toast(e));
+                        return;
+                    }
+                };
+                let existing = list_canvases(&dir);
+                let mut new_name = format!("{} cópia", source.trim());
+                let mut n = 2;
+                while existing.iter().any(|x| x == &new_name)
+                    || file_stem(&new_name).as_deref() == file_stem(&source).as_deref()
+                {
+                    new_name = format!("{} cópia {n}", source.trim());
+                    n += 1;
+                }
+                let Some(stem) = file_stem(&new_name) else {
+                    return;
+                };
+                canvas.name = new_name.clone();
+                let path = dir.join(format!("{stem}.json"));
+                if let Err(e) = ateliet_core::vault::write_atomic(&path, &canvas.to_json()) {
+                    self.out
+                        .push(Out::Toast(format!("não foi possível duplicar: {e}")));
+                    return;
+                }
+                self.refresh_names();
+                self.out
+                    .push(Out::Toast(format!("canvas duplicado em “{new_name}”")));
+                // abre a cópia para o usuário continuar nela
+                let _ = self.handle(Out::SwitchCanvas(new_name), cx);
             }
-            self.drag = None;
-        }
-        if resp.clicked() && !typing {
-            if let Some(q) = hover.filter(|q| !self.minimap_rect(rect).contains(*q)) {
-                // botões da barra primeiro
-                let mut acted = false;
-                if let Some(id) = self.frame_at(q) {
-                    if let Some(r) = self.frame_rect(id) {
-                        for (label, br) in self.header_buttons(r) {
-                            if br.contains(q) && (self.selected == Some(id) || r.contains(q)) {
-                                self.selected = Some(id);
-                                self.header_action(id, label);
-                                acted = true;
-                                break;
+            Out::DeleteCanvas(name) => {
+                let Some(stem) = file_stem(&name) else { return };
+                let path = dir.join(format!("{stem}.json"));
+                let is_current = self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| file_stem(&e.name).as_deref() == Some(stem.as_str()));
+                if is_current {
+                    if let Some(e) = self.editor.as_mut() {
+                        e.save_now();
+                    }
+                    if let Some(mut e) = self.editor.take() {
+                        e.backends.clear();
+                    }
+                }
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {
+                        self.refresh_names();
+                        self.out
+                            .push(Out::Toast(format!("canvas “{name}” excluído")));
+                        if is_current {
+                            let next = self.default_name(&dir);
+                            match WebCanvasEditor::open(&next, dir.clone()) {
+                                Ok(mut e) => {
+                                    e.save_now();
+                                    self.editor = Some(e);
+                                }
+                                Err(e) => self.out.push(Out::Toast(e)),
+                            }
+                            self.refresh_names();
+                        }
+                    }
+                    Err(e) => {
+                        self.out
+                            .push(Out::Toast(format!("não foi possível excluir: {e}")));
+                        if is_current {
+                            // devolve o editor que foi tirado para a exclusão
+                            if self.editor.is_none() {
+                                if let Ok(e) = WebCanvasEditor::open(&name, dir) {
+                                    self.editor = Some(e);
+                                }
                             }
                         }
                     }
                 }
-                if !acted {
-                    self.selected = self.frame_at(q);
-                    if let Some(id) = self.selected {
-                        self.canvas.touch(id);
-                    }
-                }
             }
         }
     }
+}
 
-    fn drag_target(&mut self, q: Pos2, space_down: bool, ui: &egui::Ui) -> Drag {
-        let middle = ui.input(|i| i.pointer.middle_down());
-        if middle || (space_down && self.frame_at(q).is_none()) {
-            return Drag::Pan;
-        }
-        if let Some(id) = self.frame_at(q) {
-            self.selected = Some(id);
-            self.canvas.touch(id);
-            if let Some(r) = self.frame_rect(id) {
-                if q.distance(pos2(r.max.x, r.center().y)) < 12.0 {
-                    return Drag::Connector(id);
-                }
-                if q.x > r.max.x - 18.0 && q.y > r.max.y - 18.0 {
-                    return Drag::Resize(id);
-                }
-            }
-            return Drag::Move(id);
-        }
-        // rótulo da zona arrasta a zona (e carrega os contidos)
-        for z in self.canvas.zones.clone() {
-            let r = egui::Rect::from_min_size(self.to_screen(z.x, z.y), egui::vec2(z.w as f32 * self.zoom, 28.0));
-            if r.contains(q) {
-                return Drag::Zone(z.id);
-            }
-        }
-        Drag::Pan
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{pos2, Rect};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ateliet-webcanvas-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
-    fn trail_at(&self, q: Pos2) -> Option<Trail> {
-        // perto do meio da curva, com tolerância generosa
-        self.canvas.trails.iter().copied().find(|t| {
-            let (Some(a), Some(b)) = (self.frame_rect(t.from), self.frame_rect(t.to)) else { return false };
-            let mid = pos2((a.max.x + b.min.x) / 2.0, (a.center().y + b.center().y) / 2.0);
-            q.distance(mid) < 14.0
-        })
+    #[test]
+    fn workspace_cria_troca_renomeia_duplica_e_exclui_canvas() {
+        let dir = temp_dir("workspace");
+        let mut ws = WebCanvasWorkspace::default();
+        ws.open(dir.clone(), Some("pesquisa"));
+        assert_eq!(ws.editor.as_ref().unwrap().name, "pesquisa");
+        // adiciona um quadro e salva
+        let id = ws
+            .editor
+            .as_mut()
+            .unwrap()
+            .canvas
+            .add_frame("https://a.example/", (0.0, 0.0), None)
+            .unwrap();
+        ws.editor.as_mut().unwrap().canvas.set_note(id, "nota");
+        ws.save_now();
+        assert_eq!(list_canvases(&dir), vec!["pesquisa"]);
+
+        ws.handle(
+            Out::CreateCanvas("lisboa".into()),
+            &Cx {
+                palette: crate::theme::Palette::new(&Default::default()),
+            },
+        );
+        assert_eq!(ws.editor.as_ref().unwrap().name, "lisboa");
+        assert_eq!(list_canvases(&dir), vec!["lisboa", "pesquisa"]);
+
+        ws.handle(
+            Out::SwitchCanvas("pesquisa".into()),
+            &Cx {
+                palette: crate::theme::Palette::new(&Default::default()),
+            },
+        );
+        assert_eq!(ws.editor.as_ref().unwrap().canvas.frames.len(), 1);
+        assert_eq!(
+            ws.editor.as_ref().unwrap().canvas.frame(id).unwrap().note,
+            "nota"
+        );
+
+        let cx = Cx {
+            palette: crate::theme::Palette::new(&Default::default()),
+        };
+        ws.handle(
+            Out::RenameCanvas {
+                from: "lisboa".into(),
+                to: "porto".into(),
+            },
+            &cx,
+        );
+        assert!(list_canvases(&dir).contains(&"porto".to_string()));
+        assert!(!list_canvases(&dir).contains(&"lisboa".to_string()));
+
+        // duplicar o atual abre a cópia e mantém o original
+        ws.handle(Out::DuplicateCanvas("pesquisa".into()), &cx);
+        let copy_name = ws.editor.as_ref().unwrap().name.clone();
+        assert!(copy_name.starts_with("pesquisa cópia"), "{copy_name}");
+        assert_eq!(ws.editor.as_ref().unwrap().canvas.frames.len(), 1);
+        assert!(list_canvases(&dir).contains(&"pesquisa".to_string()));
+
+        // excluir a cópia atual cai noutro canvas salvo
+        ws.handle(Out::DeleteCanvas(copy_name.clone()), &cx);
+        assert!(!list_canvases(&dir).contains(&copy_name));
+        assert!(ws.editor.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn roundtrip_de_persistencia_do_editor() {
+        let dir = temp_dir("roundtrip");
+        let mut e = WebCanvasEditor::open("teste", dir.clone()).unwrap();
+        let a = e
+            .canvas
+            .add_frame("https://a.example/", (10.0, 20.0), None)
+            .unwrap();
+        let b = e
+            .canvas
+            .add_frame("https://b.example/", (800.0, 20.0), None)
+            .unwrap();
+        e.canvas.set_title(a, "A");
+        e.canvas.set_note(a, "nota A");
+        e.toggle_pin(b);
+        e.canvas.set_notes("fio da pesquisa");
+        e.canvas.set_layout(LayoutMode::Compare);
+        e.canvas.connect(a, b);
+        e.save_now();
+        let reopened = WebCanvasEditor::open("teste", dir.clone()).unwrap();
+        assert_eq!(reopened.canvas.notes, "fio da pesquisa");
+        assert_eq!(reopened.canvas.layout, LayoutMode::Compare);
+        assert!(reopened.canvas.frame(b).unwrap().pinned);
+        assert!(!reopened.canvas.frame(a).unwrap().pinned);
+        assert_eq!(reopened.canvas.frame(a).unwrap().note, "nota A");
+        assert!(reopened.canvas.trails.contains(&Trail { from: a, to: b }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn abrir_lote_de_urls_em_grade_no_mapa_e_selecionar() {
+        let dir = temp_dir("batch");
+        let mut e = WebCanvasEditor::open("teste", dir.clone()).unwrap();
+        e.canvas_rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1200.0, 700.0));
+        e.zoom = 1.0;
+        e.pan = egui::vec2(0.0, 0.0);
+        let batch = parse_url_batch("a.example, b.example\nc.example d.example");
+        assert_eq!(batch.urls.len(), 4);
+        let ids = e.add_urls(&batch.urls);
+        assert_eq!(ids.len(), 4);
+        // 2x2 centralizado: determinístico e sem sobreposição
+        let rects: Vec<WorldRect> = ids
+            .iter()
+            .map(|id| e.canvas.frame(*id).unwrap().rect())
+            .collect();
+        for (i, a) in rects.iter().enumerate() {
+            for b in rects.iter().skip(i + 1) {
+                assert!(!a.intersects(b));
+            }
+        }
+        assert_eq!(rects[0].y, rects[1].y);
+        assert!(rects[2].y > rects[0].y);
+        assert_eq!(e.selected, Some(ids[0]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// O modo desenha sem janela em 1280x800 nos três layouts e no foco.
+    #[test]
+    fn modo_desenha_headless_em_1280x800() {
+        let dir = temp_dir("headless");
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut e = WebCanvasEditor::open("teste", dir.clone()).unwrap();
+        e.add_urls(&parse_url_batch("a.example b.example c.example").urls);
+        let bounds = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let p = crate::theme::Palette::new(&Default::default());
+        for layout in [LayoutMode::Canvas, LayoutMode::Tiles, LayoutMode::Compare] {
+            e.canvas.set_layout(layout);
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                };
+                let out = crate::testutil::run_ui(&ctx, input, |ui| {
+                    let outs = e.show(ui, &Cx { palette: p }, &["teste".into()]);
+                    assert!(outs.is_empty() || !matches!(outs.first(), None));
+                });
+                assert!(
+                    !out.shapes.is_empty(),
+                    "sem formas desenhadas em {layout:?}"
+                );
+            }
+        }
+        // foco e painel de pesquisa também desenham
+        let first = e.canvas.frames[0].id;
+        e.enter_focus(first);
+        for _ in 0..2 {
+            let _ = crate::testutil::run_ui(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = e.show(ui, &Cx { palette: p }, &["teste".into()]);
+                },
+            );
+        }
+        e.exit_focus();
+        e.panel_tab = PanelTab::Research;
+        let _ = crate::testutil::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = e.show(ui, &Cx { palette: p }, &["teste".into()]);
+            },
+        );
+        // overlays: gerenciador de canvas, ajuda e prompt desenham sem pânico
+        e.manager_open = true;
+        let _ = crate::testutil::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = e.show(ui, &Cx { palette: p }, &["teste".into()]);
+            },
+        );
+        e.manager_open = false;
+        e.help_open = true;
+        let _ = crate::testutil::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = e.show(ui, &Cx { palette: p }, &["teste".into()]);
+            },
+        );
+        e.help_open = false;
+        e.prompt = Some((Prompt::NewFrame((0.0, 0.0)), String::new()));
+        e.prompt_focus = true;
+        let _ = crate::testutil::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = e.show(ui, &Cx { palette: p }, &["teste".into()]);
+            },
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn vault_with_note(
+        tag: &str,
+    ) -> (
+        crate::app::App,
+        egui::Context,
+        PathBuf,
+        crate::config::VaultConfig,
+    ) {
+        let root = temp_dir(tag);
+        std::fs::write(root.join("Nota.md"), "oi").unwrap();
+        let cfg = crate::config::VaultConfig::new(&root);
+        let ctx = egui::Context::default();
+        let mut app =
+            crate::app::App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        app.cfg = Some(cfg.clone());
+        app.vault = Some(crate::vault::Vault::open(&root, ctx.clone()));
+        app.open("Nota.md", true);
+        (app, ctx, root, cfg)
+    }
+
+    fn app_frames(app: &mut crate::app::App, ctx: &egui::Context) {
+        let bounds = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(bounds),
+                ..Default::default()
+            };
+            let _ = crate::testutil::run_pass(ctx, input, |ctx| {
+                app.update(ctx, &mut eframe::Frame::_new_kittest())
+            });
+        }
+    }
+
+    #[test]
+    fn sessao_antiga_com_webcanvas_abre_no_modo_e_nao_em_aba() {
+        let root = temp_dir("sessao-antiga");
+        std::fs::write(root.join("Nota.md"), "uma nota").unwrap();
+        let cfg = crate::config::VaultConfig::new(&root);
+        let wc_dir = cfg.dir.join("ateliet/webcanvas");
+        std::fs::create_dir_all(&wc_dir).unwrap();
+        let mut canvas = Canvas::new("pesquisa");
+        canvas
+            .add_frame("https://a.example/", (0.0, 0.0), None)
+            .unwrap();
+        std::fs::write(wc_dir.join("pesquisa.json"), canvas.to_json()).unwrap();
+        let sess = cfg.dir.join("ateliet/native-session.json");
+        std::fs::create_dir_all(sess.parent().unwrap()).unwrap();
+        std::fs::write(
+            &sess,
+            serde_json::json!({"tabs": ["Nota.md", "webcanvas:pesquisa"], "windows": [], "active": 1}).to_string(),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut app =
+            crate::app::App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        app.open_vault(&ctx, root.clone());
+        assert!(app.webcanvas_mode, "sessão antiga entra no modo");
+        assert_eq!(app.mode_label(), "webcanvas");
+        assert_eq!(app.tabs.len(), 1, "não cria aba de webcanvas no topo");
+        assert_eq!(app.tabs[0].path, "Nota.md");
+        let ed = app.active_webcanvas().expect("editor do canvas restaurado");
+        assert_eq!(ed.name, "pesquisa");
+        assert_eq!(ed.canvas.frames.len(), 1);
+        let saved = std::fs::read_to_string(&sess).unwrap();
+        assert!(
+            !saved.contains("webcanvas:"),
+            "sessão nova não guarda a aba falsa: {saved}"
+        );
+        let status = crate::panels::status_parts(&app, &ctx);
+        assert_eq!(status.1, "webcanvas");
+        assert_eq!(
+            status.2, None,
+            "o modo não tem contagem de palavras de nota"
+        );
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn modo_webcanvas_no_app_desenha_salva_nota_e_fecha_sem_aba() {
+        let (mut app, ctx, root, cfg) = vault_with_note("app-mode");
+        app.open_webcanvas("estudio");
+        assert!(app.webcanvas_mode);
+        assert_eq!(app.tabs.len(), 1, "abrir o modo não cria aba");
+        {
+            let ed = app.active_webcanvas().unwrap();
+            ed.add_urls(&parse_url_batch("a.example b.example c.example").urls);
+        }
+        for layout in [LayoutMode::Canvas, LayoutMode::Tiles, LayoutMode::Compare] {
+            app.active_webcanvas().unwrap().set_layout(layout);
+            app_frames(&mut app, &ctx);
+            assert!(app.webcanvas_mode);
+            assert_eq!(app.tabs.len(), 1);
+        }
+        // salvar como nota pelo fluxo do modo (Out::SaveNote -> App)
+        app.active_webcanvas().unwrap().save_note();
+        app_frames(&mut app, &ctx);
+        let note = root.join("Web/estudio.md");
+        assert!(note.exists(), "a nota foi salva em Web/estudio.md");
+        let text = std::fs::read_to_string(&note).unwrap();
+        assert!(text.contains("# webcanvas · estudio"), "{text}");
+        assert!(text.contains("https://a.example/"), "{text}");
+        // persistência do canvas e saída do modo
+        app.close_webcanvas();
+        assert!(!app.webcanvas_mode);
+        assert!(app.webcanvas.active_editor().is_none());
+        let file = cfg.dir.join("ateliet/webcanvas/estudio.json");
+        assert!(file.exists(), "canvas salvo em {}", file.display());
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("a.example"));
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn botao_da_ribbon_abre_e_fecha_o_modo() {
+        let root = temp_dir("ribbon");
+        let cfg = crate::config::VaultConfig::new(&root);
+        let ctx = egui::Context::default();
+        let mut app =
+            crate::app::App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        app.cfg = Some(cfg);
+        let bounds = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(400.0, 120.0));
+        let btn = egui::Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(32.0, 32.0));
+        let click = |app: &mut crate::app::App, t: f64| {
+            let pos = pos2(26.0, 26.0);
+            let mk = |events, time| egui::RawInput {
+                screen_rect: Some(bounds),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let draw = |app: &mut crate::app::App, ctx: &egui::Context, input: egui::RawInput| {
+                let _ = crate::testutil::run_ui(ctx, input, |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(btn), |ui| {
+                        app.webcanvas_ribbon_button(ui);
+                    });
+                });
+            };
+            draw(app, &ctx, mk(vec![egui::Event::PointerMoved(pos)], t));
+            draw(
+                app,
+                &ctx,
+                mk(
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    }],
+                    t + 0.02,
+                ),
+            );
+            draw(
+                app,
+                &ctx,
+                mk(
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    }],
+                    t + 0.04,
+                ),
+            );
+        };
+        click(&mut app, 1.0);
+        assert!(app.webcanvas_mode, "o botão da ribbon abre o WebCanvas");
+        click(&mut app, 2.0);
+        assert!(!app.webcanvas_mode, "o mesmo botão fecha o WebCanvas");
+        drop(app);
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

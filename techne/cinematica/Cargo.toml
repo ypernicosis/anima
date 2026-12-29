@@ -1,7 +1,7 @@
 [package]
 name = "cinematica"
 version = "0.1.0"
-description = "Engine de cidade cinemática do techne: port em Rust do kit cinematic-blender-shots (malhas procedurais, texturas, materiais, céu, névoa, grau e render próprio em CPU)"
+description = "Construção de cidades e cenários para jogos no techne (crate cinematica, originado do kit cinematic-blender-shots): malhas procedurais, árvores, texturas, materiais, céu, névoa, grau e render próprio em CPU"
 edition = "2021"
 
 [lib]

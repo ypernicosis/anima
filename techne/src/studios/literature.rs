@@ -1,24 +1,66 @@
-//! Literature studio: the Scriptorium's shelf and the books of the vault.
+//! Letter studio: a native shelf and an immersive book workspace of the Techne.
 //!
-//! The library is the same screen the ateliet opens (`sc::library::Library`);
-//! from it a book is continued into the note editor, a chapter is created, or
-//! the manuscript, the world, the outline, the cover and the export open in
-//! tabs. A fanfic is a book with `genero: fanfic` (or any genre) in its frontmatter.
+//! # UX study (what changed and why)
+//!
+//! The old letter studio delegated its landing to `sc::library::Library` and
+//! every tool to `scriptorium:*` tabs in the note editor. Opening a chapter
+//! left the studio, showed the Ateliet chrome, and the cover route was a
+//! separate "simulating N pages" screen. The information architecture here is
+//! the opposite: the shelf is the landing, and opening a book keeps
+//! `Kind::Literature` on screen with one persistent internal tool rail:
+//!
+//! ```text
+//! shelf (estante)
+//!  └─ book workspace (always inside the letter studio)
+//!       ├─ manuscrito   capítulos colapsáveis + coluna de escrita
+//!       ├─ elenco       fichas de personagem (atributos, relações, seções)
+//!       ├─ enredo       board / escaleta / linhas de cena
+//!       ├─ mundo e mapas código do mundo + mapa em canvas nativo
+//!       ├─ trilha       faixas do livro, links e arquivos
+//!       ├─ capa         capa aberta real, lombada e exportação PNG/PDF
+//!       ├─ diagramação  estilos, formato e preview real da página
+//!       └─ exportar     formatos do livro, .ttext/.tbook e importação
+//! ```
+//!
+//! Principles applied (better-interface, better-layout, better-typography,
+//! better-colors, taste-skill):
+//! - one accent per screen: the primary action or the active tool line;
+//! - display serif for titles, Inter for controls, monospace for numbers;
+//! - grouping by space and hairlines, never heavy cards or pill buttons;
+//! - progressive disclosure: quick actions in the spotlight, details in the
+//!   tools; `esc` returns to the shelf, `⌘S` saves and `Alt+1…8` switches tools
+//!   when no field owns the keyboard;
+//! - every tool has an empty state with one action, a loading state and an
+//!   error toast that keeps the edited buffer dirty so nothing is lost.
+//!
+//! The workspace never calls `App::open`, never creates a note tab and never
+//! calls the Ateliet bridge for a book. The shared studio header remains the only
+//! door back to the suite; `literature_ui` keeps returning `bool`.
+
+mod cast;
+mod cover;
+mod export;
+mod layout;
+mod plot;
+mod shelf;
+mod soundtrack;
+mod style;
+mod world;
 
 use crate::app::App;
-use crate::studios::{header, Studio};
+use crate::sc::BookStats;
+use crate::studios::{header, Kind, Studio};
 use eframe::egui;
 use serde_json::json;
-use techne_core::native::{Kind as NativeKind, Package};
+use std::sync::Arc;
+use techne_core::scriptorium::book::{self, Book, Chapter};
+use techne_core::scriptorium::count_words;
 
-/// A tela de escrita do techne: capítulos à esquerda, o capítulo aberto numa
-/// coluna de leitura confortável à direita. Não é a nota do ateliet: sem abas,
-/// sem explorador, sem o painel da biblioteca — só o livro e o texto.
+/// A tela de escrita do techne: o livro aberto com o capítulo atual e o
+/// texto. `head` guarda o frontmatter cru para devolvê-lo intacto ao salvar.
 pub struct Manuscript {
     pub book: String,
     pub chapter: Option<String>,
-    /// O frontmatter cru (`--- … ---`), guardado à parte: a tela de escrita
-    /// mostra só o corpo e o devolve inteiro ao salvar.
     pub head: String,
     pub text: String,
     pub words: usize,
@@ -26,252 +68,318 @@ pub struct Manuscript {
     pub edited: Option<std::time::Instant>,
 }
 
+/// The tools of an open book. They live inside the studio: switching a tool
+/// changes the screen only, never the app's tabs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BookTool {
+    #[default]
+    Manuscript,
+    Cast,
+    Plot,
+    World,
+    Soundtrack,
+    Cover,
+    Layout,
+    Export,
+}
+
+impl BookTool {
+    pub const ALL: [(BookTool, &'static str, &'static str); 8] = [
+        (BookTool::Manuscript, crate::icons::FEATHER, "manuscrito"),
+        (BookTool::Cast, crate::icons::USERS, "elenco"),
+        (BookTool::Plot, crate::icons::WAYPOINTS, "enredo"),
+        (BookTool::World, crate::icons::GLOBE, "mundo e mapas"),
+        (BookTool::Soundtrack, crate::icons::MUSIC, "trilha"),
+        (BookTool::Cover, crate::icons::BOOK_OPEN, "capa"),
+        (
+            BookTool::Layout,
+            crate::icons::LAYOUT_TEMPLATE,
+            "diagramação",
+        ),
+        (BookTool::Export, crate::icons::DOWNLOAD, "exportar"),
+    ];
+
+    pub fn label(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|x| x.0 == self)
+            .map(|x| x.2)
+            .unwrap_or("")
+    }
+
+    pub fn from_index(i: usize) -> Option<BookTool> {
+        Self::ALL.get(i).map(|x| x.0)
+    }
+}
+
+/// State of the tools that only exist while a book is open. Each one is lazy
+/// (the first draw loads from disk) and owns its own dirty/debounce clock.
+pub struct Workspace {
+    pub book: String,
+    pub tool: BookTool,
+    pub show_index: bool,
+    pub cast: cast::CastState,
+    pub plot: plot::PlotState,
+    pub world: world::WorldState,
+    pub soundtrack: soundtrack::SoundtrackState,
+    pub cover: cover::CoverState,
+    pub layout: layout::LayoutState,
+}
+
+impl Workspace {
+    fn new(book: &str, tool: BookTool) -> Workspace {
+        Workspace {
+            book: book.to_string(),
+            tool,
+            show_index: true,
+            cast: cast::CastState::default(),
+            plot: plot::PlotState::default(),
+            world: world::WorldState::default(),
+            soundtrack: soundtrack::SoundtrackState::default(),
+            cover: cover::CoverState::default(),
+            layout: layout::LayoutState::default(),
+        }
+    }
+
+    fn dirty(&self, manuscript: Option<&Manuscript>) -> bool {
+        manuscript.is_some_and(|m| m.dirty)
+            || self.cast.dirty
+            || self.plot.dirty
+            || self.world.dirty
+            || self.soundtrack.dirty
+            || self.cover.dirty
+            || self.layout.dirty
+    }
+}
+
+#[derive(Default)]
+pub struct NewBookForm {
+    pub title: String,
+    pub subtitle: String,
+    pub author: String,
+    pub series: String,
+    pub volume: String,
+    pub genre: String,
+    pub goal: String,
+    pub deadline: String,
+    pub synopsis: String,
+    pub folder: String,
+    pub error: Option<String>,
+}
+
+impl NewBookForm {
+    pub fn new(author: &str, folder: &str) -> NewBookForm {
+        NewBookForm {
+            author: author.to_string(),
+            goal: "80000".into(),
+            folder: if folder.is_empty() { "Livros" } else { folder }.to_string(),
+            ..Default::default()
+        }
+    }
+}
+
+pub struct NewChapterForm {
+    pub book: String,
+    pub title: String,
+    pub part: String,
+    pub tipo: usize,
+    pub error: Option<String>,
+}
+
+impl NewChapterForm {
+    pub fn new(book: &str) -> NewChapterForm {
+        NewChapterForm {
+            book: book.to_string(),
+            title: String::new(),
+            part: String::new(),
+            tipo: 0,
+            error: None,
+        }
+    }
+}
+
+pub struct NewCharacterForm {
+    pub book: String,
+    pub name: String,
+    pub error: Option<String>,
+}
+
+impl NewCharacterForm {
+    pub fn new(book: &str) -> NewCharacterForm {
+        NewCharacterForm {
+            book: book.to_string(),
+            name: String::new(),
+            error: None,
+        }
+    }
+}
+
+/// Modal forms hosted by the studio itself (no app tab is created).
+pub enum Dialog {
+    NewBook(NewBookForm),
+    NewChapter(NewChapterForm),
+    NewCharacter(NewCharacterForm),
+}
+
 #[derive(Default)]
 pub struct Literature {
+    /// Kept as the shared `Library` state because `Studio::asset_for` reads
+    /// `library.selected` to offer the open book to a work. The old screen is
+    /// not drawn: the shelf below is the native landing.
     pub library: crate::sc::library::Library,
     pub manuscript: Option<Manuscript>,
+    pub workspace: Option<Workspace>,
+    pub dialog: Option<Dialog>,
+    pub shelf: shelf::ShelfState,
 }
 
 impl App {
-    /// The literature studio screen. Returns false when a note or a tab takes
-    /// over (the note editor is where a chapter is actually written).
+    /// The letter studio screen. `true` keeps the studio open; `false` is only
+    /// returned when the shared header asks to go to the notes.
     pub(crate) fn literature_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
-        if st.literature.manuscript.is_some() {
-            return self.manuscript_ui(st, ui);
-        }
         let act = header(self, st, ui, "letter studio", "livros, fanfics, roteiros");
         if act.back {
-            st.kind = crate::studios::Kind::Home;
+            self.letter_save_workspace(st);
+            st.kind = Kind::Home;
             return true;
         }
         if act.notes {
+            self.letter_save_workspace(st);
             return false;
         }
-        let p = self.palette;
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
+        if st.switch_vault {
+            self.letter_save_workspace(st);
+        }
+        if st.kind != Kind::Literature {
+            // the header's 1..5 keys switched the studio; persist before leaving
+            self.letter_save_workspace(st);
             return true;
-        };
-        let mut import_text = false;
-        let mut export_text = false;
-        let mut export_book = false;
-        ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            let book = st.literature.library.selected.clone();
-            if crate::kit::quiet(ui, Some(crate::icons::EXTERNAL_LINK), "abrir no ateliet", p)
-                .clicked()
-            {
-                let target = book
-                    .clone()
-                    .map(|b| root.join(b))
-                    .unwrap_or_else(|| root.clone());
-                if let Err(e) = st.bridge.launch(&target) {
-                    st.toast = Some(e);
-                }
-            }
-            if crate::kit::quiet(ui, Some(crate::icons::SAVE), ".ttext", p).clicked() {
-                export_text = true;
-            }
-            if crate::kit::quiet(ui, Some(crate::icons::FOLDER_OPEN), "abrir .ttext", p).clicked() {
-                import_text = true;
-            }
-            if crate::kit::quiet(ui, Some(crate::icons::BOOK), ".tbook", p).clicked() {
-                export_book = true;
-            }
-            if !st.bridge.found() {
-                ui.label(
-                    egui::RichText::new(&st.bridge.status)
-                        .size(10.5)
-                        .color(p.faint),
-                );
-            }
-        });
-        if export_text {
-            if let Some(rel) = st.literature.library.selected.clone() {
-                if let Ok(text) = std::fs::read_to_string(root.join(&rel)) {
-                    let title = techne_core::scriptorium::book::title_from_name(&rel);
-                    let mut pkg = Package::new(
-                        NativeKind::Text,
-                        &title,
-                        json!({ "markdown": text, "source": rel }),
-                    );
-                    pkg = pkg.with_source(&rel);
-                    let out = format!("Livros/{}.ttext", techne_core::techne::slug(&title));
-                    match pkg.save(&root.join(&out)) {
-                        Ok(()) => st.toast = Some(format!("Salvo em {out}")),
-                        Err(e) => st.toast = Some(e),
-                    }
-                }
-            }
         }
-        if import_text {
-            if let Some(f) = rfd::FileDialog::new()
-                .add_filter(
-                    "texto",
-                    &["ttext", "tbook", "docx", "odt", "txt", "md", "html"],
-                )
-                .pick_file()
-            {
-                let name = f
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Importado".into());
-                let ext = f
-                    .extension()
-                    .map(|e| e.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                let loaded: Result<(String, String), String> = if ext == "docx" || ext == "odt" {
-                    std::fs::read(&f)
-                        .map_err(|e| e.to_string())
-                        .and_then(|b| {
-                            if ext == "docx" {
-                                techne_core::docx_import::docx(&b)
-                            } else {
-                                techne_core::docx_import::odt(&b)
-                            }
-                        })
-                        .map(|text| (name.clone(), text))
-                } else if ext == "ttext" || ext == "tbook" {
-                    Package::load(&f).map(|pkg| {
-                        let md = pkg
-                            .content
-                            .get("markdown")
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let title = if pkg.manifest.title.trim().is_empty() {
-                            name.clone()
-                        } else {
-                            pkg.manifest.title.clone()
-                        };
-                        (title, md)
-                    })
-                } else {
-                    std::fs::read_to_string(&f)
-                        .map_err(|e| e.to_string())
-                        .map(|text| (name.clone(), text))
-                };
-                match loaded {
-                    Ok((title, md)) => {
-                        let rel = {
-                            let Some(v) = self.vault.as_ref() else {
-                                return true;
-                            };
-                            v.available_path(&format!("Livros/{title}"), "md")
-                        };
-                        let wrote = self
-                            .vault
-                            .as_ref()
-                            .is_some_and(|v| v.write(&rel, &md).is_ok());
-                        if wrote {
-                            if let Some(v) = self.vault.as_mut() {
-                                v.rescan();
-                            }
-                            st.toast = Some(format!("Texto importado em {rel}"));
-                        } else {
-                            st.toast = Some("Não consegui escrever a nota importada.".into());
-                        }
-                    }
-                    Err(e) => st.toast = Some(e),
-                }
-            }
+        if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
+            self.workspace_ui(st, ui);
+        } else {
+            self.shelf_ui(st, ui);
         }
-        if export_book {
-            if let Some(rel) = st.literature.library.selected.clone() {
-                let data = {
-                    let Some(v) = self.vault.as_ref() else {
-                        return true;
-                    };
-                    let ix = v.index.read().unwrap();
-                    let author = self.sc.as_ref().map(|s| s.author()).unwrap_or_default();
-                    techne_core::scriptorium::book::book_by_path(&ix, &rel, &author).map(|b| {
-                        let chapters = techne_core::scriptorium::book::chapters(&ix, &b);
-                        let ch: Vec<serde_json::Value> = chapters
-                            .iter()
-                            .map(|c| {
-                                let text = std::fs::read_to_string(v.root.join(&c.path))
-                                    .unwrap_or_default();
-                                json!({ "title": c.title, "path": c.path, "markdown": text })
-                            })
-                            .collect();
-                        (b.title.clone(), b.author.clone(), ch)
-                    })
-                };
-                if let Some((title, author, chapters)) = data {
-                    let mut pkg = Package::new(
-                        NativeKind::Book,
-                        &title,
-                        json!({ "title": title, "author": author, "chapters": chapters }),
-                    );
-                    pkg = pkg.with_source(&rel);
-                    let out = format!("Livros/{}.tbook", techne_core::techne::slug(&title));
-                    match pkg.save(&root.join(&out)) {
-                        Ok(()) => st.toast = Some(format!("Livro salvo em {out}")),
-                        Err(e) => st.toast = Some(e),
-                    }
-                }
-            }
-        }
-        let actions = {
-            let Some(v) = self.vault.as_ref() else {
-                ui.label("Abra um cofre para ver os livros.");
-                return true;
-            };
-            let Some(sc) = self.sc.as_mut() else {
-                return true;
-            };
-            let mut cx = crate::sc::library::Cx {
-                vault: v,
-                sc,
-                caches: &mut self.caches,
-                palette: p,
-                dv: &self.dv_settings,
-                music: &self.music,
-            };
-            st.literature.library.ui(ui, &mut cx)
-        };
-        let mut close = false;
-        for a in actions {
-            match &a {
-                crate::sc::Action::View(v, b) if v == "binder" => {
-                    let book = b.clone().or_else(|| st.literature.library.selected.clone());
-                    if let Some(book) = book {
-                        self.open_manuscript(st, &book, false);
-                    }
-                    continue;
-                }
-                crate::sc::Action::Continue(b) => {
-                    let book = b.clone();
-                    self.open_manuscript(st, &book, true);
-                    continue;
-                }
-                _ => {}
-            }
-            let leaves = leaves_studio(&a);
-            self.sc_apply(a);
-            if leaves {
-                close = true;
-            }
-        }
-        !close
+        self.letter_dialogs(st, ui.ctx());
+        true
     }
 
-    /// Abre a tela de escrita no livro, no primeiro capítulo (ou no último
-    /// editado, quando vem de "Continuar escrevendo").
-    fn open_manuscript(&mut self, st: &mut Studio, book: &str, prefer_last: bool) {
+    // ── data helpers ────────────────────────────────────────────────────────
+
+    pub(super) fn letter_author(&self) -> String {
+        self.sc.as_ref().map(|s| s.author()).unwrap_or_default()
+    }
+
+    /// The book and its computed statistics (word/chapter/scene/character
+    /// counts), cached by the `Sc` caches and the vault generation.
+    pub(super) fn letter_book(&mut self, path: &str) -> Option<(Book, Arc<BookStats>)> {
+        let v = self.vault.as_ref()?;
+        let (author, sc) = {
+            let sc = self.sc.as_mut()?;
+            (sc.author(), sc)
+        };
+        let ix = v.index.read().ok()?;
+        let b = book::book_by_path(&ix, path, &author)?;
+        let stats = sc.stats(&ix, &b);
+        Some((b, stats))
+    }
+
+    pub(super) fn letter_chapters(&mut self, path: &str) -> Option<(Book, Vec<Chapter>)> {
+        let v = self.vault.as_ref()?;
+        let author = self.letter_author();
+        let ix = v.index.read().ok()?;
+        let b = book::book_by_path(&ix, path, &author)?;
+        let chapters = book::chapters(&ix, &b);
+        Some((b, chapters))
+    }
+
+    /// Every book in the vault with its statistics, for the shelf.
+    pub(super) fn letter_books(&mut self) -> Vec<(Book, Arc<BookStats>)> {
+        let (Some(v), Some(sc)) = (self.vault.as_ref(), self.sc.as_mut()) else {
+            return Vec::new();
+        };
+        let author = sc.author();
+        let ix = v.index.read().ok();
+        let Some(ix) = ix else { return Vec::new() };
+        let books = book::books(&ix, &author);
+        books
+            .into_iter()
+            .map(|b| {
+                let s = sc.stats(&ix, &b);
+                (b, s)
+            })
+            .collect()
+    }
+
+    /// Write one vault-relative text file and refresh the index and tree.
+    pub(super) fn letter_write(&mut self, rel: &str, text: &str) -> Result<(), String> {
+        let write_res = match self.vault.as_ref() {
+            Some(v) => v.write(rel, text),
+            None => return Err("Cofre fechado.".into()),
+        };
+        if let Err(e) = write_res {
+            let msg = format!("Não foi possível salvar {rel}: {e}");
+            self.toast(msg.clone());
+            return Err(msg);
+        }
+        if let Some(v) = self.vault.as_ref() {
+            v.index.write().unwrap().update(&[rel.to_string()]);
+        }
+        if let Some(v) = self.vault.as_mut() {
+            v.rescan();
+        }
+        Ok(())
+    }
+
+    /// Register paths created by core helpers (which write directly to disk)
+    /// in the index and vault tree.
+    pub(super) fn letter_written(&mut self, rels: &[String]) {
         let Some(v) = self.vault.as_ref() else { return };
-        let author = self.sc.as_ref().map(|s| s.author()).unwrap_or_default();
+        if !rels.is_empty() {
+            v.index.write().unwrap().update(rels);
+        }
+        if let Some(v) = self.vault.as_mut() {
+            v.rescan();
+        }
+    }
+
+    pub(super) fn letter_select(&mut self, st: &mut Studio, path: &str) {
+        st.literature.library.selected = Some(path.to_string());
+        if let Some(sc) = self.sc.as_mut() {
+            sc.settings.set("ultimoLivro", json!(path));
+        }
+    }
+
+    // ── opening a book / workspace ──────────────────────────────────────────
+
+    pub(super) fn letter_open_book(
+        &mut self,
+        st: &mut Studio,
+        book: &str,
+        tool: BookTool,
+        prefer_last: bool,
+    ) {
+        if st.literature.workspace.is_some() {
+            self.letter_save_workspace(st);
+        }
+        let Some(v) = self.vault.as_ref() else { return };
+        let author = self.letter_author();
         let pick = {
-            let ix = v.index.read().unwrap();
-            match techne_core::scriptorium::book::book_by_path(&ix, book, &author) {
+            let Ok(ix) = v.index.read() else { return };
+            match book::book_by_path(&ix, book, &author) {
                 Some(b) => {
-                    let chs = techne_core::scriptorium::book::chapters(&ix, &b);
+                    let chs = book::chapters(&ix, &b);
                     if prefer_last {
                         chs.iter().max_by_key(|c| c.mtime).map(|c| c.path.clone())
                     } else {
                         chs.first().map(|c| c.path.clone())
                     }
                 }
-                None => None,
+                None => {
+                    drop(ix);
+                    st.toast = Some("Livro não encontrado no cofre.".into());
+                    return;
+                }
             }
         };
         let raw = pick
@@ -279,7 +387,7 @@ impl App {
             .and_then(|p| std::fs::read_to_string(v.root.join(p)).ok())
             .unwrap_or_default();
         let (head, text) = split_body(&raw);
-        let words = techne_core::scriptorium::count_words(&text);
+        let words = count_words(&text);
         st.literature.manuscript = Some(Manuscript {
             book: book.to_string(),
             chapter: pick,
@@ -289,17 +397,397 @@ impl App {
             dirty: false,
             edited: None,
         });
+        st.literature.workspace = Some(Workspace::new(book, tool));
+        self.letter_select(st, book);
     }
 
-    fn select_chapter(&mut self, st: &mut Studio, path: String) {
-        self.save_manuscript(st);
+    pub(super) fn letter_back_to_shelf(&mut self, st: &mut Studio) {
+        self.letter_save_workspace(st);
+        st.literature.manuscript = None;
+        st.literature.workspace = None;
+        if let Some(sc) = self.sc.as_mut() {
+            sc.settings.save();
+        }
+    }
+
+    pub(super) fn letter_switch_tool(&mut self, st: &mut Studio, tool: BookTool) {
+        let old = st.literature.workspace.as_ref().map(|w| w.tool);
+        if old == Some(tool) {
+            return;
+        }
+        if let Some(old) = old {
+            self.letter_save_tool(st, old);
+        }
+        if let Some(ws) = st.literature.workspace.as_mut() {
+            ws.tool = tool;
+        }
+    }
+
+    fn letter_save_tool(&mut self, st: &mut Studio, tool: BookTool) {
+        match tool {
+            BookTool::Manuscript => self.letter_save_manuscript(st),
+            BookTool::Cast => self.letter_save_cast(st),
+            BookTool::Plot => self.letter_save_plot(st),
+            BookTool::World => self.letter_save_world(st),
+            BookTool::Soundtrack => self.letter_save_soundtrack(st),
+            BookTool::Cover => self.letter_save_cover(st),
+            BookTool::Layout => self.letter_save_layout(st),
+            BookTool::Export => {}
+        }
+    }
+
+    /// Save every open buffer before leaving the studio, switching tools,
+    /// dropping to the shelf or closing the vault. Failures keep the buffer
+    /// dirty and show a toast.
+    pub(super) fn letter_save_workspace(&mut self, st: &mut Studio) {
+        if st.literature.manuscript.is_some() {
+            self.letter_save_manuscript(st);
+        }
+        if st.literature.workspace.is_none() {
+            return;
+        }
+        for tool in [
+            BookTool::Cast,
+            BookTool::Plot,
+            BookTool::World,
+            BookTool::Soundtrack,
+            BookTool::Cover,
+            BookTool::Layout,
+        ] {
+            self.letter_save_tool(st, tool);
+        }
+    }
+
+    // ── creation helpers (called by native dialogs and tests) ───────────────
+
+    pub(super) fn letter_create_book(&mut self, form: &NewBookForm) -> Result<Vec<String>, String> {
+        let root = self
+            .vault
+            .as_ref()
+            .map(|v| v.root.clone())
+            .ok_or_else(|| "Cofre fechado.".to_string())?;
+        let title = form.title.trim();
+        if title.is_empty() {
+            return Err("Dê um nome ao livro.".into());
+        }
+        let nb = book::NewBook {
+            title: title.to_string(),
+            subtitle: form.subtitle.trim().to_string(),
+            author: if form.author.trim().is_empty() {
+                self.letter_author()
+            } else {
+                form.author.trim().to_string()
+            },
+            serie: form.series.trim().to_string(),
+            volume: form.volume.trim().to_string(),
+            genre: form.genre.trim().to_string(),
+            goal: form.goal.trim().parse().unwrap_or(80000),
+            deadline: form.deadline.trim().to_string(),
+            synopsis: form.synopsis.trim().to_string(),
+            folder: if form.folder.trim().is_empty() {
+                "Livros".into()
+            } else {
+                form.folder.trim().to_string()
+            },
+        };
+        let paths = book::create_book(&root, &nb)?;
+        self.letter_written(&paths);
+        Ok(paths)
+    }
+
+    pub(super) fn letter_create_chapter(
+        &mut self,
+        book_path: &str,
+        title: &str,
+        part: &str,
+        tipo: &str,
+    ) -> Result<String, String> {
+        let root = self
+            .vault
+            .as_ref()
+            .map(|v| v.root.clone())
+            .ok_or_else(|| "Cofre fechado.".to_string())?;
+        let author = self.letter_author();
+        let res = {
+            let Some(v) = self.vault.as_ref() else {
+                return Err("Cofre fechado.".into());
+            };
+            let ix = v.index.read().map_err(|e| e.to_string())?;
+            match book::book_by_path(&ix, book_path, &author) {
+                Some(b) => book::create_chapter(&root, &ix, &b, title, part, tipo),
+                None => Err("Livro não encontrado.".into()),
+            }
+        };
+        let path = res?;
+        self.letter_written(std::slice::from_ref(&path));
+        Ok(path)
+    }
+
+    pub(super) fn letter_create_character(
+        &mut self,
+        book_path: &str,
+        name: &str,
+    ) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Informe o nome do personagem.".into());
+        }
+        let root = self
+            .vault
+            .as_ref()
+            .map(|v| v.root.clone())
+            .ok_or_else(|| "Cofre fechado.".to_string())?;
+        let author = self.letter_author();
+        let res = {
+            let Some(v) = self.vault.as_ref() else {
+                return Err("Cofre fechado.".into());
+            };
+            let ix = v.index.read().map_err(|e| e.to_string())?;
+            match book::book_by_path(&ix, book_path, &author) {
+                Some(b) => book::create_character(&root, &ix, &b, name),
+                None => Err("Livro não encontrado.".into()),
+            }
+        };
+        let path = res?;
+        self.letter_written(std::slice::from_ref(&path));
+        Ok(path)
+    }
+
+    // ── workspace shell ─────────────────────────────────────────────────────
+
+    fn workspace_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
+        let p = self.palette;
+        let Some(ws) = st.literature.workspace.as_ref() else {
+            return;
+        };
+        let book = ws.book.clone();
+        let tool = ws.tool;
+        let dirty = ws.dirty(st.literature.manuscript.as_ref());
+        let (title, author, total_words, chapters) = match self.letter_book(&book) {
+            Some((b, s)) => (b.title, b.author, s.words, s.chapters),
+            None => (book::title_from_name(&book), String::new(), 0, 0),
+        };
+
+        let mut back = false;
+        let mut switch: Option<BookTool> = None;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if crate::kit::quiet(ui, Some(crate::icons::ARROW_LEFT), "estante", p).clicked() {
+                back = true;
+            }
+            ui.label(egui::RichText::new("·").size(12.0).color(p.faint));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&title)
+                        .font(crate::kit::serif(19.0))
+                        .color(p.text),
+                )
+                .truncate(),
+            );
+            if !author.is_empty() {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&author).size(11.5).color(p.faint))
+                        .truncate(),
+                );
+            }
+            ui.label(
+                egui::RichText::new(format!("/ {}", tool.label()))
+                    .size(11.0)
+                    .color(p.faint),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                style::save_state(ui, dirty, p);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} palavras · {} capítulos",
+                        techne_core::scriptorium::fmt_n(total_words as i64),
+                        chapters
+                    ))
+                    .size(11.0)
+                    .color(p.faint),
+                );
+            });
+        });
+        ui.add_space(2.0);
+
+        // The internal tool rail: always in the studio, one active line.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            for (i, (t, glyph, label)) in BookTool::ALL.iter().enumerate() {
+                let on = *t == tool;
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    glyph,
+                    0.0,
+                    egui::TextFormat {
+                        font_id: crate::kit::icon_font(13.0),
+                        color: if on { p.accent_strong } else { p.muted },
+                        valign: egui::Align::Center,
+                        ..Default::default()
+                    },
+                );
+                job.append(
+                    label,
+                    6.0,
+                    egui::TextFormat {
+                        font_id: if on {
+                            crate::kit::medium(12.5)
+                        } else {
+                            egui::FontId::proportional(12.5)
+                        },
+                        color: if on { p.text } else { p.muted },
+                        valign: egui::Align::Center,
+                        ..Default::default()
+                    },
+                );
+                let g = ui.fonts_mut(|f| f.layout_job(job));
+                let w = (g.size().x + 20.0).min(ui.available_width().max(60.0));
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+                if on {
+                    ui.painter().rect_filled(rect, 4.0, p.bg_active);
+                    let line = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0));
+                    ui.painter().rect_filled(line, 1.0, p.accent_strong);
+                } else if r.is_pointer_button_down_on() {
+                    ui.painter().rect_filled(rect, 4.0, p.bg_active);
+                } else if r.hovered() {
+                    ui.painter().rect_filled(rect, 4.0, p.bg_hover);
+                }
+                ui.painter().galley(
+                    egui::pos2(
+                        rect.center().x - g.size().x / 2.0,
+                        rect.center().y - g.size().y / 2.0 - 1.0,
+                    ),
+                    g,
+                    p.text,
+                );
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let r = r.on_hover_text(format!("{} · Alt+{}", label, i + 1));
+                if r.clicked() {
+                    switch = Some(*t);
+                }
+            }
+        });
+        crate::kit::hairline(ui, p);
+        ui.add_space(6.0);
+
+        // Keyboard: only when no text field, dialog or popup owns the keys.
+        let modal = st.literature.dialog.is_some();
+        let blocked = modal || ui.ctx().any_popup_open() || ui.ctx().egui_wants_keyboard_input();
+        if !blocked {
+            let alt_tool = ui.input_mut(|i| {
+                if !i.modifiers.alt || i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift
+                {
+                    return None;
+                }
+                for k in 1..=8u32 {
+                    let key = match k {
+                        1 => egui::Key::Num1,
+                        2 => egui::Key::Num2,
+                        3 => egui::Key::Num3,
+                        4 => egui::Key::Num4,
+                        5 => egui::Key::Num5,
+                        6 => egui::Key::Num6,
+                        7 => egui::Key::Num7,
+                        _ => egui::Key::Num8,
+                    };
+                    if i.consume_key(egui::Modifiers::ALT, key) {
+                        return BookTool::from_index((k - 1) as usize);
+                    }
+                }
+                None
+            });
+            if let Some(t) = alt_tool {
+                switch = Some(t);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                back = true;
+            }
+            let save_hit = ui.input_mut(|i| {
+                let cmd = i.modifiers.command || i.modifiers.ctrl;
+                if cmd && i.key_pressed(egui::Key::S) {
+                    let _ = i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
+                        || i.consume_key(egui::Modifiers::CTRL, egui::Key::S);
+                    true
+                } else {
+                    false
+                }
+            });
+            if save_hit {
+                self.letter_save_workspace(st);
+            }
+        }
+
+        if back {
+            self.letter_back_to_shelf(st);
+            return;
+        }
+        if let Some(t) = switch {
+            self.letter_switch_tool(st, t);
+        }
+
+        let tool = st
+            .literature
+            .workspace
+            .as_ref()
+            .map(|w| w.tool)
+            .unwrap_or(BookTool::Manuscript);
+        match tool {
+            BookTool::Manuscript => self.manuscript_ui(st, ui),
+            BookTool::Cast => self.cast_ui(st, ui),
+            BookTool::Plot => self.plot_ui(st, ui),
+            BookTool::World => self.world_ui(st, ui),
+            BookTool::Soundtrack => self.soundtrack_ui(st, ui),
+            BookTool::Cover => self.cover_ui(st, ui),
+            BookTool::Layout => self.layout_ui(st, ui),
+            BookTool::Export => self.letter_export_ui(st, ui),
+        }
+    }
+
+    // ── manuscript (native editor) ───────────────────────────────────────────
+
+    pub(super) fn letter_save_manuscript(&mut self, st: &mut Studio) {
+        let Some(m) = st.literature.manuscript.as_ref() else {
+            return;
+        };
+        if !m.dirty {
+            return;
+        }
+        let Some(ch) = m.chapter.clone() else {
+            return;
+        };
+        let head = m.head.clone();
+        let body = m.text.clone();
+        let book = m.book.clone();
+        let text = format!("{head}{body}");
+        if let Err(e) = self.letter_write(&ch, &text) {
+            st.toast = Some(e);
+            return;
+        }
+        let words = count_words(&body);
+        if let Some(m) = st.literature.manuscript.as_mut() {
+            m.dirty = false;
+            m.words = words;
+        }
+        // Keep the daily writing chart alive while writing inside the studio.
+        let total = self.letter_book(&book).map(|(_, s)| s.words as i64);
+        if let (Some(total), Some(sc)) = (total, self.sc.as_mut()) {
+            sc.settings.record(&book, total);
+        }
+    }
+
+    pub(super) fn letter_select_chapter(&mut self, st: &mut Studio, path: String) {
+        self.letter_save_manuscript(st);
         let raw = self
             .vault
             .as_ref()
             .and_then(|v| std::fs::read_to_string(v.root.join(&path)).ok())
             .unwrap_or_default();
         let (head, text) = split_body(&raw);
-        let words = techne_core::scriptorium::count_words(&text);
+        let words = count_words(&text);
         if let Some(m) = st.literature.manuscript.as_mut() {
             m.chapter = Some(path);
             m.head = head;
@@ -310,198 +798,185 @@ impl App {
         }
     }
 
-    fn save_manuscript(&mut self, st: &mut Studio) {
-        let Some(m) = st.literature.manuscript.as_ref() else {
-            return;
-        };
-        if !m.dirty {
-            return;
-        }
-        let Some(ch) = m.chapter.clone() else { return };
-        let head = m.head.clone();
-        let body = m.text.clone();
-        let text = format!("{head}{body}");
-        let Some(v) = self.vault.as_ref() else { return };
-        if v.write(&ch, &text).is_err() {
-            return;
-        }
-        v.index.write().unwrap().update(std::slice::from_ref(&ch));
-        if let Some(v) = self.vault.as_mut() {
-            v.rescan();
-        }
-        let words = techne_core::scriptorium::count_words(&body);
-        if let Some(m) = st.literature.manuscript.as_mut() {
-            m.dirty = false;
-            m.words = words;
-        }
-    }
-
-    /// A tela de escrita: minimalista, a coluna do texto no centro.
-    fn manuscript_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
+    fn manuscript_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
+        let due = st.literature.manuscript.as_ref().is_some_and(|m| {
+            m.dirty
+                && m.edited
+                    .map(|t| t.elapsed() >= std::time::Duration::from_millis(700))
+                    .unwrap_or(false)
+        });
+        if due {
+            self.letter_save_manuscript(st);
+        }
+        if st.literature.manuscript.as_ref().is_some_and(|m| m.dirty) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(300));
+        }
 
-        let due = st
+        let Some((book, current, chapter_words)) = st
             .literature
             .manuscript
             .as_ref()
-            .map(|m| {
-                m.dirty
-                    && m.edited
-                        .map(|t| t.elapsed() >= std::time::Duration::from_millis(700))
-                        .unwrap_or(false)
-            })
-            .unwrap_or(false);
-        if due {
-            self.save_manuscript(st);
-        }
-
-        let Some(m) = st.literature.manuscript.as_ref() else {
-            return true;
+            .map(|m| (m.book.clone(), m.chapter.clone(), m.words))
+        else {
+            return;
         };
-        let book = m.book.clone();
-        let current = m.chapter.clone();
-        let words = m.words;
-
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
-            st.literature.manuscript = None;
-            return true;
-        };
-        let _ = root;
-        let author = self.sc.as_ref().map(|s| s.author()).unwrap_or_default();
-        let (book_title, chapters) = {
-            let Some(v) = self.vault.as_ref() else {
-                return true;
-            };
-            let ix = v.index.read().unwrap();
-            match techne_core::scriptorium::book::book_by_path(&ix, &book, &author) {
-                Some(b) => (
-                    b.title.clone(),
-                    techne_core::scriptorium::book::chapters(&ix, &b),
-                ),
-                None => (
-                    techne_core::scriptorium::book::title_from_name(&book),
-                    Vec::new(),
-                ),
-            }
-        };
-
-        let mut back = false;
-        let mut select: Option<String> = None;
-        let mut new_chapter = false;
-
-        ui.horizontal(|ui| {
-            if crate::kit::quiet(ui, Some(crate::icons::ARROW_LEFT), "estante", p).clicked() {
-                back = true;
-            }
-            ui.add_space(4.0);
-            crate::kit::eyebrow(ui, "manuscrito", p);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let estado = st
-                    .literature
-                    .manuscript
-                    .as_ref()
-                    .map(|m| if m.dirty { "escrevendo…" } else { "salvo" })
-                    .unwrap_or("salvo");
-                ui.label(
-                    egui::RichText::new(format!("{words} palavras · {estado}"))
-                        .size(11.0)
-                        .color(p.faint),
-                );
-            });
-        });
-        ui.add_space(2.0);
-        crate::kit::rule(ui, p);
-        ui.add_space(12.0);
-
         let mut text = st
             .literature
             .manuscript
             .as_ref()
             .map(|m| m.text.clone())
             .unwrap_or_default();
-        let mut changed = false;
-        let has_chapter = current.is_some();
+        let (book_title, chapters) = match self.letter_chapters(&book) {
+            Some((b, chs)) => (b.title, chs),
+            None => (book::title_from_name(&book), Vec::new()),
+        };
+        let show_index = st
+            .literature
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.show_index);
+        let cur_info = current
+            .as_ref()
+            .and_then(|p| chapters.iter().find(|c| &c.path == p))
+            .cloned();
+        let chap_title = cur_info
+            .as_ref()
+            .map(|c| {
+                if c.title.is_empty() {
+                    book::title_from_name(&c.path)
+                } else {
+                    c.title.clone()
+                }
+            })
+            .unwrap_or_else(|| "Sem capítulo".into());
 
+        let mut toggle_index = false;
+        let mut select: Option<String> = None;
+        let mut new_chapter = false;
+        let mut changed = false;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let active = show_index;
+            if crate::kit::button(
+                ui,
+                Some(crate::icons::PANEL_LEFT),
+                if active { "índice" } else { "capítulos" },
+                p,
+            )
+            .on_hover_text("Mostrar ou esconder os capítulos")
+            .clicked()
+            {
+                toggle_index = true;
+            }
+            if !show_index {
+                ui.label(
+                    egui::RichText::new(&chap_title)
+                        .font(crate::kit::serif(16.0))
+                        .color(p.text),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} palavras neste capítulo",
+                        techne_core::scriptorium::fmt_n(chapter_words as i64)
+                    ))
+                    .size(11.0)
+                    .color(p.faint),
+                );
+            });
+        });
+        ui.add_space(4.0);
+
+        let avail_h = ui.available_height().max(180.0);
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(230.0, ui.available_height()),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.label(
-                        egui::RichText::new(&book_title)
-                            .font(crate::kit::serif(18.0))
-                            .color(p.text),
-                    );
-                    ui.add_space(10.0);
-                    crate::kit::eyebrow(ui, "capítulos", p);
-                    ui.add_space(6.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("ms-chapters")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            for c in &chapters {
-                                let is = current.as_deref() == Some(c.path.as_str());
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), 30.0),
-                                    egui::Sense::click(),
-                                );
-                                if is || resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        6.0,
-                                        if is { p.bg_active } else { p.bg_hover },
+            if show_index {
+                let side_w = 228.0f32.min(ui.available_width() * 0.32);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(side_w, avail_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(side_w);
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(&book_title)
+                                .font(crate::kit::serif(16.0))
+                                .color(p.text),
+                        );
+                        ui.add_space(8.0);
+                        crate::kit::eyebrow(ui, "capítulos", p);
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("letter-chapters")
+                            .auto_shrink([false, false])
+                            .max_height(avail_h - 62.0)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for c in &chapters {
+                                    let is = current.as_deref() == Some(c.path.as_str());
+                                    let name = if c.title.is_empty() {
+                                        book::title_from_name(&c.path)
+                                    } else {
+                                        c.title.clone()
+                                    };
+                                    let label = format!(
+                                        "{}{}{}",
+                                        if c.numbered { "" } else { "· " },
+                                        name,
+                                        if c.part.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!("  ·  {}", c.part)
+                                        }
                                     );
+                                    let mut row = crate::kit::Row::new(&label)
+                                        .icon(crate::icons::FILE_TEXT)
+                                        .selected(is);
+                                    row.height = 32.0;
+                                    if row.show(ui, p).clicked() {
+                                        select = Some(c.path.clone());
+                                    }
                                 }
-                                let name = if c.title.is_empty() {
-                                    techne_core::scriptorium::book::title_from_name(&c.path)
-                                } else {
-                                    c.title.clone()
-                                };
-                                let color = if is { p.text } else { p.muted };
-                                ui.painter().text(
-                                    egui::pos2(rect.left() + 9.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    &name,
-                                    crate::kit::serif(14.5),
-                                    color,
-                                );
-                                if resp.clicked() {
-                                    select = Some(c.path.clone());
-                                }
-                            }
-                            ui.add_space(8.0);
-                            if crate::kit::quiet(ui, Some(crate::icons::PLUS), "capítulo", p)
+                            });
+                        ui.add_space(4.0);
+                        if crate::kit::quiet(ui, Some(crate::icons::PLUS), "capítulo", p).clicked()
+                        {
+                            new_chapter = true;
+                        }
+                    },
+                );
+                let r = ui.available_rect_before_wrap();
+                ui.painter().vline(
+                    r.left() - 8.0,
+                    r.y_range(),
+                    egui::Stroke::new(1.0_f32, p.border),
+                );
+                ui.add_space(18.0);
+            }
+
+            ui.vertical(|ui| {
+                if current.is_none() {
+                    style::empty_state(
+                        ui,
+                        crate::icons::FEATHER,
+                        "Nenhum capítulo ainda",
+                        "Crie o primeiro capítulo para começar a escrever.",
+                        p,
+                        |ui| {
+                            if crate::kit::primary_icon(ui, crate::icons::PLUS, "Criar capítulo", p)
                                 .clicked()
                             {
                                 new_chapter = true;
                             }
-                        });
-                },
-            );
-
-            ui.add_space(14.0);
-            let r = ui.available_rect_before_wrap();
-            ui.painter()
-                .vline(r.left(), r.y_range(), egui::Stroke::new(1.0, p.border));
-            ui.add_space(26.0);
-
-            ui.vertical(|ui| {
-                if !has_chapter {
-                    ui.add_space(44.0);
-                    ui.label(
-                        egui::RichText::new("Nenhum capítulo ainda.")
-                            .font(crate::kit::serif(19.0))
-                            .color(p.muted),
-                    );
-                    ui.label(
-                        egui::RichText::new("Crie o primeiro no botão à esquerda.")
-                            .size(12.5)
-                            .color(p.faint),
+                        },
                     );
                     return;
                 }
                 egui::ScrollArea::vertical()
-                    .id_salt("ms-editor")
+                    .id_salt("letter-editor")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let max = 720.0f32;
@@ -509,46 +984,302 @@ impl App {
                         let pad = ((ui.available_width() - w) / 2.0).max(0.0);
                         ui.horizontal(|ui| {
                             ui.add_space(pad);
-                            let resp = ui.add(
-                                egui::TextEdit::multiline(&mut text)
-                                    .font(crate::kit::serif(18.0))
-                                    .text_color(p.text)
-                                    .desired_width(w)
-                                    .desired_rows(26)
-                                    .frame(egui::Frame::NONE)
-                                    .hint_text(
-                                        egui::RichText::new("Comece a escrever…")
-                                            .font(crate::kit::serif(18.0))
-                                            .color(p.faint),
-                                    ),
-                            );
-                            if resp.changed() {
-                                changed = true;
-                            }
+                            ui.vertical(|ui| {
+                                ui.set_width(w);
+                                if let Some(c) = &cur_info {
+                                    if !c.part.is_empty() {
+                                        crate::kit::eyebrow(ui, &c.part, p);
+                                        ui.add_space(2.0);
+                                    }
+                                }
+                                ui.label(
+                                    egui::RichText::new(&chap_title)
+                                        .font(crate::kit::serif(27.0))
+                                        .color(p.text),
+                                );
+                                ui.add_space(12.0);
+                                let resp = ui.add(
+                                    egui::TextEdit::multiline(&mut text)
+                                        .font(crate::kit::serif(18.0))
+                                        .text_color(p.text)
+                                        .desired_width(w)
+                                        .desired_rows(24)
+                                        .frame(egui::Frame::NONE)
+                                        .hint_text(
+                                            egui::RichText::new("Comece a escrever…")
+                                                .font(crate::kit::serif(18.0))
+                                                .color(p.faint),
+                                        ),
+                                );
+                                if resp.changed() {
+                                    changed = true;
+                                }
+                                ui.add_space(48.0);
+                            });
                         });
                     });
             });
         });
 
         if changed {
+            let words = count_words(&text);
             if let Some(m) = st.literature.manuscript.as_mut() {
                 m.text = text;
                 m.dirty = true;
+                m.words = words;
                 m.edited = Some(std::time::Instant::now());
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        if toggle_index {
+            if let Some(ws) = st.literature.workspace.as_mut() {
+                ws.show_index = !ws.show_index;
             }
         }
         if let Some(path) = select {
-            self.select_chapter(st, path);
+            self.letter_select_chapter(st, path);
         }
         if new_chapter {
-            self.sc_apply(crate::sc::Action::NewChapter(book.clone()));
+            st.literature.dialog = Some(Dialog::NewChapter(NewChapterForm::new(&book)));
         }
-        if back {
-            self.save_manuscript(st);
-            st.literature.manuscript = None;
-        }
-        true
     }
+
+    // ── native dialogs ───────────────────────────────────────────────────────
+
+    fn letter_dialogs(&mut self, st: &mut Studio, ctx: &egui::Context) {
+        let Some(mut dialog) = st.literature.dialog.take() else {
+            return;
+        };
+        let p = self.palette;
+        let mut confirm = false;
+        let mut cancel = false;
+        crate::kit::scrim(ctx, p);
+        let title = match &dialog {
+            Dialog::NewBook(_) => "novo livro",
+            Dialog::NewChapter(_) => "novo capítulo",
+            Dialog::NewCharacter(_) => "novo personagem",
+        };
+        egui::Window::new("letter-dialog")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(match &dialog {
+                    Dialog::NewBook(_) => 480.0,
+                    _ => 400.0,
+                });
+                ui.label(
+                    egui::RichText::new(title)
+                        .font(crate::kit::serif(22.0))
+                        .color(p.text),
+                );
+                ui.add_space(8.0);
+                let has_area = matches!(&dialog, Dialog::NewBook(_));
+                match &mut dialog {
+                    Dialog::NewBook(f) => {
+                        egui::ScrollArea::vertical()
+                            .max_height(430.0)
+                            .show(ui, |ui| {
+                                field(ui, "Título", &mut f.title, p);
+                                field(ui, "Subtítulo", &mut f.subtitle, p);
+                                field(ui, "Autor", &mut f.author, p);
+                                ui.columns(2, |cols| {
+                                    field(&mut cols[0], "Série", &mut f.series, p);
+                                    field(&mut cols[1], "Volume", &mut f.volume, p);
+                                });
+                                ui.columns(2, |cols| {
+                                    field(&mut cols[0], "Gênero", &mut f.genre, p);
+                                    field(&mut cols[1], "Meta de palavras", &mut f.goal, p);
+                                });
+                                ui.columns(2, |cols| {
+                                    field(&mut cols[0], "Prazo (AAAA-MM-DD)", &mut f.deadline, p);
+                                    field(&mut cols[1], "Pasta", &mut f.folder, p);
+                                });
+                                ui.label(egui::RichText::new("Sinopse").size(11.5).color(p.muted));
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut f.synopsis)
+                                        .desired_width(f32::INFINITY)
+                                        .desired_rows(3)
+                                        .margin(egui::Margin::symmetric(8, 6)),
+                                );
+                                if let Some(e) = &f.error {
+                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new(e).size(11.5).color(p.error));
+                                }
+                            });
+                    }
+                    Dialog::NewChapter(f) => {
+                        let book_title = self
+                            .letter_book(&f.book)
+                            .map(|(b, _)| b.title)
+                            .unwrap_or_else(|| book::title_from_name(&f.book));
+                        ui.label(egui::RichText::new(book_title).size(11.5).color(p.faint));
+                        field(ui, "Título (vazio = Capítulo N)", &mut f.title, p);
+                        field(ui, "Parte / arco (opcional)", &mut f.part, p);
+                        ui.label(egui::RichText::new("Tipo").size(11.5).color(p.muted));
+                        let cur = book::CHAPTER_TYPES
+                            .get(f.tipo)
+                            .map(|x| x.1)
+                            .unwrap_or("Capítulo");
+                        egui::ComboBox::from_id_salt("letter-chapter-tipo")
+                            .width(ui.available_width())
+                            .selected_text(cur)
+                            .show_ui(ui, |ui| {
+                                for (i, (_, label)) in book::CHAPTER_TYPES.iter().enumerate() {
+                                    ui.selectable_value(&mut f.tipo, i, *label);
+                                }
+                            });
+                        if let Some(e) = &f.error {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(e).size(11.5).color(p.error));
+                        }
+                    }
+                    Dialog::NewCharacter(f) => {
+                        let book_title = self
+                            .letter_book(&f.book)
+                            .map(|(b, _)| b.title)
+                            .unwrap_or_else(|| book::title_from_name(&f.book));
+                        ui.label(egui::RichText::new(book_title).size(11.5).color(p.faint));
+                        field(ui, "Nome", &mut f.name, p);
+                        ui.label(
+                            egui::RichText::new(
+                                "A ficha copia automaticamente o modelo de personagem do livro.",
+                            )
+                            .size(11.0)
+                            .color(p.faint),
+                        );
+                        if let Some(e) = &f.error {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new(e).size(11.5).color(p.error));
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+                let popup = ui.ctx().any_popup_open();
+                let (esc, enter) = ui.input(|i| {
+                    (
+                        i.key_pressed(egui::Key::Escape),
+                        i.key_pressed(egui::Key::Enter)
+                            && (i.modifiers.command || (!has_area && !i.modifiers.shift)),
+                    )
+                });
+                if esc && !popup {
+                    cancel = true;
+                } else if enter && !popup {
+                    confirm = true;
+                }
+                ui.horizontal(|ui| {
+                    let submit = match &dialog {
+                        Dialog::NewBook(_) => "Criar livro",
+                        Dialog::NewChapter(_) => "Criar capítulo",
+                        Dialog::NewCharacter(_) => "Criar personagem",
+                    };
+                    if crate::kit::primary(ui, submit, p).clicked() {
+                        confirm = true;
+                    }
+                    if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
+                        cancel = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(if has_area {
+                                "esc cancelar · ⌘↵ criar"
+                            } else {
+                                "esc cancelar · ↵ criar"
+                            })
+                            .size(9.5)
+                            .color(p.faint),
+                        );
+                    });
+                });
+            });
+        if cancel {
+            return;
+        }
+        if !confirm {
+            st.literature.dialog = Some(dialog);
+            return;
+        }
+        match dialog {
+            Dialog::NewBook(mut f) => match self.letter_create_book(&f) {
+                Ok(paths) => {
+                    if let Some(book) = paths.first() {
+                        self.letter_open_book(st, book, BookTool::Manuscript, false);
+                        st.toast = Some(format!("Livro criado em {}", crate::vault::parent(book)));
+                    }
+                }
+                Err(e) => {
+                    f.error = Some(e);
+                    st.literature.dialog = Some(Dialog::NewBook(f));
+                }
+            },
+            Dialog::NewChapter(mut f) => {
+                let tipo = book::CHAPTER_TYPES
+                    .get(f.tipo)
+                    .map(|x| x.0)
+                    .unwrap_or("capitulo");
+                match self.letter_create_chapter(&f.book, &f.title, &f.part, tipo) {
+                    Ok(path) => {
+                        let same = st
+                            .literature
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|w| w.book == f.book);
+                        if same {
+                            self.letter_save_workspace(st);
+                            if let Some(ws) = st.literature.workspace.as_mut() {
+                                ws.tool = BookTool::Manuscript;
+                            }
+                            self.letter_select_chapter(st, path);
+                        } else {
+                            self.letter_open_book(st, &f.book, BookTool::Manuscript, false);
+                            self.letter_select_chapter(st, path);
+                        }
+                        st.toast = Some("Capítulo criado.".into());
+                    }
+                    Err(e) => {
+                        f.error = Some(e);
+                        st.literature.dialog = Some(Dialog::NewChapter(f));
+                    }
+                }
+            }
+            Dialog::NewCharacter(mut f) => match self.letter_create_character(&f.book, &f.name) {
+                Ok(path) => {
+                    let same = st
+                        .literature
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|w| w.book == f.book);
+                    if same {
+                        self.letter_save_workspace(st);
+                        if let Some(ws) = st.literature.workspace.as_mut() {
+                            ws.tool = BookTool::Cast;
+                        }
+                    } else {
+                        self.letter_open_book(st, &f.book, BookTool::Cast, false);
+                    }
+                    self.letter_cast_select(st, &path);
+                    st.toast = Some("Personagem criado.".into());
+                }
+                Err(e) => {
+                    f.error = Some(e);
+                    st.literature.dialog = Some(Dialog::NewCharacter(f));
+                }
+            },
+        }
+    }
+}
+
+fn field(ui: &mut egui::Ui, label: &str, value: &mut String, p: crate::theme::Palette) {
+    ui.label(egui::RichText::new(label).size(11.5).color(p.muted));
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(8, 6)),
+    );
+    ui.add_space(6.0);
 }
 
 /// Separa o frontmatter do corpo: a tela de escrita edita só o corpo e devolve
@@ -567,30 +1298,12 @@ fn split_body(text: &str) -> (String, String) {
     (String::new(), text.to_string())
 }
 
-/// Quais ações tiram o usuário da estante. `View("binder")` **não** tira: ele
-/// só abre o painel do manuscrito ao lado, e fechar o estúdio ali deixava o
-/// editor vazio no lugar do livro (a tela que parece a do ateliet). As demais
-/// vistas (mundo, enredo, capa…) abrem uma aba e tomam a tela.
-fn leaves_studio(a: &crate::sc::Action) -> bool {
-    use crate::sc::Action;
-    match a {
-        Action::View(v, _) => v != "binder",
-        Action::Open(..)
-        | Action::Continue(_)
-        | Action::OpenLink(..)
-        | Action::CharacterModel(_)
-        | Action::CreateSheetFor { .. }
-        | Action::NewBook
-        | Action::NewChapter(_)
-        | Action::NewCharacter(_) => true,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod nao_fecha {
-    use super::{leaves_studio, split_body};
-    use crate::sc::Action;
+    use super::*;
+    use eframe::egui;
+    use std::path::Path;
+    use techne_core::dataview::index::Index;
 
     #[test]
     fn o_corpo_nao_mostra_o_frontmatter() {
@@ -603,14 +1316,209 @@ mod nao_fecha {
         assert_eq!(body, "só corpo\n");
     }
 
+    fn fixture() -> (tempfile::TempDir, std::path::PathBuf, String) {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().to_path_buf();
+        std::fs::create_dir_all(root.join("Livros/Vórtices/Manuscrito")).unwrap();
+        std::fs::create_dir_all(root.join("Livros/Vórtices/Personagens")).unwrap();
+        let book = "Livros/Vórtices/Vórtices.md".to_string();
+        std::fs::write(
+            root.join(&book),
+            "---\nscriptorium: livro\ntitulo: Vórtices\nautor: Eu\nmeta_palavras: 80000\ncor: \"#2f6b6b\"\n---\n\n## Sinopse\n\nUma torre.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("Livros/Vórtices/Manuscrito/01 — O céu.md"),
+            "---\nscriptorium: capitulo\nordem: 1\ntitulo: O céu\nstatus: rascunho\ntipo: capitulo\n---\n\nO céu estava claro.\n",
+        )
+        .unwrap();
+        (d, root, book)
+    }
+
+    struct Bench {
+        app: App,
+        st: Studio,
+        ctx: egui::Context,
+        _dir: tempfile::TempDir,
+        root: std::path::PathBuf,
+        book: String,
+    }
+
+    fn bench() -> Bench {
+        let (dir, root, book) = fixture();
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+        let mut vault = crate::vault::Vault::open(&root, ctx.clone());
+        *vault.index.write().unwrap() = Index::build(&root);
+        vault.rescan();
+        app.vault = Some(vault);
+        app.sc = Some(crate::sc::Sc::load(&techne_core::vault::config_dir(&root)));
+        let mut st = Studio::default();
+        st.kind = Kind::Literature;
+        Bench {
+            app,
+            st,
+            ctx,
+            _dir: dir,
+            root,
+            book,
+        }
+    }
+
+    fn frame(b: &mut Bench) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let ctx = b.ctx.clone();
+        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = b.app.literature_ui(&mut b.st, ui);
+        });
+    }
+
     #[test]
-    fn o_manuscrito_nao_fecha_o_estudio() {
-        assert!(!leaves_studio(&Action::View(
-            "binder".into(),
-            Some("Livros/x.md".into())
-        )));
-        assert!(leaves_studio(&Action::View("mundo".into(), None)));
-        assert!(leaves_studio(&Action::Open("Livros/x.md".into(), false)));
-        assert!(!leaves_studio(&Action::SelectBook("Livros/x.md".into())));
+    fn a_estante_nativa_desenha_e_seleciona_o_livro_do_cofre() {
+        let mut b = bench();
+        frame(&mut b);
+        frame(&mut b);
+        assert_eq!(
+            b.st.literature.library.selected.as_deref(),
+            Some(b.book.as_str())
+        );
+        assert!(b.st.literature.workspace.is_none());
+        assert!(b.app.tabs.is_empty());
+        assert_eq!(b.st.kind, Kind::Literature);
+        assert!(b.st.literature.dialog.is_none());
+    }
+
+    #[test]
+    fn abrir_o_livro_e_cada_ferramenta_fica_no_estudio_sem_criar_aba() {
+        let mut b = bench();
+        let book = b.book.clone();
+        b.app
+            .letter_open_book(&mut b.st, &book, BookTool::Manuscript, false);
+        assert_eq!(b.st.kind, Kind::Literature);
+        assert!(b.st.literature.manuscript.is_some());
+        for tool in [
+            BookTool::Manuscript,
+            BookTool::Cast,
+            BookTool::Plot,
+            BookTool::World,
+            BookTool::Soundtrack,
+            BookTool::Cover,
+            BookTool::Layout,
+            BookTool::Export,
+        ] {
+            b.app.letter_switch_tool(&mut b.st, tool);
+            assert_eq!(
+                b.st.literature.workspace.as_ref().map(|w| w.tool),
+                Some(tool)
+            );
+            frame(&mut b);
+            frame(&mut b);
+            assert_eq!(b.st.kind, Kind::Literature, "ferramenta {tool:?}");
+            assert!(
+                b.app.tabs.is_empty(),
+                "ferramenta {tool:?} não pode abrir aba de nota"
+            );
+            assert!(
+                b.st.literature.manuscript.is_some(),
+                "o livro continua aberto em {tool:?}"
+            );
+        }
+        assert!(b.app.tabs.is_empty());
+    }
+
+    #[test]
+    fn editar_o_manuscrito_e_criar_capitulo_e_personagem_persistem_no_cofre() {
+        let mut b = bench();
+        let book = b.book.clone();
+        let root = b.root.clone();
+        b.app
+            .letter_open_book(&mut b.st, &book, BookTool::Manuscript, false);
+        frame(&mut b);
+        let chapter = {
+            let m = b.st.literature.manuscript.as_mut().unwrap();
+            m.text = "Era uma vez uma torre de vidro.\n".into();
+            m.dirty = true;
+            m.edited = Some(std::time::Instant::now());
+            m.chapter.clone().unwrap()
+        };
+        b.app.letter_save_manuscript(&mut b.st);
+        let on_disk = std::fs::read_to_string(root.join(&chapter)).unwrap();
+        assert!(on_disk.contains("Era uma vez uma torre de vidro."));
+        assert!(on_disk.starts_with("---\nscriptorium: capitulo"));
+
+        let new_ch = b
+            .app
+            .letter_create_chapter(&book, "A queda", "Ato I", "capitulo")
+            .unwrap();
+        assert!(root.join(&new_ch).is_file());
+        let ch_text = std::fs::read_to_string(root.join(&new_ch)).unwrap();
+        assert!(ch_text.contains("titulo: A queda"));
+        assert!(ch_text.contains("parte: Ato I"));
+        assert!(b
+            .app
+            .vault
+            .as_ref()
+            .unwrap()
+            .index
+            .read()
+            .unwrap()
+            .page(&new_ch)
+            .is_some());
+
+        let char_path = b.app.letter_create_character(&book, "Ana").unwrap();
+        assert!(root.join(&char_path).is_file());
+        let char_text = std::fs::read_to_string(root.join(&char_path)).unwrap();
+        assert!(char_text.contains("scriptorium: personagem"));
+        assert!(char_text.contains("Ana"));
+        assert!(b
+            .app
+            .vault
+            .as_ref()
+            .unwrap()
+            .index
+            .read()
+            .unwrap()
+            .page(&char_path)
+            .is_some());
+        assert!(b.app.tabs.is_empty());
+        assert_eq!(b.st.kind, Kind::Literature);
+    }
+
+    #[test]
+    fn o_estudio_nao_chama_o_ateliet_nem_a_simulacao_antiga() {
+        let files = [
+            include_str!("literature.rs"),
+            include_str!("literature/style.rs"),
+            include_str!("literature/shelf.rs"),
+            include_str!("literature/cast.rs"),
+            include_str!("literature/plot.rs"),
+            include_str!("literature/world.rs"),
+            include_str!("literature/soundtrack.rs"),
+            include_str!("literature/cover.rs"),
+            include_str!("literature/layout.rs"),
+            include_str!("literature/export.rs"),
+        ];
+        let door = ["abrir", "no", "ateliet"].join(" ");
+        let launch = ["bridge", ".", "launch"].concat();
+        let view = ["Action", "::", "View"].concat();
+        let legacy_call = ["sc", "_apply"].concat();
+        let sim = ["simu", "lando"].concat();
+        for src in files {
+            assert!(!src.contains(&door), "porta do ateliet no letter studio");
+            assert!(!src.contains(&launch), "ponte do ateliet no letter studio");
+            assert!(!src.contains(&view), "vista antiga no letter studio");
+            assert!(!src.contains(&legacy_call), "ação antiga no letter studio");
+            assert!(
+                !src.to_lowercase().contains(&sim),
+                "tela antiga no letter studio"
+            );
+        }
+        assert!(Path::new(".").exists());
     }
 }

@@ -1,10 +1,10 @@
 //! Escreve os projetos de exemplo do motor em `cinematica/exemplos/`:
 //!   cargo run -p cinematica --example cidade [-- DIR]
 //!
-//! - `cidade.tcena` — o gerador `cidade` (4×4 quarteirões, avenida desligada, praça central),
+//! - `cidade.tcidade` — o gerador `cidade` (4×4 quarteirões, avenida desligada, praça central),
 //!   look de dia do kit (sol 27°, força 6.9, céu 0.115 / 0.52, grau e névoa padrão)
-//! - `cidade_hora_azul.tcena` — a mesma cidade com o look de hora azul (sol abaixo do horizonte)
-//! - `quarteirao.tcena` — o quarteirão inicial do kit, de dia
+//! - `cidade_hora_azul.tcidade` — a mesma cidade com o look de hora azul (sol abaixo do horizonte)
+//! - `quarteirao.tcidade` — o quarteirão inicial do kit, de dia
 //!
 //! OWNER: artista ESTÚDIO. Determinístico: os mesmos arquivos saem iguais a cada execução.
 
@@ -86,9 +86,12 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("exemplos"));
     let files = [
-        ("cidade.tcena", cidade("cidade do cais", false)),
-        ("cidade_hora_azul.tcena", cidade("cidade — hora azul", true)),
-        ("quarteirao.tcena", quarteirao()),
+        ("cidade.tcidade", cidade("cidade do cais", false)),
+        (
+            "cidade_hora_azul.tcidade",
+            cidade("cidade — hora azul", true),
+        ),
+        ("quarteirao.tcidade", quarteirao()),
     ];
     for (name, p) in &files {
         let path = dir.join(name);
