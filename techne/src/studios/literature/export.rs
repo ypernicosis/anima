@@ -152,7 +152,8 @@ impl App {
                             .flatten()
                         {
                             let ctitle = ch.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
-                            let body = ch.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
+                            let raw = ch.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
+                            let body = techne_core::scriptorium::strip_frontmatter(raw);
                             if body.trim().is_empty() {
                                 continue;
                             }

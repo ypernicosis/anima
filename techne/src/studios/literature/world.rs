@@ -130,6 +130,9 @@ fn image_path(p: &str) -> bool {
 
 impl App {
     pub(super) fn letter_save_world(&mut self, st: &mut Studio) {
+        if let Some(ws) = st.literature.workspace.as_mut() {
+            ws.world.sync_dirty();
+        }
         // organisation of the world (Mundo/Mundo.md)
         if st
             .literature
@@ -733,7 +736,13 @@ impl App {
         if let Some(ws) = st.literature.workspace.as_mut() {
             ws.world.tab = tab;
         }
-        if new_world {
+        if new_world
+            && !st.literature.workspace.as_ref().is_some_and(|ws| {
+                ws.world.new_world.is_some()
+                    || ws.world.source_form.is_some()
+                    || ws.world.new_map.is_some()
+            })
+        {
             if let Some(ws) = st.literature.workspace.as_mut() {
                 ws.world.new_world = Some(NewWorldForm {
                     name: String::new(),
@@ -742,7 +751,13 @@ impl App {
                 });
             }
         }
-        if new_map {
+        if new_map
+            && !st.literature.workspace.as_ref().is_some_and(|ws| {
+                ws.world.new_world.is_some()
+                    || ws.world.source_form.is_some()
+                    || ws.world.new_map.is_some()
+            })
+        {
             if let Some(ws) = st.literature.workspace.as_mut() {
                 ws.world.new_map = Some(NewMapForm {
                     name: String::new(),
@@ -757,15 +772,28 @@ impl App {
             self.letter_world_sync_map(st, &root);
         }
         if let Some(key) = flags.select_entry {
-            self.letter_save_world(st);
             if let Some(ws) = st.literature.workspace.as_mut() {
-                ws.world.sel_entry = Some(key);
-                ws.world.edit_key = None;
-                ws.world.edit_text = None;
-                ws.world.entry_dirty = false;
+                ws.world.sync_dirty();
+            }
+            self.letter_save_world(st);
+            let clean = st
+                .literature
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| !ws.world.dirty);
+            if clean {
+                if let Some(ws) = st.literature.workspace.as_mut() {
+                    ws.world.sel_entry = Some(key);
+                    ws.world.edit_key = None;
+                    ws.world.edit_text = None;
+                    ws.world.entry_dirty = false;
+                }
             }
         }
         if flags.save {
+            if let Some(ws) = st.literature.workspace.as_mut() {
+                ws.world.sync_dirty();
+            }
             self.letter_save_world(st);
         }
     }
@@ -792,12 +820,16 @@ impl App {
             Source(SourceForm),
             Map(NewMapForm),
         }
+        // O formulário fica acima do resto do workspace e leva o ponteiro
+        // consigo: clicar atrás não abre outro diálogo nem mexe no fundo.
+        modal_blocker(ctx);
         match form {
             DialogKind::World(mut f) => {
                 let mut confirm = false;
                 let mut cancel = false;
                 kit::scrim(ctx, p);
                 egui::Window::new("letter-new-world")
+                    .order(egui::Order::Foreground)
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
@@ -867,14 +899,17 @@ impl App {
                     }
                     return;
                 }
+                if let Some(ws) = st.literature.workspace.as_mut() {
+                    ws.world.sync_dirty();
+                }
                 self.letter_save_world(st);
                 if st
                     .literature
                     .workspace
                     .as_ref()
-                    .is_some_and(|ws| ws.world.entry_dirty)
+                    .is_some_and(|ws| ws.world.dirty)
                 {
-                    f.error = Some("salve o verbete atual antes de criar outro mundo.".into());
+                    f.error = Some("salve as edições atuais antes de criar outro mundo.".into());
                     if let Some(ws) = st.literature.workspace.as_mut() {
                         ws.world.new_world = Some(f);
                     }
@@ -952,6 +987,7 @@ impl App {
                 let mut cancel = false;
                 kit::scrim(ctx, p);
                 egui::Window::new("letter-source")
+                    .order(egui::Order::Foreground)
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
@@ -1092,14 +1128,18 @@ impl App {
                         false
                     };
                     if added {
-                        ws.world.codex = None;
-                        ws.world.codex_sig.clear();
                         ws.world.data_dirty = true;
                         ws.world.edited = Some(Instant::now());
                         ws.world.sync_dirty();
                     }
                 }
                 self.letter_save_world(st);
+                if let Some(ws) = st.literature.workspace.as_mut() {
+                    // limpa só depois de salvar: letter_save_world precisa do
+                    // códice para gravar um verbete pendente antes do mapa.
+                    ws.world.codex = None;
+                    ws.world.codex_sig.clear();
+                }
             }
             DialogKind::Map(mut f) => {
                 let images: Vec<String> = self
@@ -1120,6 +1160,7 @@ impl App {
                 let mut cancel = false;
                 kit::scrim(ctx, p);
                 egui::Window::new("letter-new-map")
+                    .order(egui::Order::Foreground)
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
@@ -1256,7 +1297,18 @@ impl App {
             }
             return;
         }
+        if let Some(ws) = st.literature.workspace.as_mut() {
+            ws.world.sync_dirty();
+        }
         self.letter_save_world(st);
+        let clean = st
+            .literature
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| !ws.world.dirty);
+        if !clean {
+            return;
+        }
         if let Some(ws) = st.literature.workspace.as_mut() {
             ws.world.map_sel = target.clone();
             ws.world.map_edit = None;
@@ -1314,10 +1366,24 @@ impl App {
     }
 }
 
+fn modal_blocker(ctx: &egui::Context) {
+    let screen = ctx.input(|i| i.viewport_rect());
+    egui::Area::new(egui::Id::unique("letter-world-modal-block"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+        });
+}
+
 impl WorldState {
     fn sync_dirty(&mut self) {
         let map_dirty = self.map_edit.as_ref().is_some_and(|m| m.dirty);
         self.dirty = self.data_dirty || self.entry_dirty || map_dirty;
+    }
+
+    pub(super) fn has_dialog(&self) -> bool {
+        self.new_world.is_some() || self.source_form.is_some() || self.new_map.is_some()
     }
 }
 
@@ -1388,7 +1454,7 @@ fn world_body_ui(
                 }
             });
         }
-        if kit::quiet(ui, Some(icons::PLUS), "fonte", p).clicked() {
+        if source_form.is_none() && kit::quiet(ui, Some(icons::PLUS), "fonte", p).clicked() {
             *source_form = Some(SourceForm {
                 filter: String::new(),
                 path: String::new(),

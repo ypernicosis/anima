@@ -57,7 +57,10 @@ desenha. Fluxo:
    `close-up`/`insert`, rótulo, descrição, diálogo, câmera, som, notas),
    sem tocar no desenho.
 4. **Atualizar do Techne** reimporta os desenhos e só preenche campos vazios:
-   o texto já escrito no filme é preservado.
+   cena, duração, textos e vínculo com planos já escritos no filme são
+   preservados. As imagens renderizadas levam hash da fonte no nome e não são
+   apagadas automaticamente, para o undo e a duplicação de filmes continuarem
+   válidos (duplicar um filme copia a pasta `storyboard/` para o novo slug).
 5. **Levar para a lista de planos** cria planos para quadros sem vínculo e
    atualiza cena, tamanho, descrição, som e referência dos planos ligados.
 

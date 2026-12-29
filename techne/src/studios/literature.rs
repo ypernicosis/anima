@@ -237,7 +237,31 @@ impl App {
     /// The letter studio screen. `true` keeps the studio open; `false` is only
     /// returned when the shared header asks to go to the notes.
     pub(crate) fn literature_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
+        let modal_open = letter_modal_open(st);
+        let app_dialog = st.literature.dialog.is_some();
         let act = header(self, st, ui, "letter studio", "livros, fanfics, roteiros");
+        if modal_open {
+            // Com um diálogo aberto, o cabeçalho não troca de estúdio nem de
+            // cofre por trás dele; o formulário termina primeiro.
+            st.switch_vault = false;
+            if st.kind != Kind::Literature {
+                st.kind = Kind::Literature;
+            }
+            let draw = |app: &mut App, st: &mut Studio, ui: &mut egui::Ui| {
+                if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
+                    app.workspace_ui(st, ui);
+                } else {
+                    app.shelf_ui(st, ui);
+                }
+            };
+            if app_dialog {
+                ui.add_enabled_ui(false, |ui| draw(self, st, ui));
+            } else {
+                draw(self, st, ui);
+            }
+            self.letter_dialogs(st, ui.ctx());
+            return true;
+        }
         if act.back {
             if self.letter_save_workspace(st) {
                 st.kind = Kind::Home;
@@ -254,10 +278,12 @@ impl App {
         }
         if st.kind != Kind::Literature {
             // the header's 1..5 keys switched the studio; persist before leaving
-            let _ = self.letter_save_workspace(st);
+            // and volta para o letter studio se a gravação falhar.
+            if !self.letter_save_workspace(st) {
+                st.kind = Kind::Literature;
+            }
             return true;
         }
-        let dialog_open = st.literature.dialog.is_some();
         let draw = |app: &mut App, st: &mut Studio, ui: &mut egui::Ui| {
             if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
                 app.workspace_ui(st, ui);
@@ -265,11 +291,7 @@ impl App {
                 app.shelf_ui(st, ui);
             }
         };
-        if dialog_open {
-            ui.add_enabled_ui(false, |ui| draw(self, st, ui));
-        } else {
-            draw(self, st, ui);
-        }
+        draw(self, st, ui);
         self.letter_dialogs(st, ui.ctx());
         true
     }
@@ -328,9 +350,7 @@ impl App {
             None => return Err("Cofre fechado.".into()),
         };
         if let Err(e) = write_res {
-            let msg = format!("Não foi possível salvar {rel}: {e}");
-            self.toast(msg.clone());
-            return Err(msg);
+            return Err(format!("Não foi possível salvar {rel}: {e}"));
         }
         if let Some(v) = self.vault.as_ref() {
             v.index.write().unwrap().update(&[rel.to_string()]);
@@ -525,7 +545,12 @@ impl App {
         let Some(mut st) = self.studio.take() else {
             return;
         };
-        if st.kind == Kind::Literature {
+        // Sempre tenta gravar o letter studio, mesmo que o estúdio visível
+        // tenha mudado (o workspace pode continuar sujo em segundo plano).
+        if st.kind == Kind::Literature
+            || st.literature.manuscript.is_some()
+            || st.literature.workspace.is_some()
+        {
             let _ = self.letter_save_workspace(&mut st);
         }
         if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
@@ -764,7 +789,7 @@ impl App {
 
         // Keyboard: Cmd/Ctrl+S salva mesmo com o cursor num campo de texto;
         // os demais atalhos só quando nenhum campo, diálogo ou popup tem o foco.
-        let modal = st.literature.dialog.is_some();
+        let modal = letter_modal_open(st);
         let popup = ui.ctx().any_popup_open();
         let save_hit = !modal
             && !popup
@@ -818,7 +843,9 @@ impl App {
             return;
         }
         if let Some(t) = switch {
-            self.letter_switch_tool(st, t);
+            if !modal {
+                self.letter_switch_tool(st, t);
+            }
         }
 
         let tool = st
@@ -856,6 +883,10 @@ impl App {
         let book = m.book.clone();
         let text = format!("{head}{body}");
         if let Err(e) = self.letter_write(&ch, &text) {
+            if let Some(m) = st.literature.manuscript.as_mut() {
+                // Reagenda o debounce em vez de tentar gravar a cada frame.
+                m.edited = Some(std::time::Instant::now());
+            }
             st.toast = Some(e);
             return false;
         }
@@ -1329,16 +1360,25 @@ impl App {
                             .as_ref()
                             .is_some_and(|w| w.book == f.book);
                         if same {
-                            self.letter_save_workspace(st);
-                            if let Some(ws) = st.literature.workspace.as_mut() {
-                                ws.tool = BookTool::Manuscript;
+                            if self.letter_save_workspace(st) {
+                                if let Some(ws) = st.literature.workspace.as_mut() {
+                                    ws.tool = BookTool::Manuscript;
+                                }
+                                self.letter_select_chapter(st, path);
+                                st.toast = Some("Capítulo criado.".into());
                             }
-                            self.letter_select_chapter(st, path);
                         } else {
                             self.letter_open_book(st, &f.book, BookTool::Manuscript, false);
-                            self.letter_select_chapter(st, path);
+                            if st
+                                .literature
+                                .workspace
+                                .as_ref()
+                                .is_some_and(|w| w.book == f.book)
+                            {
+                                self.letter_select_chapter(st, path);
+                                st.toast = Some("Capítulo criado.".into());
+                            }
                         }
-                        st.toast = Some("Capítulo criado.".into());
                     }
                     Err(e) => {
                         f.error = Some(e);
@@ -1354,15 +1394,25 @@ impl App {
                         .as_ref()
                         .is_some_and(|w| w.book == f.book);
                     if same {
-                        self.letter_save_workspace(st);
-                        if let Some(ws) = st.literature.workspace.as_mut() {
-                            ws.tool = BookTool::Cast;
+                        if self.letter_save_workspace(st) {
+                            if let Some(ws) = st.literature.workspace.as_mut() {
+                                ws.tool = BookTool::Cast;
+                            }
+                            self.letter_cast_select(st, &path);
+                            st.toast = Some("Personagem criado.".into());
                         }
                     } else {
                         self.letter_open_book(st, &f.book, BookTool::Cast, false);
+                        if st
+                            .literature
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|w| w.book == f.book)
+                        {
+                            self.letter_cast_select(st, &path);
+                            st.toast = Some("Personagem criado.".into());
+                        }
                     }
-                    self.letter_cast_select(st, &path);
-                    st.toast = Some("Personagem criado.".into());
                 }
                 Err(e) => {
                     f.error = Some(e);
@@ -1385,7 +1435,16 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String, p: crate::theme::Pa
 
 /// Separa o frontmatter do corpo: a tela de escrita edita só o corpo e devolve
 /// o cabeçalho intacto ao salvar.
-fn split_body(text: &str) -> (String, String) {
+fn letter_modal_open(st: &Studio) -> bool {
+    st.literature.dialog.is_some()
+        || st
+            .literature
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.world.has_dialog())
+}
+
+pub(super) fn split_body(text: &str) -> (String, String) {
     let body = techne_core::scriptorium::strip_frontmatter(text);
     let mut cut = text.len().saturating_sub(body.len());
     if cut > 0 {

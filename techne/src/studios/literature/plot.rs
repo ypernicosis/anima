@@ -106,6 +106,11 @@ impl App {
                 }
             }
             Err(e) => {
+                if let Some(ws) = st.literature.workspace.as_mut() {
+                    if ws.book == book {
+                        ws.plot.edited = Some(Instant::now());
+                    }
+                }
                 st.toast = Some(format!("Não foi possível salvar o enredo: {e}"));
             }
         }

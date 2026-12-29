@@ -257,7 +257,22 @@ pesada na thread de UI em teste de frame.
   TOML, Markdown e os formatos do cofre, integrada ao histórico unificado e
   ao cofre.
 
-## 8. Fontes consultadas
+## 9. Estado da implementação
+
+- **P0.1 implementado** em `techne/src/studios/dev/keymap.rs`: comando/atalho
+  único, contexto (`Anywhere` × `EditorOrFree`), comparação exata de
+  modificadores (Alt/AltGr/⌥ e Shift extras não disparam) e testes de
+  `resolve`.
+- **P0.2 implementado** em `techne/src/studios/dev/safe_path.rs`,
+  `text.rs` e `dev.rs`: caminho relativo validado dentro da raiz (inclusive
+  contra symlink final e saída por symlink), hash FNV do conteúdo além do
+  `mtime`, conflito externo detectado sem sobrescrever, recarga automática de
+  buffer limpo, "manter minhas edições"/"recarregar do disco", confirmação ao
+  fechar aba suja (salvando o buffer certo, não a aba ativa), bloqueio de
+  troca de pasta com buffer sujo e proteção do clique/atalho por contexto.
+- Os P0.3–P0.6 e P1.1–P1.8 seguem como próximos passos na ordem da seção 6.
+
+## 10. Fontes consultadas
 
 - Zed — repositório e documentação: https://github.com/zed-industries/zed ·
   https://zed.dev/docs/

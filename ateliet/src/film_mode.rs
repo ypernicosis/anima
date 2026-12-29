@@ -916,9 +916,9 @@ impl FilmMode {
                 let pos = p.storyboard.frames.iter().position(|f| &f.id == id);
                 if let Some(i) = pos {
                     let frame = p.storyboard.frames.remove(i);
-                    if !frame.image.is_empty() {
-                        let _ = std::fs::remove_file(vault.abs(&frame.image));
-                    }
+                    // A imagem fica no disco: o undo restaura o quadro e ele
+                    // precisa continuar abrindo; limpeza manual/exportação pode
+                    // remover órfãos depois.
                     label = Some(format!("excluir quadro {}", frame.number));
                     toast = Some("quadro excluído do storyboard.");
                 }

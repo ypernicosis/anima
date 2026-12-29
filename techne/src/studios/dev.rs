@@ -26,9 +26,11 @@ mod code_parse;
 mod code_search;
 mod code_terminal;
 mod jogo3d;
+mod keymap;
 mod pcb_preview;
 mod pcb_ui;
 mod peel;
+mod safe_path;
 mod synth;
 mod text;
 
@@ -400,6 +402,10 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     write_atomic_bytes(path, text.as_bytes())
 }
 
+fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Cfg {
     #[serde(default)]
@@ -494,6 +500,10 @@ pub struct Dev {
     pub find_at: usize,
     find_jump: Option<(usize, usize)>,
     editor_id: Option<egui::Id>,
+    /// Aba com alterações aguardando confirmação de fechamento.
+    close_ask: Option<String>,
+    /// Última varredura de modificação externa dos buffers abertos.
+    buffer_poll: Option<std::time::Instant>,
     /// Code mode: global search panel, integrated terminal and optional LSP.
     code_search: code_search::SearchPanel,
     terminal: code_terminal::Terminal,
@@ -757,6 +767,8 @@ impl Default for Dev {
             find_at: 0,
             find_jump: None,
             editor_id: None,
+            close_ask: None,
+            buffer_poll: None,
             code_search: code_search::SearchPanel::new(),
             terminal: code_terminal::Terminal::new(),
             lsp: code_lsp::LspPanel::default(),
@@ -1272,16 +1284,12 @@ impl Dev {
     /// went to disk. `Dev::save` calls it, so leaving the studio never loses
     /// an edit (bug b5) even when the dialog is not in the way.
     fn save_buffers(&mut self, root: &Path) -> usize {
-        let base = self.base(root).to_path_buf();
         let mut saved = 0;
         for i in 0..self.buffers.len() {
             if !self.buffers[i].dirty() {
                 continue;
             }
-            let path = base.join(&self.buffers[i].rel);
-            let ok = write_atomic(&path, &self.buffers[i].text).is_ok();
-            if ok {
-                self.buffers[i].mark_saved();
+            if self.save_buffer_at(root, i) {
                 saved += 1;
             }
         }
@@ -1554,6 +1562,8 @@ impl Dev {
             self.pcb_dirty = false;
             self.prefs_dirty = false;
             self.prefs_last_edit = None;
+            self.edit_changed = false;
+            self.edit_before = None;
             self.pcb_save_error = None;
             self.pcb_saved_at = Some(chrono::Local::now().format("%H:%M").to_string());
             self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
@@ -2380,17 +2390,28 @@ impl Dev {
     }
 
     fn open_file(&mut self, root: &Path, rel: &str) {
-        if let Some(i) = self.buffers.iter().position(|b| b.rel == rel) {
+        let Some(rel) = safe_path::clean_rel(rel) else {
+            self.status = Some(format!("caminho inválido: {rel}"));
+            return;
+        };
+        if let Some(i) = self.buffers.iter().position(|b| safe_path::same_rel(&b.rel, &rel)) {
             self.active = i;
+            self.close_ask = None;
             return;
         }
-        let path = self.base(root).join(rel);
+        let base = self.base(root).to_path_buf();
+        let Some(path) = safe_path::resolve_under(&base, &rel) else {
+            self.status = Some(format!("caminho fora do projeto: {rel}"));
+            return;
+        };
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                self.buffers.push(Buffer::new(rel, text));
+                let mtime = file_mtime(&path);
+                self.buffers.push(Buffer::new_with_mtime(&rel, text, mtime));
                 self.active = self.buffers.len() - 1;
-                if !self.files.iter().any(|f| f == rel) {
-                    self.files.push(rel.to_string());
+                self.close_ask = None;
+                if !self.files.iter().any(|f| f == &rel) {
+                    self.files.push(rel.clone());
                     self.files.sort_by_key(|p| p.to_lowercase());
                 }
                 self.status = Some(format!("{rel} aberto."));
@@ -2401,51 +2422,259 @@ impl Dev {
 
     fn save_active(&mut self, root: &Path) -> bool {
         let active = self.active;
-        let Some(rel) = self.buffers.get(active).map(|b| b.rel.clone()) else {
-            return false;
-        };
-        let path = self.base(root).join(&rel);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let written = {
-            let Some(buf) = self.buffers.get_mut(active) else {
-                return false;
-            };
-            match write_atomic(&path, &buf.text) {
-                Ok(()) => {
-                    buf.mark_saved();
-                    true
-                }
-                Err(e) => {
-                    self.status = Some(format!("não consegui salvar: {e}"));
-                    false
-                }
-            }
-        };
-        if written {
-            self.status = Some(format!("{rel} salvo."));
-        }
-        written
+        self.save_buffer_at(root, active)
     }
 
-    fn close_active(&mut self) {
-        if self.buffers.is_empty() {
+    /// Salva um buffer específico pelo índice (não depende de qual aba está
+    /// ativa — o aviso de fechamento pode estar apontando para outra aba).
+    fn save_buffer_at(&mut self, root: &Path, idx: usize) -> bool {
+        let Some((rel, text, dirty, external_changed, stored_mtime, stored_hash)) =
+            self.buffers.get(idx).map(|b| {
+                (
+                    b.rel.clone(),
+                    b.text.clone(),
+                    b.dirty(),
+                    b.external_changed,
+                    b.mtime,
+                    b.disk_hash,
+                )
+            })
+        else {
+            return false;
+        };
+        if external_changed {
+            self.status = Some(format!(
+                "{rel}: arquivo mudou no disco — escolha recarregar ou manter suas edições."
+            ));
+            return false;
+        }
+        let base = self.base(root).to_path_buf();
+        let Some(path) = safe_path::resolve_under(&base, &rel) else {
+            self.status = Some(format!("caminho fora do projeto: {rel}"));
+            return false;
+        };
+        let disk_mtime = file_mtime(&path);
+        let fast_same = stored_mtime.is_some() && disk_mtime == stored_mtime;
+        if !fast_same {
+            match std::fs::read_to_string(&path) {
+                Ok(fresh) => {
+                    let fresh_hash = text::content_hash(&fresh);
+                    if Some(fresh_hash) != stored_hash {
+                        if dirty {
+                            if let Some(b) = self.buffers.get_mut(idx) {
+                                b.external_changed = true;
+                            }
+                            self.status = Some(format!(
+                                "{rel}: arquivo mudou no disco — alterações locais preservadas."
+                            ));
+                            return false;
+                        }
+                        if let Some(b) = self.buffers.get_mut(idx) {
+                            b.reload_from_disk(fresh, disk_mtime);
+                        }
+                        self.status = Some(format!("{rel} recarregado do disco."));
+                        return true;
+                    }
+                }
+                Err(e) => {
+                    if disk_mtime.is_some() {
+                        if let Some(b) = self.buffers.get_mut(idx) {
+                            b.external_changed = true;
+                        }
+                        self.status = Some(format!(
+                            "{rel}: não consegui ler o disco antes de salvar ({e}); nada foi sobrescrito."
+                        ));
+                        return false;
+                    }
+                    if stored_hash.is_some() {
+                        if dirty {
+                            if let Some(b) = self.buffers.get_mut(idx) {
+                                b.external_changed = true;
+                            }
+                            self.status = Some(format!(
+                                "{rel}: o arquivo foi removido do disco — escolha recarregar ou manter suas edições."
+                            ));
+                            return false;
+                        }
+                        if let Some(b) = self.buffers.get_mut(idx) {
+                            b.mtime = None;
+                            b.disk_hash = None;
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        if let Some(dir) = path.parent() {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                self.status = Some(format!("não consegui criar a pasta de {rel}: {e}"));
+                return false;
+            }
+        }
+        match write_atomic(&path, &text) {
+            Ok(()) => {
+                let mtime = file_mtime(&path);
+                if let Some(b) = self.buffers.get_mut(idx) {
+                    b.mark_saved_at(mtime);
+                }
+                self.status = Some(format!("{rel} salvo."));
+                true
+            }
+            Err(e) => {
+                self.status = Some(format!("não consegui salvar: {e}"));
+                false
+            }
+        }
+    }
+
+    /// Fecha a aba já validada (usado quando limpa ou depois de salvar/descartar).
+    fn close_buffer_at(&mut self, idx: usize) {
+        if idx >= self.buffers.len() {
             return;
         }
-        self.buffers.remove(self.active);
-        if self.active >= self.buffers.len() {
-            self.active = self.buffers.len().saturating_sub(1);
+        let rel = self.buffers[idx].rel.clone();
+        self.buffers.remove(idx);
+        if self.buffers.is_empty() {
+            self.active = 0;
+        } else if self.active >= self.buffers.len() {
+            self.active = self.buffers.len() - 1;
+        } else if idx < self.active {
+            self.active -= 1;
+        }
+        if self
+            .close_ask
+            .as_deref()
+            .is_some_and(|asked| safe_path::same_rel(asked, &rel))
+        {
+            self.close_ask = None;
         }
         self.find_jump = None;
     }
 
-    fn new_file(&mut self, root: &Path) {
-        let name = self.new_file.trim().to_string();
-        if name.is_empty() || name.contains("..") {
+    /// Pede confirmação ao fechar uma aba com alterações não salvas.
+    fn request_close_active(&mut self) {
+        let Some(buf) = self.buffers.get(self.active) else {
             return;
+        };
+        if buf.dirty() {
+            self.close_ask = Some(buf.rel.clone());
+        } else {
+            let active = self.active;
+            self.close_buffer_at(active);
         }
-        let path = self.base(root).join(&name);
+    }
+
+    fn current_disk_hash(&self, path: &Path) -> Option<u64> {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|t| text::content_hash(&t))
+    }
+
+    /// Confere se algum arquivo aberto mudou no disco desde a última leitura.
+    /// Usa `mtime` como atalho e o hash do conteúdo para não depender só do
+    /// relógio do sistema de arquivos.
+    fn poll_external_buffers(&mut self, root: &Path) {
+        let base = self.base(root).to_path_buf();
+        let mut reloaded: Option<String> = None;
+        let mut removed: Option<String> = None;
+        for i in 0..self.buffers.len() {
+            let rel = self.buffers[i].rel.clone();
+            let Some(path) = safe_path::resolve_under(&base, &rel) else {
+                continue;
+            };
+            let disk = file_mtime(&path);
+            let stored_mtime = self.buffers[i].mtime;
+            if stored_mtime.is_some() && disk == stored_mtime {
+                continue;
+            }
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    let hash = text::content_hash(&text);
+                    if Some(hash) == self.buffers[i].disk_hash {
+                        // `touch`/mtime mudou sem conteúdo diferente: só atualiza a marca.
+                        self.buffers[i].mtime = disk;
+                        continue;
+                    }
+                    if self.buffers[i].dirty() {
+                        self.buffers[i].external_changed = true;
+                    } else {
+                        self.buffers[i].reload_from_disk(text, disk);
+                        reloaded = Some(rel);
+                    }
+                }
+                Err(_) => {
+                    if disk.is_none() && self.buffers[i].disk_hash.is_some() {
+                        if self.buffers[i].dirty() {
+                            self.buffers[i].external_changed = true;
+                        } else {
+                            self.buffers[i].mtime = None;
+                            self.buffers[i].disk_hash = None;
+                            removed = Some(rel);
+                        }
+                    } else if disk.is_some() {
+                        // Arquivo ilegível (binário, permissão): bloqueia o save.
+                        self.buffers[i].external_changed = true;
+                    }
+                }
+            }
+        }
+        if let Some(rel) = reloaded {
+            self.status = Some(format!("{rel} recarregado do disco."));
+        } else if let Some(rel) = removed {
+            self.status = Some(format!("{rel} foi removido do disco."));
+        }
+    }
+
+    fn reload_buffer_from_disk(&mut self, root: &Path, idx: usize) {
+        let Some(rel) = self.buffers.get(idx).map(|b| b.rel.clone()) else {
+            return;
+        };
+        let base = self.base(root).to_path_buf();
+        let Some(path) = safe_path::resolve_under(&base, &rel) else {
+            self.status = Some(format!("caminho fora do projeto: {rel}"));
+            return;
+        };
+        let mtime = file_mtime(&path);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                self.buffers[idx].reload_from_disk(text, mtime);
+                self.status = Some(format!("{rel} recarregado do disco."));
+            }
+            Err(e) => self.status = Some(format!("não consegui recarregar {rel}: {e}")),
+        }
+    }
+
+    fn accept_external_buffer(&mut self, root: &Path, idx: usize) {
+        let Some(rel) = self.buffers.get(idx).map(|b| b.rel.clone()) else {
+            return;
+        };
+        let base = self.base(root).to_path_buf();
+        let (mtime, disk_hash) = match safe_path::resolve_under(&base, &rel) {
+            Some(path) => {
+                let mtime = file_mtime(&path);
+                let disk_hash = if path.is_file() {
+                    self.current_disk_hash(&path)
+                } else {
+                    None
+                };
+                (mtime, disk_hash)
+            }
+            None => (None, None),
+        };
+        self.buffers[idx].accept_external(mtime, disk_hash);
+        self.status = Some(format!("{rel}: edições locais mantidas; salvar vai sobrescrever o disco."));
+    }
+
+    fn new_file(&mut self, root: &Path) {
+        let Some(name) = safe_path::clean_rel(&self.new_file) else {
+            self.status = Some("nome de arquivo inválido.".into());
+            return;
+        };
+        let base = self.base(root).to_path_buf();
+        let Some(path) = safe_path::resolve_under(&base, &name) else {
+            self.status = Some(format!("caminho fora do projeto: {name}"));
+            return;
+        };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -2652,84 +2881,65 @@ impl Dev {
 
     fn codigo(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         self.ensure_files(root);
-        let mut open_palette = false;
-        let mut open_find = false;
-        let mut save = false;
-        let mut undo = false;
-        let mut redo = false;
-        let mut open_search = false;
-        let mut toggle_terminal = false;
+        if self
+            .buffer_poll
+            .map_or(true, |t| t.elapsed() >= Duration::from_millis(900))
+        {
+            self.buffer_poll = Some(std::time::Instant::now());
+            self.poll_external_buffers(root);
+        }
+        if !self.buffers.is_empty() {
+            ui.ctx().request_repaint_after(Duration::from_millis(900));
+        }
         let editor_focused = self
             .editor_id
             .is_some_and(|id| ui.memory(|m| m.has_focus(id)));
-        let plain_p = editor_focused || !ui.ctx().egui_wants_keyboard_input();
-        ui.input_mut(|i| {
-            let shift_cmd = egui::Modifiers {
-                command: true,
-                shift: true,
-                ..Default::default()
-            };
-            let shift_ctrl = egui::Modifiers {
-                ctrl: true,
-                shift: true,
-                ..Default::default()
-            };
-            let cmd = egui::Modifiers::COMMAND;
-            let ctrl = egui::Modifiers {
-                ctrl: true,
-                ..Default::default()
-            };
-            open_palette = i.consume_key(shift_cmd, egui::Key::P)
-                || i.consume_key(shift_ctrl, egui::Key::P)
-                || (plain_p
-                    && (i.consume_key(cmd, egui::Key::P) || i.consume_key(ctrl, egui::Key::P)));
-            open_search =
-                i.consume_key(shift_cmd, egui::Key::F) || i.consume_key(shift_ctrl, egui::Key::F);
-            open_find = !open_search
-                && (i.consume_key(cmd, egui::Key::F) || i.consume_key(ctrl, egui::Key::F));
-            toggle_terminal =
-                i.consume_key(cmd, egui::Key::Backtick) || i.consume_key(ctrl, egui::Key::Backtick);
-            save = i.consume_key(cmd, egui::Key::S) || i.consume_key(ctrl, egui::Key::S);
-            redo =
-                i.consume_key(shift_cmd, egui::Key::Z) || i.consume_key(shift_ctrl, egui::Key::Z);
-            undo = !redo && (i.consume_key(cmd, egui::Key::Z) || i.consume_key(ctrl, egui::Key::Z));
-        });
-        if open_palette {
-            self.palette_open = true;
-            self.palette_query.clear();
-            self.palette_sel = 0;
-        }
-        if open_find {
-            self.find_open = true;
-        }
-        if open_search {
-            self.code_search.open = true;
-        }
-        if toggle_terminal {
-            self.terminal.open = !self.terminal.open;
-        }
-        if save {
-            self.save_active(root);
-        }
-        if redo || undo {
-            let changed = match self.buffers.get_mut(self.active) {
-                Some(buf) if redo => buf.redo(),
-                Some(buf) => buf.undo(),
-                None => false,
-            };
-            if changed {
-                self.find_jump = None;
-                self.status = Some(if redo {
-                    "buffer refeito.".into()
-                } else {
-                    "buffer desfeito.".into()
-                });
-            } else {
-                self.status = Some(if redo {
-                    "nada para refazer neste arquivo.".into()
-                } else {
-                    "nada para desfazer neste arquivo.".into()
-                });
+        let wants_keyboard = ui.ctx().egui_wants_keyboard_input();
+        let commands = ui.input_mut(|i| keymap::resolve(i, editor_focused, wants_keyboard));
+        for command in commands {
+            match command {
+                keymap::IdeCommand::Save => {
+                    self.save_active(root);
+                }
+                keymap::IdeCommand::Palette => {
+                    self.palette_open = true;
+                    self.palette_query.clear();
+                    self.palette_sel = 0;
+                }
+                keymap::IdeCommand::FindInFile => {
+                    self.find_open = true;
+                }
+                keymap::IdeCommand::GlobalSearch => {
+                    self.code_search.open = true;
+                }
+                keymap::IdeCommand::ToggleTerminal => {
+                    self.terminal.open = !self.terminal.open;
+                }
+                keymap::IdeCommand::Undo | keymap::IdeCommand::Redo => {
+                    let redo = command == keymap::IdeCommand::Redo;
+                    let changed = match self.buffers.get_mut(self.active) {
+                        Some(buf) if redo => buf.redo(),
+                        Some(buf) => buf.undo(),
+                        None => false,
+                    };
+                    if changed {
+                        self.find_jump = None;
+                        self.status = Some(if redo {
+                            "buffer refeito.".into()
+                        } else {
+                            "buffer desfeito.".into()
+                        });
+                    } else {
+                        self.status = Some(if redo {
+                            "nada para refazer neste arquivo.".into()
+                        } else {
+                            "nada para desfazer neste arquivo.".into()
+                        });
+                    }
+                }
+                keymap::IdeCommand::CloseTab => {
+                    self.request_close_active();
+                }
             }
         }
 
@@ -2904,13 +3114,18 @@ impl Dev {
             },
         );
         if pick_folder {
-            if let Some(dir) = rfd::FileDialog::new()
+            if self.unsaved_buffers() > 0 {
+                self.status = Some(
+                    "salve ou feche as abas modificadas antes de trocar de pasta.".into(),
+                );
+            } else if let Some(dir) = rfd::FileDialog::new()
                 .set_title("Abrir pasta do projeto")
                 .pick_folder()
             {
                 self.folder = Some(dir);
                 self.folder_from_env = false;
                 self.buffers.clear();
+                self.close_ask = None;
                 self.active = 0;
                 self.files.clear();
                 self.list_files();
@@ -2953,13 +3168,106 @@ impl Dev {
             if let Some(i) = select {
                 if i != self.active {
                     self.folded.clear();
+                    self.close_ask = None;
                 }
                 self.active = i;
             }
             if let Some(i) = close {
                 self.active = i;
                 self.folded.clear();
-                self.close_active();
+                self.close_ask = None;
+                self.request_close_active();
+            }
+            if let Some(rel) = self.close_ask.clone() {
+                if self.buffers.iter().any(|b| safe_path::same_rel(&b.rel, &rel)) {
+                    let name = rel.rsplit('/').next().unwrap_or(&rel);
+                    let mut save_close = false;
+                    let mut discard = false;
+                    let mut cancel = false;
+                    ui.add_space(4.0);
+                    egui::Frame::new()
+                        .fill(p.bg_secondary)
+                        .stroke(egui::Stroke::new(1.0_f32, p.accent_strong))
+                        .corner_radius(7.0)
+                        .inner_margin(egui::Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("«{name}» tem alterações não salvas."))
+                                        .size(11.0)
+                                        .color(p.text),
+                                );
+                                if crate::kit::primary(ui, "salvar e fechar", p).clicked() {
+                                    save_close = true;
+                                }
+                                if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "descartar", p).clicked() {
+                                    discard = true;
+                                }
+                                if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
+                                    cancel = true;
+                                }
+                            });
+                        });
+                    if cancel {
+                        self.close_ask = None;
+                    } else if discard {
+                        if let Some(idx) =
+                            self.buffers.iter().position(|b| safe_path::same_rel(&b.rel, &rel))
+                        {
+                            self.close_buffer_at(idx);
+                        }
+                        self.close_ask = None;
+                    } else if save_close {
+                        if let Some(idx) =
+                            self.buffers.iter().position(|b| safe_path::same_rel(&b.rel, &rel))
+                        {
+                            if self.save_buffer_at(root, idx) {
+                                self.close_buffer_at(idx);
+                                self.close_ask = None;
+                            }
+                        } else {
+                            self.close_ask = None;
+                        }
+                    }
+                } else {
+                    self.close_ask = None;
+                }
+            }
+            if let Some(rel) = self
+                .buffers
+                .get(self.active)
+                .filter(|b| b.external_changed)
+                .map(|b| b.rel.clone())
+            {
+                let mut reload = false;
+                let mut keep = false;
+                let idx = self.active;
+                ui.add_space(4.0);
+                egui::Frame::new()
+                    .fill(p.bg_secondary)
+                    .stroke(egui::Stroke::new(1.0_f32, p.accent_strong))
+                    .corner_radius(7.0)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{rel} mudou no disco fora do Techne."))
+                                    .size(11.0)
+                                    .color(p.text),
+                            );
+                            if crate::kit::quiet(ui, Some(crate::icons::REFRESH_CW), "recarregar do disco", p).clicked() {
+                                reload = true;
+                            }
+                            if crate::kit::quiet(ui, Some(crate::icons::SAVE), "manter minhas edições", p).clicked() {
+                                keep = true;
+                            }
+                        });
+                    });
+                if reload {
+                    self.reload_buffer_from_disk(root, idx);
+                } else if keep {
+                    self.accept_external_buffer(root, idx);
+                }
             }
             let Some(buf) = self.buffers.get(self.active) else {
                 ui.add_space(ui.available_height() * 0.22);
@@ -3427,7 +3735,11 @@ impl Dev {
             }
             Act::Open(rel) => self.open_file(root, &rel),
             Act::OpenFolder => {
-                if let Some(dir) = rfd::FileDialog::new()
+                if self.unsaved_buffers() > 0 {
+                    self.status = Some(
+                        "salve ou feche as abas modificadas antes de trocar de pasta.".into(),
+                    );
+                } else if let Some(dir) = rfd::FileDialog::new()
                     .set_title("Abrir pasta do projeto")
                     .pick_folder()
                 {
@@ -3435,6 +3747,7 @@ impl Dev {
                     self.folder_from_env = false;
                     self.files.clear();
                     self.buffers.clear();
+                    self.close_ask = None;
                     self.active = 0;
                     self.list_files();
                     self.save(root);
@@ -3451,7 +3764,7 @@ impl Dev {
             }
             Act::Run => self.run_game(root),
             Act::Stop => self.stop(),
-            Act::CloseTab => self.close_active(),
+            Act::CloseTab => self.request_close_active(),
             Act::Search => {
                 self.code_search.open = true;
             }
@@ -3634,6 +3947,12 @@ impl App {
                     AskChoice::Save => {
                         st.dev.save_buffers(&root);
                         st.dev.save(&root);
+                        if st.dev.has_unsaved_work() {
+                            st.dev.status = Some(
+                                "não foi possível salvar tudo — há conflito externo ou erro pendente.".into(),
+                            );
+                            return true;
+                        }
                     }
                     AskChoice::Discard => {
                         st.dev.discard_buffers();
@@ -4414,6 +4733,88 @@ mod tests {
         dev.discard_buffers();
         assert_eq!(dev.unsaved_buffers(), 0);
         assert_eq!(dev.buffers[0].text, "editado");
+    }
+
+    #[test]
+    fn o_ide_nao_sai_da_pasta_e_protege_conflito_externo() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("nota.txt"), "v1").unwrap();
+        let mut dev = Dev {
+            folder: Some(d.path().to_path_buf()),
+            ..Dev::default()
+        };
+        dev.open_file(d.path(), "../fora.txt");
+        assert!(dev.buffers.is_empty(), "traversal não abre arquivo");
+        dev.new_file = "../escrito.rs".into();
+        dev.new_file(d.path());
+        assert!(!d.path().parent().unwrap().join("escrito.rs").exists());
+        dev.open_file(d.path(), "nota.txt");
+        assert_eq!(dev.buffers.len(), 1);
+
+        // mudança local + mudança no disco: salvar não pode sobrescrever em silêncio
+        dev.buffers[0].text = "local".into();
+        dev.buffers[0].observe();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(d.path().join("nota.txt"), "externo").unwrap();
+        dev.poll_external_buffers(d.path());
+        assert!(dev.buffers[0].external_changed);
+        assert!(!dev.save_active(d.path()));
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("nota.txt")).unwrap(),
+            "externo"
+        );
+        // escolher manter as edições libera o salvamento
+        dev.accept_external_buffer(d.path(), 0);
+        assert!(!dev.buffers[0].external_changed);
+        assert!(dev.save_active(d.path()));
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("nota.txt")).unwrap(),
+            "local"
+        );
+
+        // arquivo limpo é recarregado sozinho quando muda no disco
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(d.path().join("nota.txt"), "v2").unwrap();
+        dev.poll_external_buffers(d.path());
+        assert_eq!(dev.buffers[0].text, "v2");
+        assert!(!dev.buffers[0].dirty());
+        assert!(!dev.buffers[0].external_changed);
+
+        // `touch` com o mesmo conteúdo não vira conflito falso
+        dev.buffers[0].text = "mexido".into();
+        dev.buffers[0].observe();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(d.path().join("nota.txt"), "local").unwrap();
+        dev.poll_external_buffers(d.path());
+        assert!(!dev.buffers[0].external_changed);
+        dev.buffers[0].discard_changes();
+
+        // salvar um buffer específico não depende da aba ativa
+        std::fs::write(d.path().join("outra.txt"), "b").unwrap();
+        dev.open_file(d.path(), "outra.txt");
+        assert_eq!(dev.active, 1);
+        dev.buffers[0].text = "mexido".into();
+        dev.buffers[0].observe();
+        assert!(dev.save_buffer_at(d.path(), 0));
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("nota.txt")).unwrap(),
+            "mexido"
+        );
+        assert_eq!(dev.buffers[1].text, "b");
+
+        // fechar aba suja não descarta sem confirmação; abrir outra aba limpa o aviso
+        dev.buffers[0].text = "mexido 2".into();
+        dev.buffers[0].observe();
+        dev.active = 0;
+        dev.request_close_active();
+        assert_eq!(dev.close_ask.as_deref(), Some("nota.txt"));
+        assert_eq!(dev.buffers.len(), 2);
+        dev.open_file(d.path(), "outra.txt");
+        assert!(dev.close_ask.is_none(), "abrir outra aba cancela o aviso anterior");
+        dev.active = 0;
+        dev.close_buffer_at(0);
+        assert_eq!(dev.buffers.len(), 1);
+        assert!(dev.close_ask.is_none());
     }
 
     #[test]

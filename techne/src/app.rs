@@ -1986,20 +1986,18 @@ impl eframe::App for App {
                     }
                 }
             } else if self.studio.as_ref().is_some_and(|st| {
-                st.kind == crate::studios::Kind::Literature
-                    && (st
-                        .literature
-                        .manuscript
-                        .as_ref()
-                        .is_some_and(|m| m.dirty)
-                        || st.literature.workspace.as_ref().is_some_and(|ws| {
-                            ws.cast.dirty
-                                || ws.plot.dirty
-                                || ws.world.dirty
-                                || ws.soundtrack.dirty
-                                || ws.cover.dirty
-                                || ws.layout.dirty
-                        }))
+                st.literature
+                    .manuscript
+                    .as_ref()
+                    .is_some_and(|m| m.dirty)
+                    || st.literature.workspace.as_ref().is_some_and(|ws| {
+                        ws.cast.dirty
+                            || ws.plot.dirty
+                            || ws.world.dirty
+                            || ws.soundtrack.dirty
+                            || ws.cover.dirty
+                            || ws.layout.dirty
+                    })
             }) {
                 // Há texto/edição do letter studio ainda não gravada: tenta
                 // salvar agora e só fecha se o disco confirmar.

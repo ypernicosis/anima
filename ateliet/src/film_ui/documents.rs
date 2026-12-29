@@ -246,7 +246,7 @@ fn nav_row(
         },
     );
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let width = ui.available_width().max(96.0);
+    let width = ui.available_width().clamp(96.0, 264.0);
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 29.0), Sense::click());
     if selected {
         ui.painter().rect_filled(rect, 7.0, p.bg_active);

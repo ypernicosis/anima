@@ -169,14 +169,15 @@ impl FilmMode {
                     });
                     ui.add_space(10.0);
                     let cur_section = self.section;
-                    if kit::icon_button(
-                        ui,
-                        icons::PANEL_LEFT,
-                        "Mostrar ou esconder o índice de documentos",
-                        rail_visible,
-                        p,
-                    )
-                    .clicked()
+                    if width >= 980.0
+                        && kit::icon_button(
+                            ui,
+                            icons::PANEL_LEFT,
+                            "Mostrar ou esconder o índice de documentos",
+                            rail_visible,
+                            p,
+                        )
+                        .clicked()
                     {
                         toggle_rail = true;
                     }
@@ -200,6 +201,7 @@ impl FilmMode {
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                             .show(|ui| {
                                 ui.set_min_width(264.0);
+                                ui.set_max_width(300.0);
                                 if let Some(sec) =
                                     documents::section_menu(ui, cur_section, self.project.as_ref(), p)
                                 {
@@ -728,6 +730,12 @@ impl FilmMode {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        if self.storyboard_picker {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.storyboard_picker = false;
+            }
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             if self.flush(vault) {
                 out.push(FilmOut::Close);
@@ -738,6 +746,12 @@ impl FilmMode {
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
             self.undo(out);
+            return;
+        }
+        // Com qualquer widget focado (chip, DragValue, botão…), teclas simples
+        // como números, N e Delete/Backspace pertencem ao widget — não podem
+        // apagar o item selecionado atrás.
+        if ctx.memory(|m| m.focused().is_some()) {
             return;
         }
         for (i, key) in [

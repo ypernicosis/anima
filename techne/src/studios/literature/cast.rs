@@ -140,6 +140,11 @@ impl App {
                 true
             }
             Err(e) => {
+                if let Some(ws) = st.literature.workspace.as_mut() {
+                    if let Some(edit) = ws.cast.sheet.as_mut() {
+                        edit.edited = Some(Instant::now());
+                    }
+                }
                 st.toast = Some(e);
                 false
             }
@@ -204,19 +209,17 @@ impl App {
             .as_ref()
             .and_then(|w| w.cast.selected.clone().filter(|s| chars.contains(s)));
         let wanted = current.or_else(|| chars.first().cloned());
-        let current = match (
-            wanted.as_deref(),
-            st.literature
-                .workspace
-                .as_ref()
-                .and_then(|w| w.cast.sheet.as_ref().map(|s| s.path.as_str())),
-        ) {
-            (Some(want), Some(open)) => (want != open).then(|| want.to_string()),
-            (Some(want), None) => Some(want.to_string()),
-            _ => None,
-        };
-        if let Some(want) = current {
-            self.letter_cast_select(st, &want);
+        let open_path = st
+            .literature
+            .workspace
+            .as_ref()
+            .and_then(|w| w.cast.sheet.as_ref().map(|s| s.path.clone()));
+        if let Some(want) = wanted.as_deref() {
+            if open_path.as_deref() != Some(want) {
+                self.letter_cast_select(st, want);
+            } else if let Some(ws) = st.literature.workspace.as_mut() {
+                ws.cast.selected = Some(want.to_string());
+            }
         } else if let Some(ws) = st.literature.workspace.as_mut() {
             ws.cast.selected = None;
             ws.cast.sheet = None;

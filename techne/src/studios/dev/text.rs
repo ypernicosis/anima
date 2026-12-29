@@ -5,6 +5,18 @@
 use crate::theme::Palette;
 use eframe::egui::{self, Color32, FontId};
 use std::collections::BTreeSet;
+use std::time::SystemTime;
+
+/// Hash determinístico do conteúdo (FNV-1a) para detectar mudança externa
+/// mesmo quando o sistema de arquivos tem `mtime` grosso ou alguém faz `touch`.
+pub fn content_hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Lang {
@@ -64,19 +76,34 @@ pub struct Buffer {
     undo: Vec<String>,
     redo: Vec<String>,
     last: String,
+    /// Modificação do arquivo no disco quando foi aberto/salvo pela última vez.
+    pub mtime: Option<SystemTime>,
+    /// Hash do conteúdo conhecido no disco; `None` quando o arquivo não existia.
+    pub disk_hash: Option<u64>,
+    /// O arquivo mudou no disco depois da última leitura/gravação e este
+    /// buffer tem edições locais: salvar por cima perderia a mudança externa.
+    pub external_changed: bool,
     /// O que esta pilha conta ao histórico unificado do techne.
     pub(crate) history: crate::studios::history::Feed,
 }
 
 impl Buffer {
+    #[allow(dead_code)]
     pub fn new(rel: &str, text: String) -> Buffer {
+        Buffer::new_with_mtime(rel, text, None)
+    }
+
+    pub fn new_with_mtime(rel: &str, text: String, mtime: Option<SystemTime>) -> Buffer {
         Buffer {
             rel: rel.into(),
             saved: text.clone(),
             last: text.clone(),
+            disk_hash: Some(content_hash(&text)),
             text,
             undo: Vec::new(),
             redo: Vec::new(),
+            mtime,
+            external_changed: false,
             history: crate::studios::history::Feed::fresh(),
         }
     }
@@ -87,6 +114,32 @@ impl Buffer {
 
     pub fn mark_saved(&mut self) {
         self.saved = self.text.clone();
+        self.disk_hash = Some(content_hash(&self.saved));
+        self.external_changed = false;
+    }
+
+    pub fn mark_saved_at(&mut self, mtime: Option<SystemTime>) {
+        self.mark_saved();
+        self.mtime = mtime;
+    }
+
+    /// Recarrega o conteúdo do disco (descarta edições locais e o histórico
+    /// que poderia trazê-las de volta).
+    pub fn reload_from_disk(&mut self, text: String, mtime: Option<SystemTime>) {
+        self.disk_hash = Some(content_hash(&text));
+        self.text = text.clone();
+        self.saved = text.clone();
+        self.last = text;
+        self.mtime = mtime;
+        self.external_changed = false;
+        self.clear_history();
+    }
+
+    /// O usuário escolheu manter as edições locais sobre a versão do disco.
+    pub fn accept_external(&mut self, mtime: Option<SystemTime>, disk_hash: Option<u64>) {
+        self.external_changed = false;
+        self.mtime = mtime;
+        self.disk_hash = disk_hash;
     }
 
     /// Called after the editor drew the buffer: if the text changed since the
@@ -145,6 +198,7 @@ impl Buffer {
     pub fn discard_changes(&mut self) {
         self.text = self.saved.clone();
         self.last = self.text.clone();
+        self.external_changed = false;
         self.clear_history();
     }
 

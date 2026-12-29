@@ -1627,6 +1627,7 @@ impl FilmProject {
         }
         self.script.draft = self.script.draft.trim().to_string();
         self.script.author = self.script.author.trim().to_string();
+        self.script.text = self.script.text.trim().to_string();
 
         // orçamento
         self.budget_doc.currency = self.budget_doc.currency.trim().to_string();
@@ -1747,15 +1748,54 @@ impl FilmProject {
             member.fee = clean_f64(member.fee);
             member.guardian = member.guardian.trim().to_string();
             member.release_date = member.release_date.trim().to_string();
+            member.terms = member.terms.trim().to_string();
             member.notes = member.notes.trim().to_string();
             member.scenes.sort_unstable();
             member.scenes.dedup();
             if !scene_nums.is_empty() {
                 member.scenes.retain(|n| scene_nums.contains(n));
             }
-            member.days.retain(|d| day_ids.contains(d));
+            member.days = member
+                .days
+                .iter()
+                .filter_map(|d| {
+                    day_map
+                        .get(d)
+                        .or_else(|| day_map.get(d.trim()))
+                        .cloned()
+                        .or_else(|| {
+                            let t = d.trim().to_string();
+                            day_ids.contains(&t).then_some(t)
+                        })
+                })
+                .collect();
             member.days.sort();
             member.days.dedup();
+        }
+
+        // call sheet (diárias)
+        for day in &mut self.days {
+            let c = &mut day.call_info;
+            for field in [
+                &mut c.version,
+                &mut c.shooting_call,
+                &mut c.lunch,
+                &mut c.wrap,
+                &mut c.weather,
+                &mut c.sunrise,
+                &mut c.sunset,
+                &mut c.hospital_name,
+                &mut c.hospital_address,
+                &mut c.hospital_phone,
+                &mut c.emergency,
+                &mut c.parking,
+                &mut c.basecamp,
+                &mut c.safety,
+                &mut c.contacts,
+                &mut c.notes,
+            ] {
+                *field = field.trim().to_string();
+            }
         }
 
         // acordos de locação
@@ -1825,7 +1865,12 @@ impl FilmProject {
                 frame.source.clear();
             }
             frame.source_frame_id = frame.source_frame_id.trim().to_string();
-            frame.shot_id = frame.shot_id.trim().to_string();
+            let raw_shot = frame.shot_id.clone();
+            frame.shot_id = shot_map
+                .get(&raw_shot)
+                .or_else(|| shot_map.get(raw_shot.trim()))
+                .cloned()
+                .unwrap_or_else(|| raw_shot.trim().to_string());
             if !frame.shot_id.is_empty() && !shot_ids.contains(&frame.shot_id) {
                 frame.shot_id.clear();
             }
@@ -1952,6 +1997,41 @@ impl FilmProject {
         copy.title = title;
         copy.id = id;
         copy.sanitize();
+        // A cópia leva a própria pasta de imagens do storyboard: apagar ou
+        // reimportar o filme original não pode quebrar os quadros da cópia.
+        let old_slug = if valid_slug(&self.id) {
+            self.id.clone()
+        } else {
+            sanitize_slug(&self.id)
+        };
+        let old_prefix = format!("{FOLDER}/{old_slug}/storyboard/");
+        let new_prefix = format!("{FOLDER}/{}/storyboard/", copy.id);
+        let src_dir = root.join(format!("{FOLDER}/{old_slug}/storyboard"));
+        if src_dir.is_dir() && !copy.storyboard.frames.is_empty() {
+            let dst_dir = root.join(format!("{FOLDER}/{}/storyboard", copy.id));
+            fs::create_dir_all(&dst_dir).map_err(|e| {
+                format!("não foi possível criar a pasta de storyboard da cópia: {e}")
+            })?;
+            for frame in &mut copy.storyboard.frames {
+                if let Some(rest) = frame.image.strip_prefix(&old_prefix) {
+                    if safe_rel_path(rest) {
+                        let src = src_dir.join(rest);
+                        if src.is_file() {
+                            let dst = dst_dir.join(rest);
+                            if let Some(parent) = dst.parent() {
+                                fs::create_dir_all(parent).map_err(|e| {
+                                    format!("não foi possível criar a subpasta de imagens: {e}")
+                                })?;
+                            }
+                            fs::copy(&src, &dst).map_err(|e| {
+                                format!("não foi possível copiar a imagem {rest}: {e}")
+                            })?;
+                            frame.image = format!("{new_prefix}{rest}");
+                        }
+                    }
+                }
+            }
+        }
         copy.save(root)?;
         Ok(copy)
     }
@@ -2929,6 +3009,8 @@ impl FilmProject {
             .trim_end_matches(".storyboard")
             .trim_end_matches(".STORYBOARD");
         let base = sanitize_file_name(stem);
+        let base: String = base.chars().take(40).collect();
+        let tag = fnv1a(rel.as_bytes()) as u32;
         let fps = doc.fps().max(1) as f32;
         let side = doc.width().max(doc.height()).max(1) as f32;
         let scale = (960.0 / side).min(1.0);
@@ -2969,7 +3051,7 @@ impl FilmProject {
                     image::ImageFormat::Png,
                 )
                 .map_err(|e| format!("não foi possível codificar o quadro {}: {e}", i + 1))?;
-            let file = format!("{base} {:03}.png", i + 1);
+            let file = format!("{base}-{tag:08x}-{mtime}-{:03}.png", i + 1);
             let dst = dir.join(&file);
             let tmp = dir.join(format!(".tmp-{}-{i}.png", std::process::id()));
             fs::write(&tmp, &png).map_err(|e| format!("não foi possível gravar {}: {e}", file))?;
@@ -2988,7 +3070,20 @@ impl FilmProject {
                         && fr.source_frame_id == fid
                         && (fr.source == rel || fr.source.is_empty())
                 })
-                .cloned();
+                .cloned()
+                .or_else(|| {
+                    // arquivos antigos/sem id: casa pela posição enquanto a fonte for a mesma
+                    if fid.is_empty() {
+                        self.storyboard
+                            .frames
+                            .get(i)
+                            .filter(|fr| fr.source == rel || fr.source.is_empty())
+                            .cloned()
+                    } else {
+                        None
+                    }
+                });
+            let was_existing = existing.is_some();
             let mut frame = existing.unwrap_or_else(|| StoryboardFrame {
                 id: {
                     let all: BTreeSet<String> =
@@ -3006,8 +3101,18 @@ impl FilmProject {
                 },
                 ..StoryboardFrame::default()
             });
-            if frame.scene <= 1 && tech_scene > 0 {
-                frame.scene = tech_scene;
+            if !was_existing {
+                frame.scene = tech_scene.max(1);
+                frame.duration_sec = duration;
+            } else {
+                // Reimportar atualiza a imagem e só preenche o que está vazio:
+                // cena, duração e textos escritos no filme são preservados.
+                if frame.scene == 0 {
+                    frame.scene = tech_scene.max(1);
+                }
+                if frame.duration_sec <= 0.0 {
+                    frame.duration_sec = duration;
+                }
             }
             frame.scene = frame.scene.max(1);
             frame.number = (i + 1) as u32;
@@ -3029,25 +3134,14 @@ impl FilmProject {
             if frame.sound.trim().is_empty() {
                 frame.sound = text("sound");
             }
-            frame.duration_sec = duration;
             frame.image = image_rel;
             frame.source = rel.clone();
             frame.source_frame_id = fid;
             out_frames.push(frame);
         }
-        let new_images: BTreeSet<String> = out_frames.iter().map(|f| f.image.clone()).collect();
-        let prefix = format!("{folder}/");
-        let stale: Vec<String> = self
-            .storyboard
-            .frames
-            .iter()
-            .map(|f| f.image.clone())
-            .filter(|p| !p.is_empty() && !new_images.contains(p) && p.starts_with(&prefix))
-            .collect();
+        // Não apaga imagens antigas: o undo pode restaurar quadros que ainda
+        // apontam para elas (e reimportar de outro storyboard não quebra o anterior).
         self.storyboard.frames = out_frames;
-        for p in stale {
-            let _ = fs::remove_file(root.join(&p));
-        }
         self.storyboard.source = rel.clone();
         self.storyboard.source_mtime = mtime;
         self.storyboard.updated = crate::datefmt::today().date().to_string();
@@ -4010,7 +4104,7 @@ impl FilmProject {
             } else {
                 &day.label
             };
-            s.push_str(&format!("## {name}\n\n"));
+            s.push_str(&format!("## {}\n\n", md_cell(name)));
             s.push_str(&self.day_body_md(day));
         }
         let unscheduled = self.unscheduled_shots();
@@ -4050,8 +4144,9 @@ impl FilmProject {
         };
         let day_no = self.days.iter().position(|d| d.id == day.id).map(|i| i + 1).unwrap_or(1);
         let mut s = format!(
-            "# Call sheet — {name}\n\n**Filme:** {}\n\n",
-            self.title.trim()
+            "# Call sheet — {}\n\n**Filme:** {}\n\n",
+            md_cell(name),
+            md_cell(self.title.trim())
         );
         let mut head: Vec<String> = Vec::new();
         if !day.date.trim().is_empty() {
@@ -4572,7 +4667,7 @@ impl FilmProject {
             } else {
                 a.terms.trim()
             };
-            s.push_str(&format!("\n{}\n\n", md_cell(terms)));
+            s.push_str(&format!("\n{}\n\n", terms));
             s.push_str("Assinatura do proprietário: ____________________  Data: __________\n\n");
             s.push_str("Assinatura da produção: ______________________  Data: __________\n\n");
         }
@@ -4598,7 +4693,7 @@ impl FilmProject {
             } else {
                 member.name.trim().to_string()
             };
-            s.push_str(&format!("## {name}\n\n"));
+            s.push_str(&format!("## {}\n\n", md_cell(&name)));
             let mut info: Vec<String> = Vec::new();
             if !member.character.trim().is_empty() {
                 info.push(format!("personagem: {}", member.character.trim()));
@@ -4647,7 +4742,7 @@ impl FilmProject {
             } else {
                 member.terms.trim()
             };
-            s.push_str(&format!("\n{}\n\n", md_cell(terms)));
+            s.push_str(&format!("\n{}\n\n", terms));
             s.push_str("Assinatura do intérprete: ____________________  Data: __________\n\n");
             if member.minor {
                 s.push_str("Assinatura do responsável: _________________  Data: __________\n\n");
@@ -4680,7 +4775,7 @@ impl FilmProject {
             } else {
                 member.role.trim().to_string()
             };
-            s.push_str(&format!("## {name} — {role}\n\n"));
+            s.push_str(&format!("## {} — {}\n\n", md_cell(&name), md_cell(&role)));
             let mut info: Vec<String> = Vec::new();
             info.push(if member.signed {
                 format!(
@@ -4714,7 +4809,7 @@ impl FilmProject {
                     s.push_str(&format!("- **{label}:** {}\n", md_cell(value.trim())));
                 }
             }
-            s.push_str(&format!("\n{}\n\n", md_cell(CREW_TERMS_DEFAULT)));
+            s.push_str(&format!("\n{}\n\n", CREW_TERMS_DEFAULT));
             s.push_str("Assinatura do membro: ______________________  Data: __________\n\n");
             s.push_str("Assinatura da produção: ____________________  Data: __________\n\n");
         }
@@ -4767,6 +4862,15 @@ impl FilmProject {
         }
         s
     }
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// Letras de numeração de planos: 0 → A, 25 → Z, 26 → AA.
@@ -5843,6 +5947,8 @@ mod tests {
         assert!(md.contains("Ela olha a carta."));
 
         // reimportar preserva o texto escrito no filme e atualiza a imagem
+        p.storyboard.frames[0].scene = 1;
+        p.storyboard.frames[0].duration_sec = 9.0;
         let info2 = p
             .import_storyboard(dir.path(), "Storyboards/Cena.storyboard")
             .unwrap();
@@ -5850,5 +5956,33 @@ mod tests {
         assert_eq!(p.storyboard.frames[0].description, "Texto escrito no filme.");
         assert_eq!(p.storyboard.frames[0].shot_size, "close shot");
         assert_eq!(p.storyboard.frames[0].shot_id, id0);
+        assert_eq!(p.storyboard.frames[0].scene, 1, "cena editada no filme é preservada");
+        assert_eq!(p.storyboard.frames[0].duration_sec, 9.0, "duração editada é preservada");
+    }
+
+    #[test]
+    fn duplicar_filme_copia_as_imagens_do_storyboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = sample();
+        let folder = dir.path().join("Filme/cidade-submersa/storyboard");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("quadro.png"), b"png-falso").unwrap();
+        p.storyboard.frames.push(StoryboardFrame {
+            id: "sb1".into(),
+            scene: 1,
+            number: 1,
+            image: "Filme/cidade-submersa/storyboard/quadro.png".into(),
+            source: "Storyboards/Cena.storyboard".into(),
+            ..StoryboardFrame::default()
+        });
+        p.save(dir.path()).unwrap();
+        let copy = p.duplicate(dir.path(), Some("Cópia")).unwrap();
+        assert_ne!(copy.id, p.id);
+        assert!(copy.storyboard.frames[0].image.starts_with(&format!("Filme/{}/storyboard/", copy.id)));
+        assert!(dir.path().join(&copy.storyboard.frames[0].image).is_file());
+        assert_eq!(dir.path().join(&copy.storyboard.frames[0].image).file_name().unwrap(), "quadro.png");
+        // apagar o original não quebra a imagem da cópia
+        FilmProject::delete(dir.path(), &p.id).unwrap();
+        assert!(dir.path().join(&copy.storyboard.frames[0].image).is_file());
     }
 }
