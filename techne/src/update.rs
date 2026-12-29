@@ -111,6 +111,10 @@ fn suite_step(line: &str) -> Option<String> {
 fn check_suite_status() -> Result<Status, String> {
     let dir = signed::manifest_dir();
     let current = anima_core::VERSION.to_string();
+    let key = core_update::default_update_key();
+    if std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1") {
+        let _ = core_update::sync_remote_manifest(&dir, &key, &signed::SshKeygenVerifier);
+    }
     if !dir.join(signed::MANIFEST_FILE).is_file() {
         return Ok(Status {
             available: false,
@@ -121,7 +125,6 @@ fn check_suite_status() -> Result<Status, String> {
             commits: Vec::new(),
         });
     }
-    let key = core_update::default_update_key();
     let check =
         core_update::check_signed_update(&dir, &key, &signed::SshKeygenVerifier, &current)?;
     let mut commits: Vec<String> = Vec::new();
@@ -148,6 +151,21 @@ fn check_suite_status() -> Result<Status, String> {
 /// compilar) quando o manifesto tem artefato; senão `plan(root)` dos três.
 fn apply_suite(tx: &Sender<Msg>) -> Result<Cleaned, String> {
     let _ = tx.send(Msg::Step("Conferindo atualização assinada".into()));
+    let dir = signed::manifest_dir();
+    let key = core_update::default_update_key();
+    if std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1") {
+        match core_update::sync_remote_manifest(&dir, &key, &signed::SshKeygenVerifier) {
+            Ok(Some(v)) => {
+                let _ = tx.send(Msg::Log(format!("manifesto remoto verificado · versão {v}")));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = tx.send(Msg::Log(format!(
+                    "aviso: {e} (seguindo com o manifesto local, se houver)"
+                )));
+            }
+        }
+    }
     let root = suite_root_here();
     let prepared = core_update::prepare_suite_update(root.as_deref(), &signed::SshKeygenVerifier)?;
     let version = prepared.update.manifest.version.clone();

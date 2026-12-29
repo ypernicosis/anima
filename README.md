@@ -94,8 +94,22 @@ A pasta procurada é `~/Library/Application Support/anima/update` no macOS e
 **Toda versão publicada precisa de artefato**: em builds release o updater
 recusa `artifact: null` com mensagem clara em vez de recompilar; o fallback
 por código só existe em desenvolvimento (`ANIMA_DEV_UPDATE=1` ou
-`sign-update.sh --dev`). Para gerar o pacote inteiro na versão do `Cargo.toml`,
-assinar e deixar o manifesto prontos numa única etapa:
+`sign-update.sh --dev`).
+
+O app busca automaticamente o `manifest.json` + `manifest.json.sig` assinados
+da **release mais recente** em
+`https://github.com/ypernicosis/anima/releases/latest/download/manifest.json`
+(sobrescrevível por `ANIMA_UPDATE_MANIFEST_URL`), valida com a chave fixada e
+só então baixa o `artifact.url`; se estiver offline, usa o manifesto local.
+O workflow `.github/workflows/release.yml` constrói o `anima.app` inteiro no
+runner macOS, assina o manifesto com o secret `ANIMA_UPDATE_KEY` e publica
+`anima-<versão>.zip`, `manifest.json` e `manifest.json.sig` na release
+`v<versão>` a cada push na `main` cuja versão do `Cargo.toml` ainda não tenha
+release. Configure o secret uma vez com a chave privada correspondente à
+pública em `PINNED_UPDATE_KEY`.
+
+Para gerar o pacote inteiro na versão do `Cargo.toml`, assinar e deixar o
+manifesto prontos numa única etapa (localmente):
 
 ```sh
 scripts/release-update.sh --key /caminho/fora/do/repo/release \

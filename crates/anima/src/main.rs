@@ -397,6 +397,15 @@ fn update_cli(cfg: &Config) -> eframe::Result {
     use std::io::Write;
     let key = update::resolve_update_key(cfg.update_key.as_deref());
     let manifest_dir = signed::manifest_dir();
+    if std::env::var("ANIMA_UPDATE_FETCH").as_deref() == Ok("1")
+        && std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1")
+    {
+        match update::sync_remote_manifest(&manifest_dir, &key, &signed::SshKeygenVerifier) {
+            Ok(Some(v)) => eprintln!("anima: manifesto remoto verificado · versão {v}"),
+            Ok(None) => {}
+            Err(e) => eprintln!("anima: aviso: {e}"),
+        }
+    }
     let suite = find_suite();
     let prepared = match update::prepare_verified(
         suite.as_ref().map(|s| s.root.as_path()),
@@ -454,6 +463,13 @@ fn update_cli(cfg: &Config) -> eframe::Result {
 fn update_status_cli(cfg: &Config) -> eframe::Result {
     let key = update::resolve_update_key(cfg.update_key.as_deref());
     let dir = signed::manifest_dir();
+    if std::env::var("ANIMA_UPDATE_FETCH").as_deref() == Ok("1")
+        && std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1")
+    {
+        if let Err(e) = update::sync_remote_manifest(&dir, &key, &signed::SshKeygenVerifier) {
+            eprintln!("anima: aviso: {e}");
+        }
+    }
     let check = if dir.join(signed::MANIFEST_FILE).is_file() {
         match update::check_signed_update(
             &dir,
@@ -1555,6 +1571,28 @@ impl Anima {
                 )));
             }
             let manifest_dir = signed::manifest_dir();
+            if std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1") {
+                let _ = tx.send(UpdateMsg::Linha(
+                    "buscando o manifesto assinado mais recente…".into(),
+                ));
+                match update::sync_remote_manifest(
+                    &manifest_dir,
+                    &key_text,
+                    &signed::SshKeygenVerifier,
+                ) {
+                    Ok(Some(v)) => {
+                        let _ = tx.send(UpdateMsg::Linha(format!(
+                            "manifesto remoto verificado · versão {v}"
+                        )));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        let _ = tx.send(UpdateMsg::Linha(format!(
+                            "aviso: {e} (seguindo com o manifesto local, se houver)"
+                        )));
+                    }
+                }
+            }
             let _ = tx.send(UpdateMsg::Linha(format!(
                 "conferindo assinatura em {}",
                 manifest_dir.display()

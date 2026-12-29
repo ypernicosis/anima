@@ -130,7 +130,11 @@ atualizar por qualquer um dos três apps atualiza a suíte inteira em sequência
 e pacote parcial é recusado. O build por código-fonte é só fallback de
 desenvolvimento (`artifact: null` com `ANIMA_DEV_UPDATE=1`): em build release
 o updater recusa manifesto sem artefato, e `scripts/release-update.sh` gera o
-zip/tar completo já com a versão do `Cargo.toml` e o manifesto assinado. A config vira v2 (v1 é migrada com
+zip/tar completo já com a versão do `Cargo.toml` e o manifesto assinado.
+O feed padrão é a release mais recente do GitHub (`manifest.json` +
+`manifest.json.sig`, validados com a chave fixada) e o workflow
+`.github/workflows/release.yml` publica a suíte completa assinada a cada
+versão nova do `Cargo.toml` enviada à `main` (secret `ANIMA_UPDATE_KEY`). A config vira v2 (v1 é migrada com
 backup `config.json.v1.bak`) e guarda `last_file`/`recent_files` por modo e
 vault — o cartão do modo mostra `continuar: <arquivo>` e
 `--file`/`--continue` passam o arquivo como argumento posicional do modo.

@@ -439,6 +439,134 @@ pub fn source_fallback_allowed() -> bool {
     cfg!(debug_assertions) || std::env::var("ANIMA_DEV_UPDATE").as_deref() == Ok("1")
 }
 
+/// Feed público padrão do manifesto assinado: o asset `manifest.json` da
+/// release mais recente do repositório da suíte no GitHub. O workflow de
+/// release publica `manifest.json`, `manifest.json.sig` e o zip/tar completo.
+/// `ANIMA_UPDATE_MANIFEST_URL` sobrescreve (útil para testes ou servidor
+/// próprio).
+pub const DEFAULT_UPDATE_MANIFEST_URL: &str =
+    "https://github.com/ypernicosis/anima/releases/latest/download/manifest.json";
+
+pub fn remote_manifest_url() -> String {
+    std::env::var("ANIMA_UPDATE_MANIFEST_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with("https://") && s.len() > "https://".len())
+        .unwrap_or_else(|| DEFAULT_UPDATE_MANIFEST_URL.to_string())
+}
+
+/// URL da assinatura destacada que acompanha o manifesto remoto.
+pub fn remote_signature_url(manifest_url: &str) -> String {
+    format!("{manifest_url}.sig")
+}
+
+fn curl_fetch(url: &str, dest: &Path, dir: &Path) -> Result<(), String> {
+    let dest_s = dest.to_string_lossy().into_owned();
+    let step = Step::novo(
+        "baixar manifesto remoto",
+        "curl",
+        &[
+            "-fL",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "30",
+            "--silent",
+            "--show-error",
+            "-o",
+            &dest_s,
+            url,
+        ],
+        dir,
+    );
+    let mut runner = ProcessRunner::default();
+    let mut saida = String::new();
+    runner
+        .run(&step, &mut |line| {
+            if !line.trim().is_empty() {
+                saida.push_str(line);
+                saida.push(' ');
+            }
+        })
+        .map_err(|e| {
+            let detail = saida.trim();
+            if detail.is_empty() {
+                format!("não consegui baixar {url}: {e}")
+            } else {
+                format!("não consegui baixar {url}: {e} ({detail})")
+            }
+        })
+}
+
+fn replace_file(src: &Path, dest: &Path) -> Result<(), String> {
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("arquivo");
+    let tmp = dest.with_file_name(format!(".{name}.tmp-{}", unique_stamp()));
+    fs::copy(src, &tmp).map_err(|e| format!("não consegui copiar {}: {e}", dest.display()))?;
+    if let Err(e) = fs::rename(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("não consegui gravar {}: {e}", dest.display()));
+    }
+    Ok(())
+}
+
+/// Baixa o manifesto assinado mais recente do feed remoto, confere chave e
+/// assinatura e substitui `manifest.json`/`manifest.json.sig` na pasta de
+/// atualização. Se não houver rede ou assinatura válida, o manifesto local
+/// existente fica intacto e o erro é devolvido para o chamador apenas avisar.
+/// Devolve `Ok(Some(versão))` quando um manifesto remoto válido foi gravado.
+pub fn sync_remote_manifest(
+    manifest_dir: &Path,
+    trusted_key: &str,
+    verifier: &dyn crate::signed::Verifier,
+) -> Result<Option<String>, String> {
+    sync_remote_manifest_from(manifest_dir, &remote_manifest_url(), trusted_key, verifier)
+}
+
+fn sync_remote_manifest_from(
+    manifest_dir: &Path,
+    url: &str,
+    trusted_key: &str,
+    verifier: &dyn crate::signed::Verifier,
+) -> Result<Option<String>, String> {
+    if !url.starts_with("https://") || url.len() <= "https://".len() {
+        return Err(format!("URL de manifesto remoto inválida: {url}"));
+    }
+    fs::create_dir_all(manifest_dir)
+        .map_err(|e| format!("não consegui criar {}: {e}", manifest_dir.display()))?;
+    let stage = manifest_dir.join(format!(".remote-{}", unique_stamp()));
+    fs::create_dir_all(&stage)
+        .map_err(|e| format!("não consegui criar {}: {e}", stage.display()))?;
+    let result = (|| -> Result<Option<String>, String> {
+        curl_fetch(url, &stage.join(crate::signed::MANIFEST_FILE), manifest_dir)?;
+        curl_fetch(
+            &remote_signature_url(url),
+            &stage.join(crate::signed::SIGNATURE_FILE),
+            manifest_dir,
+        )?;
+        let verified = crate::signed::verify_update_dir(&stage, trusted_key, verifier)
+            .map_err(|e| format!("manifesto remoto recusado: {e}"))?;
+        // A assinatura é conferida antes de tocar nos arquivos locais: um
+        // feed comprometido/corrompido nunca substitui o último manifesto bom.
+        replace_file(
+            &stage.join(crate::signed::SIGNATURE_FILE),
+            &manifest_dir.join(crate::signed::SIGNATURE_FILE),
+        )?;
+        replace_file(
+            &stage.join(crate::signed::MANIFEST_FILE),
+            &manifest_dir.join(crate::signed::MANIFEST_FILE),
+        )?;
+        Ok(Some(verified.manifest.version))
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    result
+}
+
 fn artifact_required_error() -> String {
     "manifesto sem artefato: toda versão publicada precisa trazer o pacote \
      assinado (anima, ateliet e techne); o fallback por código-fonte só existe \
@@ -1982,6 +2110,24 @@ mod tests {
         // pacote completo: aceito
         std::fs::write(pkg.join("install.sh"), "#!/bin/sh\n").unwrap();
         validate_linux_package(&pkg).unwrap();
+    }
+
+    #[test]
+    fn url_remota_do_manifesto_e_da_assinatura() {
+        let url = "https://github.com/ypernicosis/anima/releases/latest/download/manifest.json";
+        assert_eq!(
+            remote_signature_url(url),
+            "https://github.com/ypernicosis/anima/releases/latest/download/manifest.json.sig"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let err = sync_remote_manifest_from(
+            tmp.path(),
+            "http://inseguro.test/manifest.json",
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+        )
+        .unwrap_err();
+        assert!(err.contains("inválida"), "{err}");
     }
 
     #[test]

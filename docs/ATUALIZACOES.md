@@ -68,6 +68,23 @@ desenvolvimento (`artifact: null`) e ganhou incremental no launcher,
      backup até a troca dar certo; se falhar, restaura o antigo
      (`caixa "instalar anima.app"`). No Linux roda o `install.sh` extraído com
      `PREFIX` apontando para `~/.local`.
+- **Feed remoto automático**: `sync_remote_manifest` baixa
+  `manifest.json` e `manifest.json.sig` de
+  `https://github.com/ypernicosis/anima/releases/latest/download/manifest.json`
+  (override `ANIMA_UPDATE_MANIFEST_URL`), verifica a assinatura com a chave
+  efetiva e só então substitui os arquivos locais; offline, mantém o
+  manifesto local. O feed é consultado pelo botão do lançador, por
+  `anima --update`/`--update-status` com `ANIMA_UPDATE_FETCH=1` (o Ateliet
+  liga isso) e diretamente pelo Techne. `ANIMA_UPDATE_OFFLINE=1` desliga a
+  consulta remota.
+- **Release automática**: `.github/workflows/release.yml` roda a cada push na
+  `main`; se a versão do `Cargo.toml` ainda não tem release `vX.Y.Z`, o runner
+  macOS compila o `anima.app` completo, assina o manifesto com o secret
+  `ANIMA_UPDATE_KEY` e publica `anima-X.Y.Z.zip`, `manifest.json` e
+  `manifest.json.sig` na release `vX.Y.Z` (marcada como latest). Para
+  publicar uma versão nova basta subir `version` no `Cargo.toml` e dar push na
+  `main` (ou rodar o workflow à mão). A chave privada correspondente à pública
+  em `PINNED_UPDATE_KEY` deve estar cadastrada no secret.
 - O destino padrão no macOS é o próprio `.app` de onde o launcher está rodando
   (ou `/Applications/anima.app` se veio do `target/release`), com override
   `ANIMA_INSTALL_APP`; no Linux é `~/.local`, com override

@@ -178,6 +178,7 @@ fn suite_step(line: &str) -> Option<String> {
 fn check_suite(anima: &Path) -> Result<Status, String> {
     let out = Command::new(anima)
         .arg("--update-status")
+        .env("ANIMA_UPDATE_FETCH", "1")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{}: {e}", anima.display()))?;
@@ -228,6 +229,7 @@ fn apply_suite(tx: &Sender<Msg>, anima: &Path) -> Result<Cleaned, String> {
     let _ = tx.send(Msg::Step("Atualizando a suíte (anima, ateliet e techne)".into()));
     let mut cmd = Command::new(anima);
     cmd.arg("--update")
+        .env("ANIMA_UPDATE_FETCH", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

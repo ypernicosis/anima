@@ -31,7 +31,7 @@ pub const MANIFEST_SCHEMA: u32 = 1;
 
 /// A chave pública fixada da suíte. Substitua por `scripts/sign-update.sh keygen`.
 /// A chave privada correspondente NÃO vive no repositório.
-pub const PINNED_UPDATE_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINp1aApTpul7yVdZA5lgN8kd+j3DZUG8T+BTUjGQuQ2j anima-release";
+pub const PINNED_UPDATE_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8x4yOiezFtYNiirefoGzTv03ATR5REtg2bX2CnLZzd anima-release";
 
 /// Onde a anima procura o manifesto assinado da atualização.
 pub fn manifest_dir() -> PathBuf {
