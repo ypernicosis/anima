@@ -50,6 +50,11 @@ pub struct Artifact {
     pub name: String,
     /// sha256 em hex (64 caracteres).
     pub sha256: String,
+    /// URL `https://` opcional para baixar o artefato quando ele ainda não
+    /// está na pasta de atualização. O download só é aceito se o sha256 deste
+    /// manifesto assinado conferir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +240,14 @@ fn nome_artefato_valido(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control())
 }
 
+/// URL de artefato: só `https://` (sem espaços/controle). O conteúdo baixado
+/// continua sendo conferido contra o sha256 assinado antes de qualquer uso.
+fn url_artefato_valida(url: &str) -> bool {
+    url.starts_with("https://")
+        && url.len() > "https://".len()
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Faz o parse e valida o manifesto (sem tocar em assinatura).
 pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
     let mut manifest: UpdateManifest =
@@ -260,6 +273,13 @@ pub fn parse_manifest(text: &str) -> Result<UpdateManifest, UpdateError> {
             )));
         }
         artifact.sha256 = digest;
+        if let Some(url) = &artifact.url {
+            if !url_artefato_valida(url) {
+                return Err(UpdateError::Malformed(format!(
+                    "url do artefato inválida: {url:?} (use https://)"
+                )));
+            }
+        }
     }
     Ok(manifest)
 }
@@ -350,17 +370,20 @@ pub fn verify_update_dir(
     let mut artifact_verified = false;
     if let Some(artifact) = &verified.manifest.artifact {
         let artifact_path = dir.join(&artifact.name);
-        if !artifact_path.is_file() {
+        if artifact_path.is_file() {
+            let actual = sha256_file(&artifact_path)?;
+            if !actual.eq_ignore_ascii_case(&artifact.sha256) {
+                return Err(UpdateError::ArtifactMismatch {
+                    expected: artifact.sha256.clone(),
+                    actual,
+                });
+            }
+            artifact_verified = true;
+        } else if artifact.url.is_none() {
             return Err(UpdateError::ArtifactMissing(artifact_path));
         }
-        let actual = sha256_file(&artifact_path)?;
-        if !actual.eq_ignore_ascii_case(&artifact.sha256) {
-            return Err(UpdateError::ArtifactMismatch {
-                expected: artifact.sha256.clone(),
-                actual,
-            });
-        }
-        artifact_verified = true;
+        // Com url no manifesto assinado, o download acontece depois; o sha256
+        // assinado é conferido no arquivo baixado antes de extrair/instalar.
     }
 
     Ok(VerifiedUpdate {
@@ -630,6 +653,32 @@ mod tests {
         let text = r#"{"schema":1,"version":"0.2.0","artifact":{"name":"a.zip","sha256":"abc"}}"#;
         assert!(parse_manifest(text).is_err());
         assert!(parse_manifest("não é json").is_err());
+
+        // url opcional: só https:// sem espaços/controle
+        let digest = "a".repeat(64);
+        let ok = format!(
+            r#"{{"schema":1,"version":"0.2.0","artifact":{{"name":"a.zip","sha256":"{digest}","url":"https://exemplo.test/a.zip"}}}}"#
+        );
+        assert_eq!(
+            parse_manifest(&ok)
+                .unwrap()
+                .artifact
+                .unwrap()
+                .url
+                .as_deref(),
+            Some("https://exemplo.test/a.zip")
+        );
+        for bad_url in [
+            "http://exemplo.test/a.zip",
+            "https://",
+            "https://exemplo.test/a b.zip",
+            "file:///tmp/a.zip",
+        ] {
+            let text = format!(
+                r#"{{"schema":1,"version":"0.2.0","artifact":{{"name":"a.zip","sha256":"{digest}","url":"{bad_url}"}}}}"#
+            );
+            assert!(parse_manifest(&text).is_err(), "aceitou url {bad_url:?}");
+        }
     }
 
     #[test]
@@ -713,6 +762,37 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let none = verify_update_dir(empty.path(), RFC_KEY, &verifier).unwrap_err();
         assert!(matches!(none, UpdateError::MissingManifest(_)));
+    }
+
+    #[test]
+    fn artefato_com_url_pode_ser_baixado_depois() {
+        let dir = tempfile::tempdir().unwrap();
+        let digest = sha256_hex(b"pacote remoto");
+        let manifest_text = format!(
+            r#"{{"schema":1,"version":"0.2.0","artifact":{{"name":"anima-0.2.0.zip","sha256":"{digest}","url":"https://exemplo.test/anima-0.2.0.zip"}}}}"#
+        );
+        std::fs::write(dir.path().join(MANIFEST_FILE), &manifest_text).unwrap();
+        std::fs::write(dir.path().join(SIGNATURE_FILE), "ok\n").unwrap();
+        let verifier = |_k: &TrustedKey, _n: &str, msg: &[u8], sig: &str| {
+            if sig.trim() == "ok" && msg == manifest_text.as_bytes() {
+                Ok(())
+            } else {
+                Err("não confere".into())
+            }
+        };
+
+        // ainda sem o arquivo local: assinatura válida, hash conferido no download
+        let pendente = verify_update_dir(dir.path(), RFC_KEY, &verifier).unwrap();
+        assert!(!pendente.artifact_verified);
+        assert_eq!(
+            pendente.manifest.artifact.as_ref().unwrap().url.as_deref(),
+            Some("https://exemplo.test/anima-0.2.0.zip")
+        );
+
+        // se o arquivo existir, o hash local precisa bater
+        std::fs::write(dir.path().join("anima-0.2.0.zip"), b"pacote remoto").unwrap();
+        let ok = verify_update_dir(dir.path(), RFC_KEY, &verifier).unwrap();
+        assert!(ok.artifact_verified);
     }
 
     #[test]

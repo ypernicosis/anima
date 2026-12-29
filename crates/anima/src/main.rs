@@ -910,12 +910,14 @@ enum UpdateMsg {
     /// Suíte localizada no disco: aparece no cabeçalho do modal mesmo se a
     /// assinatura for recusada antes de montar o plano.
     Suite(Suite),
-    /// Suíte encontrada e plano conferido (assinatura + artefato): preenche
-    /// `suite`, `total` e `version` no estado antes das linhas dos passos.
+    /// Suíte encontrada (se houver) e plano conferido (assinatura + artefato):
+    /// preenche `suite`, `total`, `version` e o caminho escolhido no estado
+    /// antes das linhas dos passos.
     Plano {
-        suite: Suite,
+        suite: Option<Suite>,
         total: usize,
         version: Option<String>,
+        artifact: bool,
     },
     Linha(String),
     Fim(Report),
@@ -933,6 +935,8 @@ struct UpdateState {
     total: usize,
     /// Versão do manifesto verificado.
     version: Option<String>,
+    /// O plano usa um pacote assinado (não precisa do repositório local).
+    artifact: bool,
     /// O log técnico começa fechado (carga cognitiva).
     details_open: bool,
     /// Relatório final da última tentativa (passos e erro).
@@ -1394,6 +1398,7 @@ impl Anima {
         self.update.suite = None;
         self.update.total = 0;
         self.update.version = None;
+        self.update.artifact = false;
         self.update.details_open = false;
         self.update.last = None;
 
@@ -1420,35 +1425,32 @@ impl Anima {
                 }));
                 ctx.request_repaint();
             };
-            let Some(suite) = find_suite() else {
+            // O pacote assinado não precisa do repositório; só o fallback por
+            // código-fonte precisa. Por isso a ausência da suíte não impede
+            // conferir/applicar um artefato.
+            let suite = find_suite();
+            if let Some(suite) = &suite {
+                let _ = tx.send(UpdateMsg::Suite(suite.clone()));
+                let _ = tx.send(UpdateMsg::Linha(format!(
+                    "suíte em {} ({})",
+                    suite.root.display(),
+                    suite.layout.label()
+                )));
+            } else {
                 let inicio = std::env::current_dir()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|_| "?".into());
                 let _ = tx.send(UpdateMsg::Linha(format!(
-                    "não encontrei a suíte a partir de {inicio}."
+                    "suíte não encontrada a partir de {inicio}; tentando pacote assinado."
                 )));
-                let _ = tx.send(UpdateMsg::Linha(
-                    "procurei uma pasta com anima/, ateliet/ e techne/ (irmãos)".into(),
-                ));
-                let _ = tx.send(UpdateMsg::Linha(
-                    "ou com ateliet/, techne/ e crates/anima/ (monorepo).".into(),
-                ));
-                fail(&tx, "suíte não encontrada no disco".into());
-                return;
-            };
-            let _ = tx.send(UpdateMsg::Suite(suite.clone()));
-            let _ = tx.send(UpdateMsg::Linha(format!(
-                "suíte em {} ({})",
-                suite.root.display(),
-                suite.layout.label()
-            )));
+            }
             let manifest_dir = signed::manifest_dir();
             let _ = tx.send(UpdateMsg::Linha(format!(
                 "conferindo assinatura em {}",
                 manifest_dir.display()
             )));
             let prepared = match update::prepare_verified(
-                &suite.root,
+                suite.as_ref().map(|s| s.root.as_path()),
                 &manifest_dir,
                 &key_text,
                 &signed::SshKeygenVerifier,
@@ -1457,31 +1459,43 @@ impl Anima {
                 Err(e) => {
                     let _ = tx.send(UpdateMsg::Linha(e.clone()));
                     let _ = tx.send(UpdateMsg::Linha(
-                        "nenhum passo rodou: atualização sem assinatura válida é recusada.".into(),
+                        "nenhum passo rodou: o preparo da atualização falhou.".into(),
                     ));
                     fail(&tx, e);
                     return;
                 }
             };
+            let detalhe = match &prepared.method {
+                update::UpdateMethod::Artifact(install) if prepared.update.artifact_verified => {
+                    format!(
+                        " · artefato confere (sha256) · instalação direta em {}",
+                        install.target.display()
+                    )
+                }
+                update::UpdateMethod::Artifact(install) => format!(
+                    " · artefato será baixado (https) e conferido · instalação em {}",
+                    install.target.display()
+                ),
+                update::UpdateMethod::Source(_) => {
+                    " · sem artefato no manifesto: fallback por código (git pull + cargo build)"
+                        .into()
+                }
+            };
             let _ = tx.send(UpdateMsg::Linha(format!(
                 "assinatura válida · chave {} · versão {}{}",
-                prepared.update.key_id,
-                prepared.update.manifest.version,
-                if prepared.update.artifact_verified {
-                    " · artefato confere (sha256)"
-                } else {
-                    ""
-                }
+                prepared.update.key_id, prepared.update.manifest.version, detalhe
             )));
             let version = Some(prepared.update.manifest.version.clone());
-            let passos = prepared.steps;
+            let total = prepared.step_count();
+            let artifact = prepared.is_artifact();
             let _ = tx.send(UpdateMsg::Plano {
                 suite,
-                total: passos.len(),
+                total,
                 version,
+                artifact,
             });
             ctx.request_repaint();
-            let report = update::run(&passos, |linha| {
+            let report = update::execute(&prepared, |linha| {
                 let _ = tx.send(UpdateMsg::Linha(linha.to_string()));
                 ctx.request_repaint();
             });
@@ -1493,7 +1507,7 @@ impl Anima {
     /// Consome o canal sem bloquear. Cada linha nova pede um repaint à thread.
     fn poll_update(&mut self, ctx: &egui::Context) {
         let mut suite_encontrada: Option<Suite> = None;
-        let mut plano: Option<(Suite, usize, Option<String>)> = None;
+        let mut plano: Option<(Option<Suite>, usize, Option<String>, bool)> = None;
         let mut linhas = Vec::new();
         let mut fim: Option<Report> = None;
         if let Some(rx) = &self.update.rx {
@@ -1504,7 +1518,8 @@ impl Anima {
                         suite,
                         total,
                         version,
-                    }) => plano = Some((suite, total, version)),
+                        artifact,
+                    }) => plano = Some((suite, total, version, artifact)),
                     Ok(UpdateMsg::Linha(linha)) => linhas.push(linha),
                     Ok(UpdateMsg::Fim(report)) => {
                         fim = Some(report);
@@ -1529,10 +1544,13 @@ impl Anima {
         if let Some(suite) = suite_encontrada {
             self.update.suite = Some(suite);
         }
-        if let Some((suite, total, version)) = plano {
-            self.update.suite = Some(suite);
+        if let Some((suite, total, version, artifact)) = plano {
+            if suite.is_some() {
+                self.update.suite = suite;
+            }
             self.update.total = total;
             self.update.version = version;
+            self.update.artifact = artifact;
         }
         if !linhas.is_empty() {
             self.update.log.extend(linhas);
@@ -1560,6 +1578,10 @@ impl Anima {
                 "✗ interrompido".into()
             });
             self.update.last = Some(report);
+            if ok {
+                self.ateliet = discover(Mode::Ateliet);
+                self.techne = discover(Mode::Techne);
+            }
             ctx.request_repaint();
         } else if self.update.running {
             ctx.request_repaint_after(Duration::from_millis(120));
@@ -1615,6 +1637,13 @@ impl Anima {
                             ))
                             .font(FontId::monospace(9.5))
                             .color(skin.faint),
+                        );
+                    }
+                    None if self.update.artifact => {
+                        ui.label(
+                            egui::RichText::new("pacote assinado · sem repositório local")
+                                .font(FontId::monospace(9.5))
+                                .color(skin.faint),
                         );
                     }
                     None => {
@@ -1801,6 +1830,7 @@ impl Anima {
             self.update.last = None;
             self.update.total = 0;
             self.update.version = None;
+            self.update.artifact = false;
             self.start_update(ctx);
         }
         if let Some(mode) = abrir {
@@ -2696,9 +2726,10 @@ mod tests {
             root: PathBuf::from("/tmp/suite"),
         };
         tx.send(UpdateMsg::Plano {
-            suite: suite.clone(),
+            suite: Some(suite.clone()),
             total: 3,
             version: Some("0.9.0".into()),
+            artifact: false,
         })
         .unwrap();
         tx.send(UpdateMsg::Linha("$ cargo build".into())).unwrap();

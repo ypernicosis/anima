@@ -5,6 +5,7 @@
 //! um `Runner` falso. `run` é a única função que toca processos de verdade.
 
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -112,6 +113,20 @@ impl Step {
         }
     }
 
+    fn com_args(
+        label: impl Into<String>,
+        program: impl Into<String>,
+        args: Vec<String>,
+        dir: &Path,
+    ) -> Step {
+        Step {
+            label: label.into(),
+            program: program.into(),
+            args,
+            dir: dir.to_path_buf(),
+        }
+    }
+
     /// A linha que aparece no log antes de o passo rodar.
     pub fn line(&self) -> String {
         let mut parts = vec![self.program.clone()];
@@ -166,21 +181,40 @@ pub fn plan(root: &Path) -> Vec<Step> {
         }
     }
 
-    steps.push(Step::novo(
-        "build anima",
-        "cargo",
-        &["build", "--release"],
-        &anima,
-    ));
+    // O bundle com `--skip-build` reusa estes binários; no Linux ele também
+    // precisa do anima-clean e do techne com `audio` (sem features padrão).
+    #[cfg(target_os = "linux")]
+    let anima_args: &[&str] = &[
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "anima",
+        "-p",
+        "anima-clean",
+    ];
+    #[cfg(not(target_os = "linux"))]
+    let anima_args: &[&str] = &["build", "--release", "--locked"];
+    steps.push(Step::novo("build anima", "cargo", anima_args, &anima));
     for app in ["ateliet", "techne"] {
         let dir = root.join(app);
         if dir.is_dir() {
-            steps.push(Step::novo(
-                format!("build {app}"),
-                "cargo",
-                &["build", "--release"],
-                &dir,
-            ));
+            #[cfg(target_os = "linux")]
+            let args: &[&str] = if app == "techne" {
+                &[
+                    "build",
+                    "--release",
+                    "--locked",
+                    "--no-default-features",
+                    "--features",
+                    "audio",
+                ]
+            } else {
+                &["build", "--release", "--locked"]
+            };
+            #[cfg(not(target_os = "linux"))]
+            let args: &[&str] = &["build", "--release", "--locked"];
+            steps.push(Step::novo(format!("build {app}"), "cargo", args, &dir));
         }
     }
     // The single app: rebuild anima.app with the freshly built mode binaries
@@ -201,10 +235,17 @@ pub fn plan(root: &Path) -> Vec<Step> {
             anima.join("scripts").join(name)
         };
         if script.is_file() {
+            // Os três binários já foram compilados acima; `--skip-build` evita
+            // que o bundle rode `cargo build --release` de novo nos três
+            // workspaces (e no Linux evita recompilar techne com outras flags).
             steps.push(Step {
                 label: "bundle anima".into(),
                 program: "sh".into(),
-                args: vec![script.to_string_lossy().into_owned(), "--install".into()],
+                args: vec![
+                    script.to_string_lossy().into_owned(),
+                    "--install".into(),
+                    "--skip-build".into(),
+                ],
                 dir: root.to_path_buf(),
             });
         }
@@ -212,30 +253,173 @@ pub fn plan(root: &Path) -> Vec<Step> {
     steps
 }
 
+/// Atualização por pacote assinado já pronto: baixa (se preciso), extrai e
+/// troca a instalação — sem git pull nem cargo build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactInstall {
+    /// Onde o pacote mora (ou vai morar) dentro da pasta de atualização.
+    pub path: PathBuf,
+    /// URL `https://` opcional para baixar o pacote quando `path` não existe.
+    pub url: Option<String>,
+    /// sha256 esperado (do manifesto assinado).
+    pub sha256: String,
+    /// Para onde instalar: `anima.app` no macOS, prefixo `~/.local` no Linux.
+    pub target: PathBuf,
+}
+
+impl ArtifactInstall {
+    /// Se o pacote ainda não está local e precisa ser baixado.
+    pub fn needs_download(&self) -> bool {
+        !self.path.is_file()
+    }
+
+    /// Passos que a instalação por pacote executa (baixar?, extrair, instalar).
+    pub fn step_count(&self) -> usize {
+        2 + usize::from(self.needs_download())
+    }
+}
+
+/// Como a atualização verificada será aplicada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateMethod {
+    /// Pacote pré-compilado assinado (rápido: só baixar/copiar e trocar).
+    Artifact(ArtifactInstall),
+    /// Fallback de desenvolvimento (`artifact: null`): puxar e compilar.
+    Source(Vec<Step>),
+}
+
 /// O plano de atualização depois de a assinatura e o artefato (se houver)
 /// terem sido conferidos contra a chave pública fixada.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedPlan {
     pub update: crate::signed::VerifiedUpdate,
-    pub steps: Vec<Step>,
+    pub method: UpdateMethod,
+}
+
+impl VerifiedPlan {
+    /// Quantos passos o modal deve mostrar na barra de progresso.
+    pub fn step_count(&self) -> usize {
+        match &self.method {
+            UpdateMethod::Artifact(install) => install.step_count(),
+            UpdateMethod::Source(steps) => steps.len(),
+        }
+    }
+
+    /// `true` quando será aplicado um pacote pronto (sem compilar).
+    pub fn is_artifact(&self) -> bool {
+        matches!(self.method, UpdateMethod::Artifact(_))
+    }
+
+    /// Passos do fallback por código-fonte (vazio no caminho por artefato).
+    pub fn source_steps(&self) -> &[Step] {
+        match &self.method {
+            UpdateMethod::Source(steps) => steps,
+            UpdateMethod::Artifact(_) => &[],
+        }
+    }
+}
+
+/// Onde instalar o pacote na máquina atual.
+///
+/// No macOS é o próprio `anima.app` de onde o launcher está rodando (ou
+/// `/Applications/anima.app` se o binário veio do `target/release`);
+/// `ANIMA_INSTALL_APP` sobrescreve. No Linux é o prefixo `~/.local` do
+/// `bundle-linux.sh`; `ANIMA_INSTALL_PREFIX` sobrescreve.
+pub fn default_install_target() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(p) = std::env::var_os("ANIMA_INSTALL_APP") {
+            if !p.is_empty() {
+                return PathBuf::from(p);
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(app) = app_bundle_of(&exe) {
+                return app;
+            }
+        }
+        PathBuf::from("/Applications/anima.app")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(p) = std::env::var_os("ANIMA_INSTALL_PREFIX") {
+            if !p.is_empty() {
+                return PathBuf::from(p);
+            }
+        }
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".local")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        if let Some(p) = std::env::var_os("ANIMA_INSTALL_APP") {
+            if !p.is_empty() {
+                return PathBuf::from(p);
+            }
+        }
+        PathBuf::from("anima")
+    }
+}
+
+/// Ancestral `*.app` que contém `exe` (ex.: `/Applications/anima.app`).
+fn app_bundle_of(exe: &Path) -> Option<PathBuf> {
+    for anc in exe.ancestors() {
+        if anc.extension().and_then(|e| e.to_str()) == Some("app")
+            && anc.join("Contents").join("Info.plist").is_file()
+        {
+            return Some(anc.to_path_buf());
+        }
+    }
+    None
 }
 
 /// Porta de entrada da atualização: só monta o plano se a pasta
 /// `manifest_dir` tiver um manifesto com assinatura válida para `trusted_key`
 /// e o artefato (quando listado) bater com o sha256. Sem isso, recusa com
 /// mensagem clara e nenhum passo roda.
+///
+/// Com um artefato no manifesto, o plano é instalá-lo direto (não exige o
+/// repositório no disco). Sem artefato (`artifact: null`), o fallback por
+/// código-fonte exige `root`.
 pub fn prepare_verified(
-    root: &Path,
+    root: Option<&Path>,
     manifest_dir: &Path,
     trusted_key: &str,
     verifier: &dyn crate::signed::Verifier,
 ) -> Result<VerifiedPlan, String> {
+    prepare_verified_at(
+        root,
+        manifest_dir,
+        trusted_key,
+        verifier,
+        default_install_target(),
+    )
+}
+
+fn prepare_verified_at(
+    root: Option<&Path>,
+    manifest_dir: &Path,
+    trusted_key: &str,
+    verifier: &dyn crate::signed::Verifier,
+    install_target: PathBuf,
+) -> Result<VerifiedPlan, String> {
     let update = crate::signed::verify_update_dir(manifest_dir, trusted_key, verifier)
         .map_err(|e| format!("atualização recusada: {e}"))?;
-    Ok(VerifiedPlan {
-        update,
-        steps: plan(root),
-    })
+    let method = if let Some(artifact) = &update.manifest.artifact {
+        UpdateMethod::Artifact(ArtifactInstall {
+            path: manifest_dir.join(&artifact.name),
+            url: artifact.url.clone(),
+            sha256: artifact.sha256.clone(),
+            target: install_target,
+        })
+    } else {
+        let root = root.ok_or_else(|| {
+            "suíte não encontrada no disco: a atualização por código-fonte precisa do repositório; publique um artefato assinado no manifesto".to_string()
+        })?;
+        UpdateMethod::Source(plan(root))
+    };
+    Ok(VerifiedPlan { update, method })
 }
 
 /// O resultado de uma atualização.
@@ -300,6 +484,392 @@ where
         }
     }
     report
+}
+
+/// Executa o plano verificado escolhendo o caminho certo: instala o pacote
+/// assinado quando há artefato, ou roda os passos de código-fonte no fallback.
+pub fn execute<F>(prepared: &VerifiedPlan, line: F) -> Report
+where
+    F: FnMut(&str),
+{
+    match &prepared.method {
+        UpdateMethod::Source(steps) => run(steps, line),
+        UpdateMethod::Artifact(install) => execute_artifact(install, line),
+    }
+}
+
+struct StepLog<'a, F: FnMut(&str)> {
+    report: Report,
+    line: &'a mut F,
+}
+
+impl<F: FnMut(&str)> StepLog<'_, F> {
+    fn start_step(&mut self, label: &str, command: &str) {
+        self.report.steps.push(label.to_string());
+        self.emit(command);
+    }
+
+    fn emit(&mut self, text: &str) {
+        self.report.output.push(text.to_string());
+        (self.line)(text);
+    }
+
+    fn run_tool(&mut self, step: &Step) -> Result<(), String> {
+        let report = &mut self.report;
+        let line = &mut *self.line;
+        let mut runner = ProcessRunner::default();
+        runner.run(step, &mut |texto| {
+            report.output.push(texto.to_string());
+            line(texto);
+        })
+    }
+}
+
+/// Instala um pacote assinado: baixa (se preciso), confere o sha256, extrai
+/// num diretório temporário ao lado do destino e troca a instalação de forma
+/// atômica com rollback.
+pub fn execute_artifact<F>(install: &ArtifactInstall, line: F) -> Report
+where
+    F: FnMut(&str),
+{
+    let mut line = line;
+    let mut log = StepLog {
+        report: Report {
+            ok: true,
+            ..Report::default()
+        },
+        line: &mut line,
+    };
+    let mut staging: Option<PathBuf> = None;
+    let result = run_artifact_inner(install, &mut log, &mut staging);
+    if let Some(dir) = &staging {
+        remove_any(dir);
+    }
+    if let Err(erro) = result {
+        log.report.ok = false;
+        log.report.error = Some(erro);
+    }
+    log.report
+}
+
+fn run_artifact_inner<F: FnMut(&str)>(
+    install: &ArtifactInstall,
+    log: &mut StepLog<'_, F>,
+    staging: &mut Option<PathBuf>,
+) -> Result<(), String> {
+    // 1. Baixar se ainda não está na pasta de atualização; o arquivo só é
+    // aceito depois de o sha256 assinado conferir.
+    if install.needs_download() {
+        let url = install
+            .url
+            .as_deref()
+            .ok_or_else(|| format!("artefato não encontrado: {}", install.path.display()))?;
+        let parent = install.path.parent().unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("não consegui criar {}: {e}", parent.display()))?;
+        let name = install
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("artefato");
+        let tmp = parent.join(format!(".{name}.download-{}", unique_stamp()));
+        let cmd = format!(
+            "$ curl -fL --proto =https --tlsv1.2 --retry 2 -o {} {}",
+            tmp.display(),
+            url
+        );
+        log.start_step("baixar artefato", &cmd);
+        let step = Step::com_args(
+            "baixar artefato",
+            "curl",
+            vec![
+                "-fL".into(),
+                "--proto".into(),
+                "=https".into(),
+                "--tlsv1.2".into(),
+                "--retry".into(),
+                "2".into(),
+                "--silent".into(),
+                "--show-error".into(),
+                "-o".into(),
+                tmp.display().to_string(),
+                url.to_string(),
+            ],
+            parent,
+        );
+        if let Err(e) = log.run_tool(&step) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = verify_artifact_hash(&tmp, &install.sha256) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("artefato baixado inválido: {e}"));
+        }
+        if let Err(e) = fs::rename(&tmp, &install.path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!(
+                "não consegui guardar {}: {e}",
+                install.path.display()
+            ));
+        }
+        log.emit(&format!(
+            "artefato baixado e conferido: {}",
+            install.path.display()
+        ));
+    } else {
+        verify_artifact_hash(&install.path, &install.sha256)?;
+    }
+
+    // 2. Extrair num staging ao lado do destino (mesmo sistema de arquivos,
+    // para a troca ser um rename atômico).
+    let parent = install
+        .target
+        .parent()
+        .ok_or_else(|| format!("destino inválido: {}", install.target.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("não consegui criar {}: {e}", parent.display()))?;
+    let target_name = install
+        .target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("anima");
+    let stage = parent.join(format!(".{target_name}.update-{}", unique_stamp()));
+    fs::create_dir_all(&stage)
+        .map_err(|e| format!("não consegui criar {}: {e}", stage.display()))?;
+    *staging = Some(stage.clone());
+    let extract = extraction_step(&install.path, &stage)?;
+    let cmd = format!("$ {}  ·  {}", extract.line(), extract.dir.display());
+    log.start_step("extrair artefato", &cmd);
+    log.run_tool(&extract)?;
+
+    // 3. Validar e trocar a instalação.
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = find_app_bundle(&stage)
+            .ok_or_else(|| "pacote inválido: não encontrei anima.app no arquivo".to_string())?;
+        validate_app_bundle(&bundle)?;
+        let cmd = format!(
+            "$ instalar {} em {}",
+            bundle.display(),
+            install.target.display()
+        );
+        log.start_step("instalar anima.app", &cmd);
+        swap_app_bundle(&bundle, &install.target)?;
+        log.emit(&format!(
+            "anima.app instalada em {}",
+            install.target.display()
+        ));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let script = find_linux_installer(&stage)?;
+        let prefix = install.target.to_string_lossy().into_owned();
+        let script_s = script.to_string_lossy().into_owned();
+        let dir = script.parent().unwrap_or(&stage).to_path_buf();
+        let cmd = format!("$ PREFIX={prefix} sh {script_s}");
+        log.start_step("instalar suíte", &cmd);
+        let step = Step::com_args(
+            "instalar suíte",
+            "sh",
+            vec![
+                "-c".into(),
+                "PREFIX=\"$1\" exec sh \"$2\"".into(),
+                "sh".into(),
+                prefix,
+                script_s,
+            ],
+            &dir,
+        );
+        log.run_tool(&step)?;
+    }
+    Ok(())
+}
+
+fn verify_artifact_hash(path: &Path, expected: &str) -> Result<(), String> {
+    let actual = crate::signed::sha256_file(path).map_err(|e| e.to_string())?;
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "sha256 esperado {expected}, obtido {actual} ({})",
+            path.display()
+        ))
+    }
+}
+
+fn unique_stamp() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{nanos}", std::process::id())
+}
+
+fn extraction_step(artifact: &Path, stage: &Path) -> Result<Step, String> {
+    let dir = stage.parent().unwrap_or(stage).to_path_buf();
+    let art = artifact.to_string_lossy().into_owned();
+    let dest = stage.to_string_lossy().into_owned();
+    #[cfg(target_os = "macos")]
+    {
+        Ok(Step::com_args(
+            "extrair artefato",
+            "ditto",
+            vec!["-x".into(), "-k".into(), art, dest],
+            &dir,
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let name = artifact
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+            Ok(Step::com_args(
+                "extrair artefato",
+                "tar",
+                vec!["-xzf".into(), art, "-C".into(), dest],
+                &dir,
+            ))
+        } else if name.ends_with(".zip") {
+            Ok(Step::com_args(
+                "extrair artefato",
+                "unzip",
+                vec!["-q".into(), art, "-d".into(), dest],
+                &dir,
+            ))
+        } else {
+            Err(format!(
+                "formato de pacote não suportado: {} (use .tar.gz ou .zip)",
+                artifact.display()
+            ))
+        }
+    }
+}
+
+/// Acha o bundle `.app` extraído (no topo ou dentro de uma pasta do arquivo).
+fn find_app_bundle(staging: &Path) -> Option<PathBuf> {
+    if staging.join("Contents").join("Info.plist").is_file() {
+        return Some(staging.to_path_buf());
+    }
+    let preferred = staging.join("anima.app");
+    if preferred.join("Contents").join("Info.plist").is_file() {
+        return Some(preferred);
+    }
+    let mut found: Option<PathBuf> = None;
+    for entry in fs::read_dir(staging).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir()
+            && path.extension().and_then(|e| e.to_str()) == Some("app")
+            && path.join("Contents").join("Info.plist").is_file()
+        {
+            if found.is_some() {
+                return None; // ambíguo
+            }
+            found = Some(path);
+        }
+    }
+    found
+}
+
+/// Confere que o bundle extraído é um `anima.app` com os três executáveis.
+pub fn validate_app_bundle(app: &Path) -> Result<(), String> {
+    if !app.join("Contents").join("Info.plist").is_file() {
+        return Err(format!(
+            "pacote inválido: {} não tem Contents/Info.plist",
+            app.display()
+        ));
+    }
+    let macos = app.join("Contents").join("MacOS");
+    for bin in ["anima", "ateliet", "techne"] {
+        let path = macos.join(bin);
+        if !is_executable(&path) {
+            return Err(format!(
+                "pacote inválido: {} ausente ou sem permissão de execução",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Troca `staged` por `target` com backup ao lado; se o segundo rename falhar,
+/// restaura o app antigo. Devolve erro se o destino for um symlink.
+pub fn swap_app_bundle(staged: &Path, target: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(staged)
+        .map_err(|e| format!("não consegui ler {}: {e}", staged.display()))?;
+    if !meta.is_dir() {
+        return Err(format!(
+            "pacote inválido: {} não é uma pasta",
+            staged.display()
+        ));
+    }
+    if let Ok(meta) = fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "{} é um link simbólico; recusando substituir",
+                target.display()
+            ));
+        }
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("destino inválido: {}", target.display()))?;
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("anima.app");
+    let backup = parent.join(format!(".{name}.old-{}", unique_stamp()));
+    let had_old = fs::symlink_metadata(target).is_ok();
+    if had_old {
+        fs::rename(target, &backup).map_err(|e| {
+            format!(
+                "não consegui reservar {}: {e} (sem permissão de escrita em {}?)",
+                target.display(),
+                parent.display()
+            )
+        })?;
+    }
+    if let Err(e) = fs::rename(staged, target) {
+        if had_old {
+            let _ = fs::rename(&backup, target);
+        }
+        return Err(format!("não consegui instalar {}: {e}", target.display()));
+    }
+    if had_old {
+        remove_any(&backup);
+    }
+    Ok(())
+}
+
+fn remove_any(path: &Path) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            let _ = fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = fs::remove_file(path);
+        }
+        Err(_) => {}
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn find_linux_installer(stage: &Path) -> Result<PathBuf, String> {
+    let direct = stage.join("install.sh");
+    if direct.is_file() {
+        return Ok(direct);
+    }
+    if let Ok(rd) = fs::read_dir(stage) {
+        for entry in rd.flatten() {
+            let candidate = entry.path().join("install.sh");
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err("pacote inválido: não encontrei install.sh no arquivo".into())
 }
 
 /// Roda um processo, lê stdout e stderr ao mesmo tempo e espera terminar.
@@ -590,7 +1160,21 @@ mod tests {
 
         let build = &passos[3];
         assert_eq!(build.program, "cargo");
-        assert_eq!(build.args, ["build", "--release"]);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            build.args,
+            [
+                "build",
+                "--release",
+                "--locked",
+                "-p",
+                "anima",
+                "-p",
+                "anima-clean"
+            ]
+        );
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(build.args, ["build", "--release", "--locked"]);
         assert_eq!(build.dir, root.join("anima"));
 
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -604,7 +1188,8 @@ mod tests {
                         .join(bundle_script())
                         .to_string_lossy()
                         .into_owned(),
-                    "--install".into()
+                    "--install".into(),
+                    "--skip-build".into()
                 ]
             );
         }
@@ -643,6 +1228,7 @@ mod tests {
                 root.join("scripts").join(bundle_script()).to_string_lossy()
             );
             assert_eq!(bundle.args[1], "--install");
+            assert_eq!(bundle.args[2], "--skip-build");
         }
     }
 
@@ -813,7 +1399,7 @@ mod tests {
         let key = crate::signed::PINNED_UPDATE_KEY;
 
         // sem manifesto: recusa e não monta passos
-        let err = prepare_verified(&root, &update_dir, key, &verifier).unwrap_err();
+        let err = prepare_verified(Some(&root), &update_dir, key, &verifier).unwrap_err();
         assert!(err.starts_with("atualização recusada:"), "{err}");
         assert!(err.contains("manifesto assinado ausente"), "{err}");
 
@@ -823,12 +1409,12 @@ mod tests {
         )
         .unwrap();
         // sem assinatura: recusa
-        let err = prepare_verified(&root, &update_dir, key, &verifier).unwrap_err();
+        let err = prepare_verified(Some(&root), &update_dir, key, &verifier).unwrap_err();
         assert!(err.contains("assinatura ausente"), "{err}");
 
         // assinatura inválida: recusa
         std::fs::write(update_dir.join(crate::signed::SIGNATURE_FILE), "má").unwrap();
-        let err = prepare_verified(&root, &update_dir, key, &verifier).unwrap_err();
+        let err = prepare_verified(Some(&root), &update_dir, key, &verifier).unwrap_err();
         assert!(err.contains("assinatura de atualização inválida"), "{err}");
     }
 
@@ -852,7 +1438,7 @@ mod tests {
             }
         };
         let prepared = prepare_verified(
-            &root,
+            Some(&root),
             &update_dir,
             crate::signed::PINNED_UPDATE_KEY,
             &verifier,
@@ -860,7 +1446,13 @@ mod tests {
         .unwrap();
         assert_eq!(prepared.update.manifest.version, "0.2.0");
         assert!(!prepared.update.artifact_verified);
-        let labels: Vec<&str> = prepared.steps.iter().map(|s| s.label.as_str()).collect();
+        assert!(!prepared.is_artifact());
+        assert_eq!(prepared.step_count(), prepared.source_steps().len());
+        let labels: Vec<&str> = prepared
+            .source_steps()
+            .iter()
+            .map(|s| s.label.as_str())
+            .collect();
         assert_eq!(
             labels,
             com_bundle(vec![
@@ -870,5 +1462,247 @@ mod tests {
                 "build techne"
             ])
         );
+    }
+
+    fn manifesto_com_artefato(update_dir: &Path, artifact: &str, body: &[u8], url: Option<&str>) {
+        let digest = crate::signed::sha256_hex(body);
+        let artifact_json = match url {
+            Some(url) => format!(r#"{{"name":"{artifact}","sha256":"{digest}","url":"{url}"}}"#),
+            None => format!(r#"{{"name":"{artifact}","sha256":"{digest}"}}"#),
+        };
+        let manifest = format!(r#"{{"schema":1,"version":"0.2.0","artifact":{artifact_json}}}"#);
+        std::fs::write(update_dir.join(crate::signed::MANIFEST_FILE), &manifest).unwrap();
+        std::fs::write(update_dir.join(crate::signed::SIGNATURE_FILE), "boa").unwrap();
+    }
+
+    fn verificador_de_teste(
+    ) -> impl Fn(&crate::signed::TrustedKey, &str, &[u8], &str) -> Result<(), String> {
+        |_k, n, _m, sig| {
+            if n == crate::signed::UPDATE_NAMESPACE && sig.trim() == "boa" {
+                Ok(())
+            } else {
+                Err("não confere".into())
+            }
+        }
+    }
+
+    #[test]
+    fn artefato_assinado_no_disco_instala_sem_compilar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        let body = b"zip qualquer";
+        std::fs::write(update_dir.join("anima-0.2.0.zip"), body).unwrap();
+        manifesto_com_artefato(&update_dir, "anima-0.2.0.zip", body, None);
+
+        let target = tmp.path().join("Applications").join("anima.app");
+        let prepared = prepare_verified_at(
+            None, // sem repositório: pacote assinado não precisa dele
+            &update_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            target.clone(),
+        )
+        .unwrap();
+        assert!(prepared.is_artifact());
+        assert!(prepared.update.artifact_verified);
+        assert_eq!(prepared.step_count(), 2);
+        match &prepared.method {
+            UpdateMethod::Artifact(install) => {
+                assert_eq!(install.path, update_dir.join("anima-0.2.0.zip"));
+                assert_eq!(install.target, target);
+                assert!(!install.needs_download());
+            }
+            other => panic!("esperava artefato, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn artefato_com_url_planeja_download_quando_arquivo_falta() {
+        let tmp = tempfile::tempdir().unwrap();
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        let url = "https://exemplo.test/anima-0.2.0.zip";
+        manifesto_com_artefato(&update_dir, "anima-0.2.0.zip", b"zip remoto", Some(url));
+
+        let target = tmp.path().join("Applications").join("anima.app");
+        let prepared = prepare_verified_at(
+            None,
+            &update_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            target.clone(),
+        )
+        .unwrap();
+        assert!(prepared.is_artifact());
+        assert!(!prepared.update.artifact_verified);
+        assert_eq!(prepared.step_count(), 3); // baixar + extrair + instalar
+        match &prepared.method {
+            UpdateMethod::Artifact(install) => {
+                assert!(install.needs_download());
+                assert_eq!(install.url.as_deref(), Some(url));
+            }
+            other => panic!("esperava artefato, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn artefato_sem_repositorio_nao_precisa_de_suite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let update_dir = tmp.path().join("update");
+        std::fs::create_dir_all(&update_dir).unwrap();
+        let body = b"zip";
+        std::fs::write(update_dir.join("anima-0.2.0.zip"), body).unwrap();
+        manifesto_com_artefato(&update_dir, "anima-0.2.0.zip", body, None);
+
+        // Sem artefato, a atualização por código exige a raiz da suíte e
+        // explica isso em vez de estourar.
+        let src_dir = tmp.path().join("src-update");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join(crate::signed::MANIFEST_FILE),
+            r#"{"schema":1,"version":"0.2.0","artifact":null}"#,
+        )
+        .unwrap();
+        std::fs::write(src_dir.join(crate::signed::SIGNATURE_FILE), "boa").unwrap();
+        let err = prepare_verified_at(
+            None,
+            &src_dir,
+            crate::signed::PINNED_UPDATE_KEY,
+            &verificador_de_teste(),
+            tmp.path().join("anima.app"),
+        )
+        .unwrap_err();
+        assert!(err.contains("suíte não encontrada"), "{err}");
+    }
+
+    #[test]
+    fn valida_e_troca_bundle_com_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stage = tmp.path().join("stage");
+        let app = stage.join("anima.app");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let macos = app.join("Contents").join("MacOS");
+            std::fs::create_dir_all(&macos).unwrap();
+            std::fs::write(app.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+            for bin in ["anima", "ateliet", "techne"] {
+                let p = macos.join(bin);
+                std::fs::write(&p, bin).unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let macos = app.join("Contents").join("MacOS");
+            std::fs::create_dir_all(&macos).unwrap();
+            std::fs::write(app.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+            for bin in ["anima", "ateliet", "techne"] {
+                std::fs::write(macos.join(bin), bin).unwrap();
+            }
+        }
+        validate_app_bundle(&app).unwrap();
+        assert!(find_app_bundle(&stage).is_some());
+
+        let target = tmp.path().join("Applications").join("anima.app");
+        std::fs::create_dir_all(target.join("Contents")).unwrap();
+        std::fs::write(target.join("Contents").join("antigo"), "velho").unwrap();
+
+        swap_app_bundle(&app, &target).unwrap();
+        assert!(target.join("Contents").join("Info.plist").is_file());
+        assert!(!target.join("Contents").join("antigo").exists());
+        // não sobrou backup ao lado do destino
+        let leftovers: Vec<_> = std::fs::read_dir(target.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".old-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        // pacote sem os três binários é recusado
+        let bad = tmp.path().join("bad").join("anima.app");
+        std::fs::create_dir_all(bad.join("Contents").join("MacOS")).unwrap();
+        std::fs::write(bad.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+        let err = validate_app_bundle(&bad).unwrap_err();
+        assert!(err.contains("pacote inválido"), "{err}");
+    }
+
+    #[test]
+    fn artefato_local_adulterado_e_recusado_ao_executar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let artifact = tmp.path().join("anima-0.2.0.zip");
+        std::fs::write(&artifact, b"bytes diferentes").unwrap();
+        let install = ArtifactInstall {
+            path: artifact,
+            url: None,
+            sha256: crate::signed::sha256_hex(b"esperado"),
+            target: tmp.path().join("anima.app"),
+        };
+        let mut linhas = Vec::new();
+        let report = execute_artifact(&install, |l| linhas.push(l.to_string()));
+        assert!(!report.ok);
+        assert!(
+            report.error.as_deref().unwrap_or("").contains("sha256"),
+            "{:?}",
+            report.error
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn execute_artifact_extrai_e_instala_bundle_de_verdade() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("build").join("anima.app");
+        let macos = app.join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(app.join("Contents").join("Info.plist"), "<plist/>").unwrap();
+        for bin in ["anima", "ateliet", "techne"] {
+            let p = macos.join(bin);
+            std::fs::write(&p, format!("novo {bin}")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let zip = tmp.path().join("anima-0.2.0.zip");
+        let status = Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&app)
+            .arg(&zip)
+            .status()
+            .unwrap();
+        assert!(status.success(), "ditto não gerou o zip");
+        let digest = crate::signed::sha256_hex(&std::fs::read(&zip).unwrap());
+
+        let applications = tmp.path().join("Applications");
+        let target = applications.join("anima.app");
+        std::fs::create_dir_all(target.join("Contents")).unwrap();
+        std::fs::write(target.join("Contents").join("antigo"), "velho").unwrap();
+
+        let install = ArtifactInstall {
+            path: zip,
+            url: None,
+            sha256: digest,
+            target: target.clone(),
+        };
+        let mut linhas = Vec::new();
+        let report = execute_artifact(&install, |l| linhas.push(l.to_string()));
+        assert!(report.ok, "{:?}\n{}", report.error, report.text());
+        assert_eq!(report.steps, ["extrair artefato", "instalar anima.app"]);
+        assert!(linhas.iter().any(|l| l.starts_with("$ ditto -x -k")));
+        assert!(target.join("Contents").join("Info.plist").is_file());
+        assert!(!target.join("Contents").join("antigo").exists());
+        assert_eq!(
+            std::fs::read_to_string(target.join("Contents/MacOS/anima")).unwrap(),
+            "novo anima"
+        );
+        // não sobrou staging nem backup ao lado do app instalado
+        let leftovers: Vec<_> = std::fs::read_dir(&applications)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "anima.app")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

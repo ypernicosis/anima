@@ -24,11 +24,55 @@ assinatura do manifesto de atualização e o hash do artefato (quando há um).
 
 - `schema` precisa ser `1`; schema desconhecido é recusado.
 - `version` é `x.y.z` com sufixo `-pre` opcional.
-- `artifact` pode ser `null` (atualização por git) ou um arquivo com nome
-  simples (sem `/`, `\`, `.`/`..` ou começo com `.`) e sha256 de 64 hex.
+- `artifact` pode ser `null` (fallback por git + cargo) ou um arquivo com nome
+  simples (sem `/`, `\`, `.`/`..` ou começo com `.`), sha256 de 64 hex e,
+  opcionalmente, `url` de download (`https://`, sem espaços/controle).
 - `manifest.json.sig` é a assinatura destacada do OpenSSH:
   `ssh-keygen -Y sign -f <chave> -n anima-update manifest.json`, sobre os
   bytes exatos do arquivo.
+
+### por que antes era lento (e o que mudou)
+
+O botão "atualizar" não aplicava o pacote: `update::prepare_verified`
+conferia o sha256 do artefato e depois **o ignorava**, devolvendo sempre
+`git pull` + `cargo build --release` nos três workspaces + `bundle --install`
+(que rodava `cargo build --release --locked` de novo nos três). Eram três
+workspaces Cargo separados (dependências recompiladas em cada `target/`,
+juntos ~10 GB), perfis de release caros (o launcher tinha thin LTO + 1 CGU,
+sem incremental) e builds sequenciais. Nada disso é "o Rust ser lento em
+execução": era um buildador de fonte no lugar de um instalador de binário.
+O caminho por artefato agora é o normal; o fallback por fonte ficou para
+desenvolvimento (`artifact: null`) e ganhou incremental no launcher,
+`--locked` e `--skip-build` no bundle (sem segunda passada de cargo).
+
+### instalando o artefato
+
+- `prepare_verified(root: Option<&Path>, pasta, chave, verificador)` escolhe
+  `UpdateMethod::Artifact` quando o manifesto tem artefato (local verificado
+  ou com `url` para baixar) e `UpdateMethod::Source` só quando `artifact` é
+  `null`. O caminho por artefato **não exige o repositório** no disco; o
+  caminho por código exige e explica se a suíte não foi encontrada.
+- `update::execute(prepared, linha)` executa o método escolhido. No artefato:
+  1. se o arquivo falta e há `url`, baixa com `curl -fL --proto =https` para
+     um temporário na pasta de atualização, confere o sha256 assinado e só
+     então renomeia para o nome final (`caixa "baixar artefato"`);
+  2. extrai num diretório temporário **ao lado do destino** (mesmo filesystem)
+     com `ditto -x -k` no macOS, ou `tar -xzf`/`unzip` no Linux
+     (`caixa "extrair artefato"`);
+  3. valida o bundle (`Contents/Info.plist` + `anima`, `ateliet`, `techne`
+     executáveis) e troca com `rename` atômico, guardando o antigo como
+     backup até a troca dar certo; se falhar, restaura o antigo
+     (`caixa "instalar anima.app"`). No Linux roda o `install.sh` extraído com
+     `PREFIX` apontando para `~/.local`.
+- O destino padrão no macOS é o próprio `.app` de onde o launcher está rodando
+  (ou `/Applications/anima.app` se veio do `target/release`), com override
+  `ANIMA_INSTALL_APP`; no Linux é `~/.local`, com override
+  `ANIMA_INSTALL_PREFIX`.
+- O artefato é um zip com `anima.app` na raiz
+  (`ditto -c -k --keepParent dist/anima.app dist/anima-0.2.0.zip`) ou zip/tar
+  com o layout do `bundle-linux.sh`. `--skip-build` reutiliza os binários do
+  release; o updater por código usa `--install --skip-build` depois de
+  compilar os três de uma vez.
 
 ### chave fixada (pinned)
 
@@ -44,11 +88,16 @@ assinatura do manifesto de atualização e o hash do artefato (quando há um).
   verificador)` é pura em relação ao disco e recebe o verificador injetado
   (`Verifier`); `ssh-keygen` só é chamado pelo `SshKeygenVerifier` real.
 - `verify_update_dir` lê `manifest.json` e `manifest.json.sig` de uma pasta e
-  confere o sha256 do artefato listado (sha256 implementado em Rust puro).
-- `update::prepare_verified(root, pasta, chave, verificador)` é a porta usada
-  pelo botão "atualizar": sem manifesto, sem assinatura, com assinatura
-  inválida ou artefato divergente devolve `atualização recusada: <motivo>` e
-  nenhum passo é montado/executado.
+  confere o sha256 do artefato listado (sha256 implementado em Rust puro). Se
+  o artefato tem `url` e ainda não está na pasta, a assinatura é aceita com
+  `artifact_verified = false` e o download é conferido contra o sha256
+  assinado antes de qualquer extração.
+- `update::prepare_verified(Option<&Path>, pasta, chave, verificador)` é a
+  porta usada pelo botão "atualizar": sem manifesto, sem assinatura, com
+  assinatura inválida ou artefato divergente devolve
+  `atualização recusada: <motivo>` e nenhum passo é montado/executado. Com
+  artefato, o plano é `UpdateMethod::Artifact` (não exige a raiz do repo);
+  sem artefato, `UpdateMethod::Source` exige a raiz para `plan(root)`.
 - `anima --verify-update <pasta>` expõe a mesma conferência no CLI (exit 0 se
   aceita; exit 1 com `anima: atualização recusada: ...` se não).
 - A pasta padrão do manifesto é `<config_dir>/anima/update`
@@ -62,12 +111,16 @@ scripts/sign-update.sh keygen /fora/do/repo/release
 # cole a linha impressa (release.pub) em Config::update_key ou PINNED_UPDATE_KEY
 scripts/sign-update.sh --key /fora/do/repo/release \
   --version 0.2.0 --artifact dist/anima-0.2.0.zip \
+  --url https://exemplo.com/anima-0.2.0.zip \
   --notes "notas da versão" --out dist/update
 ```
 
 O script copia o artefato para a pasta de saída, calcula o sha256
-(`shasum`/`sha256sum`/`openssl`), escreve `manifest.json` e assina com
-`ssh-keygen -Y sign -n anima-update`.
+(`shasum`/`sha256sum`/`openssl`), grava `url` se `--url` for passada, escreve
+`manifest.json` e assina com `ssh-keygen -Y sign -n anima-update`. No macOS,
+gere o pacote com `ditto -c -k --keepParent dist/anima.app dist/anima-0.2.0.zip`
+(depois de `make bundle`); no Linux, o `.tar.gz` do `bundle-linux.sh` já tem o
+layout com `install.sh`.
 
 ## 2. config v2 e migração
 

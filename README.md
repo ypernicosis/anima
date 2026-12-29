@@ -69,16 +69,28 @@ daquele modo no vault atual; `enter` abre esse arquivo.
 A atualização só roda depois de conferir um manifesto (`manifest.json`) e a
 assinatura destacada Ed25519 (`manifest.json.sig`, via `ssh-keygen -Y verify`)
 contra a chave pública fixada em `anima-core` (`PINNED_UPDATE_KEY`; builds
-locais podem fixar outra em `update_key` na config). O manifesto também traz o
-sha256 do artefato, conferido antes de aplicar. Sem assinatura válida, o botão
-"atualizar" recusa com mensagem clara e nenhum passo roda. A pasta procurada é
-`~/Library/Application Support/anima/update` no macOS e
-`~/.config/anima/update` no Linux (sobrescrevível por `ANIMA_UPDATE_DIR`). Para assinar:
+locais podem fixar outra em `update_key` na config).
+
+Quando o manifesto lista um **artefato** (`.zip` com `anima.app` no macOS;
+`.tar.gz`/`.zip` no Linux), o botão "atualizar" **não compila nada**: baixa o
+pacote (`https://` opcional), confere o sha256 assinado, extrai num diretório
+temporário ao lado do destino e troca o `anima.app` instalado de forma atômica
+(com backup/rollback). O repositório local não é necessário. Sem artefato
+(`"artifact": null`), o fallback por código-fonte faz `git pull --ff-only`,
+`cargo build --release --locked` nos três workspaces e empacota com
+`bundle-macos.sh --install --skip-build`.
+
+A pasta procurada é `~/Library/Application Support/anima/update` no macOS e
+`~/.config/anima/update` no Linux (sobrescrevível por `ANIMA_UPDATE_DIR`).
+Para gerar o pacote e assinar:
 
 ```sh
+make bundle
+ditto -c -k --keepParent dist/anima.app dist/anima-0.2.0.zip
 scripts/sign-update.sh keygen /caminho/fora/do/repo/release
 scripts/sign-update.sh --key /caminho/fora/do/repo/release \
-  --version 0.2.0 --artifact dist/anima-0.2.0.zip --out dist/update
+  --version 0.2.0 --artifact dist/anima-0.2.0.zip \
+  --url https://exemplo.com/anima-0.2.0.zip --out dist/update
 ```
 
 ### config v2 e migração

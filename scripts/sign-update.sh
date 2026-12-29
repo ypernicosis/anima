@@ -3,18 +3,20 @@
 #
 #   scripts/sign-update.sh keygen <prefixo-da-chave>
 #   scripts/sign-update.sh --key <chave-privada> --version <x.y.z> \
-#       [--artifact <arquivo>] [--notes <texto>] [--issued-at <data>] \
-#       [--out <pasta>]
+#       [--artifact <arquivo>] [--url <https://...>] [--notes <texto>] \
+#       [--issued-at <data>] [--out <pasta>]
 #
 # Gera <out>/manifest.json e <out>/manifest.json.sig (assinatura destacada no
 # namespace anima-update). Se houver --artifact, o arquivo é copiado para <out>
-# e o sha256 entra no manifesto. A chave privada nunca entra no repositório;
-# a pública vai para Config::update_key ou para PINNED_UPDATE_KEY em
-# crates/anima-core/src/signed.rs.
+# e o sha256 entra no manifesto. --url (https) permite que o anima baixe o
+# pacote quando ele não estiver em <out>; o sha256 assinado continua sendo
+# conferido antes de extrair/instalar. A chave privada nunca entra no
+# repositório; a pública vai para Config::update_key ou para
+# PINNED_UPDATE_KEY em crates/anima-core/src/signed.rs.
 set -eu
 
 usage() {
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -48,6 +50,7 @@ fi
 KEY=""
 VERSION=""
 ARTIFACT=""
+URL=""
 NOTES=""
 ISSUED_AT=""
 OUT="."
@@ -57,6 +60,7 @@ while [ $# -gt 0 ]; do
     --key) KEY=${2:?--key precisa de um caminho}; shift 2 ;;
     --version) VERSION=${2:?--version precisa de x.y.z}; shift 2 ;;
     --artifact) ARTIFACT=${2:?--artifact precisa de um arquivo}; shift 2 ;;
+    --url) URL=${2:?--url precisa de um endereço https}; shift 2 ;;
     --notes) NOTES=${2:-}; shift 2 ;;
     --issued-at) ISSUED_AT=${2:?--issued-at precisa de uma data}; shift 2 ;;
     --out) OUT=${2:?--out precisa de uma pasta}; shift 2 ;;
@@ -70,6 +74,11 @@ done
 [ -n "$VERSION" ] || die "falta --version <x.y.z>"
 printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
   || die "versão inválida: $VERSION (use x.y.z)"
+if [ -n "$URL" ]; then
+  [ -n "$ARTIFACT" ] || die "--url só faz sentido com --artifact"
+  printf '%s' "$URL" | grep -Eq '^https://[^[:space:]]+$' \
+    || die "url inválida: $URL (use https://... sem espaços)"
+fi
 [ -n "$ISSUED_AT" ] || ISSUED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 mkdir -p "$OUT"
@@ -86,7 +95,12 @@ if [ -n "$ARTIFACT" ]; then
     cp "$ARTIFACT" "$DEST"
   fi
   DIGEST=$(sha256_of "$DEST")
-  ARTIFACT_JSON=$(printf '{\n    "name": "%s",\n    "sha256": "%s"\n  }' "$(escape "$NAME")" "$DIGEST")
+  if [ -n "$URL" ]; then
+    ARTIFACT_JSON=$(printf '{\n    "name": "%s",\n    "sha256": "%s",\n    "url": "%s"\n  }' \
+      "$(escape "$NAME")" "$DIGEST" "$(escape "$URL")")
+  else
+    ARTIFACT_JSON=$(printf '{\n    "name": "%s",\n    "sha256": "%s"\n  }' "$(escape "$NAME")" "$DIGEST")
+  fi
 else
   ARTIFACT_JSON="null"
 fi

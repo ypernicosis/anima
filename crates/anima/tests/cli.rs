@@ -558,7 +558,13 @@ fn script_sign_update_gera_manifesto_aceito_pelo_cli() {
         .arg(&key)
         .args(["--version", "0.3.0", "--artifact"])
         .arg(&artifact)
-        .args(["--notes", "assinada pelo script", "--out"])
+        .args([
+            "--url",
+            "https://exemplo.test/anima-0.3.0.zip",
+            "--notes",
+            "assinada pelo script",
+            "--out",
+        ])
         .arg(&out_dir)
         .output()
         .unwrap();
@@ -570,6 +576,11 @@ fn script_sign_update_gera_manifesto_aceito_pelo_cli() {
     assert!(out_dir.join("manifest.json").is_file());
     assert!(out_dir.join("manifest.json.sig").is_file());
     assert!(out_dir.join("anima-0.3.0.zip").is_file());
+    let manifest_text = std::fs::read_to_string(out_dir.join("manifest.json")).unwrap();
+    assert!(
+        manifest_text.contains("\"url\": \"https://exemplo.test/anima-0.3.0.zip\""),
+        "{manifest_text}"
+    );
 
     home.write_config_both(&format!(
         r#"{{"version":2,"theme":"dark","update_key":{:?}}}"#,

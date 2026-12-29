@@ -3,10 +3,25 @@
 # inside Contents/MacOS/. The icon comes from brand/icon.svg, outlined by the
 # same geometry as the mark; if cairosvg is unavailable the app still builds,
 # just without the custom icon.
+#
+#   sh scripts/bundle-macos.sh [--install] [--skip-build]
+#
+# --skip-build reuses the release binaries already compiled (used by the
+# updater after it ran the three cargo builds itself, so they don't run twice).
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
+
+INSTALL=0
+SKIP_BUILD=0
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL=1 ;;
+    --skip-build) SKIP_BUILD=1 ;;
+    *) echo "anima: opção desconhecida: $arg" >&2; exit 2 ;;
+  esac
+done
 
 # One repository (ateliet/ and techne/ inside the anima monorepo) or sibling
 # checkouts (../ateliet and ../techne next to anima/).
@@ -28,9 +43,11 @@ fi
 TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
 APP="$ROOT/dist/anima.app"
 
-cargo build --release --locked -p anima
-(cd "$ATELIET_DIR" && cargo build --release --locked)
-(cd "$TECHNE_DIR" && cargo build --release --locked)
+if [ "$SKIP_BUILD" -eq 0 ]; then
+  cargo build --release --locked -p anima
+  (cd "$ATELIET_DIR" && cargo build --release --locked)
+  (cd "$TECHNE_DIR" && cargo build --release --locked)
+fi
 
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   ATELIET_BIN="$CARGO_TARGET_DIR/release/ateliet"
@@ -92,7 +109,7 @@ fi
 codesign --force --deep -s - "$APP" >/dev/null 2>&1 || exit 1
 codesign --verify --deep --strict "$APP" || exit 1
 
-if [ "${1:-}" = "--install" ]; then
+if [ "$INSTALL" -eq 1 ]; then
   rm -rf "/Applications/anima.app"
   ditto "$APP" "/Applications/anima.app"
   # The old standalone bundles are retired: the suite is one app now.
