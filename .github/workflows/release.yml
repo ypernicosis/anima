@@ -1,0 +1,101 @@
+name: release
+
+# Cada push na main com uma versão nova no Cargo.toml gera e publica a suíte
+# inteira assinada (anima.app com anima, ateliet e techne). Se a tag vX.Y.Z já
+# existe, o release é pulado. Também pode ser disparado à mão.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    if: github.repository == 'ypernicosis/anima'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: versão do Cargo.toml e release necessário
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ -n "$VERSION" ] || { echo "::error::versão ausente no Cargo.toml"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release v$VERSION já existe; nada a publicar."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: conferir chave privada de assinatura (secret ANIMA_UPDATE_KEY)
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          ANIMA_UPDATE_KEY: ${{ secrets.ANIMA_UPDATE_KEY }}
+        run: |
+          if [ -z "$ANIMA_UPDATE_KEY" ]; then
+            echo "::error::Configure o secret ANIMA_UPDATE_KEY com a chave privada Ed25519 de release (a pública fica em PINNED_UPDATE_KEY)."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.ver.outputs.exists == 'false'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ver.outputs.exists == 'false'
+
+      - name: construir o bundle completo da suíte
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          sh scripts/bundle-macos.sh --zip "dist/anima-${VERSION}.zip"
+
+      - name: assinar o manifesto da suíte
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          ANIMA_UPDATE_KEY: ${{ secrets.ANIMA_UPDATE_KEY }}
+        run: |
+          set -eu
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/anima-release-key"
+          printf '%s\n' "$ANIMA_UPDATE_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/anima-${VERSION}.zip"
+          sh scripts/sign-update.sh \
+            --key "$KEY_FILE" \
+            --version "$VERSION" \
+            --artifact "dist/anima-${VERSION}.zip" \
+            --url "$URL" \
+            --notes "anima ${VERSION} — anima, ateliet e techne" \
+            --out dist/update
+          rm -f "$KEY_FILE"
+
+      - name: publicar a release no GitHub
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TAG="v${VERSION}"
+          gh release create "$TAG" \
+            "dist/anima-${VERSION}.zip" \
+            "dist/update/manifest.json" \
+            "dist/update/manifest.json.sig" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "anima ${VERSION}" \
+            --notes "release automática da suíte anima ${VERSION}: anima, ateliet e techne no mesmo anima.app." \
+            --latest
