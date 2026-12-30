@@ -64,6 +64,7 @@ jobs:
           file dist/anima.app/Contents/MacOS/anima | grep -q arm64
           file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
           file dist/anima.app/Contents/MacOS/techne | grep -q arm64
+          python3 scripts/ci-prune-target.py
           python3 scripts/ci-mtimes.py save
           echo "${GITHUB_SHA:-unknown}" > target/.anima-build-commit
           du -sh target ateliet/target techne/target || true
