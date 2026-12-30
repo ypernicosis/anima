@@ -51,8 +51,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: steps.ver.outputs.exists == 'false'
 
+      # Cacheia as dependências dos três workspaces (anima, ateliet e techne).
+      # O hash automático de Cargo.toml/Cargo.lock fica desligado porque todo
+      # release sobe a versão do workspace — isso invalidaria o cache inteiro
+      # e forçava ~45 min de compilação a cada mudança. O cargo continua
+      # recompilando o que mudou de fato; o cache guarda só as dependências.
       - uses: Swatinem/rust-cache@v2
         if: steps.ver.outputs.exists == 'false'
+        with:
+          workspaces: |
+            . -> target
+            ateliet -> target
+            techne -> target
+          add-rust-environment-hash-key: false
+          key: deps-v1
+          cache-on-failure: true
 
       - name: construir o bundle completo da suíte
         if: steps.ver.outputs.exists == 'false'
