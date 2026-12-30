@@ -181,6 +181,7 @@ jobs:
           PY
           echo "${GITHUB_SHA:-unknown}" > target/.anima-build-commit
           du -sh target ateliet/target techne/target || true
+          du -sh techne/target/*/release/incremental techne/target/*/release/deps || true
 
       - name: salvar cache do build (target + incremental)
         if: steps.ver.outputs.exists == 'false'

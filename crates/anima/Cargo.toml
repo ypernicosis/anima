@@ -1,6 +1,8 @@
 [package]
 name = "anima"
-version.workspace = true
+# Fixo: a versão do release vem do arquivo anima.version do bundle; bump de
+# release na raiz não deve recompilar o launcher (nem nada além do necessário).
+version = "0.2.4"
 edition.workspace = true
 rust-version.workspace = true
 description = "O lançador da suíte anima: escolha entre ateliet e techne."
