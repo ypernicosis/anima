@@ -862,6 +862,7 @@ pub struct WriterState {
     pub jump: Option<usize>,
     pub jump_sel: Option<(usize, usize)>,
     pub selection: Option<(usize, usize)>,
+    pub caret_epoch: f64,
     pub find_query: String,
     pub replace_query: String,
     pub find_at: usize,
@@ -884,6 +885,7 @@ impl Default for WriterState {
             jump: None,
             jump_sel: None,
             selection: None,
+            caret_epoch: 0.0,
             find_query: String::new(),
             replace_query: String::new(),
             find_at: 0,
@@ -912,6 +914,7 @@ impl WriterState {
             self.jump = None;
             self.jump_sel = None;
             self.selection = None;
+            self.caret_epoch = 0.0;
             self.pending = None;
         }
     }

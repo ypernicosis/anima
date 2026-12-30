@@ -203,7 +203,7 @@ impl App {
             let show_right = writer.prefs.show_panel && !focus;
             let total_w = ui.available_width();
             let right_w = if show_right {
-                (total_w * 0.27).clamp(236.0, 304.0)
+                (total_w * 0.27).clamp(248.0, 304.0)
             } else {
                 0.0
             };
@@ -215,6 +215,7 @@ impl App {
                 |ui| {
                     ui.set_width(editor_w);
                     ui.set_height(avail_h);
+                    ui.set_clip_rect(ui.max_rect());
 
                     if current.is_none() {
                         style::empty_state(
@@ -280,15 +281,17 @@ impl App {
                         .auto_shrink([false, false])
                         .max_height(area_h)
                         .show(ui, |ui| {
-                            let avail_w = ui.available_width();
                             let pages = prefs.page_mode == PageMode::Pages;
+                            let avail_w = ui.available_width().clamp(200.0, editor_w - 12.0);
                             let (sheet_w, pad_x, pad_y, min_h) = if pages {
                                 let (pw_mm, ph_mm) =
                                     writer::page_mm(&prefs.page_size, prefs.landscape);
                                 let px_per_mm = 96.0 / 25.4;
                                 let max_w = (avail_w - 28.0).max(240.0);
                                 let scale = (max_w / (pw_mm * px_per_mm)).min(1.0);
-                                let sw = (pw_mm * px_per_mm * scale).max(220.0);
+                                let sw = (pw_mm * px_per_mm * scale)
+                                    .max(220.0)
+                                    .min((avail_w - 8.0).max(220.0));
                                 let sh = ph_mm * px_per_mm * scale;
                                 let (mx, my) = writer::margins_factor(&prefs.margins);
                                 (
@@ -298,137 +301,216 @@ impl App {
                                     sh,
                                 )
                             } else {
-                                let sw = (avail_w - 36.0).clamp(280.0, 760.0);
-                                (sw, (sw * 0.07).clamp(22.0, 58.0), 38.0, (area_h - 22.0).max(360.0))
+                                let sw = (avail_w - 36.0).clamp(240.0, 760.0);
+                                (
+                                    sw,
+                                    (sw * 0.07).clamp(20.0, 58.0),
+                                    34.0,
+                                    (area_h - 22.0).max(360.0),
+                                )
                             };
-                            let content_w = (sheet_w - pad_x * 2.0).max(140.0);
-                            let left = ((avail_w - sheet_w) / 2.0).max(0.0);
+                            let content_w = (sheet_w - pad_x * 2.0).max(120.0);
                             let bottom_pad = if prefs.show_toolbar && !focus {
                                 bottom_pad
                             } else {
                                 26.0
                             };
 
-                            ui.horizontal(|ui| {
-                                ui.add_space(left);
-                                let frame = egui::Frame::new()
-                                    .fill(page_bg)
-                                    .stroke(Stroke::new(1.0_f32, p.border))
-                                    .corner_radius(3.0)
-                                    .inner_margin(Margin::ZERO);
-                                frame.show(ui, |ui| {
-                                    ui.set_width(sheet_w);
-                                    ui.set_min_height(min_h);
-                                    ui.add_space(if pages { pad_y } else { 28.0 });
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 0.0;
-                                        ui.add_space(pad_x);
-                                        ui.vertical(|ui| {
-                                            ui.set_width(content_w);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(avail_w, min_h.max(1.0)),
+                                Layout::top_down(Align::Center),
+                                |ui| {
+                                    ui.set_width(avail_w);
+                                    let frame = egui::Frame::new()
+                                        .fill(page_bg)
+                                        .stroke(Stroke::new(1.0_f32, p.border))
+                                        .corner_radius(3.0)
+                                        .inner_margin(Margin {
+                                            left: pad_x.round() as i8,
+                                            right: pad_x.round() as i8,
+                                            top: 0,
+                                            bottom: 0,
+                                        });
+                                    frame.show(ui, |ui| {
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(content_w, min_h.max(1.0)),
+                                            Layout::top_down(Align::Min),
+                                            |ui| {
+                                                ui.set_width(content_w);
+                                                ui.set_min_height(min_h);
+                                                ui.add_space(if pages { pad_y } else { 26.0 });
 
-                                            if let Some(c) = &cur_info {
-                                                if !c.part.is_empty() {
-                                                    crate::kit::eyebrow(ui, &c.part, p);
-                                                    ui.add_space(2.0);
+                                                if let Some(c) = &cur_info {
+                                                    if !c.part.is_empty() {
+                                                        crate::kit::eyebrow(ui, &c.part, p);
+                                                        ui.add_space(2.0);
+                                                    }
                                                 }
-                                            }
-                                            ui.label(
-                                                RichText::new(&chap_title)
-                                                    .font(crate::kit::serif(if focus { 26.0 } else { 24.0 }))
-                                                    .color(ink),
-                                            );
-                                            ui.add_space(6.0);
-                                            let (rule, _) = ui.allocate_exact_size(
-                                                egui::vec2(34.0, 2.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(rule, 1.0, p.accent_strong);
-                                            ui.add_space(if focus { 18.0 } else { 14.0 });
+                                                ui.label(
+                                                    RichText::new(&chap_title)
+                                                        .font(crate::kit::serif(if focus {
+                                                            26.0
+                                                        } else {
+                                                            24.0
+                                                        }))
+                                                        .color(ink),
+                                                );
+                                                ui.add_space(6.0);
+                                                let (rule, _) = ui.allocate_exact_size(
+                                                    egui::vec2(34.0, 2.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().rect_filled(rule, 1.0, p.accent_strong);
+                                                ui.add_space(if focus { 18.0 } else { 14.0 });
 
-                                            let mut layouter = |ui: &egui::Ui,
-                                                                buf: &dyn egui::TextBuffer,
-                                                                wrap: f32| {
-                                                let mut job = egui::text::LayoutJob::default();
-                                                job.wrap.max_width = wrap;
-                                                job.halign = align.halign();
-                                                job.justify = align.justify();
-                                                job.keep_trailing_whitespace = true;
-                                                if !buf.as_str().is_empty() {
-                                                    job.append(
-                                                        buf.as_str(),
-                                                        0.0,
-                                                        egui::TextFormat {
-                                                            font_id: body_font.clone(),
-                                                            color: ink,
-                                                            line_height: Some(line_h),
-                                                            ..Default::default()
-                                                        },
+                                                let mut layouter = |ui: &egui::Ui,
+                                                                    buf: &dyn egui::TextBuffer,
+                                                                    wrap: f32| {
+                                                    let mut job =
+                                                        egui::text::LayoutJob::default();
+                                                    job.wrap.max_width = wrap;
+                                                    job.halign = align.halign();
+                                                    job.justify = align.justify();
+                                                    job.keep_trailing_whitespace = true;
+                                                    if !buf.as_str().is_empty() {
+                                                        job.append(
+                                                            buf.as_str(),
+                                                            0.0,
+                                                            egui::TextFormat {
+                                                                font_id: body_font.clone(),
+                                                                color: ink,
+                                                                line_height: Some(line_h),
+                                                                ..Default::default()
+                                                            },
+                                                        );
+                                                    }
+                                                    ui.fonts_mut(|f| f.layout_job(job))
+                                                };
+                                                let edit = egui::TextEdit::multiline(&mut text)
+                                                    .id(editor_id)
+                                                    .font(body_font.clone())
+                                                    .text_color(ink)
+                                                    .desired_width(f32::INFINITY)
+                                                    .desired_rows(20)
+                                                    .frame(egui::Frame::NONE)
+                                                    .margin(Margin::ZERO)
+                                                    .hint_text(
+                                                        RichText::new("Comece a escrever…")
+                                                            .font(body_font.clone())
+                                                            .color(ink.gamma_multiply(0.42)),
+                                                    )
+                                                    .layouter(&mut layouter);
+                                                // O cursor do egui usa a altura da linha inteira
+                                                // (incluindo a entrelinha); desenhamos um cursor
+                                                // próprio, proporcional ao tamanho da fonte.
+                                                let old_cursor = ui.visuals().text_cursor.stroke;
+                                                ui.visuals_mut().text_cursor.stroke = Stroke::NONE;
+                                                let mut out = edit.show(ui);
+                                                ui.visuals_mut().text_cursor.stroke = old_cursor;
+                                                let time = ui.input(|i| i.time);
+                                                if out.response.changed() {
+                                                    changed = true;
+                                                }
+                                                let current_sel = out.cursor_range.map(|r| {
+                                                    let rr = r.as_sorted_char_range();
+                                                    (rr.start.0, rr.end.0)
+                                                });
+                                                if out.response.changed()
+                                                    || current_sel != writer.selection
+                                                {
+                                                    writer.caret_epoch = time;
+                                                }
+                                                if let Some(sel) = current_sel {
+                                                    writer.selection = Some(sel);
+                                                }
+                                                if let Some((s, e)) = jump_to {
+                                                    writer.selection = Some((s, e));
+                                                    writer.caret_epoch = time;
+                                                    out.state.cursor.set_char_range(Some(
+                                                        egui::text::CCursorRange::two(
+                                                            egui::text::CCursor::new(s),
+                                                            egui::text::CCursor::new(e),
+                                                        ),
+                                                    ));
+                                                    out.state.clone().store(ui.ctx(), editor_id);
+                                                    out.response.request_focus();
+                                                    let origin = out.galley_pos
+                                                        - egui::vec2(out.galley.rect.left(), 0.0);
+                                                    let rect = out
+                                                        .galley
+                                                        .pos_from_cursor(egui::text::CCursor::new(e))
+                                                        .translate(origin.to_vec2());
+                                                    ui.scroll_to_rect(
+                                                        rect.expand(100.0),
+                                                        Some(Align::Center),
                                                     );
                                                 }
-                                                ui.fonts_mut(|f| f.layout_job(job))
-                                            };
-                                            let edit = egui::TextEdit::multiline(&mut text)
-                                                .id(editor_id)
-                                                .font(body_font.clone())
-                                                .text_color(ink)
-                                                .desired_width(f32::INFINITY)
-                                                .desired_rows(20)
-                                                .frame(egui::Frame::NONE)
-                                                .margin(Margin::ZERO)
-                                                .hint_text(
-                                                    RichText::new("Comece a escrever…")
-                                                        .font(body_font.clone())
-                                                        .color(ink.gamma_multiply(0.42)),
-                                                )
-                                                .layouter(&mut layouter);
-                                            let old_cursor = ui.visuals().text_cursor.stroke;
-                                            ui.visuals_mut().text_cursor.stroke.color = ink;
-                                            let mut out = edit.show(ui);
-                                            ui.visuals_mut().text_cursor.stroke = old_cursor;
-                                            if out.response.changed() {
-                                                changed = true;
-                                            }
-                                            if let Some(r) = out.cursor_range {
-                                                let rr = r.as_sorted_char_range();
-                                                writer.selection = Some((rr.start.0, rr.end.0));
-                                            }
-                                            if let Some((s, e)) = jump_to {
-                                                writer.selection = Some((s, e));
-                                                out.state.cursor.set_char_range(Some(
-                                                    egui::text::CCursorRange::two(
-                                                        egui::text::CCursor::new(s),
-                                                        egui::text::CCursor::new(e),
-                                                    ),
-                                                ));
-                                                out.state.clone().store(ui.ctx(), editor_id);
-                                                out.response.request_focus();
-                                                let rect = out
-                                                    .galley
-                                                    .pos_from_cursor(egui::text::CCursor::new(e))
-                                                    .translate(out.galley_pos.to_vec2());
-                                                ui.scroll_to_rect(rect.expand(100.0), Some(Align::Center));
-                                            }
-                                        });
-                                        ui.add_space(pad_x);
+                                                if out.response.has_focus() {
+                                                    if let Some(single) = out
+                                                        .cursor_range
+                                                        .and_then(|r| r.single())
+                                                    {
+                                                        let blink_on =
+                                                            ((time - writer.caret_epoch) % 1.06)
+                                                                < 0.53;
+                                                        if blink_on {
+                                                            let row = out
+                                                                .galley
+                                                                .pos_from_cursor(single);
+                                                            let origin = out.galley_pos
+                                                                - egui::vec2(
+                                                                    out.galley.rect.left(),
+                                                                    0.0,
+                                                                );
+                                                            let x = origin.x + row.center().x;
+                                                            let cy = origin.y + row.center().y;
+                                                            let h = (prefs.size * 1.12)
+                                                                .clamp(10.0, 72.0);
+                                                            let w = (prefs.size / 13.0)
+                                                                .clamp(1.0, 2.0);
+                                                            ui.painter().rect_filled(
+                                                                egui::Rect::from_min_max(
+                                                                    egui::pos2(
+                                                                        x,
+                                                                        cy - h / 2.0,
+                                                                    ),
+                                                                    egui::pos2(
+                                                                        x + w,
+                                                                        cy + h / 2.0,
+                                                                    ),
+                                                                ),
+                                                                0.5,
+                                                                ink,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+
+                                                if pages {
+                                                    ui.add_space(14.0);
+                                                    if prefs.page_numbers {
+                                                        ui.vertical_centered(|ui| {
+                                                            ui.label(
+                                                                RichText::new("1")
+                                                                    .font(writer::font_id(
+                                                                        &prefs.font,
+                                                                        11.0,
+                                                                    ))
+                                                                    .color(
+                                                                        ink.gamma_multiply(0.5),
+                                                                    ),
+                                                            );
+                                                        });
+                                                    }
+                                                    ui.add_space(pad_y.min(42.0));
+                                                } else {
+                                                    ui.add_space(bottom_pad);
+                                                }
+                                            },
+                                        );
                                     });
-                                    if pages {
-                                        ui.add_space(14.0);
-                                        if prefs.page_numbers {
-                                            ui.vertical_centered(|ui| {
-                                                ui.label(
-                                                    RichText::new("1")
-                                                        .font(writer::font_id(&prefs.font, 11.0))
-                                                        .color(ink.gamma_multiply(0.5)),
-                                                );
-                                            });
-                                        }
-                                        ui.add_space(pad_y.min(42.0));
-                                    } else {
-                                        ui.add_space(bottom_pad);
-                                    }
-                                });
-                                ui.add_space(left);
-                            });
+                                },
+                            );
                         });
                 },
             );
@@ -448,6 +530,7 @@ impl App {
                     |ui| {
                         ui.set_width(right_w);
                         ui.set_height(avail_h);
+                        ui.set_clip_rect(ui.max_rect());
                         let act = right_panel(
                             ui,
                             &mut writer,
@@ -1299,6 +1382,7 @@ fn right_panel(
 ) -> RightAction {
     let mut act = RightAction::default();
     let mut tab = writer.panel;
+    let panel_w = ui.available_width().max(180.0);
     ui.horizontal(|ui| {
         let items = [("", "Formato"), ("", "Outline"), ("", "Buscar")];
         let idx = match tab {
@@ -1319,16 +1403,33 @@ fn right_panel(
     kit::hairline(ui, p);
     ui.add_space(8.0);
     let h = (ui.available_height() - 4.0).max(80.0);
+    let tab_idx: u8 = match tab {
+        PanelTab::Format => 0,
+        PanelTab::Outline => 1,
+        PanelTab::Find => 2,
+    };
+    let inner_w = (panel_w - 14.0).max(160.0);
     egui::ScrollArea::vertical()
-        .id_salt("letter-writer-panel")
+        .id_salt(("letter-writer-panel", tab_idx))
         .auto_shrink([false, false])
+        .max_width(panel_w)
         .max_height(h)
-        .show(ui, |ui| match tab {
-            PanelTab::Format => format_panel(ui, writer, p, prefs_changed),
-            PanelTab::Outline => {
-                outline_panel(ui, writer, chapters, current, text, p, &mut act.select_chapter)
+        .show(ui, |ui| {
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+            match tab {
+                PanelTab::Format => format_panel(ui, writer, p, prefs_changed),
+                PanelTab::Outline => outline_panel(
+                    ui,
+                    writer,
+                    chapters,
+                    current,
+                    text,
+                    p,
+                    &mut act.select_chapter,
+                ),
+                PanelTab::Find => find_panel(ui, writer, text, p, &mut act),
             }
-            PanelTab::Find => find_panel(ui, writer, text, p, &mut act),
         });
     act
 }

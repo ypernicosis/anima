@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "anima"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anima-core",
  "dirs",
@@ -87,14 +87,14 @@ dependencies = [
 
 [[package]]
 name = "anima-clean"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "anima-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs",
  "serde",
