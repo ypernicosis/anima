@@ -19,9 +19,8 @@ jobs:
   macos:
     if: github.repository == 'ypernicosis/anima'
     # O pool arm64 do GitHub está saturado (jobs ficam 15 min na fila e são
-    # cancelados sem runner). O runner Intel aloca na hora; o bundle x64 roda
-    # no Apple Silicon via Rosetta e voltamos para macos-15 quando o pool
-    # arm64 normalizar.
+    # cancelados sem runner). O runner Intel aloca na hora e cross-compila o
+    # bundle nativo aarch64-apple-darwin para os Macs Apple Silicon.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +53,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         if: steps.ver.outputs.exists == 'false'
+        with:
+          targets: aarch64-apple-darwin
 
       # Cacheia as dependências dos três workspaces (anima, ateliet e techne).
       # O hash automático de Cargo.toml/Cargo.lock fica desligado porque todo
@@ -75,9 +76,13 @@ jobs:
         if: steps.ver.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          ANIMA_CARGO_TARGET: aarch64-apple-darwin
         run: |
           set -eu
           sh scripts/bundle-macos.sh --zip "dist/anima-${VERSION}.zip"
+          file dist/anima.app/Contents/MacOS/anima | grep -q arm64
+          file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
+          file dist/anima.app/Contents/MacOS/techne | grep -q arm64
 
       - name: assinar o manifesto da suíte
         if: steps.ver.outputs.exists == 'false'

@@ -54,30 +54,44 @@ if [ ! -f "$ATELIET_DIR/Cargo.toml" ] || [ ! -f "$TECHNE_DIR/Cargo.toml" ]; then
 fi
 
 TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
+TARGET_TRIPLE=${ANIMA_CARGO_TARGET:-}
+OUT_REL="release"
+if [ -n "$TARGET_TRIPLE" ]; then
+  # Cross-compilação (ex.: runner Intel gerando o app arm64 para Apple Silicon).
+  OUT_REL="$TARGET_TRIPLE/release"
+fi
 APP="$ROOT/dist/anima.app"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
 [ -n "$VERSION" ] || VERSION="0.1.0"
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
-  cargo build --release --locked -p anima
-  (cd "$ATELIET_DIR" && cargo build --release --locked)
-  (cd "$TECHNE_DIR" && cargo build --release --locked)
+  if [ -n "$TARGET_TRIPLE" ]; then
+    cargo build --release --locked --target "$TARGET_TRIPLE" -p anima
+    (cd "$ATELIET_DIR" && cargo build --release --locked --target "$TARGET_TRIPLE")
+    (cd "$TECHNE_DIR" && cargo build --release --locked --target "$TARGET_TRIPLE")
+  else
+    cargo build --release --locked -p anima
+    (cd "$ATELIET_DIR" && cargo build --release --locked)
+    (cd "$TECHNE_DIR" && cargo build --release --locked)
+  fi
 fi
 
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-  ATELIET_BIN="$CARGO_TARGET_DIR/release/ateliet"
-  TECHNE_BIN="$CARGO_TARGET_DIR/release/techne"
+  ANIMA_BIN="$CARGO_TARGET_DIR/$OUT_REL/anima"
+  ATELIET_BIN="$CARGO_TARGET_DIR/$OUT_REL/ateliet"
+  TECHNE_BIN="$CARGO_TARGET_DIR/$OUT_REL/techne"
 else
-  ATELIET_BIN="$ATELIET_DIR/target/release/ateliet"
-  TECHNE_BIN="$TECHNE_DIR/target/release/techne"
+  ANIMA_BIN="$TARGET_DIR/$OUT_REL/anima"
+  ATELIET_BIN="$ATELIET_DIR/target/$OUT_REL/ateliet"
+  TECHNE_BIN="$TECHNE_DIR/target/$OUT_REL/techne"
 fi
-for bin in "$TARGET_DIR/release/anima" "$ATELIET_BIN" "$TECHNE_BIN"; do
+for bin in "$ANIMA_BIN" "$ATELIET_BIN" "$TECHNE_BIN"; do
   test -x "$bin" || { echo "anima: não encontrei $bin" >&2; exit 1; }
 done
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$TARGET_DIR/release/anima" "$APP/Contents/MacOS/anima"
+cp "$ANIMA_BIN" "$APP/Contents/MacOS/anima"
 cp "$ATELIET_BIN" "$APP/Contents/MacOS/ateliet"
 cp "$TECHNE_BIN" "$APP/Contents/MacOS/techne"
 chmod +x "$APP/Contents/MacOS/anima" "$APP/Contents/MacOS/ateliet" "$APP/Contents/MacOS/techne"
