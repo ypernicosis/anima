@@ -46,6 +46,8 @@ mod shelf;
 mod soundtrack;
 mod style;
 mod world;
+mod writer;
+mod writer_ui;
 
 use crate::app::App;
 use crate::sc::BookStats;
@@ -231,6 +233,7 @@ pub struct Literature {
     pub workspace: Option<Workspace>,
     pub dialog: Option<Dialog>,
     pub shelf: shelf::ShelfState,
+    pub writer: writer::WriterState,
 }
 
 impl App {
@@ -239,51 +242,62 @@ impl App {
     pub(crate) fn literature_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
         let modal_open = letter_modal_open(st);
         let app_dialog = st.literature.dialog.is_some();
-        let act = header(self, st, ui, "letter studio", "livros, fanfics, roteiros");
-        if modal_open {
-            // Com um diálogo aberto, o cabeçalho não troca de estúdio nem de
-            // cofre por trás dele; o formulário termina primeiro.
-            st.switch_vault = false;
-            if st.kind != Kind::Literature {
-                st.kind = Kind::Literature;
-            }
-            let draw = |app: &mut App, st: &mut Studio, ui: &mut egui::Ui| {
-                if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
-                    app.workspace_ui(st, ui);
-                } else {
-                    app.shelf_ui(st, ui);
-                }
-            };
-            if app_dialog {
-                ui.add_enabled_ui(false, |ui| draw(self, st, ui));
-            } else {
-                draw(self, st, ui);
-            }
-            self.letter_dialogs(st, ui.ctx());
-            return true;
-        }
-        if act.back {
-            if self.letter_save_workspace(st) {
-                st.kind = Kind::Home;
-            }
-            return true;
-        }
-        if act.notes {
-            return !self.letter_save_workspace(st);
-        }
-        if st.switch_vault {
-            if !self.letter_save_workspace(st) {
+        let focus = st.kind == Kind::Literature
+            && st.literature.writer.focus
+            && st.literature.workspace.is_some()
+            && st.literature.manuscript.is_some();
+
+        if !focus {
+            let act = header(self, st, ui, "letter studio", "livros, fanfics, roteiros");
+            if modal_open {
+                // Com um diálogo aberto, o cabeçalho não troca de estúdio nem de
+                // cofre por trás dele; o formulário termina primeiro.
                 st.switch_vault = false;
+                if st.kind != Kind::Literature {
+                    st.kind = Kind::Literature;
+                }
+                let draw = |app: &mut App, st: &mut Studio, ui: &mut egui::Ui| {
+                    if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
+                        app.workspace_ui(st, ui);
+                    } else {
+                        app.shelf_ui(st, ui);
+                    }
+                };
+                if app_dialog || st.literature.writer.modal_open() {
+                    ui.add_enabled_ui(false, |ui| draw(self, st, ui));
+                } else {
+                    draw(self, st, ui);
+                }
+                self.letter_dialogs(st, ui.ctx());
+                if st.literature.writer.modal_open() {
+                    self.letter_writer_modal(st, ui.ctx());
+                }
+                return true;
+            }
+            if act.back {
+                if self.letter_save_workspace(st) {
+                    st.kind = Kind::Home;
+                }
+                return true;
+            }
+            if act.notes {
+                return !self.letter_save_workspace(st);
+            }
+            if st.switch_vault {
+                if !self.letter_save_workspace(st) {
+                    st.switch_vault = false;
+                }
+            }
+            if st.kind != Kind::Literature {
+                // the header's 1..5 keys switched the studio; persist before leaving
+                // and volta para o letter studio se a gravação falhar.
+                if !self.letter_save_workspace(st) {
+                    st.kind = Kind::Literature;
+                }
+                return true;
             }
         }
-        if st.kind != Kind::Literature {
-            // the header's 1..5 keys switched the studio; persist before leaving
-            // and volta para o letter studio se a gravação falhar.
-            if !self.letter_save_workspace(st) {
-                st.kind = Kind::Literature;
-            }
-            return true;
-        }
+
         let draw = |app: &mut App, st: &mut Studio, ui: &mut egui::Ui| {
             if st.literature.workspace.is_some() && st.literature.manuscript.is_some() {
                 app.workspace_ui(st, ui);
@@ -291,8 +305,15 @@ impl App {
                 app.shelf_ui(st, ui);
             }
         };
-        draw(self, st, ui);
+        if app_dialog || st.literature.writer.modal_open() {
+            ui.add_enabled_ui(false, |ui| draw(self, st, ui));
+        } else {
+            draw(self, st, ui);
+        }
         self.letter_dialogs(st, ui.ctx());
+        if st.literature.writer.modal_open() {
+            self.letter_writer_modal(st, ui.ctx());
+        }
         true
     }
 
@@ -433,6 +454,14 @@ impl App {
             edited: None,
         });
         st.literature.workspace = Some(Workspace::new(book, tool));
+        st.literature.writer.focus = false;
+        st.literature.writer.preview = None;
+        st.literature.writer.drafts_book = None;
+        st.literature.writer.find_at = 0;
+        st.literature.writer.jump = None;
+        st.literature.writer.jump_sel = None;
+        st.literature.writer.selection = None;
+        st.literature.writer.pending = None;
         self.letter_select(st, book);
     }
 
@@ -442,6 +471,9 @@ impl App {
         }
         st.literature.manuscript = None;
         st.literature.workspace = None;
+        st.literature.writer.focus = false;
+        st.literature.writer.preview = None;
+        st.literature.writer.drafts_book = None;
         if let Some(sc) = self.sc.as_mut() {
             sc.settings.save();
         }
@@ -670,6 +702,33 @@ impl App {
 
     fn workspace_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
         let p = self.palette;
+        if st.literature.writer.focus {
+            // Modo foco: sem cabeçalho do estúdio, sem trilha de ferramentas;
+            // só o texto (e uma linha mínima para sair com Esc).
+            let modal = letter_modal_open(st);
+            if !modal {
+                let save_hit = ui.input_mut(|i| {
+                    let cmd = i.modifiers.command || i.modifiers.ctrl;
+                    if cmd && i.key_pressed(egui::Key::S) {
+                        let _ = i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
+                            || i.consume_key(egui::Modifiers::CTRL, egui::Key::S);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if save_hit {
+                    let _ = self.letter_save_manuscript(st);
+                }
+                let esc = !ui.ctx().any_popup_open()
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                if esc {
+                    st.literature.writer.focus = false;
+                }
+            }
+            self.manuscript_ui(st, ui);
+            return;
+        }
         let Some(ws) = st.literature.workspace.as_ref() else {
             return;
         };
@@ -954,284 +1013,11 @@ impl App {
             m.dirty = false;
             m.edited = None;
         }
-    }
-
-    fn manuscript_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) {
-        let p = self.palette;
-        let due = st.literature.manuscript.as_ref().is_some_and(|m| {
-            m.dirty
-                && m.edited
-                    .map(|t| t.elapsed() >= std::time::Duration::from_millis(700))
-                    .unwrap_or(false)
-        });
-        if due {
-            self.letter_save_manuscript(st);
-        }
-        if st.literature.manuscript.as_ref().is_some_and(|m| m.dirty) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(300));
-        }
-
-        let Some((book, current)) = st
-            .literature
-            .manuscript
-            .as_ref()
-            .map(|m| (m.book.clone(), m.chapter.clone()))
-        else {
-            return;
-        };
-        let mut text = st
-            .literature
-            .manuscript
-            .as_ref()
-            .map(|m| m.text.clone())
-            .unwrap_or_default();
-        let chapters = match self.letter_chapters(&book) {
-            Some((_, chs)) => chs,
-            None => Vec::new(),
-        };
-        let show_index = st
-            .literature
-            .workspace
-            .as_ref()
-            .is_some_and(|w| w.show_index);
-        let cur_info = current
-            .as_ref()
-            .and_then(|p| chapters.iter().find(|c| &c.path == p))
-            .cloned();
-        let chap_title = cur_info
-            .as_ref()
-            .map(|c| {
-                if c.title.is_empty() {
-                    book::title_from_name(&c.path)
-                } else {
-                    c.title.clone()
-                }
-            })
-            .unwrap_or_else(|| "Sem capítulo".into());
-
-        let mut toggle_index = false;
-        let mut select: Option<String> = None;
-        let mut new_chapter = false;
-        let mut changed = false;
-
-        let chap_pos = current
-            .as_ref()
-            .and_then(|p| chapters.iter().position(|c| &c.path == p));
-        if !show_index {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if crate::kit::button(
-                    ui,
-                    Some(crate::icons::PANEL_LEFT),
-                    "capítulos",
-                    p,
-                )
-                .on_hover_text("Mostrar os capítulos")
-                .clicked()
-                {
-                    toggle_index = true;
-                }
-                if let Some(pos) = chap_pos {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "capítulo {} de {}",
-                                pos + 1,
-                                chapters.len()
-                            ))
-                            .size(11.0)
-                            .color(p.faint),
-                        );
-                    });
-                }
-            });
-            ui.add_space(8.0);
-        }
-
-        let avail_h = ui.available_height().max(140.0);
-        ui.horizontal_top(|ui| {
-            if show_index {
-                let side_w = 228.0f32.min((ui.available_width() * 0.34).max(160.0));
-                ui.allocate_ui_with_layout(
-                    egui::vec2(side_w, avail_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(side_w);
-                        ui.set_height(avail_h);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            crate::kit::eyebrow(ui, "capítulos", p);
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if crate::kit::icon_button_sized(
-                                        ui,
-                                        crate::icons::PANEL_LEFT,
-                                        "Esconder capítulos",
-                                        false,
-                                        p,
-                                        28.0,
-                                        13.0,
-                                    )
-                                    .clicked()
-                                    {
-                                        toggle_index = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.add_space(4.0);
-                        let scroll_h = (ui.available_height() - 36.0).max(60.0);
-                        egui::ScrollArea::vertical()
-                            .id_salt("letter-chapters")
-                            .auto_shrink([false, false])
-                            .max_height(scroll_h)
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                for c in &chapters {
-                                    let is = current.as_deref() == Some(c.path.as_str());
-                                    let name = if c.title.is_empty() {
-                                        book::title_from_name(&c.path)
-                                    } else {
-                                        c.title.clone()
-                                    };
-                                    let label = format!(
-                                        "{}{}{}",
-                                        if c.numbered { "" } else { "· " },
-                                        name,
-                                        if c.part.is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!("  ·  {}", c.part)
-                                        }
-                                    );
-                                    let mut row = crate::kit::Row::new(&label)
-                                        .icon(crate::icons::FILE_TEXT)
-                                        .selected(is);
-                                    row.height = 32.0;
-                                    if row.show(ui, p).clicked() {
-                                        select = Some(c.path.clone());
-                                    }
-                                }
-                            });
-                        ui.add_space(4.0);
-                        if crate::kit::quiet(ui, Some(crate::icons::PLUS), "capítulo", p).clicked()
-                        {
-                            new_chapter = true;
-                        }
-                    },
-                );
-                let r = ui.available_rect_before_wrap();
-                ui.painter().vline(
-                    r.left() - 8.0,
-                    r.y_range(),
-                    egui::Stroke::new(1.0_f32, p.border),
-                );
-                ui.add_space(18.0);
-            }
-
-            let editor_w = ui.available_width().max(200.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(editor_w, avail_h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_height(avail_h);
-                    if current.is_none() {
-                        style::empty_state(
-                            ui,
-                            crate::icons::FEATHER,
-                            "Nenhum capítulo ainda",
-                            "Crie o primeiro capítulo para começar a escrever.",
-                            p,
-                            |ui| {
-                                if crate::kit::primary_icon(ui, crate::icons::PLUS, "Criar capítulo", p)
-                                    .clicked()
-                                {
-                                    new_chapter = true;
-                                }
-                            },
-                        );
-                        return;
-                    }
-                    let body_h = ui.available_height().max(80.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("letter-editor")
-                        .auto_shrink([false, false])
-                        .max_height(body_h)
-                        .show(ui, |ui| {
-                            let avail_w = ui.available_width();
-                            let w = avail_w.min(640.0);
-                            let pad = ((avail_w - w) / 2.0).max(0.0);
-                            ui.add_space(8.0);
-                            ui.horizontal_top(|ui| {
-                                ui.add_space(pad);
-                                ui.vertical(|ui| {
-                                    ui.set_width(w);
-                                    if let Some(c) = &cur_info {
-                                        if !c.part.is_empty() {
-                                            crate::kit::eyebrow(ui, &c.part, p);
-                                            ui.add_space(4.0);
-                                        }
-                                    }
-                                    ui.label(
-                                        egui::RichText::new(&chap_title)
-                                            .font(crate::kit::serif(27.0))
-                                            .color(p.text),
-                                    );
-                                    ui.add_space(8.0);
-                                    let (rule, _) = ui.allocate_exact_size(
-                                        egui::vec2(36.0, 2.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().rect_filled(rule, 1.0, p.accent_strong);
-                                    ui.add_space(16.0);
-                                    let resp = ui.add(
-                                        egui::TextEdit::multiline(&mut text)
-                                            .font(crate::kit::serif(18.0))
-                                            .text_color(p.text)
-                                            .desired_width(w)
-                                            .desired_rows(24)
-                                            .frame(egui::Frame::NONE)
-                                            .hint_text(
-                                                egui::RichText::new("Comece a escrever…")
-                                                    .font(crate::kit::serif(18.0))
-                                                    .color(p.faint),
-                                            ),
-                                    );
-                                    if resp.changed() {
-                                        changed = true;
-                                    }
-                                    ui.add_space(64.0);
-                                });
-                            });
-                        });
-                },
-            );
-        });
-
-        if changed {
-            let words = count_words(&text);
-            if let Some(m) = st.literature.manuscript.as_mut() {
-                m.text = text;
-                m.dirty = true;
-                m.words = words;
-                m.edited = Some(std::time::Instant::now());
-            }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(300));
-        }
-        if toggle_index {
-            if let Some(ws) = st.literature.workspace.as_mut() {
-                ws.show_index = !ws.show_index;
-            }
-        }
-        if let Some(path) = select {
-            self.letter_select_chapter(st, path);
-        }
-        if new_chapter {
-            st.literature.dialog = Some(Dialog::NewChapter(NewChapterForm::new(&book)));
-        }
+        st.literature.writer.find_at = 0;
+        st.literature.writer.jump = None;
+        st.literature.writer.jump_sel = None;
+        st.literature.writer.selection = None;
+        st.literature.writer.pending = None;
     }
 
     // ── native dialogs ───────────────────────────────────────────────────────
@@ -1494,6 +1280,7 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String, p: crate::theme::Pa
 /// o cabeçalho intacto ao salvar.
 fn letter_modal_open(st: &Studio) -> bool {
     st.literature.dialog.is_some()
+        || st.literature.writer.modal_open()
         || st
             .literature
             .workspace
@@ -1755,5 +1542,90 @@ mod nao_fecha {
             );
         }
         assert!(Path::new(".").exists());
+    }
+
+    #[test]
+    fn escrita_aplica_formatacao_em_paginas_e_modo_foco_sem_quebrar() {
+        use super::writer::{FormatAction, PageMode};
+        let mut b = bench();
+        let book = b.book.clone();
+        b.app
+            .letter_open_book(&mut b.st, &book, BookTool::Manuscript, false);
+        frame(&mut b);
+        // Páginas com A4 e painel de formato desenhando.
+        {
+            let w = &mut b.st.literature.writer;
+            w.prefs.page_mode = PageMode::Pages;
+            w.prefs.page_size = "A4".into();
+            w.prefs.landscape = true;
+            w.prefs.margins = "wide".into();
+            w.panel = super::writer::PanelTab::Format;
+        }
+        frame(&mut b);
+        frame(&mut b);
+        b.st.literature.manuscript.as_mut().unwrap().text =
+            "O céu estava claro.\n".into();
+        {
+            let w = &mut b.st.literature.writer;
+            w.selection = Some((2, 5)); // "céu"
+            w.pending = Some(FormatAction::Bold);
+        }
+        frame(&mut b);
+        let m = b.st.literature.manuscript.as_ref().unwrap();
+        assert_eq!(m.text, "O **céu** estava claro.\n");
+        assert!(m.dirty);
+        b.app.letter_save_manuscript(&mut b.st);
+        let chapter = b.st.literature.manuscript.as_ref().unwrap().chapter.clone().unwrap();
+        let raw = std::fs::read_to_string(b.root.join(&chapter)).unwrap();
+        assert!(raw.starts_with("---\nscriptorium: capitulo"));
+        assert!(raw.contains("O **céu** estava claro."));
+        // Modo foco continua desenhando sem abrir abas nem perder o texto.
+        b.st.literature.writer.focus = true;
+        frame(&mut b);
+        frame(&mut b);
+        assert_eq!(b.st.kind, Kind::Literature);
+        assert!(b.app.tabs.is_empty());
+        assert!(b.st.literature.manuscript.is_some());
+        assert!(b.st.literature.writer.focus);
+    }
+
+    #[test]
+    fn restaurar_rascunho_traz_o_snapshot_sem_apagar_capitulos_novos() {
+        use super::writer::{Draft, DraftChapter};
+        let mut b = bench();
+        let book = b.book.clone();
+        b.app
+            .letter_open_book(&mut b.st, &book, BookTool::Manuscript, false);
+        frame(&mut b);
+        let ch0 = b.st.literature.manuscript.as_ref().unwrap().chapter.clone().unwrap();
+        let original = std::fs::read_to_string(b.root.join(&ch0)).unwrap();
+        let (head, _) = split_body(&original);
+        let new_ch = b
+            .app
+            .letter_create_chapter(&book, "A queda", "", "capitulo")
+            .unwrap();
+        let draft = Draft {
+            id: "teste".into(),
+            name: "Versão azul".into(),
+            book: book.clone(),
+            created_at: 0,
+            chapters: vec![DraftChapter {
+                path: ch0.clone(),
+                title: "O céu".into(),
+                head: head.clone(),
+                body: "Texto restaurado pelo rascunho.\n".into(),
+            }],
+        };
+        b.app.letter_restore_draft(&mut b.st, &draft).unwrap();
+        let raw = std::fs::read_to_string(b.root.join(&ch0)).unwrap();
+        assert_eq!(raw, format!("{head}Texto restaurado pelo rascunho.\n"));
+        assert!(raw.starts_with("---\nscriptorium: capitulo"));
+        assert!(b.root.join(&new_ch).is_file(), "capítulo novo não pode sumir");
+        let m = b.st.literature.manuscript.as_ref().unwrap();
+        assert_eq!(m.text, "Texto restaurado pelo rascunho.\n");
+        assert!(!m.dirty);
+        assert_eq!(m.words, 4);
+        frame(&mut b);
+        frame(&mut b);
     }
 }

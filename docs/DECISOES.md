@@ -138,3 +138,22 @@ versão nova do `Cargo.toml` enviada à `main` (secret `ANIMA_UPDATE_KEY`). A co
 backup `config.json.v1.bak`) e guarda `last_file`/`recent_files` por modo e
 vault — o cartão do modo mostra `continuar: <arquivo>` e
 `--file`/`--continue` passam o arquivo como argumento posicional do modo.
+
+## d15 — escrita do letter studio com rascunhos fora do livro
+
+**fato.** o editor do letter studio ganhou preferências de texto/página,
+outline, busca/substituição e rascunhos nomeados (snapshots do livro) no
+espírito do Ellipsus, mas o livro continua sendo uma pasta de capítulos
+Markdown no cofre que outras ferramentas (Scriptorium, exportação,
+diagramação) leem diretamente.
+
+**consequência.** as preferências ficam em
+`.anima/techne/letter-writer.json` e os rascunhos em
+`.anima/techne/letter-drafts/<hash-do-livro>/<id>.json`, nunca dentro da
+pasta do livro. Restaurar um rascunho regrava apenas os capítulos presentes
+no snapshot (com o frontmatter original) e não apaga capítulos novos; a
+formatação age sobre a seleção do `TextEdit` e grava Markdown no corpo, sem
+mexer no frontmatter. O modo foco oculta o cabeçalho do estúdio, a trilha de
+ferramentas e os painéis, deixando o texto com uma linha mínima de saída
+(`Esc`). A barra flutuante pode ser ocultada no painel de formatação ou pelo
+próprio botão da barra.
