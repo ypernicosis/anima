@@ -185,3 +185,20 @@ nativos, frontmatter e rename preservando o texto). A escrita virou crates
 internos do workspace `techne`: `techne_gui` (tema/fontes/ícones/kit/config/
 vault), `techne_writer` (escrita, outline, busca, rascunhos) e `techne_dev`
 (IDE, EDA, engine), com o binário só fazendo a cola de `App`/`Studio`.
+
+## d17 — polimento do Elenco após a primeira rodada
+
+**fato.** a primeira versão do Elenco novo ainda tinha o item selecionado
+escondido pelo scroll persistido da lista (o primeiro item aparecia cortado),
+espaçamentos internos herdados zerados grudavam contagens nos títulos
+("SEÇÕES5"), alguns campos estouravam alguns pixels à direita (Retrato, nova
+lista e nova seção) e as seções livres abriam sempre com quatro linhas, mesmo
+vazias ou com o bloco de query cortado.
+
+**consequência.** a lista usa um id novo, rola o item selecionado para dentro
+da vista (`scroll_to_me(None)`) quando a seleção muda e volta ao topo ao
+buscar; as colunas restauram o espaçamento horizontal padrão; os campos com
+botão descontam o botão e o espaçamento da largura; o swatch de cor vazio fica
+neutro em vez de parecer preenchido; as seções abrem com `linhas.clamp(3, 10)`
+(mostrando o bloco de query inteiro até 10 linhas); e a linha de dicas ganhou
+separadores e teclas destacadas.

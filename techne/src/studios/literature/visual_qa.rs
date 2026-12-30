@@ -303,6 +303,7 @@ fn telas_do_letter_studio() {
         .to_string();
     b.app.letter_cast_select(&mut b.st, &cassio);
     renderer.shot("elenco", &mut b, size);
+    renderer.shot("elenco-alto", &mut b, [1280.0, 1400.0]);
 
     // Enredo completo na Grade.
     b.app.letter_switch_tool(&mut b.st, BookTool::Plot);

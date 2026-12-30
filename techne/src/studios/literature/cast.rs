@@ -43,6 +43,7 @@ pub struct CastState {
     model: Option<SheetEdit>,
     model_open: bool,
     confirm_apply: bool,
+    reveal_selected: bool,
 }
 
 impl Default for CastState {
@@ -60,6 +61,7 @@ impl Default for CastState {
             model: None,
             model_open: false,
             confirm_apply: false,
+            reveal_selected: true,
         }
     }
 }
@@ -108,6 +110,7 @@ impl App {
             .to_string();
         if let Some(ws) = st.literature.workspace.as_mut() {
             ws.cast.selected = Some(path.to_string());
+            ws.cast.reveal_selected = true;
             ws.cast.sheet = Some(SheetEdit {
                 path: path.to_string(),
                 name,
@@ -588,6 +591,7 @@ impl App {
                 new_section,
                 new_list,
                 confirm_apply: confirm_state,
+                reveal_selected,
                 ..
             } = &mut workspace.cast;
             *confirm_state = confirm_apply;
@@ -768,6 +772,7 @@ impl App {
                         |ui| {
                             ui.set_width(side_w);
                             ui.set_min_height(avail_h);
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             ui.horizontal(|ui| {
                                 let _ = kit::eyebrow(ui, "personagens", p);
                                 ui.with_layout(
@@ -782,14 +787,18 @@ impl App {
                                 );
                             });
                             ui.add_space(2.0);
-                            let _ = kit::search_field(ui, query, "Buscar personagem", p);
+                            let search = kit::search_field(ui, query, "Buscar personagem", p);
+                            let reset_scroll = search.changed();
                             ui.add_space(8.0);
                             let list_h = (avail_h - 62.0).max(80.0);
-                            egui::ScrollArea::vertical()
-                                .id_salt("letter-cast-list")
+                            let mut list = egui::ScrollArea::vertical()
+                                .id_salt("letter-cast-list-v2")
                                 .auto_shrink([false, false])
-                                .max_height(list_h)
-                                .show(ui, |ui| {
+                                .max_height(list_h);
+                            if reset_scroll {
+                                list = list.vertical_scroll_offset(0.0);
+                            }
+                            list.show(ui, |ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     if rows.is_empty() {
                                         ui.add_space(16.0);
@@ -823,6 +832,10 @@ impl App {
                                             vec2(ui.available_width(), 46.0),
                                             Sense::click(),
                                         );
+                                        if selected && *reveal_selected {
+                                            resp.scroll_to_me(None);
+                                            *reveal_selected = false;
+                                        }
                                         {
                                             let painter = ui.painter_at(rect);
                                             if selected {
@@ -940,6 +953,7 @@ impl App {
                         |ui| {
                             ui.set_width(detail_w);
                             ui.set_min_height(avail_h);
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             let detail_top = ui.cursor().top();
                             if let Some(edit) = sheet.as_mut() {
                                 let source = edit.path.clone();
@@ -1205,8 +1219,8 @@ impl App {
                                         style::hints(
                                             ui,
                                             &[
-                                                ("clique", "relação para anotar"),
-                                                ("esc", "estante"),
+                                                ("clique", "numa relação para anotar"),
+                                                ("esc", "volta à estante"),
                                             ],
                                             p,
                                         );
@@ -1552,7 +1566,7 @@ fn color_field_ui(ui: &mut egui::Ui, sheet: &mut Sheet, salt: &str, p: Palette) 
         let current = style::hex_color(&hex);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let mut c = current.unwrap_or(p.accent_strong);
+            let mut c = current.unwrap_or(p.bg_active);
             let picker = ui
                 .allocate_ui_with_layout(
                     vec2(26.0, 30.0),
@@ -1613,7 +1627,7 @@ fn portrait_field_ui(
                 caches,
             );
             let has_link = !link.trim().is_empty();
-            let reserve = if has_link { 34.0 } else { 0.0 };
+            let reserve = if has_link { 36.0 } else { 0.0 };
             let w = (ui.available_width() - reserve).max(80.0);
             let r = ui
                 .allocate_ui_with_layout(
@@ -1847,7 +1861,7 @@ fn relations_section(
     ui.push_id(("cast-new-list", salt), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let w = (ui.available_width() - 30.0).max(80.0);
+            let w = (ui.available_width() - 36.0).max(80.0);
             let r = ui
                 .allocate_ui_with_layout(
                     vec2(w, 30.0),
@@ -2042,7 +2056,7 @@ fn relation_card(
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let w = (ui.available_width() - 30.0).max(70.0);
+                    let w = (ui.available_width() - 36.0).max(70.0);
                     let r = ui
                         .allocate_ui_with_layout(
                             vec2(w, 30.0),
@@ -2139,7 +2153,8 @@ fn sections_section(
                         );
                     });
                     ui.add_space(6.0);
-                    let r = multiline_field(ui, body, 4, p);
+                    let rows = body.lines().count().clamp(3, 10);
+                    let r = multiline_field(ui, body, rows, p);
                     if r.changed() {
                         changed = true;
                     }
@@ -2149,7 +2164,7 @@ fn sections_section(
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let w = (ui.available_width() - 30.0).max(80.0);
+        let w = (ui.available_width() - 36.0).max(80.0);
         let r = ui
             .allocate_ui_with_layout(
                 vec2(w, 30.0),

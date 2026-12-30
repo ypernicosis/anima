@@ -189,16 +189,39 @@ pub(super) fn avatar(ui: &mut Ui, name: &str, color: Option<Color32>, side: f32,
 
 /// A compact icon + label keycap hint line (bottom of a tool).
 pub(super) fn hints(ui: &mut Ui, items: &[(&str, &str)], p: Palette) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        for (key, label) in items {
-            ui.label(
-                RichText::new(format!("{key} {label}"))
-                    .font(egui::FontId::monospace(10.0))
-                    .color(p.faint),
+    let mut job = egui::text::LayoutJob::default();
+    for (i, (key, label)) in items.iter().enumerate() {
+        if i > 0 {
+            job.append(
+                "   ·   ",
+                0.0,
+                egui::TextFormat {
+                    font_id: egui::FontId::proportional(10.5),
+                    color: p.faint,
+                    ..Default::default()
+                },
             );
         }
-    });
+        job.append(
+            key,
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::monospace(10.0),
+                color: p.muted,
+                ..Default::default()
+            },
+        );
+        job.append(
+            &format!(" {label}"),
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(10.5),
+                color: p.faint,
+                ..Default::default()
+            },
+        );
+    }
+    ui.add(egui::Label::new(job).wrap());
 }
 
 /// A dashed empty-state box with one phrase and one optional action. The
