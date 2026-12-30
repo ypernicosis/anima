@@ -12,23 +12,23 @@
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 use std::sync::Arc;
 
-const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
-const INTER_ITALIC: &[u8] = include_bytes!("../assets/fonts/Inter-Italic.ttf");
-const LUCIDE: &[u8] = include_bytes!("../assets/fonts/Lucide.ttf");
-pub const CORMORANT: &[u8] = include_bytes!("../assets/fonts/CormorantGaramond-Medium.ttf");
-pub const CORMORANT_ITALIC: &[u8] = include_bytes!("../assets/fonts/CormorantGaramond-MediumItalic.ttf");
-pub const CORMORANT_BOLD: &[u8] = include_bytes!("../assets/fonts/CormorantGaramond-Bold.ttf");
-pub const GARAMOND: &[u8] = include_bytes!("../assets/fonts/EBGaramond-Medium.ttf");
-pub const GARAMOND_ITALIC: &[u8] = include_bytes!("../assets/fonts/EBGaramond-MediumItalic.ttf");
-pub const GARAMOND_BOLD: &[u8] = include_bytes!("../assets/fonts/EBGaramond-Bold.ttf");
+const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const INTER_ITALIC: &[u8] = include_bytes!("../../assets/fonts/Inter-Italic.ttf");
+const LUCIDE: &[u8] = include_bytes!("../../assets/fonts/Lucide.ttf");
+pub const CORMORANT: &[u8] = include_bytes!("../../assets/fonts/CormorantGaramond-Medium.ttf");
+pub const CORMORANT_ITALIC: &[u8] = include_bytes!("../../assets/fonts/CormorantGaramond-MediumItalic.ttf");
+pub const CORMORANT_BOLD: &[u8] = include_bytes!("../../assets/fonts/CormorantGaramond-Bold.ttf");
+pub const GARAMOND: &[u8] = include_bytes!("../../assets/fonts/EBGaramond-Medium.ttf");
+pub const GARAMOND_ITALIC: &[u8] = include_bytes!("../../assets/fonts/EBGaramond-MediumItalic.ttf");
+pub const GARAMOND_BOLD: &[u8] = include_bytes!("../../assets/fonts/EBGaramond-Bold.ttf");
 /// A handwriting face (Caveat), for the Journal's comments meant to look written.
-pub const HAND: &[u8] = include_bytes!("../assets/fonts/Caveat-Regular.ttf");
-pub const GARAMOND_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/EBGaramond-BoldItalic.ttf");
+pub const HAND: &[u8] = include_bytes!("../../assets/fonts/Caveat-Regular.ttf");
+pub const GARAMOND_BOLD_ITALIC: &[u8] = include_bytes!("../../assets/fonts/EBGaramond-BoldItalic.ttf");
 /// More hands for the Journal: a print hand and a typewriter.
-pub const KALAM: &[u8] = include_bytes!("../assets/fonts/Kalam-Regular.ttf");
-pub const TYPEWRITER: &[u8] = include_bytes!("../assets/fonts/SpecialElite-Regular.ttf");
+pub const KALAM: &[u8] = include_bytes!("../../assets/fonts/Kalam-Regular.ttf");
+pub const TYPEWRITER: &[u8] = include_bytes!("../../assets/fonts/SpecialElite-Regular.ttf");
 
 /// The Journal's fonts: key (as written in the page), name shown, and the
 /// size of the type against the ruling (faces differ in how big they look).
@@ -50,20 +50,20 @@ pub const JOURNAL_FONTS: &[(&str, &str, f32)] = &[
 /// The faces of the ready-made book styles (Diagramação), for typesetting
 /// and for the Journal.
 const BOOK_SERIFS: [&[u8]; 14] = [
-    include_bytes!("../assets/fonts/Lora-Regular.ttf"),
-    include_bytes!("../assets/fonts/Lora-Italic.ttf"),
-    include_bytes!("../assets/fonts/Lora-Bold.ttf"),
-    include_bytes!("../assets/fonts/CrimsonText-Regular.ttf"),
-    include_bytes!("../assets/fonts/CrimsonText-Italic.ttf"),
-    include_bytes!("../assets/fonts/CrimsonText-Bold.ttf"),
-    include_bytes!("../assets/fonts/Cinzel-Regular.ttf"),
-    include_bytes!("../assets/fonts/Cinzel-Bold.ttf"),
-    include_bytes!("../assets/fonts/CinzelDecorative-Regular.ttf"),
-    include_bytes!("../assets/fonts/PlayfairDisplay-Regular.ttf"),
-    include_bytes!("../assets/fonts/PlayfairDisplay-Italic.ttf"),
-    include_bytes!("../assets/fonts/LibreBaskerville-Regular.ttf"),
-    include_bytes!("../assets/fonts/LibreBaskerville-Italic.ttf"),
-    include_bytes!("../assets/fonts/LibreBaskerville-Bold.ttf"),
+    include_bytes!("../../assets/fonts/Lora-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Lora-Italic.ttf"),
+    include_bytes!("../../assets/fonts/Lora-Bold.ttf"),
+    include_bytes!("../../assets/fonts/CrimsonText-Regular.ttf"),
+    include_bytes!("../../assets/fonts/CrimsonText-Italic.ttf"),
+    include_bytes!("../../assets/fonts/CrimsonText-Bold.ttf"),
+    include_bytes!("../../assets/fonts/Cinzel-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Cinzel-Bold.ttf"),
+    include_bytes!("../../assets/fonts/CinzelDecorative-Regular.ttf"),
+    include_bytes!("../../assets/fonts/PlayfairDisplay-Regular.ttf"),
+    include_bytes!("../../assets/fonts/PlayfairDisplay-Italic.ttf"),
+    include_bytes!("../../assets/fonts/LibreBaskerville-Regular.ttf"),
+    include_bytes!("../../assets/fonts/LibreBaskerville-Italic.ttf"),
+    include_bytes!("../../assets/fonts/LibreBaskerville-Bold.ttf"),
 ];
 
 /// The fonts for typesetting books: the bundled serifs and the system's

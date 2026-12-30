@@ -5,7 +5,7 @@
 //! knows how to turn a hit into a char range in the buffer so the editor can
 //! jump to the file and the line.
 
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
 
@@ -259,23 +259,23 @@ impl SearchPanel {
     pub fn ui(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<Hit> {
         let mut chosen: Option<Hit> = None;
         ui.horizontal(|ui| {
-            crate::studios::chrome::panel_head(
+            techne_gui::chrome::panel_head(
                 ui,
-                Some(crate::icons::SEARCH),
+                Some(techne_gui::icons::SEARCH),
                 "busca no projeto",
                 p,
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::kit::quiet(ui, None, "arquivos", p).clicked() {
+                if techne_gui::kit::quiet(ui, None, "arquivos", p).clicked() {
                     self.open = false;
                 }
             });
         });
-        let r = crate::kit::search_field(ui, &mut self.query, "buscar em todos os arquivos", p);
+        let r = techne_gui::kit::search_field(ui, &mut self.query, "buscar em todos os arquivos", p);
         self.refresh_if_needed(root);
         ui.horizontal(|ui| {
             let mut cs = self.case_sensitive;
-            if crate::kit::chip(ui, None, "Aa", cs, p).clicked() {
+            if techne_gui::kit::chip(ui, None, "Aa", cs, p).clicked() {
                 cs = !cs;
             }
             if cs != self.case_sensitive {
@@ -310,7 +310,7 @@ impl SearchPanel {
             }
         }
         ui.add_space(2.0);
-        crate::kit::hairline(ui, p);
+        techne_gui::kit::hairline(ui, p);
         egui::ScrollArea::vertical()
             .id_salt("dev-code-search-results")
             .auto_shrink([false, false])
@@ -328,7 +328,7 @@ impl SearchPanel {
                 }
                 for (i, hit) in self.hits.iter().take(200).enumerate() {
                     let title = format!("{}:{}", hit.file, hit.line);
-                    let row = crate::kit::Row::new(&title)
+                    let row = techne_gui::kit::Row::new(&title)
                         .selected(i == self.selected)
                         .show(ui, p);
                     if row.clicked() {

@@ -6,7 +6,7 @@
 //! parar. Nothing here needs a pty; the commands are the ones a dev studio
 //! runs (`cargo test`, `godot --headless`, `ls`…).
 
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, RichText};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -293,12 +293,12 @@ impl Terminal {
     pub fn ui(&mut self, ui: &mut egui::Ui, dir: &Path, p: Palette) {
         let _ = self.poll();
         ui.add_space(4.0);
-        crate::kit::hairline(ui, p);
+        techne_gui::kit::hairline(ui, p);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(
                 RichText::new("terminal")
-                    .font(crate::kit::medium(10.5))
+                    .font(techne_gui::kit::medium(10.5))
                     .color(p.text),
             );
             let base = dir
@@ -315,14 +315,14 @@ impl Terminal {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.is_running() {
-                    if crate::kit::quiet(ui, Some(crate::icons::SQUARE), "parar", p).clicked() {
+                    if techne_gui::kit::quiet(ui, Some(techne_gui::icons::SQUARE), "parar", p).clicked() {
                         self.stop();
                     }
                 }
-                if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "limpar", p).clicked() {
+                if techne_gui::kit::quiet(ui, Some(techne_gui::icons::TRASH_2), "limpar", p).clicked() {
                     self.clear();
                 }
-                if crate::kit::quiet(ui, None, "fechar", p).clicked() {
+                if techne_gui::kit::quiet(ui, None, "fechar", p).clicked() {
                     self.open = false;
                 }
             });

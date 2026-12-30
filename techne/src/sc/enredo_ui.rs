@@ -230,6 +230,32 @@ impl EnredoView {
         self.last_edit = Some(Instant::now());
     }
 
+    pub fn book(&self) -> &str {
+        &self.book
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// The save failed (or the book switched): wait one more debounce window
+    /// before trying again, instead of hammering the disk every frame.
+    pub fn defer_save(&mut self) {
+        self.last_edit = Some(Instant::now());
+    }
+
+    /// True when Escape belongs to an open Enredo overlay (drawer, dialog or
+    /// board editor) instead of leaving the studio.
+    pub fn wants_escape(&self) -> bool {
+        self.sel.is_some()
+            || self.new_trama.is_some()
+            || self.era.is_some()
+            || self.arc_pick
+            || self.st_dialog.is_some()
+            || self.st_editor.is_some()
+            || self.board_state.has_dialog()
+    }
+
     fn file_mtime(root: &Path, b: &Book) -> Option<SystemTime> {
         std::fs::metadata(root.join(en::path(b))).and_then(|m| m.modified()).ok()
     }
@@ -319,6 +345,8 @@ impl EnredoView {
         if self.dirty && self.last_edit.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) {
             if let Some(path) = self.save(&root, &ix, &author) {
                 acts.push(Action::Saved(path));
+            } else {
+                self.defer_save();
             }
         }
         if self.dirty {
@@ -352,8 +380,8 @@ impl EnredoView {
             ui.painter().vline(rr.left(), rr.y_range(), Stroke::new(1.0_f32, p.border));
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| match self.mode {
-            Mode::Mural => self.board(ui, p, cx, &b, "mural", &chars, &mut acts),
-            Mode::Relacoes => self.board(ui, p, cx, &b, "relacoes", &chars, &mut acts),
+            Mode::Mural => self.board(ui, p, cx, &b, "mural", &chars, &ix, &mut acts),
+            Mode::Relacoes => self.board(ui, p, cx, &b, "relacoes", &chars, &ix, &mut acts),
             Mode::Grade if saga_on => self.grade_saga(ui, p, &srcs),
             Mode::Grade => self.grade(ui, p, &b, &cols, &chars, &mut acts),
             Mode::Escaleta => self.escaleta(ui, p, &b, &cols, &chars, &root, &ix, &mut acts),
@@ -372,29 +400,39 @@ impl EnredoView {
         // something of another book of the series was clicked: open its Enredo
         if let Some((path, sel)) = self.pending_book.take() {
             if path != self.book {
-                if let Some(saved) = self.save(&root, &ix, &author) {
-                    acts.push(Action::Saved(saved));
+                let saved = if self.dirty { self.save(&root, &ix, &author) } else { None };
+                if self.dirty {
+                    // the save failed: keep the current book and its edits, retry later
+                    self.defer_save();
+                    self.pending_book = Some((path, sel));
+                } else {
+                    if let Some(saved) = saved {
+                        acts.push(Action::Saved(saved));
+                    }
+                    self.book = path;
+                    self.loaded = false;
+                    self.saga = false;
+                    self.apps.clear();
+                    self.arco = None;
+                    self.sel = sel;
+                    self.confirm = None;
                 }
-                self.book = path;
-                self.loaded = false;
-                self.dirty = false;
-                self.saga = false;
-                self.apps.clear();
-                self.arco = None;
+            } else {
+                self.sel = sel;
+                self.confirm = None;
             }
-            self.sel = sel;
-            self.confirm = None;
         }
         acts
     }
 
     fn keys(&mut self, ui: &egui::Ui) {
-        if ui.ctx().memory(|m| m.focused().is_some()) || ui.ctx().any_popup_open() || self.new_trama.is_some() || self.era.is_some() || self.arc_pick || self.st_dialog.is_some() || self.st_editor.is_some() {
+        if ui.ctx().memory(|m| m.focused().is_some()) || ui.ctx().any_popup_open() || self.new_trama.is_some() || self.era.is_some() || self.arc_pick || self.st_dialog.is_some() || self.st_editor.is_some() || self.board_state.has_dialog() {
             return;
         }
         let (esc, n, num) = ui.input(|i| {
-            let num = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7].iter().position(|k| i.key_pressed(*k) && !i.modifiers.command);
-            (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::N) && !i.modifiers.command && !i.modifiers.ctrl, num)
+            let plain = !i.modifiers.command && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.mac_cmd;
+            let num = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7].iter().position(|k| i.key_pressed(*k) && plain);
+            (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::N) && plain, num)
         });
         if esc {
             self.sel = None;
@@ -1094,5 +1132,40 @@ impl EnredoView {
         } else if close {
             self.new_trama = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modos_e_estado_publico_do_enredo_legado_continuam_completos() {
+        let mut v = EnredoView::new("Livros/Livro.md");
+        assert_eq!(v.book(), "Livros/Livro.md");
+        assert_eq!(MODES.len(), 7);
+        for (_, _, label) in MODES {
+            assert!(!label.is_empty());
+        }
+        assert!(!v.is_dirty());
+        assert!(!v.wants_escape());
+        v.changed();
+        assert!(v.is_dirty());
+        v.defer_save();
+        v.sel = Some(Sel::Cena("c1".into()));
+        assert!(v.wants_escape());
+        v.sel = None;
+        assert!(!v.wants_escape());
+        v.new_trama = Some((String::new(), None));
+        assert!(v.wants_escape());
+        v.new_trama = None;
+        v.era = Some(super::super::enredo_more::EraEdit {
+            id: None,
+            nome: "Era".into(),
+            de: String::new(),
+            ate: String::new(),
+            cor: "#c9a45c".into(),
+        });
+        assert!(v.wants_escape());
     }
 }

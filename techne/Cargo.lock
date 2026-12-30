@@ -7154,9 +7154,12 @@ dependencies = [
  "sys-locale",
  "tauri-compat",
  "techne_core",
+ "techne_dev",
  "techne_eda_3d",
  "techne_eda_fab",
+ "techne_gui",
  "techne_render",
+ "techne_writer",
  "tempfile",
  "trash",
  "tree-sitter",
@@ -7206,6 +7209,30 @@ dependencies = [
  "ureq 2.12.1",
  "url",
  "walkdir",
+]
+
+[[package]]
+name = "techne_dev"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "cinematica",
+ "eframe",
+ "godot_ponte",
+ "libc",
+ "motor",
+ "rfd",
+ "serde",
+ "serde_json",
+ "techne_core",
+ "techne_eda_3d",
+ "techne_eda_fab",
+ "techne_gui",
+ "techne_render",
+ "tempfile",
+ "tree-sitter",
+ "tree-sitter-gdscript",
+ "tree-sitter-rust",
 ]
 
 [[package]]
@@ -7320,6 +7347,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "techne_gui"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "eframe",
+ "notify",
+ "once_cell",
+ "serde",
+ "serde_json",
+ "techne_core",
+]
+
+[[package]]
 name = "techne_render"
 version = "0.1.0"
 dependencies = [
@@ -7353,6 +7393,19 @@ dependencies = [
  "egui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "techne_writer"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "serde",
+ "serde_json",
+ "techne_core",
+ "techne_gui",
+ "tempfile",
 ]
 
 [[package]]

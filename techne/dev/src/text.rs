@@ -2,7 +2,7 @@
 //! tokenizer for `rs`, `gd`, `json`, `toml` and `md`, the modification gutter
 //! and the search index. Nothing here draws; the studio does.
 
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, Color32, FontId};
 use std::collections::BTreeSet;
 use std::time::SystemTime;
@@ -84,7 +84,7 @@ pub struct Buffer {
     /// buffer tem edições locais: salvar por cima perderia a mudança externa.
     pub external_changed: bool,
     /// O que esta pilha conta ao histórico unificado do techne.
-    pub(crate) history: crate::studios::history::Feed,
+    pub history: techne_gui::history::Feed,
 }
 
 impl Buffer {
@@ -104,7 +104,7 @@ impl Buffer {
             redo: Vec::new(),
             mtime,
             external_changed: false,
-            history: crate::studios::history::Feed::fresh(),
+            history: techne_gui::history::Feed::fresh(),
         }
     }
 
@@ -571,7 +571,7 @@ pub fn highlight(text: &str, lang: Lang, p: Palette) -> egui::text::LayoutJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Palette;
+    use techne_gui::theme::Palette;
 
     fn palette() -> Palette {
         Palette {

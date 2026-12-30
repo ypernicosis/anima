@@ -46,8 +46,10 @@ mod shelf;
 mod soundtrack;
 mod style;
 mod world;
-mod writer;
+pub use techne_writer as writer;
 mod writer_ui;
+#[cfg(test)]
+mod visual_qa;
 
 use crate::app::App;
 use crate::sc::BookStats;
@@ -918,7 +920,15 @@ impl App {
             if let Some(t) = alt_tool {
                 switch = Some(t);
             }
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            let plot_escape = tool == BookTool::Plot
+                && st
+                    .literature
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| w.plot.wants_escape());
+            if !plot_escape
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
                 back = true;
             }
         }

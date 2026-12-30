@@ -11,10 +11,10 @@
 //! 5. os PNGs vão para `assets/texturas/` e o `.tmat` do nó escolhido passa
 //!    a apontar para eles (a prévia 3D já mostra a textura no modelo).
 
-use crate::icons;
-use crate::kit;
-use crate::studios::chrome;
-use crate::theme::Palette;
+use techne_gui::icons;
+use techne_gui::kit;
+use techne_gui::chrome;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use std::path::{Path, PathBuf};
 use techne_core::peel::{self, Bitmap, ReliefMaps};

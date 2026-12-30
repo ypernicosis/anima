@@ -12,10 +12,10 @@
 //!    ou atualiza o `.tmat` e aponta o nó alvo para ele, como o peel.
 
 use super::peel::{self, slug_texture};
-use crate::icons;
-use crate::kit;
-use crate::studios::chrome;
-use crate::theme::Palette;
+use techne_gui::icons;
+use techne_gui::kit;
+use techne_gui::chrome;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, Color32, RichText, Stroke};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};

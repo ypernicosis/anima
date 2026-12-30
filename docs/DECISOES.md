@@ -157,3 +157,31 @@ mexer no frontmatter. O modo foco oculta o cabeçalho do estúdio, a trilha de
 ferramentas e os painéis, deixando o texto com uma linha mínima de saída
 (`Esc`). A barra flutuante pode ser ocultada no painel de formatação ou pelo
 próprio botão da barra.
+
+## d16 — letter studio: simulação de capa, elenco e enredo completo
+
+**fato.** a simulação de páginas da Capa só trocava o número de páginas, mas
+`compose::cover_env` continuava respeitando a lombada manual salva
+(`lombadaAuto: false`), então 1200 páginas simuladas continuavam um livro de
+2 mm. O Elenco tinha campos esticados e relações espremidas, sem as ações do
+Scriptorium original (modelo de ficha, aplicar modelo, retrato). O Enredo do
+letter studio só expunha Board/Escaleta/Linhas, enquanto o `EnredoView`
+legado (7 modos, filtros, estruturas, saga, mural, relações, drawer completo)
+já existia no binário.
+
+**consequência.** a Capa usa um modelo de prévia que força `lombadaAuto` quando
+a simulação está ativa: 1200 páginas com Pólen 80 dão ~73,2 mm no 3D, na capa
+aberta e no cabeçalho; o modelo salvo e a exportação (PNG/PDF) continuam com a
+lombada real do livro e o slider manual fica bloqueado só durante a simulação.
+O Elenco foi refeito em mestre-detalhe (lista densa + ficha em grid de 2
+colunas, relações em cartões, retrato com preview, seções em cartões) e
+recuperou `Modelo de ficha`, `Aplicar às fichas`, criação de listas de relação
+e preservação de tipos no YAML (números/listas). O Enredo do letter studio
+hospeda o `EnredoView` completo dentro da própria aba, sem abrir aba nem sair
+do estúdio; as ações legadas (`Open`, `OpenLink`, `NewChapter`,
+`NewCharacter`, `Saved`, `SetFm`, `RetitleChapter`) são traduzidas para o
+letter studio (capítulo abre no manuscrito, personagem no elenco, diálogos
+nativos, frontmatter e rename preservando o texto). A escrita virou crates
+internos do workspace `techne`: `techne_gui` (tema/fontes/ícones/kit/config/
+vault), `techne_writer` (escrita, outline, busca, rascunhos) e `techne_dev`
+(IDE, EDA, engine), com o binário só fazendo a cola de `App`/`Studio`.

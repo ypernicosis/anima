@@ -1,0 +1,35 @@
+[package]
+name = "techne_dev"
+version = "0.1.0"
+description = "Dev studio do Techne: engine 3D, IDE e EDA"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+techne_core = { path = "../core" }
+techne_gui = { path = "../gui" }
+techne_render = { path = "../eda_render" }
+techne_eda_3d = { path = "../eda_3d" }
+techne_eda_fab = { path = "../eda_fab" }
+motor = { path = "../motor" }
+cinematica = { path = "../cinematica" }
+godot_ponte = { path = "../godot" }
+eframe = { version = "0.38", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+tree-sitter = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-gdscript = "6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

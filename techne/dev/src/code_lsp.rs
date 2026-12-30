@@ -10,7 +10,7 @@
 //! be tested without a server; the round-trip test uses a tiny fake server
 //! written in Python over real pipes.
 
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -788,11 +788,11 @@ impl LspPanel {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(
                 RichText::new("lsp")
-                    .font(crate::kit::medium(10.5))
+                    .font(techne_gui::kit::medium(10.5))
                     .color(p.text),
             );
             let mut want = self.client.running();
-            if crate::kit::toggle(ui, &mut want, p).changed() {
+            if techne_gui::kit::toggle(ui, &mut want, p).changed() {
                 if want {
                     start_now = true;
                 } else {
@@ -817,13 +817,13 @@ impl LspPanel {
                     .color(state_color),
             );
             if self.client.ready() {
-                if crate::kit::quiet(ui, None, "hover", p)
+                if techne_gui::kit::quiet(ui, None, "hover", p)
                     .on_hover_text("mostra o tipo/documentação do símbolo no cursor")
                     .clicked()
                 {
                     do_hover = true;
                 }
-                if crate::kit::quiet(ui, None, "completar", p).clicked() {
+                if techne_gui::kit::quiet(ui, None, "completar", p).clicked() {
                     do_complete = true;
                 }
             }
@@ -903,7 +903,7 @@ impl LspPanel {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("hover")
-                        .font(crate::kit::medium(9.5))
+                        .font(techne_gui::kit::medium(9.5))
                         .color(p.faint),
                 );
                 let shown: String = hover.chars().take(600).collect();
@@ -911,7 +911,7 @@ impl LspPanel {
                     egui::Label::new(RichText::new(shown).monospace().size(10.5).color(p.text))
                         .wrap(),
                 );
-                close_hover = crate::kit::quiet(ui, None, "fechar", p).clicked();
+                close_hover = techne_gui::kit::quiet(ui, None, "fechar", p).clicked();
             });
             if close_hover {
                 self.hover = None;
@@ -925,7 +925,7 @@ impl LspPanel {
                         Some(d) if !d.is_empty() => format!("{} · {}", item.label, d),
                         _ => item.label.clone(),
                     };
-                    if crate::kit::chip(ui, None, &label, false, p).clicked() {
+                    if techne_gui::kit::chip(ui, None, &label, false, p).clicked() {
                         // Replace the word being typed before the cursor.
                         let mut prefix = 0usize;
                         let chars: Vec<char> = text.chars().collect();
@@ -945,7 +945,7 @@ impl LspPanel {
                         });
                     }
                 }
-                if crate::kit::quiet(ui, None, "limpar", p).clicked() {
+                if techne_gui::kit::quiet(ui, None, "limpar", p).clicked() {
                     self.completions.clear();
                 }
             });

@@ -182,7 +182,7 @@ mod tests {
             ..Default::default()
         };
         let mut out = Vec::new();
-        let _ = crate::testutil::run_ui(&ctx, raw, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, raw, |ui| {
             out = ui.input_mut(|i| resolve(i, editor_focused, wants));
         });
         out

@@ -19,9 +19,9 @@ use techne_render::{
     RenderSide, RgbaImage,
 };
 
-use crate::icons;
-use crate::kit;
-use crate::theme::Palette;
+use techne_gui::icons;
+use techne_gui::kit;
+use techne_gui::theme::Palette;
 
 const DEFAULT_WIDTH: u32 = 1200;
 const DEFAULT_HEIGHT: u32 = 900;
@@ -36,7 +36,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Modo de visualização do modal: prévia 2D (`techne_render`) ou 3D
 /// (raytracing Kelvin via `techne_eda_3d`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(crate) enum PreviewMode {
+pub enum PreviewMode {
     #[default]
     Board2d,
     Render3d,
@@ -50,7 +50,7 @@ impl PreviewMode {
 
 /// Metadados do render atual, variando conforme o modo.
 #[derive(Clone, Debug)]
-pub(crate) enum PreviewMeta {
+pub enum PreviewMeta {
     Board2d(RenderMeta),
     Board3d(Board3dMeta),
 }
@@ -103,31 +103,31 @@ impl PreviewMeta {
 }
 
 /// Resultado decodificado de um render, pronto para virar textura egui.
-pub(crate) struct PreviewReady {
+pub struct PreviewReady {
     pub png: Vec<u8>,
     pub rgba: RgbaImage,
     pub meta: PreviewMeta,
 }
 
-pub(crate) struct PreviewMsg {
+pub struct PreviewMsg {
     generation: u64,
     result: Result<PreviewReady, String>,
 }
 
 /// Resumo da exportação de fabricação concluída pelo worker.
-pub(crate) struct FabDone {
+pub struct FabDone {
     pub zip_path: PathBuf,
     pub files: usize,
     pub bytes: u64,
 }
 
-pub(crate) struct FabMsg {
+pub struct FabMsg {
     generation: u64,
     result: Result<FabDone, String>,
 }
 
 /// Estado da janela de pré-visualização da placa.
-pub(crate) struct PcbPreviewState {
+pub struct PcbPreviewState {
     pub open: bool,
     pub mode: PreviewMode,
     /// Modo do último render pedido (o worker captura a config daquele modo).
@@ -197,12 +197,12 @@ impl Default for PcbPreviewState {
 }
 
 impl PcbPreviewState {
-    pub(crate) fn is_open(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.open
     }
 
     /// Configuração 2D (sempre nas dimensões guardadas para o modo 2D).
-    pub(crate) fn config(&self) -> RenderConfig {
+    pub fn config(&self) -> RenderConfig {
         RenderConfig {
             width: self.size_2d.0,
             height: self.size_2d.1,
@@ -214,7 +214,7 @@ impl PcbPreviewState {
     }
 
     /// Opções 3D (dimensões do modo 3D, lado top/bottom e qualidade atuais).
-    pub(crate) fn config_3d(&self) -> Board3dOptions {
+    pub fn config_3d(&self) -> Board3dOptions {
         Board3dOptions {
             width: self.size_3d.0,
             height: self.size_3d.1,
@@ -249,12 +249,12 @@ impl PcbPreviewState {
 
     /// Abre a pré-visualização e dispara o render inicial numa thread de fundo.
     #[cfg(test)]
-    pub(crate) fn open_with(&mut self, pcb_text: &str, width: u32, height: u32) {
+    pub fn open_with(&mut self, pcb_text: &str, width: u32, height: u32) {
         self.open_with_named(pcb_text, width, height, "placa");
     }
 
     /// Como [`Self::open_with`], guardando o nome da placa para o ZIP sugerido.
-    pub(crate) fn open_with_named(
+    pub fn open_with_named(
         &mut self,
         pcb_text: &str,
         width: u32,
@@ -297,7 +297,7 @@ impl PcbPreviewState {
         self.start_render(pcb_text.to_string());
     }
 
-    pub(crate) fn close(&mut self) {
+    pub fn close(&mut self) {
         self.open = false;
         self.generation = self.generation.wrapping_add(1);
         self.mode = PreviewMode::Board2d;
@@ -388,7 +388,7 @@ impl PcbPreviewState {
         }
     }
 
-    pub(crate) fn pick_fab_zip(&mut self, pcb_text: &str) {
+    pub fn pick_fab_zip(&mut self, pcb_text: &str) {
         self.pick_fab_zip_and_start(pcb_text);
     }
 
@@ -461,7 +461,7 @@ impl PcbPreviewState {
         }
     }
 
-    pub(crate) fn poll_fab(&mut self) {
+    pub fn poll_fab(&mut self) {
         let received = match self.fab_receiver.as_ref() {
             Some(rx) => match rx.try_recv() {
                 Ok(msg) => Ok(Some(msg)),
@@ -557,7 +557,7 @@ impl PcbPreviewState {
 
     /// Desenha o modal e processa o resultado do worker. Deve ser chamado a
     /// cada quadro enquanto a janela estiver aberta (para o poll do canal).
-    pub(crate) fn ui(&mut self, ctx: &egui::Context, p: Palette, board_text: &str) {
+    pub fn ui(&mut self, ctx: &egui::Context, p: Palette, board_text: &str) {
         self.poll(ctx);
         if !self.open {
             return;
@@ -1035,7 +1035,7 @@ impl PcbPreviewState {
 }
 
 /// Renderiza e decodifica em 2D sem UI (usado pelo worker e por testes).
-pub(crate) fn render_preview_blocking(
+pub fn render_preview_blocking(
     pcb_text: &str,
     cfg: &RenderConfig,
 ) -> Result<PreviewReady, String> {
@@ -1052,7 +1052,7 @@ pub(crate) fn render_preview_blocking(
 }
 
 /// Renderiza em 3D (raytracing Kelvin) e decodifica sem UI.
-pub(crate) fn render_preview_3d_blocking(
+pub fn render_preview_3d_blocking(
     pcb_text: &str,
     opts: &Board3dOptions,
 ) -> Result<PreviewReady, String> {
@@ -1097,7 +1097,7 @@ impl Drop for TempDirGuard {
 ///
 /// A placa é gravada num diretório temporário próprio (limpo por RAII,
 /// inclusive em erro) e o ZIP escolhido é escrito fora dele.
-pub(crate) fn export_fab_blocking(pcb_text: &str, zip_path: &Path) -> Result<FabDone, String> {
+pub fn export_fab_blocking(pcb_text: &str, zip_path: &Path) -> Result<FabDone, String> {
     let temp = TempDirGuard::new("techne-fab-ui")?;
     let pcb_path = temp.path().join("placa.kicad_pcb");
     let out_dir = temp.path().join("out");

@@ -7,7 +7,7 @@
 //! em `.anima/techne/` — nunca dentro da pasta do livro — para não mexer no
 //! manuscrito nem no índice do cofre.
 
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use eframe::egui::{Align, Color32, FontFamily, FontId};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

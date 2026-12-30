@@ -23,10 +23,10 @@
 
 use super::peel;
 use super::synth;
-use crate::icons;
-use crate::kit;
-use crate::studios::chrome;
-use crate::theme::Palette;
+use techne_gui::icons;
+use techne_gui::kit;
+use techne_gui::chrome;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use godot_ponte::{
     assar_cena_godot, encontrar_cena_por_res, exportar_anima_cena_de, exportar_anima_de,
@@ -371,7 +371,7 @@ pub struct Jogo3D {
     godot_bake_rx: Option<mpsc::Receiver<Result<godot_ponte::RelatorioAssado, String>>>,
     scene_undo: Vec<Cena>,
     scene_redo: Vec<Cena>,
-    pub(crate) scene_history: crate::studios::history::Feed,
+    pub scene_history: techne_gui::history::Feed,
     scene_pushed: bool,
     last_viewport: Option<egui::Rect>,
     last_export: Option<PathBuf>,
@@ -487,7 +487,7 @@ impl Jogo3D {
             godot_bake_rx: None,
             scene_undo: Vec::new(),
             scene_redo: Vec::new(),
-            scene_history: crate::studios::history::Feed::fresh(),
+            scene_history: techne_gui::history::Feed::fresh(),
             scene_pushed: false,
             last_viewport: None,
             last_export: None,
@@ -4642,7 +4642,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
             j.ui(ui, d.path(), p);
         });
         assert_eq!(j.tab, JogoTab::Cena);
@@ -5225,7 +5225,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
             jogo.ui(ui, d.path(), p);
         });
     }
@@ -5245,7 +5245,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
             jogo.ui(ui, d.path(), p);
         });
     }
@@ -5270,7 +5270,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
             jogo.ui(ui, d.path(), p);
         });
         assert!(jogo.status.contains("caminho inválido"), "{}", jogo.status);
@@ -5439,7 +5439,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                 jogo.ui(ui, d.path(), p);
             });
         }
@@ -5792,7 +5792,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                 jogo.ui(ui, d.path(), p);
             });
         }

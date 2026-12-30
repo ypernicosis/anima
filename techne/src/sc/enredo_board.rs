@@ -9,6 +9,7 @@ use super::Action;
 use crate::icons;
 use crate::kit;
 use crate::theme::Palette;
+use techne_core::dataview::index::Index;
 use techne_core::scriptorium::book::{self, Book};
 use techne_core::scriptorium::enredo::{self as en, str_of};
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -46,6 +47,12 @@ pub struct Board {
     fitted: Option<String>,
 }
 
+impl Board {
+    pub(super) fn has_dialog(&self) -> bool {
+        self.edit.is_some() || self.adding.is_some()
+    }
+}
+
 fn bezier(a: Pos2, b: Pos2) -> [Pos2; 4] {
     let dx = b.x - a.x;
     [a, pos2(a.x + dx * 0.4, a.y), pos2(b.x - dx * 0.4, b.y), b]
@@ -72,7 +79,7 @@ impl EnredoView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn board(&mut self, ui: &mut egui::Ui, p: Palette, cx: &mut Cx, b: &Book, which: &str, chars: &[String], acts: &mut Vec<Action>) {
+    pub(super) fn board(&mut self, ui: &mut egui::Ui, p: Palette, cx: &mut Cx, b: &Book, which: &str, chars: &[String], ix: &Index, acts: &mut Vec<Action>) {
         let d = self.board_data(which).clone();
         let mut bs = std::mem::take(&mut self.board_state);
         let canvas = ui.available_rect_before_wrap();
@@ -108,7 +115,7 @@ impl EnredoView {
         let to_screen = |w: Pos2, v: (f32, f32, f32)| canvas.min + vec2(v.0, v.1) + w.to_vec2() * v.2;
         let to_world = |s: Pos2, v: (f32, f32, f32)| ((s - canvas.min - vec2(v.0, v.1)) / v.2).to_pos2();
         let z = view.2;
-        let book_chars: HashMap<String, Json> = chars.iter().filter_map(|c| cx.vault.index.read().ok().and_then(|ix| ix.page(c).map(|pg| (c.clone(), pg.yaml.clone())))).collect();
+        let book_chars: HashMap<String, Json> = chars.iter().filter_map(|c| ix.page(c).map(|pg| (c.clone(), pg.yaml.clone()))).collect();
         // lay the cards out (their height depends on their text)
         let mut rects: HashMap<String, Rect> = HashMap::new();
         struct Paint {
@@ -128,7 +135,7 @@ impl EnredoView {
             let w = c["w"].as_f64().unwrap_or(210.0) as f32;
             let kind = str_of(c, "t").to_string();
             let link = str_of(c, "link").to_string();
-            let fm = book_chars.get(&link).cloned().or_else(|| if link.is_empty() { None } else { cx.vault.index.read().ok().and_then(|ix| ix.page(&link).map(|pg| pg.yaml.clone())) }).unwrap_or(Json::Null);
+            let fm = book_chars.get(&link).cloned().or_else(|| if link.is_empty() { None } else { ix.page(&link).map(|pg| pg.yaml.clone()) }).unwrap_or(Json::Null);
             let color = c["cor"].as_str().or(fm["cor"].as_str()).filter(|s| !s.is_empty()).map(super::color);
             let mut lines: Vec<(String, egui::FontId, Color32)> = Vec::new();
             let mut tag = None;
@@ -680,7 +687,7 @@ impl EnredoView {
         if !mural && cards.is_empty() {
             painter.text(canvas.center(), egui::Align2::CENTER_CENTER, "Personagens, eventos e notas ligados por fios.\nArraste do ponto à direita de um cartão até outro para ligá-los.", egui::FontId::proportional(13.0), p.faint);
         }
-        self.board_dialogs(ui.ctx(), p, which, &mut bs, chars, canvas, view, cx);
+        self.board_dialogs(ui.ctx(), p, which, &mut bs, chars, canvas, view, ix);
         self.board_state = bs;
     }
 
@@ -779,7 +786,7 @@ impl EnredoView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn board_dialogs(&mut self, ctx: &egui::Context, p: Palette, which: &str, bs: &mut Board, chars: &[String], canvas: Rect, view: (f32, f32, f32), cx: &mut Cx) {
+    fn board_dialogs(&mut self, ctx: &egui::Context, p: Palette, which: &str, bs: &mut Board, chars: &[String], canvas: Rect, view: (f32, f32, f32), ix: &Index) {
         let center = ((canvas.center() - canvas.min - vec2(view.0, view.1)) / view.2).to_pos2() - vec2(105.0, 40.0);
         // editing a card's text, or a thread's label
         if let Some(e) = bs.edit.as_mut() {
@@ -878,7 +885,6 @@ impl EnredoView {
                 v
             }
             _ => {
-                let ix = cx.vault.index.read().unwrap();
                 let mut v: Vec<(String, String)> = ix.file_paths().filter(|f| {
                     let l = f.to_lowercase();
                     [".png", ".jpg", ".jpeg", ".webp", ".gif"].iter().any(|e| l.ends_with(e))

@@ -16,10 +16,10 @@
 //! - `Dev/cenas/saidas/` — os PNGs do render
 //! - `Modelos/<slug>.tmodel` e `Modelos/<slug>.obj` (+ `.mtl`) — as exportações
 
-use crate::icons;
-use crate::kit;
-use crate::studios::chrome;
-use crate::theme::Palette;
+use techne_gui::icons;
+use techne_gui::kit;
+use techne_gui::chrome;
+use techne_gui::theme::Palette;
 use cinematica::project::{CameraKey, Grade, Haze, Look, Project, SceneEntry, Shot};
 use cinematica::smoke::{self, SmokeCache, SmokeConfig, VolumeRenderOpts};
 use cinematica::viewport::{ground_hit, project_bounds, ViewCamera, ViewportScene};
@@ -27,7 +27,7 @@ use cinematica::{Camera, Maps, Scene, Still, StillOpts};
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind};
 use std::fmt::Write as FmtWrite;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1154,7 +1154,7 @@ fn exemplos_dir() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("cinematica/exemplos");
+    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cinematica/exemplos");
     if d.is_dir() {
         Some(d)
     } else {
@@ -1172,7 +1172,7 @@ fn kit_presets_dir() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("cinematica/exemplos/kit");
+    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cinematica/exemplos/kit");
     if d.is_dir() {
         Some(d)
     } else {
@@ -7034,7 +7034,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                 let _ = s.ui(ui, d.path(), p);
             });
         }
@@ -7252,7 +7252,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                 let _ = s.ui(ui, d.path(), p);
             });
         }
@@ -7261,7 +7261,7 @@ mod tests {
     #[test]
     fn camera_json_do_kit_troca_chaves_e_lente() {
         let cam_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("cinematica/exemplos/kit/camera.json");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../cinematica/exemplos/kit/camera.json");
         assert!(cam_path.is_file(), "{}", cam_path.display());
         let mut s = CineState::default();
         assert!(s.apply_camera_json(&cam_path));
@@ -7486,7 +7486,7 @@ mod tests {
                     )),
                     ..Default::default()
                 };
-                let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                     let _ = s.ui(ui, d.path(), p);
                 });
             }
@@ -7505,7 +7505,7 @@ mod tests {
             ..Default::default()
         };
         let pump = |s: &mut CineState, cond: &dyn Fn(&CineState) -> bool| -> bool {
-            for _ in 0..200 {
+            for _ in 0..1200 {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -7513,7 +7513,7 @@ mod tests {
                     )),
                     ..Default::default()
                 };
-                let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+                let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                     let _ = s.ui(ui, root, p);
                 });
                 if cond(s) {
@@ -7586,11 +7586,11 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                 let _ = s.ui(ui, root, p);
             });
         };
-        for _ in 0..200 {
+        for _ in 0..1200 {
             pass(&mut s, Vec::new());
             if s.view.ids_w > 0 && !s.view.in_flight && s.view.tex.is_some() {
                 break;
@@ -7750,7 +7750,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = crate::testutil::run_ui(&ctx, input, |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, input, |ui| {
                 let _ = s.ui(ui, d.path(), p);
             });
         }

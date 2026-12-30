@@ -1,6 +1,9 @@
 [workspace]
 members = [
     ".",
+    "gui",
+    "writer",
+    "dev",
     "core",
     "motor",
     "cinematica",
@@ -120,6 +123,9 @@ screenshot = ["eframe/__screenshot"]
 [dependencies]
 anima-core = { path = "../crates/anima-core" }
 techne_core = { path = "core" }
+techne_gui = { path = "gui" }
+techne_writer = { path = "writer" }
+techne_dev = { path = "dev" }
 techne_render = { path = "eda_render" }
 techne_eda_3d = { path = "eda_3d" }
 techne_eda_fab = { path = "eda_fab" }
@@ -188,6 +194,10 @@ debug = false
 
 # The drawing engine and image decoding are too slow unoptimised to draw with.
 [profile.dev.package.techne_core]
+opt-level = 2
+[profile.dev.package.techne_dev]
+opt-level = 2
+[profile.dev.package.techne_gui]
 opt-level = 2
 [profile.dev.package.image]
 opt-level = 2

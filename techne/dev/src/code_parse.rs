@@ -10,7 +10,7 @@
 //! the languages by hand.
 
 use super::text::Lang;
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use eframe::egui::{self, Color32, FontId};
 use std::collections::BTreeSet;
 use tree_sitter::{Language, Node, Parser};
@@ -677,7 +677,7 @@ pub fn fold_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Palette;
+    use techne_gui::theme::Palette;
 
     fn palette() -> Palette {
         Palette {

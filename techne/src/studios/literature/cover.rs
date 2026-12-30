@@ -52,6 +52,15 @@ pub struct CoverState {
     edit: Option<Compositor>,
 }
 
+#[cfg(test)]
+impl CoverState {
+    /// For the visual QA fixture: preview 1200 pages even with a manual spine.
+    pub(super) fn simular_paginas_para_teste(&mut self, pages: usize) {
+        self.sim_on = true;
+        self.sim_pages = pages.clamp(16, 1200);
+    }
+}
+
 impl Default for CoverState {
     fn default() -> CoverState {
         CoverState {
@@ -159,6 +168,24 @@ fn shown_pages(sim_on: bool, sim_pages: usize, real: usize) -> usize {
     } else {
         real
     }
+}
+
+/// The model used to draw the preview. While a page simulation is active the
+/// spine is always calculated from the simulated page count, even if the saved
+/// model uses a manual spine. Export keeps using the saved model.
+fn preview_model(model: &Json, sim_on: bool) -> Json {
+    let mut m = model.clone();
+    if sim_on {
+        m["lombadaAuto"] = json!(true);
+    }
+    m
+}
+
+/// The open-cover environment for the preview (3D book, open cover, texture,
+/// header and controls).
+fn preview_env(model: &Json, cfg: &Json, sim_on: bool, sim_pages: usize, real_pages: usize) -> Env {
+    let m = preview_model(model, sim_on);
+    compose::cover_env(&m, cfg, shown_pages(sim_on, sim_pages, real_pages))
 }
 
 fn shade(c: Color32, f: f32) -> Color32 {
@@ -452,8 +479,8 @@ impl App {
                 }
             }
 
-            let spin = fmt_mm(compose::cover_env(model, &cfg, shown_pages(*sim_on, *sim_pages, pages)).spine);
             let cur_pages = shown_pages(*sim_on, *sim_pages, pages);
+            let spin = fmt_mm(preview_env(model, &cfg, *sim_on, *sim_pages, pages).spine);
             let avail_w = ui.available_width();
             let room = (avail_w - 320.0).max(160.0);
             ui.horizontal(|ui| {
@@ -608,7 +635,8 @@ impl App {
                             return;
                         }
                         let cur_pages = shown_pages(*sim_on, *sim_pages, pages);
-                        let env = compose::cover_env(model, &cfg, cur_pages);
+                        let preview = preview_model(model, *sim_on);
+                        let env = compose::cover_env(&preview, &cfg, cur_pages);
                         let b2 = env.bleed;
                         let tw_env = (env.w + 2.0 * b2).max(1.0);
                         let th_env = (env.h + 2.0 * b2).max(1.0);
@@ -618,7 +646,7 @@ impl App {
                             .max(0.35);
                         let ppm = ((((z_est * ppp * 1.5).clamp(1.5, 6.0)) * 4.0).round() / 4.0)
                             .max(1.5);
-                        let key = format!("{}|{}|{}|{:.2}", &*model, cfg, cur_pages, ppm);
+                        let key = format!("{}|{}|{}|{:.2}", &preview, cfg, cur_pages, ppm);
 
                         if !cfg!(test) {
                             if *shown_key != key && want_at.is_none() {
@@ -632,7 +660,7 @@ impl App {
                                 && job.is_none()
                                 && *shown_key != key;
                             if want_spawn {
-                                let m2 = (*model).clone();
+                                let m2 = preview.clone();
                                 let cfg2 = cfg.clone();
                                 let from = b.path.clone();
                                 let root2 = root.clone();
@@ -871,7 +899,7 @@ impl App {
                                                 br.shrink(2.0),
                                                 matching,
                                                 &env,
-                                                model,
+                                                &preview,
                                                 p,
                                                 *guides,
                                                 &cap,
@@ -1162,7 +1190,7 @@ fn cover_controls(
     ui.add_space(8.0);
 
     let cur_shown = shown_pages(*sim_on, *sim_pages, pages);
-    let pre_spine = compose::cover_env(model, cfg, cur_shown).spine;
+    let pre_spine = preview_env(model, cfg, *sim_on, *sim_pages, pages).spine;
     let mut auto = model["lombadaAuto"].as_bool().unwrap_or(true);
     if toggle_row(ui, p, "Lombada automática", &mut auto) {
         if !auto && !model["lombada"].is_number() {
@@ -1179,9 +1207,29 @@ fn cover_controls(
             .unwrap_or(pre_spine as f64)
             .clamp(2.0, 120.0) as f32;
         let val = format!("{} mm", fmt_mm(lv));
-        if slider_field(ui, p, "Lombada manual (mm)", &val, &mut lv, 2.0, 120.0, 0.5) {
+        let locked = *sim_on;
+        let manual_changed = ui
+            .add_enabled_ui(!locked, |ui| {
+                slider_field(ui, p, "Lombada manual (mm)", &val, &mut lv, 2.0, 120.0, 0.5)
+            })
+            .inner;
+        if manual_changed && !locked {
             model["lombada"] = json!(((lv as f64) * 10.0).round() / 10.0);
             *changed = true;
+        }
+        if locked {
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "Na simulação a lombada é calculada para as {cur_shown} páginas; a manual ({} mm) continua salva para a exportação.",
+                        fmt_mm(lv)
+                    ))
+                    .size(11.5)
+                    .color(p.accent_strong),
+                )
+                .wrap(),
+            );
         }
         ui.add_space(8.0);
     }
@@ -1194,12 +1242,12 @@ fn cover_controls(
     }
     ui.add_space(8.0);
 
-    let eff = compose::cover_env(model, cfg, cur_shown).spine;
-    if !auto {
+    let eff = preview_env(model, cfg, *sim_on, *sim_pages, pages).spine;
+    if !auto && !*sim_on {
         ui.add(
             egui::Label::new(
                 RichText::new(
-                    "Lombada manual fixa: a simulação de páginas não altera a espessura.",
+                    "Lombada manual fixa: usada na prévia sem simulação e na exportação.",
                 )
                 .size(11.5)
                 .color(p.faint),
@@ -1909,5 +1957,62 @@ fn draw_guides(painter: &egui::Painter, flat: Rect, env: &Env, z: f32) {
                 dashed(a, c, amber);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> Json {
+        serde_json::json!({
+            "largura": 140,
+            "altura": 210,
+            "papel": "polen80",
+            "sangria": 3,
+            "margens": { "interna": 18, "externa": 14, "superior": 16, "inferior": 18 }
+        })
+    }
+
+    fn manual_model() -> Json {
+        let mut m = compose::default_cover("Vórtices", "Ana Souza", "", "");
+        m["lombadaAuto"] = serde_json::json!(false);
+        m["lombada"] = serde_json::json!(2.0);
+        m
+    }
+
+    #[test]
+    fn simulation_uses_auto_spine_even_when_manual() {
+        let model = manual_model();
+        let cfg = cfg();
+
+        let sim = preview_env(&model, &cfg, true, 1200, 200);
+        assert!(sim.spine > 60.0, "spine was {}", sim.spine);
+        assert!((sim.spine - 73.2).abs() < 0.05, "spine was {}", sim.spine);
+        let zone = sim.zone("lombada");
+        assert!((zone.w - sim.spine).abs() < 1e-3);
+
+        // The saved model stays manual; without simulation the manual spine is kept.
+        assert_eq!(model["lombadaAuto"], serde_json::json!(false));
+        assert_eq!(model["lombada"], serde_json::json!(2.0));
+        let real = preview_env(&model, &cfg, false, 1200, 200);
+        assert!((real.spine - 2.0).abs() < 1e-3, "spine was {}", real.spine);
+    }
+
+    #[test]
+    fn simulation_with_auto_model_uses_simulated_pages() {
+        let mut model = manual_model();
+        model["lombadaAuto"] = serde_json::json!(true);
+        let env = preview_env(&model, &cfg(), true, 1200, 200);
+        assert!((env.spine - 73.2).abs() < 0.05, "spine was {}", env.spine);
+    }
+
+    #[test]
+    fn shown_pages_keeps_working() {
+        assert_eq!(shown_pages(false, 1200, 200), 200);
+        assert_eq!(shown_pages(true, 0, 203), 204);
+        assert_eq!(shown_pages(true, 500, 200), 500);
+        assert_eq!(shown_pages(true, 2000, 200), 1200);
+        assert_eq!(shown_pages(true, 4, 200), 16);
     }
 }

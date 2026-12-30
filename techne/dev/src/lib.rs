@@ -17,26 +17,24 @@
 //! preservado no cofre e a interface só avisa que o formato foi aposentado.
 //! O texto do IDE vive em `text.rs`; a prancha/EDA em `board_*`.
 
-mod board_drc;
-mod board_lib;
-mod board_spice;
-mod cine;
-mod code_lsp;
-mod code_parse;
-mod code_search;
-mod code_terminal;
-mod jogo3d;
-mod keymap;
-mod pcb_preview;
-mod pcb_ui;
-mod peel;
-mod safe_path;
-mod synth;
-mod text;
+pub mod board_drc;
+pub mod board_lib;
+pub mod board_spice;
+pub mod cine;
+pub mod code_lsp;
+pub mod code_parse;
+pub mod code_search;
+pub mod code_terminal;
+pub mod jogo3d;
+pub mod keymap;
+pub mod pcb_preview;
+pub mod pcb_ui;
+pub mod peel;
+pub mod safe_path;
+pub mod synth;
+pub mod text;
 
-use crate::app::App;
-use crate::studios::{header, Studio};
-use crate::theme::Palette;
+use techne_gui::theme::Palette;
 use board_lib::library_match;
 #[allow(unused_imports)]
 use board_lib::{LIB_FOOTPRINTS, LIB_SYMBOLS};
@@ -89,9 +87,9 @@ impl Mode {
     #[allow(dead_code)]
     pub fn icon(self) -> &'static str {
         match self {
-            Mode::Engine => crate::icons::PUZZLE,
-            Mode::Ide => crate::icons::CODE,
-            Mode::Pcb => crate::icons::COMPONENT,
+            Mode::Engine => techne_gui::icons::PUZZLE,
+            Mode::Ide => techne_gui::icons::CODE,
+            Mode::Pcb => techne_gui::icons::COMPONENT,
         }
     }
 
@@ -265,7 +263,7 @@ impl PlacaView {
 
 /// A snapshot of the whole PCB document for the unified undo stack.
 #[derive(Clone)]
-pub(crate) struct PcbSnap {
+pub struct PcbSnap {
     pub schematic: Schematic,
     pub pcb: Pcb,
     pub rules: DrcRules,
@@ -275,7 +273,7 @@ pub(crate) struct PcbSnap {
 
 /// A board object picked on the canvas (for repeated-click candidate cycling).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BoardPick {
+pub enum BoardPick {
     Pad(usize, usize),
     Via(usize),
     Track(usize),
@@ -328,7 +326,7 @@ pub struct PartEditor {
 
 /// Data kept for the small line chart of transient/sweep results.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SimPlot {
+pub struct SimPlot {
     pub title: String,
     pub x: Vec<f64>,
     pub series: Vec<(String, Vec<f64>)>,
@@ -356,14 +354,14 @@ type TrackDrag = (usize, egui::Pos2, (f32, f32), (f32, f32));
 
 /// A door that can leave with unsaved buffers: the answer decides.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ExitAsk {
+pub enum ExitAsk {
     Home,
     Notes,
     Close,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum AskChoice {
+pub enum AskChoice {
     Save,
     Discard,
     Cancel,
@@ -539,7 +537,7 @@ pub struct Dev {
     pcb_undo: Vec<PcbSnap>,
     pcb_redo: Vec<PcbSnap>,
     /// What the board stack tells the unified history.
-    pub(crate) pcb_history: crate::studios::history::Feed,
+    pub pcb_history: techne_gui::history::Feed,
     library_query: String,
     /// Inspector tab on the right dock: 0 objeto, 1 redes, 2 camadas, 3 verificação.
     pub inspector_tab: u8,
@@ -550,28 +548,28 @@ pub struct Dev {
     /// Footprint armed for placement (name, template).
     pub arm_fp: Option<(String, techne_core::eda::Footprint)>,
     /// Inline feedback shown inside the current sheet/drawer (text, is_error).
-    pub(crate) sheet_msg: Option<(String, bool)>,
+    pub sheet_msg: Option<(String, bool)>,
     /// Inspector width (drag handle) and collapsed state (`⌘\`).
-    pub(crate) inspector_w: f32,
+    pub inspector_w: f32,
     pub inspector_open: bool,
     /// One-shot focus request for the first inspector field (`E`).
-    pub(crate) inspector_focus: bool,
+    pub inspector_focus: bool,
     /// Debounced preference writes (`Dev/preferencias-pcb.json`).
-    pub(crate) prefs_dirty: bool,
+    pub prefs_dirty: bool,
     prefs_last_edit: Option<std::time::Instant>,
     /// Revision counter for derived board caches (ratsnest, nets).
-    pub(crate) pcb_rev: u64,
-    pub(crate) ratsnest_cache: Option<(u64, Vec<((f32, f32), (f32, f32), String)>)>,
+    pub pcb_rev: u64,
+    pub ratsnest_cache: Option<(u64, Vec<((f32, f32), (f32, f32), String)>)>,
     /// (name, pads, islands, routed length mm) per board net, cached by rev.
-    pub(crate) nets_cache: Option<(u64, Vec<(String, usize, usize, f32)>)>,
+    pub nets_cache: Option<(u64, Vec<(String, usize, usize, f32)>)>,
     /// Repeated-click candidate on the board canvas.
-    pub(crate) click_pick: Option<(egui::Pos2, BoardPick)>,
+    pub click_pick: Option<(egui::Pos2, BoardPick)>,
     /// Multi-selection of footprints (marquee) and its drag rectangle.
-    pub(crate) sel_fps: BTreeSet<usize>,
-    pub(crate) marquee: Option<(egui::Pos2, egui::Pos2)>,
+    pub sel_fps: BTreeSet<usize>,
+    pub marquee: Option<(egui::Pos2, egui::Pos2)>,
     /// Cached S-expression passed to the preview modal (regenerated on edit).
-    pub(crate) preview_text: String,
-    pub(crate) preview_text_rev: u64,
+    pub preview_text: String,
+    pub preview_text_rev: u64,
     /// Simulation drawer in the schematic.
     pub sim_open: bool,
     pub sim_derived: Option<techne_core::eda::sim::Derived>,
@@ -602,7 +600,7 @@ pub struct Dev {
     pub gerber_open: bool,
     /// Real board preview: 2D by `techne_render` (GPU/CPU), 3D raytracing by
     /// `techne_eda_3d`, plus `techne_eda_fab` ZIP export from the modal.
-    pub(crate) pcb_preview: pcb_preview::PcbPreviewState,
+    pub pcb_preview: pcb_preview::PcbPreviewState,
     pub gerber_layers: Vec<techne_core::eda::gerber::GerberLayer>,
     pub gerber_drills: Vec<techne_core::eda::gerber::Drill>,
     pub gerber_visible: Vec<bool>,
@@ -686,7 +684,7 @@ pub struct Dev {
     pub via_drill: f32,
     pub sim_plot: Option<SimPlot>,
     /// A door of the dev studio waiting for the unsaved-changes answer.
-    exit_ask: Option<ExitAsk>,
+    pub exit_ask: Option<ExitAsk>,
 }
 
 impl Default for Dev {
@@ -803,7 +801,7 @@ impl Default for Dev {
             sch_pan: egui::Vec2::ZERO,
             pcb_undo: Vec::new(),
             pcb_redo: Vec::new(),
-            pcb_history: crate::studios::history::Feed::fresh(),
+            pcb_history: techne_gui::history::Feed::fresh(),
             library_query: String::new(),
             inspector_tab: 0,
             library_open: false,
@@ -939,7 +937,7 @@ const SCH_MORE_SYMBOLS: &[(Symbol, &str)] = &[
 impl Dev {
     /// A área Engine ocupa a tela inteira; o dock inferior fica oculto até o usuário pedir
     /// «painéis» (o dock continua disponível nas outras áreas e por toggle explícito).
-    pub(crate) fn engine_uses_full_screen(&self) -> bool {
+    pub fn engine_uses_full_screen(&self) -> bool {
         self.mode == Mode::Engine && !self.engine_dock_open
     }
 
@@ -1276,7 +1274,7 @@ impl Dev {
     }
 
     /// Recarrega o projeto 3D salvo (ou volta ao starter) ao descartar.
-    fn discard_jogo3d(&mut self) {
+    pub fn discard_jogo3d(&mut self) {
         if let Some(path) = self.jogo3d.project_path.clone() {
             if path.is_file() {
                 if let Ok(mut loaded) = jogo3d::Jogo3D::load_project(&path) {
@@ -1303,7 +1301,7 @@ impl Dev {
     /// Writes every open buffer that differs from its file; returns how many
     /// went to disk. `Dev::save` calls it, so leaving the studio never loses
     /// an edit (bug b5) even when the dialog is not in the way.
-    fn save_buffers(&mut self, root: &Path) -> usize {
+    pub fn save_buffers(&mut self, root: &Path) -> usize {
         let mut saved = 0;
         for i in 0..self.buffers.len() {
             if !self.buffers[i].dirty() {
@@ -1318,11 +1316,11 @@ impl Dev {
 
     // ── desfazer ────────────────────────────────────────────────────────
 
-    pub(crate) fn undo_scene(&mut self, root: &Path) -> bool {
+    pub fn undo_scene(&mut self, root: &Path) -> bool {
         self.jogo3d.undo_scene(root)
     }
 
-    pub(crate) fn redo_scene(&mut self, root: &Path) -> bool {
+    pub fn redo_scene(&mut self, root: &Path) -> bool {
         self.jogo3d.redo_scene(root)
     }
 
@@ -1342,7 +1340,7 @@ impl Dev {
         self.remember_pcb_label("editar placa");
     }
 
-    pub(crate) fn remember_pcb_label(&mut self, label: &str) {
+    pub fn remember_pcb_label(&mut self, label: &str) {
         let snap = self.snap();
         if let Some(last) = self.pcb_undo.last() {
             if last.schematic == snap.schematic
@@ -1365,7 +1363,7 @@ impl Dev {
 
     /// Pushes an already captured snapshot (used by field edits that only
     /// commit to history when the value actually changes).
-    pub(crate) fn push_pcb_snapshot(&mut self, snap: PcbSnap, label: &str) {
+    pub fn push_pcb_snapshot(&mut self, snap: PcbSnap, label: &str) {
         if self.pcb_undo.len() >= 128 {
             self.pcb_undo.remove(0);
         }
@@ -1376,14 +1374,14 @@ impl Dev {
     }
 
     /// Invalidates cached derived board data (ratsnest, net metrics).
-    pub(crate) fn bump_pcb_rev(&mut self) {
+    pub fn bump_pcb_rev(&mut self) {
         self.pcb_rev = self.pcb_rev.wrapping_add(1);
         self.ratsnest_cache = None;
         self.nets_cache = None;
     }
 
     /// Marks the PCB document changed and arms autosave + idle checks.
-    pub(crate) fn pcb_touch(&mut self) {
+    pub fn pcb_touch(&mut self) {
         self.pcb_dirty = true;
         self.pcb_last_edit = Some(std::time::Instant::now());
         self.checks_stale = true;
@@ -1392,14 +1390,14 @@ impl Dev {
     }
 
     /// Marks a UI preference as changed; writes are debounced by `pcb_poll`.
-    pub(crate) fn mark_prefs_dirty(&mut self) {
+    pub fn mark_prefs_dirty(&mut self) {
         self.prefs_dirty = true;
         self.prefs_last_edit = Some(std::time::Instant::now());
     }
 
     /// Marks a field edit as changed; the snapshot captured on focus becomes
     /// one undo step the first time the field really changes.
-    pub(crate) fn pcb_field_changed(&mut self, label: &str) {
+    pub fn pcb_field_changed(&mut self, label: &str) {
         if !self.edit_changed {
             self.edit_changed = true;
             if let Some(before) = self.edit_before.take() {
@@ -1410,7 +1408,7 @@ impl Dev {
     }
 
     /// Called when a property widget gains focus: remembers the pre-edit state.
-    pub(crate) fn pcb_field_focus(&mut self, label: &str) {
+    pub fn pcb_field_focus(&mut self, label: &str) {
         if self.edit_before.is_none() {
             self.edit_before = Some(Box::new(self.snap()));
             self.edit_label = label.to_string();
@@ -1419,7 +1417,7 @@ impl Dev {
     }
 
     /// Called when a property widget loses focus: commits save + checks.
-    pub(crate) fn pcb_field_blur(&mut self, root: &Path) {
+    pub fn pcb_field_blur(&mut self, root: &Path) {
         self.edit_before = None;
         if self.edit_changed {
             self.edit_changed = false;
@@ -1428,13 +1426,13 @@ impl Dev {
         }
     }
 
-    pub(crate) fn schedule_checks(&mut self) {
+    pub fn schedule_checks(&mut self) {
         self.pcb_check_due =
             Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
     }
 
     /// Recomputes ERC, DRC and parity (all three are cheap on this model).
-    pub(crate) fn recompute_checks(&mut self) {
+    pub fn recompute_checks(&mut self) {
         self.drc_report = board_drc::run(&self.pcb, &self.drc_rules);
         self.drc = self.drc_report.violations.clone();
         let erc = techne_core::eda::checks::apply_severities(self.schematic.erc(), &self.drc_rules);
@@ -1475,7 +1473,7 @@ impl Dev {
     }
 
     /// Saves the small UI preferences (tool widths, library recents, tab).
-    pub(crate) fn save_pcb_prefs(&self, root: &Path) {
+    pub fn save_pcb_prefs(&self, root: &Path) {
         let _ = write_atomic(
             &root.join("Dev/preferencias-pcb.json"),
             &serde_json::to_string_pretty(&self.prefs_json()).unwrap_or_default(),
@@ -1483,7 +1481,7 @@ impl Dev {
     }
 
     /// Flushes deferred preference writes on release/timeout/force.
-    pub(crate) fn flush_pcb_prefs(&mut self, root: &Path, force: bool) {
+    pub fn flush_pcb_prefs(&mut self, root: &Path, force: bool) {
         if !self.prefs_dirty {
             return;
         }
@@ -1504,7 +1502,7 @@ impl Dev {
 
     /// Writes every PCB-area file that belongs to the project, atomically.
     /// Files whose bytes did not change are skipped; errors keep the dirty state.
-    pub(crate) fn pcb_save_now(&mut self, root: &Path) -> bool {
+    pub fn pcb_save_now(&mut self, root: &Path) -> bool {
         let _ = std::fs::create_dir_all(root.join("Dev"));
         let mut errors: Vec<String> = Vec::new();
         let mut dirty_files = false;
@@ -1596,7 +1594,7 @@ impl Dev {
 
     /// Saves a revision snapshot in `Dev/historico/` when the document
     /// changed; keeps the newest 40 files.
-    pub(crate) fn record_history(&mut self, root: &Path) {
+    pub fn record_history(&mut self, root: &Path) {
         let doc = HistoryDoc {
             time: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             label: self.edit_label.clone(),
@@ -1646,7 +1644,7 @@ impl Dev {
     }
 
     /// Revision files, newest first.
-    pub(crate) fn history_files(root: &Path) -> Vec<String> {
+    pub fn history_files(root: &Path) -> Vec<String> {
         let dir = root.join("Dev/historico");
         let mut files: Vec<String> = std::fs::read_dir(&dir)
             .ok()
@@ -1668,7 +1666,7 @@ impl Dev {
     }
 
     /// Restores a stored revision as one undoable step.
-    pub(crate) fn restore_history(&mut self, root: &Path, file: &str) -> Result<(), String> {
+    pub fn restore_history(&mut self, root: &Path, file: &str) -> Result<(), String> {
         let doc = Self::load_history(root, file)?;
         self.remember_pcb_label("restaurar histórico");
         self.schematic = doc.schematic;
@@ -1703,7 +1701,7 @@ impl Dev {
 
     /// Autosave debounce and idle verification, called once per frame.
     /// Files watched for external changes.
-    pub(crate) fn watched_disk_files(&self) -> Vec<String> {
+    pub fn watched_disk_files(&self) -> Vec<String> {
         let mut files = vec![
             "Dev/esquema.json".to_string(),
             self.pcb_rel
@@ -1724,7 +1722,7 @@ impl Dev {
     }
 
     /// Per-file content hash (0 when missing/unreadable).
-    pub(crate) fn pcb_disk_state_of(&self, root: &Path) -> BTreeMap<String, u64> {
+    pub fn pcb_disk_state_of(&self, root: &Path) -> BTreeMap<String, u64> {
         self.watched_disk_files()
             .into_iter()
             .map(|f| {
@@ -1739,7 +1737,7 @@ impl Dev {
     /// Compares the watched files with the last known state; when something
     /// changed externally, parses the documents into `external_change` and
     /// returns true. Does not overwrite the user's work.
-    pub(crate) fn check_external_change(&mut self, root: &Path) -> bool {
+    pub fn check_external_change(&mut self, root: &Path) -> bool {
         let Some(old) = self.pcb_disk_state.clone() else {
             self.pcb_disk_state = Some(self.pcb_disk_state_of(root));
             return false;
@@ -1799,7 +1797,7 @@ impl Dev {
     }
 
     /// Applies the parsed external change as one undoable step.
-    pub(crate) fn reload_external_change(&mut self, root: &Path) {
+    pub fn reload_external_change(&mut self, root: &Path) {
         let Some(ch) = self.external_change.take() else {
             return;
         };
@@ -1849,7 +1847,7 @@ impl Dev {
     }
 
     /// Keeps the current buffer and acknowledges the disk state as seen.
-    pub(crate) fn keep_external_change(&mut self) {
+    pub fn keep_external_change(&mut self) {
         if let Some(ch) = self.external_change.take() {
             self.pcb_disk_state = Some(ch.state);
             self.pcb_disk_poll = Some(std::time::Instant::now());
@@ -1859,7 +1857,7 @@ impl Dev {
     }
 
     /// Whether any PCB sheet/drawer/modal is covering the stage.
-    pub(crate) fn pcb_modal_open(&self) -> bool {
+    pub fn pcb_modal_open(&self) -> bool {
         self.pcb_palette_open
             || self.sync_preview.is_some()
             || self.import_preview.is_some()
@@ -1872,7 +1870,7 @@ impl Dev {
             || self.pcb_preview.is_open()
     }
 
-    pub(crate) fn pcb_poll(&mut self, ctx: &egui::Context, root: &Path) {
+    pub fn pcb_poll(&mut self, ctx: &egui::Context, root: &Path) {
         let now = std::time::Instant::now();
         if self.pcb_dirty
             && self
@@ -1920,7 +1918,7 @@ impl Dev {
 
     /// Copies the current PCB files into `Dev/backups/<timestamp>-pcb/`
     /// before a new project or an import replaces them.
-    pub(crate) fn backup_pcb(&mut self, root: &Path) -> Result<String, String> {
+    pub fn backup_pcb(&mut self, root: &Path) -> Result<String, String> {
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
         let mut rel = format!("Dev/backups/{stamp}-pcb");
         let mut n = 1;
@@ -1951,7 +1949,7 @@ impl Dev {
         Ok(rel)
     }
 
-    pub(crate) fn undo_pcb(&mut self, root: &Path) -> bool {
+    pub fn undo_pcb(&mut self, root: &Path) -> bool {
         let Some(prev) = self.pcb_undo.pop() else {
             self.status = Some("nada para desfazer no PCB.".into());
             return false;
@@ -1971,7 +1969,7 @@ impl Dev {
         true
     }
 
-    pub(crate) fn redo_pcb(&mut self, root: &Path) -> bool {
+    pub fn redo_pcb(&mut self, root: &Path) -> bool {
         let Some(next) = self.pcb_redo.pop() else {
             self.status = Some("nada para refazer no PCB.".into());
             return false;
@@ -2048,7 +2046,7 @@ impl Dev {
     }
 
     /// Empties the scene 3D, board and code stacks and tells the unified history.
-    pub(crate) fn clear_undo(&mut self) {
+    pub fn clear_undo(&mut self) {
         self.jogo3d.clear_undo();
         self.pcb_undo.clear();
         self.pcb_redo.clear();
@@ -2060,14 +2058,14 @@ impl Dev {
 
     /// Undoes / redoes one code buffer by its vault-relative path (the key of
     /// the unified history entry).
-    pub(crate) fn undo_buffer(&mut self, key: &str) -> bool {
+    pub fn undo_buffer(&mut self, key: &str) -> bool {
         match self.buffers.iter_mut().find(|b| b.rel == key) {
             Some(b) => b.undo(),
             None => false,
         }
     }
 
-    pub(crate) fn redo_buffer(&mut self, key: &str) -> bool {
+    pub fn redo_buffer(&mut self, key: &str) -> bool {
         match self.buffers.iter_mut().find(|b| b.rel == key) {
             Some(b) => b.redo(),
             None => false,
@@ -2080,7 +2078,7 @@ impl Dev {
         self.buffers.iter().filter(|b| b.dirty()).count()
     }
 
-    pub(crate) fn has_unsaved_work(&self) -> bool {
+    pub fn has_unsaved_work(&self) -> bool {
         self.unsaved_buffers() > 0
             || self.jogo3d.has_unsaved()
             || self.pcb_dirty
@@ -2088,14 +2086,14 @@ impl Dev {
             || self.edit_changed
     }
 
-    fn discard_buffers(&mut self) {
+    pub fn discard_buffers(&mut self) {
         for b in &mut self.buffers {
             b.discard_changes();
         }
     }
 
     /// Discards uncommitted PCB edits by reloading the saved project files.
-    pub(crate) fn discard_pcb_changes(&mut self, root: &Path) {
+    pub fn discard_pcb_changes(&mut self, root: &Path) {
         if let Ok(text) = std::fs::read_to_string(root.join("Dev/esquema.json")) {
             if let Ok(s) = serde_json::from_str::<Schematic>(&text) {
                 self.schematic = s;
@@ -2155,7 +2153,7 @@ impl Dev {
 
     /// The `salvar / descartar / cancelar` door. Returns the answer and keeps
     /// `exit_ask` set; the caller performs the leave.
-    fn exit_dialog(&mut self, ctx: &egui::Context, p: Palette) -> Option<AskChoice> {
+    pub fn exit_dialog(&mut self, ctx: &egui::Context, p: Palette) -> Option<AskChoice> {
         let ask = self.exit_ask?;
         let mut answer = None;
         let mut close = false;
@@ -2191,7 +2189,7 @@ impl Dev {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        crate::kit::icon(crate::icons::TRIANGLE_ALERT, 16.0).color(p.accent_strong),
+                        techne_gui::kit::icon(techne_gui::icons::TRIANGLE_ALERT, 16.0).color(p.accent_strong),
                     );
                     ui.label(
                         egui::RichText::new(match ask {
@@ -2199,7 +2197,7 @@ impl Dev {
                             ExitAsk::Notes => "voltar às notas",
                             ExitAsk::Close => "fechar a techne",
                         })
-                        .font(crate::kit::medium(14.0))
+                        .font(techne_gui::kit::medium(14.0))
                         .color(p.text),
                     );
                 });
@@ -2229,14 +2227,14 @@ impl Dev {
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if crate::kit::primary(ui, "salvar", p).clicked() {
+                    if techne_gui::kit::primary(ui, "salvar", p).clicked() {
                         answer = Some(AskChoice::Save);
                     }
-                    if crate::kit::quiet(ui, Some(crate::icons::TRASH_2), "descartar", p).clicked()
+                    if techne_gui::kit::quiet(ui, Some(techne_gui::icons::TRASH_2), "descartar", p).clicked()
                     {
                         answer = Some(AskChoice::Discard);
                     }
-                    if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
+                    if techne_gui::kit::quiet(ui, None, "cancelar", p).clicked() {
                         answer = Some(AskChoice::Cancel);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2291,7 +2289,7 @@ impl Dev {
         self.insert_library_symbol_value(root, symbol, value)
     }
 
-    pub(crate) fn insert_library_symbol_value(
+    pub fn insert_library_symbol_value(
         &mut self,
         root: &Path,
         symbol: Symbol,
@@ -2352,7 +2350,7 @@ impl Dev {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn insert_library_footprint(&mut self, root: &Path, name: &str) -> Option<usize> {
+    pub fn insert_library_footprint(&mut self, root: &Path, name: &str) -> Option<usize> {
         let view = board_lib::find_footprint(&self.user_library, name)?;
         let reference = self.next_reference(&view.prefix);
         let (x, y) = self.free_board_spot();
@@ -2871,7 +2869,7 @@ impl Dev {
         self.status = Some("parado.".into());
     }
 
-    fn poll_run(&mut self, ctx: &egui::Context) {
+    pub fn poll_run(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.running else { return };
         let mut done = false;
         loop {
@@ -2955,7 +2953,7 @@ impl Dev {
 
     // ── código ──────────────────────────────────────────────────────────
 
-    fn codigo(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+    pub fn codigo(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         self.ensure_files(root);
         if self
             .buffer_poll
@@ -3065,7 +3063,7 @@ impl Dev {
                 top_rect.bottom() - 0.5,
                 egui::Stroke::new(1.0_f32, p.border),
             );
-            let rail_fill = crate::theme::mix(p.bg_secondary, p.text, 0.03);
+            let rail_fill = techne_gui::theme::mix(p.bg_secondary, p.text, 0.03);
             painter.rect_filled(rail_rect, 0.0, rail_fill);
             painter.rect_filled(side_rect, 0.0, p.bg_secondary);
             painter.rect_filled(main_rect, 0.0, p.bg);
@@ -3104,19 +3102,19 @@ impl Dev {
                 |ui| {
                     ui.set_clip_rect(bar);
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(crate::kit::icon(crate::icons::FOLDER_OPEN, 13.0).color(p.muted));
+                    ui.label(techne_gui::kit::icon(techne_gui::icons::FOLDER_OPEN, 13.0).color(p.muted));
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(short_label(&project, 28))
-                                .font(crate::kit::medium(12.5))
+                                .font(techne_gui::kit::medium(12.5))
                                 .color(p.text),
                         )
                         .truncate(),
                     )
                     .on_hover_text(&project_path);
-                    if crate::kit::icon_button_sized(
+                    if techne_gui::kit::icon_button_sized(
                         ui,
-                        crate::icons::FOLDER_OPEN,
+                        techne_gui::icons::FOLDER_OPEN,
                         "abrir outra pasta do projeto",
                         false,
                         p,
@@ -3132,7 +3130,7 @@ impl Dev {
                         let running = self.running.is_some();
                         if ide_button(
                             ui,
-                            crate::icons::SQUARE,
+                            techne_gui::icons::SQUARE,
                             "parar",
                             IdeBtnStyle::Action,
                             false,
@@ -3146,7 +3144,7 @@ impl Dev {
                         }
                         if ide_button(
                             ui,
-                            crate::icons::PLAY,
+                            techne_gui::icons::PLAY,
                             "rodar",
                             IdeBtnStyle::Action,
                             false,
@@ -3165,7 +3163,7 @@ impl Dev {
                             .is_some_and(|b| b.dirty() || b.external_changed);
                         if ide_button(
                             ui,
-                            crate::icons::SAVE,
+                            techne_gui::icons::SAVE,
                             "salvar",
                             IdeBtnStyle::Action,
                             dirty_active,
@@ -3216,9 +3214,9 @@ impl Dev {
                 |ui| {
                     ui.set_clip_rect(rail_rect);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    if crate::kit::icon_button_sized(
+                    if techne_gui::kit::icon_button_sized(
                         ui,
-                        crate::icons::FILES,
+                        techne_gui::icons::FILES,
                         "explorador de arquivos",
                         !self.code_search.open,
                         p,
@@ -3229,9 +3227,9 @@ impl Dev {
                     {
                         show_search = Some(false);
                     }
-                    if crate::kit::icon_button_sized(
+                    if techne_gui::kit::icon_button_sized(
                         ui,
-                        crate::icons::SEARCH,
+                        techne_gui::icons::SEARCH,
                         "busca global no projeto (⌘⇧F)",
                         self.code_search.open,
                         p,
@@ -3242,9 +3240,9 @@ impl Dev {
                     {
                         show_search = Some(true);
                     }
-                    if crate::kit::icon_button_sized(
+                    if techne_gui::kit::icon_button_sized(
                         ui,
-                        crate::icons::COMMAND,
+                        techne_gui::icons::COMMAND,
                         "terminal integrado (⌘`)",
                         self.ide_panel_open && self.ide_panel == IdePanel::Terminal,
                         p,
@@ -3300,19 +3298,19 @@ impl Dev {
                 |ui| {
                     ui.set_clip_rect(side_rect);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    crate::studios::chrome::panel_head(
+                    techne_gui::chrome::panel_head(
                         ui,
-                        Some(crate::icons::FILES),
+                        Some(techne_gui::icons::FILES),
                         "Explorador",
                         p,
                     );
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.label(crate::kit::icon(crate::icons::FOLDER_OPEN, 11.0).color(p.faint));
+                        ui.label(techne_gui::kit::icon(techne_gui::icons::FOLDER_OPEN, 11.0).color(p.faint));
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(short_label(&project, 24))
-                                    .font(crate::kit::medium(11.5))
+                                    .font(techne_gui::kit::medium(11.5))
                                     .color(p.text),
                             )
                             .truncate(),
@@ -3343,9 +3341,9 @@ impl Dev {
                         {
                             create_file = true;
                         }
-                        if crate::kit::icon_button_sized(
+                        if techne_gui::kit::icon_button_sized(
                             ui,
-                            crate::icons::FILE_PLUS,
+                            techne_gui::icons::FILE_PLUS,
                             "criar arquivo",
                             false,
                             p,
@@ -3379,13 +3377,13 @@ impl Dev {
                                 ui.add_space(18.0);
                                 ui.vertical_centered(|ui| {
                                     ui.label(
-                                        crate::kit::icon(crate::icons::FOLDER_OPEN, 22.0)
+                                        techne_gui::kit::icon(techne_gui::icons::FOLDER_OPEN, 22.0)
                                             .color(p.faint),
                                     );
                                     ui.add_space(4.0);
                                     ui.label(
                                         egui::RichText::new("nenhum arquivo")
-                                            .font(crate::kit::medium(11.5))
+                                            .font(techne_gui::kit::medium(11.5))
                                             .color(p.muted),
                                     );
                                     ui.add_space(2.0);
@@ -3397,7 +3395,7 @@ impl Dev {
                                     ui.add_space(8.0);
                                     if ide_button(
                                         ui,
-                                        crate::icons::FOLDER_OPEN,
+                                        techne_gui::icons::FOLDER_OPEN,
                                         "abrir pasta",
                                         IdeBtnStyle::Secondary,
                                         false,
@@ -3473,9 +3471,9 @@ impl Dev {
                     .layout(egui::Layout::top_down(egui::Align::Center)),
                 |ui| {
                     ui.set_clip_rect(tabs_rect);
-                    if crate::kit::icon_button_sized(
+                    if techne_gui::kit::icon_button_sized(
                         ui,
-                        crate::icons::PLUS,
+                        techne_gui::icons::PLUS,
                         "novo arquivo",
                         false,
                         p,
@@ -3622,12 +3620,12 @@ impl Dev {
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                if crate::kit::quiet(ui, None, "cancelar", p).clicked() {
+                                if techne_gui::kit::quiet(ui, None, "cancelar", p).clicked() {
                                     cancel = true;
                                 }
-                                if crate::kit::quiet(
+                                if techne_gui::kit::quiet(
                                     ui,
-                                    Some(crate::icons::TRASH_2),
+                                    Some(techne_gui::icons::TRASH_2),
                                     "descartar",
                                     p,
                                 )
@@ -3635,7 +3633,7 @@ impl Dev {
                                 {
                                     discard = true;
                                 }
-                                if crate::kit::primary(ui, "salvar e fechar", p).clicked() {
+                                if techne_gui::kit::primary(ui, "salvar e fechar", p).clicked() {
                                     save_close = true;
                                 }
                             },
@@ -3731,9 +3729,9 @@ impl Dev {
                         },
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::kit::quiet(
+                        if techne_gui::kit::quiet(
                             ui,
-                            Some(crate::icons::SAVE),
+                            Some(techne_gui::icons::SAVE),
                             "manter minhas edições",
                             p,
                         )
@@ -3741,9 +3739,9 @@ impl Dev {
                         {
                             keep = true;
                         }
-                        if crate::kit::quiet(
+                        if techne_gui::kit::quiet(
                             ui,
-                            Some(crate::icons::REFRESH_CW),
+                            Some(techne_gui::icons::REFRESH_CW),
                             "recarregar do disco",
                             p,
                         )
@@ -3792,7 +3790,7 @@ impl Dev {
                     .fonts_mut(|f| {
                         f.layout_no_wrap(
                             icon.to_string(),
-                            crate::kit::icon_font(12.0),
+                            techne_gui::kit::icon_font(12.0),
                             p.muted,
                         )
                     });
@@ -3809,8 +3807,8 @@ impl Dev {
                         }
                         let sep = ui.fonts_mut(|f| {
                             f.layout_no_wrap(
-                                crate::icons::CHEVRON_RIGHT.to_string(),
-                                crate::kit::icon_font(9.0),
+                                techne_gui::icons::CHEVRON_RIGHT.to_string(),
+                                techne_gui::kit::icon_font(9.0),
                                 p.faint,
                             )
                         });
@@ -3821,7 +3819,7 @@ impl Dev {
                     let last = i + 1 == parts.len();
                     let color = if last { p.text } else { p.muted };
                     let font = if last {
-                        crate::kit::medium(11.0)
+                        techne_gui::kit::medium(11.0)
                     } else {
                         egui::FontId::proportional(11.0)
                     };
@@ -3857,9 +3855,9 @@ impl Dev {
                     |ui| {
                         ui.set_clip_rect(bc_rect);
                         ui.spacing_mut().item_spacing.x = 3.0;
-                        if crate::kit::icon_button_sized(
+                        if techne_gui::kit::icon_button_sized(
                             ui,
-                            crate::icons::SEARCH,
+                            techne_gui::icons::SEARCH,
                             "buscar no arquivo (⌘F)",
                             self.find_open,
                             p,
@@ -3915,9 +3913,9 @@ impl Dev {
                             );
                         });
                         if !self.folded.is_empty()
-                            && crate::kit::icon_button_sized(
+                            && techne_gui::kit::icon_button_sized(
                                 ui,
-                                crate::icons::CHEVRONS_DOWN,
+                                techne_gui::icons::CHEVRONS_DOWN,
                                 "expandir tudo",
                                 false,
                                 p,
@@ -3988,7 +3986,7 @@ impl Dev {
                                 egui::vec2(field_w, 28.0),
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    crate::kit::search_field(
+                                    techne_gui::kit::search_field(
                                         ui,
                                         &mut self.find_query,
                                         "buscar no arquivo",
@@ -4006,9 +4004,9 @@ impl Dev {
                             .first()
                             .copied();
                         }
-                        if crate::kit::icon_button_sized(
+                        if techne_gui::kit::icon_button_sized(
                             ui,
-                            crate::icons::CHEVRON_UP,
+                            techne_gui::icons::CHEVRON_UP,
                             "anterior",
                             false,
                             p,
@@ -4019,9 +4017,9 @@ impl Dev {
                         {
                             prev = true;
                         }
-                        if crate::kit::icon_button_sized(
+                        if techne_gui::kit::icon_button_sized(
                             ui,
-                            crate::icons::CHEVRON_DOWN,
+                            techne_gui::icons::CHEVRON_DOWN,
                             "próxima",
                             false,
                             p,
@@ -4050,9 +4048,9 @@ impl Dev {
                                 .size(9.5)
                                 .color(p.faint),
                         );
-                        if crate::kit::icon_button_sized(
+                        if techne_gui::kit::icon_button_sized(
                             ui,
-                            crate::icons::X,
+                            techne_gui::icons::X,
                             "fechar busca",
                             false,
                             p,
@@ -4388,14 +4386,14 @@ impl Dev {
                     ui.painter().text(
                         r.center(),
                         egui::Align2::CENTER_CENTER,
-                        crate::icons::CODE,
-                        crate::kit::icon_font(if tight { 17.0 } else { 22.0 }),
+                        techne_gui::icons::CODE,
+                        techne_gui::kit::icon_font(if tight { 17.0 } else { 22.0 }),
                         p.faint,
                     );
                     ui.add_space(if tight { 6.0 } else { 12.0 });
                     ui.label(
                         egui::RichText::new("Nenhum arquivo aberto")
-                            .font(crate::kit::medium(if tight { 13.5 } else { 15.0 }))
+                            .font(techne_gui::kit::medium(if tight { 13.5 } else { 15.0 }))
                             .color(p.text),
                     );
                     if !tight {
@@ -4435,8 +4433,8 @@ impl Dev {
                     row(
                         ui,
                         &[
-                            (crate::icons::SEARCH, "paleta de comandos", IdeBtnStyle::Primary),
-                            (crate::icons::FILE_PLUS, "novo arquivo", IdeBtnStyle::Secondary),
+                            (techne_gui::icons::SEARCH, "paleta de comandos", IdeBtnStyle::Primary),
+                            (techne_gui::icons::FILE_PLUS, "novo arquivo", IdeBtnStyle::Secondary),
                         ],
                         0,
                         &mut empty_action,
@@ -4445,8 +4443,8 @@ impl Dev {
                     row(
                         ui,
                         &[
-                            (crate::icons::FOLDER_OPEN, "abrir pasta", IdeBtnStyle::Secondary),
-                            (crate::icons::SEARCH, "busca global", IdeBtnStyle::Secondary),
+                            (techne_gui::icons::FOLDER_OPEN, "abrir pasta", IdeBtnStyle::Secondary),
+                            (techne_gui::icons::SEARCH, "busca global", IdeBtnStyle::Secondary),
                         ],
                         2,
                         &mut empty_action,
@@ -4539,9 +4537,9 @@ impl Dev {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                if crate::kit::icon_button_sized(
+                                if techne_gui::kit::icon_button_sized(
                                     ui,
-                                    crate::icons::X,
+                                    techne_gui::icons::X,
                                     "fechar painel",
                                     false,
                                     p,
@@ -4555,9 +4553,9 @@ impl Dev {
                                 match self.ide_panel {
                                     IdePanel::Terminal => {
                                         if self.terminal.is_running()
-                                            && crate::kit::icon_button_sized(
+                                            && techne_gui::kit::icon_button_sized(
                                                 ui,
-                                                crate::icons::SQUARE,
+                                                techne_gui::icons::SQUARE,
                                                 "parar terminal",
                                                 false,
                                                 p,
@@ -4568,9 +4566,9 @@ impl Dev {
                                         {
                                             self.terminal.stop();
                                         }
-                                        if crate::kit::icon_button_sized(
+                                        if techne_gui::kit::icon_button_sized(
                                             ui,
-                                            crate::icons::TRASH_2,
+                                            techne_gui::icons::TRASH_2,
                                             "limpar terminal",
                                             false,
                                             p,
@@ -4583,9 +4581,9 @@ impl Dev {
                                         }
                                     }
                                     IdePanel::Output => {
-                                        if crate::kit::icon_button_sized(
+                                        if techne_gui::kit::icon_button_sized(
                                             ui,
-                                            crate::icons::TRASH_2,
+                                            techne_gui::icons::TRASH_2,
                                             "limpar saída",
                                             false,
                                             p,
@@ -4654,7 +4652,7 @@ impl Dev {
                                 }
                                 if ide_button(
                                     ui,
-                                    crate::icons::PLAY,
+                                    techne_gui::icons::PLAY,
                                     "rodar",
                                     IdeBtnStyle::Action,
                                     false,
@@ -5005,29 +5003,29 @@ impl Dev {
             push_entry(&mut entries, Group::Files, glyph, f.clone(), "", Act::Open(f));
         }
         for (glyph, label, keys, act) in [
-            (crate::icons::SAVE, "salvar arquivo", "⌘S", Act::Save),
+            (techne_gui::icons::SAVE, "salvar arquivo", "⌘S", Act::Save),
             (
-                crate::icons::FOLDER_OPEN,
+                techne_gui::icons::FOLDER_OPEN,
                 "abrir pasta do projeto…",
                 "",
                 Act::OpenFolder,
             ),
             (
-                crate::icons::PLAY,
+                techne_gui::icons::PLAY,
                 "rodar comando do projeto",
                 "",
                 Act::Run,
             ),
-            (crate::icons::SQUARE, "parar a execução", "", Act::Stop),
-            (crate::icons::X, "fechar a aba", "⌘W", Act::CloseTab),
+            (techne_gui::icons::SQUARE, "parar a execução", "", Act::Stop),
+            (techne_gui::icons::X, "fechar a aba", "⌘W", Act::CloseTab),
             (
-                crate::icons::SEARCH,
+                techne_gui::icons::SEARCH,
                 "busca global no projeto",
                 "⌘⇧F",
                 Act::Search,
             ),
             (
-                crate::icons::COMMAND,
+                techne_gui::icons::COMMAND,
                 "terminal integrado",
                 "⌘`",
                 Act::Terminal,
@@ -5044,18 +5042,18 @@ impl Dev {
         }
         for (glyph, label, act) in [
             (
-                crate::icons::PUZZLE,
+                techne_gui::icons::PUZZLE,
                 "ir para techne engine",
                 Act::Mode(Mode::Engine),
             ),
             (
-                crate::icons::MAP,
+                techne_gui::icons::MAP,
                 "abrir construtor de cidade",
                 Act::Workspace(EngineWorkspace::Cidade),
             ),
-            (crate::icons::CODE, "ir para a IDE", Act::Mode(Mode::Ide)),
+            (techne_gui::icons::CODE, "ir para a IDE", Act::Mode(Mode::Ide)),
             (
-                crate::icons::COMPONENT,
+                techne_gui::icons::COMPONENT,
                 "ir para techne EDA",
                 Act::Mode(Mode::Pcb),
             ),
@@ -5076,7 +5074,7 @@ impl Dev {
         let mut close = false;
         let mut chosen: Option<Act> = None;
         const IDLE_FILES: usize = 5;
-        crate::kit::scrim(ctx, p);
+        techne_gui::kit::scrim(ctx, p);
         egui::Window::new("comandos")
             .id(egui::Id::unique("dev-palette"))
             .anchor(egui::Align2::CENTER_TOP, [0.0, 46.0])
@@ -5116,7 +5114,7 @@ impl Dev {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(crate::kit::icon(crate::icons::SEARCH, 14.0).color(p.muted));
+                        ui.label(techne_gui::kit::icon(techne_gui::icons::SEARCH, 14.0).color(p.muted));
                         let edit_w = (ui.available_width() - 38.0).max(100.0);
                         let r = ui.add(
                             egui::TextEdit::singleline(&mut self.palette_query)
@@ -5244,7 +5242,7 @@ impl Dev {
                                         let mut job = egui::text::LayoutJob::single_section(
                                             entry.group.title().to_uppercase(),
                                             egui::text::TextFormat {
-                                                font_id: crate::kit::medium(9.0),
+                                                font_id: techne_gui::kit::medium(9.0),
                                                 color: p.faint,
                                                 extra_letter_spacing: 1.2,
                                                 ..Default::default()
@@ -5290,13 +5288,13 @@ impl Dev {
                                     ui.add_space(26.0);
                                     ui.vertical_centered(|ui| {
                                         ui.label(
-                                            crate::kit::icon(crate::icons::SEARCH, 20.0)
+                                            techne_gui::kit::icon(techne_gui::icons::SEARCH, 20.0)
                                                 .color(p.faint),
                                         );
                                         ui.add_space(6.0);
                                         ui.label(
                                             egui::RichText::new("nada encontrado")
-                                                .font(crate::kit::medium(12.0))
+                                                .font(techne_gui::kit::medium(12.0))
                                                 .color(p.muted),
                                         );
                                         ui.add_space(2.0);
@@ -5420,7 +5418,7 @@ impl Dev {
     /// Área **techne engine**: abre na engine de jogo 3D. O construtor de
     /// cidade é uma ferramenta interna (botão «cidade» no editor 3D), não uma
     /// aba/divisão no topo; a volta também é só um botão dentro da ferramenta.
-    fn engine(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<cine::CineAct> {
+    pub fn engine(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) -> Option<cine::CineAct> {
         if self.jogo3d.open_city_tool {
             self.jogo3d.open_city_tool = false;
             self.engine_ws = EngineWorkspace::Cidade;
@@ -5449,181 +5447,7 @@ impl Dev {
     }
 }
 
-impl App {
-    pub(crate) fn dev_ui(&mut self, st: &mut Studio, ui: &mut egui::Ui) -> bool {
-        let p = self.palette;
-        // Closing the window with unsaved buffers asks first. The OS close is
-        // cancelled while the dialog is up; answering "salvar" or "descartar"
-        // sends Close again with nothing dirty, so it goes through.
-        if ui.ctx().input(|i| i.viewport().close_requested())
-            && (st.dev.exit_ask.is_some() || st.dev.has_unsaved_work())
-        {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if st.dev.exit_ask.is_none() {
-                st.dev.exit_ask = Some(ExitAsk::Close);
-            }
-        }
-        let (hdr_title, hdr_sub) = match st.dev.mode {
-            Mode::Pcb => ("techne eda", "esquema, placa, montagem e fabricação"),
-            Mode::Engine => ("techne engine", "mundo 3d, cidade e jogos"),
-            Mode::Ide => ("techne IDE", "código, terminal, busca e LSP"),
-        };
-        let act = header(self, st, ui, hdr_title, hdr_sub);
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else {
-            return true;
-        };
-        if act.back {
-            if st.dev.has_unsaved_work() {
-                st.dev.exit_ask = Some(ExitAsk::Home);
-            } else {
-                st.dev.save(&root);
-                st.kind = crate::studios::Kind::Home;
-                return true;
-            }
-        }
-        if act.notes {
-            if st.dev.has_unsaved_work() {
-                st.dev.exit_ask = Some(ExitAsk::Notes);
-            } else {
-                st.dev.save(&root);
-                return false;
-            }
-        }
-        st.dev.poll_run(ui.ctx());
-        st.dev.pcb_poll(ui.ctx(), &root);
-        let compact = st.dev.mode == Mode::Ide;
-        ui.add_space(if compact { 2.0 } else { 6.0 });
-        let before = st.dev.mode;
-        let before_ws = st.dev.engine_ws;
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            let items = [
-                (crate::icons::PUZZLE, "engine"),
-                (crate::icons::CODE, "IDE"),
-                (crate::icons::COMPONENT, "EDA"),
-            ];
-            if let Some(i) = crate::kit::segmented(ui, &items, st.dev.mode.index(), p) {
-                st.dev.mode = Mode::from_index(i);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(2.0);
-                if st.dev.mode == Mode::Engine {
-                    let label = if st.dev.engine_dock_open {
-                        "ocultar painéis"
-                    } else {
-                        "painéis"
-                    };
-                    if crate::kit::quiet(ui, Some(crate::icons::LAYOUT_GRID), label, p)
-                        .on_hover_text(
-                            "mostrar/ocultar o dock de obras, cofre, notas e atalhos (a tela inteira fica para a Engine)",
-                        )
-                        .clicked()
-                    {
-                        st.dev.engine_dock_open = !st.dev.engine_dock_open;
-                    }
-                    ui.add_space(6.0);
-                }
-                // No IDE o status vive na barra própria do editor; aqui fica só o aviso de pasta antiga.
-                if !(st.dev.mode == Mode::Ide) {
-                    if let Some(s) = &st.dev.status {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(s).size(10.5).color(p.faint))
-                                .truncate(),
-                        );
-                    }
-                }
-                if let Some(notice) = &st.dev.legacy_notice {
-                    if st.dev.mode != Mode::Engine {
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(notice).size(9.5).color(p.faint));
-                    }
-                }
-            });
-        });
-        if st.dev.mode != before || st.dev.engine_ws != before_ws {
-            st.dev.save(&root);
-        }
-        crate::kit::hairline(ui, p);
-        ui.add_space(if compact { 2.0 } else { 4.0 });
-        match st.dev.mode {
-            Mode::Engine => match st.dev.engine(ui, &root, p) {
-                Some(cine::CineAct::OpenInModel(path)) => {
-                    if st.model.dirty {
-                        st.dev.cine.status = "o modelagem tem mudanças não salvas no modelo atual — salve-o antes de abrir outro.".into();
-                    } else {
-                        match st.model.open(&path) {
-                            Ok(()) => {
-                                st.model.rel = path
-                                    .strip_prefix(&root)
-                                    .ok()
-                                    .map(|r| r.to_string_lossy().replace('\\', "/"));
-                                st.visual.tab = crate::studios::visual::Tab::Model;
-                                st.visual.tool = None;
-                                st.kind = crate::studios::Kind::Visual;
-                                st.toast =
-                                    Some(format!("modelo aberto no modelagem: {}", path.display()));
-                            }
-                            Err(e) => {
-                                st.dev.cine.status =
-                                    format!("não consegui abrir o .tmodel no modelagem: {e}")
-                            }
-                        }
-                    }
-                }
-                Some(cine::CineAct::SendToWork(asset)) => {
-                    if st.works.items.is_empty() {
-                        st.dev.cine.status =
-                            "Crie uma obra no techne (hub) para juntar os estúdios.".into();
-                    } else {
-                        st.pending_asset = Some(asset);
-                        st.kind = crate::studios::Kind::Home;
-                    }
-                }
-                None => {}
-            },
-            Mode::Ide => st.dev.codigo(ui, &root, p),
-            Mode::Pcb => st.dev.placa(ui, &root, p),
-        }
-        if st.dev.exit_ask.is_some() {
-            if let Some(answer) = st.dev.exit_dialog(ui.ctx(), p) {
-                let ask = st.dev.exit_ask.take().unwrap_or(ExitAsk::Home);
-                match answer {
-                    AskChoice::Save => {
-                        st.dev.save_buffers(&root);
-                        st.dev.save(&root);
-                        if st.dev.has_unsaved_work() {
-                            st.dev.status = Some(
-                                "não foi possível salvar tudo — há conflito externo ou erro pendente.".into(),
-                            );
-                            return true;
-                        }
-                    }
-                    AskChoice::Discard => {
-                        st.dev.discard_buffers();
-                        st.dev.discard_jogo3d();
-                        st.dev.discard_pcb_changes(&root);
-                    }
-                    AskChoice::Cancel => return true,
-                }
-                match ask {
-                    ExitAsk::Home => {
-                        st.dev.save(&root);
-                        st.kind = crate::studios::Kind::Home;
-                    }
-                    ExitAsk::Notes => {
-                        st.dev.save(&root);
-                        return false;
-                    }
-                    ExitAsk::Close => {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                }
-            }
-        }
-        true
-    }
-}
+
 
 #[derive(Clone, Copy)]
 enum IdeBtnStyle {
@@ -5646,7 +5470,7 @@ fn ide_button_width(ui: &egui::Ui, glyph: &str, label: &str) -> f32 {
     let iw = ui.fonts_mut(|f| {
         f.layout_no_wrap(
             glyph.to_string(),
-            crate::kit::icon_font(12.0),
+            techne_gui::kit::icon_font(12.0),
             egui::Color32::WHITE,
         )
         .size()
@@ -5658,7 +5482,7 @@ fn ide_button_width(ui: &egui::Ui, glyph: &str, label: &str) -> f32 {
         ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 label.to_string(),
-                crate::kit::medium(11.5),
+                techne_gui::kit::medium(11.5),
                 egui::Color32::WHITE,
             )
             .size()
@@ -5693,7 +5517,7 @@ fn ide_button(
     let (fill, stroke, fg, icon_color) = match style {
         IdeBtnStyle::Primary => {
             let fill = if hovered {
-                crate::theme::mix(p.accent_strong, p.on_accent, 0.08)
+                techne_gui::theme::mix(p.accent_strong, p.on_accent, 0.08)
             } else {
                 p.accent_strong
             };
@@ -5738,13 +5562,13 @@ fn ide_button(
     ui.painter()
         .rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
     let icon_g = ui.fonts_mut(|f| {
-        f.layout_no_wrap(glyph.to_string(), crate::kit::icon_font(12.0), icon_color)
+        f.layout_no_wrap(glyph.to_string(), techne_gui::kit::icon_font(12.0), icon_color)
     });
     let label_g = if label.is_empty() {
         None
     } else {
         Some(ui.fonts_mut(|f| {
-            f.layout_no_wrap(label.to_string(), crate::kit::medium(11.5), fg)
+            f.layout_no_wrap(label.to_string(), techne_gui::kit::medium(11.5), fg)
         }))
     };
     let iw = icon_g.size().x;
@@ -5788,8 +5612,8 @@ fn ide_palette_button(ui: &mut egui::Ui, width: f32, p: Palette) -> egui::Respon
     let cy = rect.center().y;
     let icon_g = ui.fonts_mut(|f| {
         f.layout_no_wrap(
-            crate::icons::SEARCH.to_string(),
-            crate::kit::icon_font(12.0),
+            techne_gui::icons::SEARCH.to_string(),
+            techne_gui::kit::icon_font(12.0),
             p.muted,
         )
     });
@@ -5895,11 +5719,11 @@ fn ide_tree_row(
             egui::pos2(x + 5.0, cy),
             egui::Align2::CENTER_CENTER,
             if row.open {
-                crate::icons::CHEVRON_DOWN
+                techne_gui::icons::CHEVRON_DOWN
             } else {
-                crate::icons::CHEVRON_RIGHT
+                techne_gui::icons::CHEVRON_RIGHT
             },
-            crate::kit::icon_font(10.0),
+            techne_gui::kit::icon_font(10.0),
             p.faint,
         );
         x += 15.0;
@@ -5907,11 +5731,11 @@ fn ide_tree_row(
             egui::pos2(x + 6.0, cy),
             egui::Align2::CENTER_CENTER,
             if row.open {
-                crate::icons::FOLDER_OPEN
+                techne_gui::icons::FOLDER_OPEN
             } else {
-                crate::icons::FOLDER
+                techne_gui::icons::FOLDER
             },
-            crate::kit::icon_font(12.5),
+            techne_gui::kit::icon_font(12.5),
             p.muted,
         );
         x += 19.0;
@@ -5920,7 +5744,7 @@ fn ide_tree_row(
             egui::pos2(x + 6.0, cy),
             egui::Align2::CENTER_CENTER,
             file_icon(&row.path),
-            crate::kit::icon_font(12.5),
+            techne_gui::kit::icon_font(12.5),
             if selected { p.accent_strong } else { p.muted },
         );
         x += 19.0;
@@ -5937,7 +5761,7 @@ fn ide_tree_row(
         p.text.gamma_multiply(0.88)
     };
     let font = if selected {
-        crate::kit::medium(11.5)
+        techne_gui::kit::medium(11.5)
     } else {
         egui::FontId::proportional(11.5)
     };
@@ -5967,7 +5791,7 @@ fn ide_tab(
     p: Palette,
 ) -> (egui::Response, egui::Response) {
     let name_font = if active {
-        crate::kit::medium(11.5)
+        techne_gui::kit::medium(11.5)
     } else {
         egui::FontId::proportional(11.5)
     };
@@ -6028,13 +5852,13 @@ fn ide_tab(
         egui::pos2(rect.left() + 17.0, cy),
         egui::Align2::CENTER_CENTER,
         file_icon(rel),
-        crate::kit::icon_font(12.5),
+        techne_gui::kit::icon_font(12.5),
         if active { p.accent_strong } else { p.faint },
     );
     let max_name_w = (rect.width() - 30.0 - reserve_right).max(18.0);
     let color = if active { p.text } else { p.muted };
     let font = if active {
-        crate::kit::medium(11.5)
+        techne_gui::kit::medium(11.5)
     } else {
         egui::FontId::proportional(11.5)
     };
@@ -6059,8 +5883,8 @@ fn ide_tab(
         painter.text(
             close_rect.center(),
             egui::Align2::CENTER_CENTER,
-            crate::icons::X,
-            crate::kit::icon_font(10.5),
+            techne_gui::icons::X,
+            techne_gui::kit::icon_font(10.5),
             if close_resp.hovered() { p.text } else { p.muted },
         );
     }
@@ -6074,7 +5898,7 @@ fn ide_tab(
 
 fn ide_panel_tab(ui: &mut egui::Ui, label: &str, active: bool, p: Palette) -> egui::Response {
     let font = if active {
-        crate::kit::medium(11.0)
+        techne_gui::kit::medium(11.0)
     } else {
         egui::FontId::proportional(11.0)
     };
@@ -6144,7 +5968,7 @@ fn ide_palette_row(
         egui::pos2(rect.left() + 23.0, cy),
         egui::Align2::CENTER_CENTER,
         glyph,
-        crate::kit::icon_font(13.0),
+        techne_gui::kit::icon_font(13.0),
         if selected { p.accent_strong } else { p.muted },
     );
     let rg = ui.fonts_mut(|f| {
@@ -6168,7 +5992,7 @@ fn ide_palette_row(
         p.text.gamma_multiply(0.9)
     };
     let font = if selected {
-        crate::kit::medium(12.0)
+        techne_gui::kit::medium(12.0)
     } else {
         egui::FontId::proportional(12.0)
     };
@@ -6189,12 +6013,12 @@ fn ide_palette_row(
 
 fn file_icon(path: &str) -> &'static str {
     match text::Lang::from_path(path) {
-        Lang::Rust => crate::icons::CODE,
-        Lang::Gd => crate::icons::PUZZLE,
-        Lang::Json => crate::icons::LAYERS,
-        Lang::Toml => crate::icons::SETTINGS,
-        Lang::Markdown => crate::icons::BOOK_OPEN,
-        Lang::Plain => crate::icons::FILE,
+        Lang::Rust => techne_gui::icons::CODE,
+        Lang::Gd => techne_gui::icons::PUZZLE,
+        Lang::Json => techne_gui::icons::LAYERS,
+        Lang::Toml => techne_gui::icons::SETTINGS,
+        Lang::Markdown => techne_gui::icons::BOOK_OPEN,
+        Lang::Plain => techne_gui::icons::FILE,
     }
 }
 
@@ -6215,7 +6039,7 @@ fn glyph_menu(
         w.hovered.weak_bg_fill = p.bg_hover;
         w.active.weak_bg_fill = p.bg_active;
         w.open.weak_bg_fill = p.bg_hover;
-        let r = ui.menu_button(crate::kit::icon(glyph, 14.0).color(p.muted), content);
+        let r = ui.menu_button(techne_gui::kit::icon(glyph, 14.0).color(p.muted), content);
         if !tip.is_empty() {
             r.response.on_hover_text(tip);
         }

@@ -4,9 +4,9 @@
 //! verificação que leva ao problema.
 
 use super::*;
-use crate::icons;
-use crate::kit;
-use crate::studios::chrome;
+use techne_gui::icons;
+use techne_gui::kit;
+use techne_gui::chrome;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use techne_core::eda::checks::CheckSummary;
 use techne_core::eda::{
@@ -680,7 +680,7 @@ fn template_schematic(kind: u8) -> Schematic {
 
 impl Dev {
     /// Entry point called from the dev studio for `Mode::Pcb`.
-    pub(super) fn placa(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
+    pub fn placa(&mut self, ui: &mut egui::Ui, root: &Path, p: Palette) {
         // Legacy keys (`TECHNE_DEV_TAB=biblioteca`/`sim`) open the drawers.
         match self.placa_view {
             PlacaView::Biblioteca => {
@@ -741,7 +741,7 @@ impl Dev {
     }
 
     /// S-expression for the preview, cached by `pcb_rev`.
-    pub(crate) fn preview_board_text(&mut self) -> String {
+    pub fn preview_board_text(&mut self) -> String {
         if self.preview_text_rev != self.pcb_rev {
             self.preview_text = techne_core::eda::kicad::export_pcb(&self.pcb);
             self.preview_text_rev = self.pcb_rev;
@@ -1302,14 +1302,14 @@ impl Dev {
         }
     }
 
-    pub(crate) fn open_pcb_palette(&mut self) {
+    pub fn open_pcb_palette(&mut self) {
         self.pcb_palette_open = true;
         self.pcb_palette_query.clear();
         self.pcb_palette_sel = 0;
     }
 
     /// Abre a pré-visualização real da placa com o estado atual do PCB.
-    pub(crate) fn open_pcb_preview(&mut self) {
+    pub fn open_pcb_preview(&mut self) {
         let text = techne_core::eda::kicad::export_pcb(&self.pcb);
         self.preview_text = text.clone();
         self.preview_text_rev = self.pcb_rev;
@@ -1317,7 +1317,7 @@ impl Dev {
             .open_with_named(&text, 1200, 900, &self.pcb.name);
     }
 
-    pub(crate) fn open_sync(&mut self) {
+    pub fn open_sync(&mut self) {
         let templates = board_lib::template_map(&self.user_library);
         let (next, report) = self.pcb.plan_sync(&self.schematic, &templates);
         if report.is_empty() {
@@ -2868,7 +2868,7 @@ impl Dev {
     }
 
     // ── visualizador Gerber + conferência independente ─────────────────────
-    pub(super) fn open_gerber(&mut self, root: &Path) {
+    pub fn open_gerber(&mut self, root: &Path) {
         let slug = techne_core::techne::slug(&self.pcb.name);
         let dir = root.join("Dev/fabricacao").join(&slug);
         self.gerber_open = true;
@@ -3295,7 +3295,7 @@ impl Dev {
         self.pcb_touch();
     }
 
-    pub(crate) fn go_to_finding(&mut self, e: &DrcError) {
+    pub fn go_to_finding(&mut self, e: &DrcError) {
         self.finding_marker = Some((e.x, e.y, e.text.clone()));
         if e.side == "esquema" {
             self.placa_view = PlacaView::Esquema;
@@ -3544,7 +3544,7 @@ impl Dev {
                 self.wire_start = None;
             }
         }
-        crate::kit::hairline(ui, p);
+        techne_gui::kit::hairline(ui, p);
 
         // body layout
         let full = fill_rect(ui);
@@ -4351,7 +4351,7 @@ impl Dev {
         if prefs_changed {
             self.mark_prefs_dirty();
         }
-        crate::kit::hairline(ui, p);
+        techne_gui::kit::hairline(ui, p);
 
         // body layout
         let full = fill_rect(ui);
@@ -6614,7 +6614,7 @@ impl Dev {
                                 let f = &self.pcb.footprints[*i];
                                 if last_side != Some(*bottom) {
                                     last_side = Some(*bottom);
-                                    crate::kit::section(
+                                    techne_gui::kit::section(
                                         ui,
                                         if *bottom { "verso" } else { "frente" },
                                         p,
@@ -10593,7 +10593,7 @@ mod tests {
     }
 
     fn test_palette() -> Palette {
-        Palette::new(&crate::config::Appearance::default())
+        Palette::new(&techne_gui::config::Appearance::default())
     }
 
     fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -10740,7 +10740,7 @@ mod tests {
         };
         raw.events
             .push(key_event(egui::Key::Escape, egui::Modifiers::NONE));
-        let _ = crate::testutil::run_ui(&ctx, raw, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, raw, |ui| {
             dev.handle_pcb_keys(ui, root, p);
         });
         assert!(
@@ -10767,7 +10767,7 @@ mod tests {
         // Duas passagens para o campo ganhar foco e registrar o filtro de
         // eventos (escape=true) no FocusWidget antes do Esc chegar.
         for _ in 0..2 {
-            let _ = crate::testutil::run_ui(&ctx, raw.clone(), |ui| {
+            let _ = techne_gui::testutil::run_ui(&ctx, raw.clone(), |ui| {
                 ui.memory_mut(|m| m.request_focus(id));
                 ui.put(
                     Rect::from_min_size(Pos2::ZERO, egui::vec2(140.0, 24.0)),
@@ -10779,7 +10779,7 @@ mod tests {
         }
         raw.events
             .push(key_event(egui::Key::Escape, egui::Modifiers::NONE));
-        let _ = crate::testutil::run_ui(&ctx, raw, |ui| {
+        let _ = techne_gui::testutil::run_ui(&ctx, raw, |ui| {
             ui.put(
                 Rect::from_min_size(Pos2::ZERO, egui::vec2(140.0, 24.0)),
                 egui::TextEdit::singleline(&mut text)
@@ -11176,7 +11176,7 @@ mod tests {
         let p = test_palette();
         let ctx = egui::Context::default();
         PALETTE_EVALS.with(|c| c.set(0));
-        let _ = crate::testutil::run_pass(
+        let _ = techne_gui::testutil::run_pass(
             &ctx,
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
