@@ -116,6 +116,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 sed -i '' "s/__VERSION__/$VERSION/g" "$APP/Contents/Info.plist"
+printf '%s\n' "$VERSION" > "$APP/Contents/Resources/anima.version"
 
 ICON_SVG="$ROOT/brand/icon.svg"
 PY="$ROOT/../.work/venv/bin/python"

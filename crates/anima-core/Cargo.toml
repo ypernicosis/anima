@@ -1,6 +1,9 @@
 [package]
 name = "anima-core"
-version.workspace = true
+# Fixo de propósito: o número do release fica em Cargo.toml na raiz e é lido
+# do arquivo `anima.version` do bundle em tempo de execução. Assim um bump de
+# versão não invalida o cache de compilação do techne, que depende deste crate.
+version = "0.2.3"
 edition.workspace = true
 rust-version.workspace = true
 description = "O contrato da suíte anima: modos, descoberta de apps, vault e preferências."

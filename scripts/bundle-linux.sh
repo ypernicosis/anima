@@ -67,6 +67,7 @@ mkdir -p "$DIST/bin" "$DIST/share/applications" \
   "$DIST/share/icons/hicolor/256x256/apps" \
   "$DIST/share/icons/hicolor/512x512/apps" \
   "$DIST/share/anima/systemd" "$DIST/share/doc/anima"
+printf '%s\n' "$VERSION" > "$DIST/share/anima/version"
 
 cp "$ANIMA_BIN" "$DIST/bin/anima"
 cp "$ATELIET_BIN" "$DIST/bin/ateliet"
@@ -129,6 +130,7 @@ install -m 0644 "$HERE/share/icons/hicolor/512x512/apps/ateliet.png" \
 install -m 0644 "$HERE/share/icons/hicolor/512x512/apps/techne.png" \
   "$PREFIX/share/icons/hicolor/512x512/apps/techne.png"
 cp "$HERE"/share/anima/systemd/* "$PREFIX/share/anima/systemd/" 2>/dev/null || true
+install -m 0644 "$HERE/share/anima/version" "$PREFIX/share/anima/version"
 cp "$HERE"/share/doc/anima/* "$PREFIX/share/doc/anima/" 2>/dev/null || true
 command -v update-desktop-database >/dev/null 2>&1 && \
   update-desktop-database "$PREFIX/share/applications" >/dev/null 2>&1 || true

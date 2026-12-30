@@ -24,6 +24,41 @@ pub const GUIDE: [u8; 3] = [0x86, 0xC6, 0xE3];
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Lê a versão do release instalado do arquivo `anima.version` que o bundle
+/// coloca ao lado dos binários (ou em `../Resources/anima.version` no macOS).
+/// Fora de um bundle (desenvolvimento/testes), devolve `None`.
+pub fn installed_version_file() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let mut paths = vec![dir.join("anima.version")];
+    if let Some(parent) = dir.parent() {
+        paths.push(parent.join("Resources").join("anima.version"));
+        paths.push(parent.join("share").join("anima").join("version"));
+    }
+    for p in paths {
+        if let Ok(text) = std::fs::read_to_string(p) {
+            let text = text.trim();
+            if !text.is_empty() {
+                return Some(text.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Versão do release instalado (do bundle) ou, em desenvolvimento, a versão
+/// fixa deste crate. O número do release mora no `Cargo.toml` da raiz e no
+/// arquivo `anima.version` do pacote, para não forçar recompilar o techne a
+/// cada bump de versão.
+pub fn version() -> &'static str {
+    static CACHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            installed_version_file().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+        })
+        .as_str()
+}
+
 /// Nome da pasta de configuração do cofre.
 pub const CONFIG_DIR: &str = ".anima";
 

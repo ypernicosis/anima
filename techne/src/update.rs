@@ -110,7 +110,7 @@ fn suite_step(line: &str) -> Option<String> {
 
 fn check_suite_status() -> Result<Status, String> {
     let dir = signed::manifest_dir();
-    let current = anima_core::VERSION.to_string();
+    let current = anima_core::version().to_string();
     let key = core_update::default_update_key();
     if std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1") {
         let _ = core_update::sync_remote_manifest(&dir, &key, &signed::SshKeygenVerifier);

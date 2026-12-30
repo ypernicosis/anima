@@ -92,34 +92,63 @@ jobs:
           save-if: ${{ false }}
 
       # O checkout dá mtime novo a todo arquivo, então o Cargo acharia que
-      # tudo mudou e recompilaria o workspace inteiro. Devolve mtime antigo
-      # aos arquivos inalterados e mantém mtime atual só nos que mudaram
-      # desde o build cacheado.
+      # tudo mudou e recompilaria o workspace inteiro. O cache guarda o
+      # sha+mtime de cada fonte: arquivos inalterados recuperam o mtime exato
+      # da compilação anterior; os alterados mantêm o mtime novo.
       - name: ajustar mtimes para reutilizar o build cacheado
         if: steps.ver.outputs.exists == 'false' && steps.build-cache.outputs.cache-matched-key != ''
         run: |
-          set -eu
-          MANIFEST=target/.anima-build-files
-          if [ -f "$MANIFEST" ]; then
-            git ls-files -z | xargs -0 touch -t 200001010000
-            git ls-files -s > "$RUNNER_TEMP/current-files"
-            awk 'NR==FNR { old[$4]=$2; next } (!($4 in old) || old[$4] != $2) { print $4 }' "$MANIFEST" "$RUNNER_TEMP/current-files" > "$RUNNER_TEMP/changed-files"
-            while IFS= read -r f; do
-              if [ -n "$f" ] && [ -e "$f" ]; then touch "$f"; fi
-            done < "$RUNNER_TEMP/changed-files"
-            echo "mtimes ajustados pelo manifesto; $(wc -l < "$RUNNER_TEMP/changed-files" | tr -d ' ') arquivo(s) alterado(s)"
-          else
-            PREV=$(git rev-parse HEAD^ 2>/dev/null || true)
-            if [ -n "$PREV" ]; then
-              git ls-files -z | xargs -0 touch -t 200001010000
-              git diff --name-only -z "$PREV" HEAD | while IFS= read -r -d '' f; do
-                if [ -e "$f" ]; then touch "$f"; fi
-              done || true
-              echo "mtimes ajustados pelo commit anterior $PREV"
-            else
-              echo "sem manifesto de arquivos; mantendo mtimes"
-            fi
-          fi
+          python3 - <<'PY'
+          import os, subprocess
+          manifest = "target/.anima-build-files"
+          current = {}
+          out = subprocess.check_output(["git", "ls-files", "-s", "-z"])
+          for raw in out.split(b"\0"):
+              if not raw:
+                  continue
+              meta, path = raw.split(b"\t", 1)
+              current[path.decode()] = meta.split()[1].decode()
+          old = {}
+          has_mtimes = False
+          if os.path.exists(manifest):
+              with open(manifest, encoding="utf-8", errors="ignore") as f:
+                  for line in f:
+                      parts = line.rstrip("\n").split("\t")
+                      if len(parts) == 3:
+                          sha, mt, p = parts
+                          try:
+                              old[p] = (sha, int(mt))
+                              has_mtimes = True
+                          except ValueError:
+                              pass
+                      elif len(parts) >= 2 and " " in parts[0]:
+                          fields = parts[0].split()
+                          if len(fields) >= 2:
+                              old[parts[1]] = (fields[1], None)
+          if has_mtimes:
+              restored = 0
+              for p, (sha, mt) in old.items():
+                  if current.get(p) == sha and os.path.exists(p):
+                      os.utime(p, ns=(mt, mt))
+                      restored += 1
+              print(f"mtimes restaurados: {restored} arquivo(s) inalterado(s)")
+          else:
+              # cache antigo sem mtimes: usa timestamps determinísticos
+              for raw in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0"):
+                  if raw:
+                      p = raw.decode()
+                      if os.path.exists(p):
+                          os.utime(p, (946684800, 946684800))
+              try:
+                  prev = subprocess.check_output(["git", "rev-parse", "HEAD^"], stderr=subprocess.DEVNULL).decode().strip()
+                  diff = subprocess.check_output(["git", "diff", "--name-only", "-z", prev, "HEAD"]).split(b"\0")
+                  for raw in diff:
+                      if raw and os.path.exists(raw.decode()):
+                          os.utime(raw.decode(), None)
+                  print(f"mtimes ajustados pelo commit anterior {prev[:12]}")
+              except Exception:
+                  print("sem manifesto de mtimes; mantendo mtimes atuais")
+          PY
 
       - name: construir o bundle completo da suíte
         if: steps.ver.outputs.exists == 'false'
@@ -134,7 +163,22 @@ jobs:
           file dist/anima.app/Contents/MacOS/anima | grep -q arm64
           file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
           file dist/anima.app/Contents/MacOS/techne | grep -q arm64
-          git ls-files -s > target/.anima-build-files
+          python3 - <<'PY'
+          import os, subprocess
+          out = subprocess.check_output(["git", "ls-files", "-s", "-z"])
+          with open("target/.anima-build-files", "w", encoding="utf-8") as f:
+              for raw in out.split(b"\0"):
+                  if not raw:
+                      continue
+                  meta, path = raw.split(b"\t", 1)
+                  sha = meta.split()[1].decode()
+                  p = path.decode()
+                  try:
+                      mt = os.stat(p).st_mtime_ns
+                  except OSError:
+                      continue
+                  f.write(f"{sha}\t{mt}\t{p}\n")
+          PY
           echo "${GITHUB_SHA:-unknown}" > target/.anima-build-commit
           du -sh target ateliet/target techne/target || true
 

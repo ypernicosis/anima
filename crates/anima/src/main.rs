@@ -17,13 +17,25 @@ use eframe::egui::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
 const INTER_SEMI: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 const DISPLAY: &[u8] = include_bytes!("../assets/fonts/Newsreader-Italic.ttf");
+
+/// Versão do release: lê `anima.version` do bundle instalado; em dev/testes
+/// cai para a versão do pacote `anima` (a mesma do Cargo.toml da raiz).
+fn app_version() -> &'static str {
+    static CACHED: OnceLock<String> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            anima_core::installed_version_file()
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+        })
+        .as_str()
+}
 
 /// Flags que aceitam `--flag=valor` (Postel): viram `--flag valor` antes do
 /// laço de parsing. `--help` e `--version` não mudam.
@@ -74,7 +86,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("anima {}", anima_core::VERSION);
+        println!("anima {}", app_version());
         return Ok(());
     }
     if args.iter().any(|a| a == "--list") {
@@ -475,7 +487,7 @@ fn update_status_cli(cfg: &Config) -> eframe::Result {
             &dir,
             &key,
             &signed::SshKeygenVerifier,
-            anima_core::VERSION,
+            app_version(),
         ) {
             Ok(check) => check,
             Err(e) => {
@@ -486,8 +498,8 @@ fn update_status_cli(cfg: &Config) -> eframe::Result {
     } else {
         update::UpdateCheck {
             available: false,
-            current: anima_core::VERSION.to_string(),
-            latest: anima_core::VERSION.to_string(),
+            current: app_version().to_string(),
+            latest: app_version().to_string(),
             notes: None,
             artifact: None,
             source: "sem manifesto assinado".into(),
@@ -528,12 +540,12 @@ fn print_help() {
          anima --history-clear [--vault <caminho>]  limpa o histórico unificado\n\
          \n\
          atalhos: 1 ateliet · 2 techne · enter abrir · t tema · esc sair",
-        anima_core::VERSION
+        app_version()
     );
 }
 
 fn list() {
-    println!("anima {}", anima_core::VERSION);
+    println!("anima {}", app_version());
     for mode in Mode::ALL {
         let install = discover(mode);
         let state = match install.display_path() {
@@ -2064,7 +2076,7 @@ impl Anima {
         p.text(
             Pos2::new(rect.right() - 36.0, top + 27.0),
             Align2::RIGHT_TOP,
-            format!("v{} · rust · local-first", anima_core::VERSION),
+            format!("v{} · rust · local-first", app_version()),
             FontId::monospace(9.5),
             skin.faint,
         );
