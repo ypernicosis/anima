@@ -13,6 +13,7 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: "1"
+  CARGO_BUILD_JOBS: "4"
 
 concurrency:
   group: release-main
@@ -100,6 +101,7 @@ jobs:
         run: python3 scripts/ci-mtimes.py restore
 
       - name: construir o bundle completo da suíte
+        id: build
         if: steps.ver.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -107,19 +109,26 @@ jobs:
           CARGO_INCREMENTAL: "1"
         run: |
           set -eu
+          set -o pipefail
           export CARGO_INCREMENTAL=1
-          sh scripts/bundle-macos.sh --zip "dist/anima-${VERSION}.zip"
+          sh scripts/bundle-macos.sh --zip "dist/anima-${VERSION}.zip" 2>&1 | tee "$RUNNER_TEMP/build.log"
           file dist/anima.app/Contents/MacOS/anima | grep -q arm64
           file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
           file dist/anima.app/Contents/MacOS/techne | grep -q arm64
-          python3 scripts/ci-prune-target.py
-          python3 scripts/ci-mtimes.py save
-          echo "${GITHUB_SHA:-unknown}" > target/.anima-build-commit
+          if grep -q "Compiling " "$RUNNER_TEMP/build.log"; then
+            echo "compiled=true" >> "$GITHUB_OUTPUT"
+            python3 scripts/ci-prune-target.py
+            python3 scripts/ci-mtimes.py save
+            echo "${GITHUB_SHA:-unknown}" > target/.anima-build-commit
+          else
+            echo "compiled=false" >> "$GITHUB_OUTPUT"
+            echo "nada recompilado; cache mantido como está"
+          fi
           du -sh target ateliet/target techne/target || true
-          du -sh techne/target/*/release/incremental techne/target/*/release/deps || true
+          du -sh techne/target/aarch64-apple-darwin/release/incremental || true
 
       - name: salvar cache do build (target + incremental)
-        if: steps.ver.outputs.exists == 'false'
+        if: steps.ver.outputs.exists == 'false' && steps.build.outputs.compiled == 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:

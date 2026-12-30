@@ -110,7 +110,8 @@ fn suite_step(line: &str) -> Option<String> {
 
 fn check_suite_status() -> Result<Status, String> {
     let dir = signed::manifest_dir();
-    // Lê o anima.version do bundle instalado (ou o fallback de desenvolvimento).
+    // Lê o anima.version do bundle instalado (ou o fallback de desenvolvimento)
+    // para comparar com o manifesto assinado do feed.
     let current = anima_core::version().to_string();
     let key = core_update::default_update_key();
     if std::env::var("ANIMA_UPDATE_OFFLINE").as_deref() != Ok("1") {
