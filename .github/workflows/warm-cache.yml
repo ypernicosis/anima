@@ -1,0 +1,66 @@
+name: warm-cache
+
+# Pré-aquece o cache completo do build (target + incremental) sem publicar
+# release. Serve para semear o cache que o release.yml restaura depois.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    if: github.repository == 'ypernicosis/anima'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: restaurar cache do build (target + incremental)
+        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ateliet/target
+            techne/target
+          key: build-arm64-v1-${{ github.run_id }}
+          restore-keys: |
+            build-arm64-v1-
+
+      # Mantém o id do job como "macos" para casar com a chave do cache de
+      # dependências já existente.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.build-cache.outputs.cache-matched-key == ''
+        with:
+          workspaces: |
+            . -> target
+            ateliet -> target
+            techne -> target
+          add-rust-environment-hash-key: false
+          key: deps-v1-arm64
+          save-if: ${{ false }}
+
+      - name: construir bundle (aquecer cache)
+        env:
+          ANIMA_CARGO_TARGET: aarch64-apple-darwin
+        run: |
+          set -eu
+          export CARGO_INCREMENTAL=1
+          sh scripts/bundle-macos.sh --zip /tmp/anima-warm.zip
+          file dist/anima.app/Contents/MacOS/anima | grep -q arm64
+          file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
+          file dist/anima.app/Contents/MacOS/techne | grep -q arm64
+          du -sh target ateliet/target techne/target || true
+
+      - name: salvar cache do build (target + incremental)
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ateliet/target
+            techne/target
+          key: build-arm64-v1-${{ github.run_id }}

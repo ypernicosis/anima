@@ -56,13 +56,27 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
-      # Cacheia as dependências dos três workspaces (anima, ateliet e techne).
-      # O hash automático de Cargo.toml/Cargo.lock fica desligado porque todo
-      # release sobe a versão do workspace — isso invalidaria o cache inteiro
-      # e forçava ~45 min de compilação a cada mudança. O cargo continua
-      # recompilando o que mudou de fato; o cache guarda só as dependências.
-      - uses: Swatinem/rust-cache@v2
+      # Restaura o target inteiro (dependências + crates do projeto +
+      # incremental) para uma alteração recompilar só o que mudou. É o mesmo
+      # mecanismo de um app incremental no disco, só que salvo no cache do
+      # GitHub entre execuções.
+      - name: restaurar cache do build (target + incremental)
+        id: build-cache
         if: steps.ver.outputs.exists == 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ateliet/target
+            techne/target
+          key: build-arm64-v1-${{ github.run_id }}
+          restore-keys: |
+            build-arm64-v1-
+
+      # Primeiro build (ou cache completo ausente): aproveita o cache antigo
+      # só de dependências para não compilar egui/wgpu/etc do zero.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ver.outputs.exists == 'false' && steps.build-cache.outputs.cache-matched-key == ''
         with:
           workspaces: |
             . -> target
@@ -70,7 +84,7 @@ jobs:
             techne -> target
           add-rust-environment-hash-key: false
           key: deps-v1-arm64
-          cache-on-failure: true
+          save-if: ${{ false }}
 
       - name: construir o bundle completo da suíte
         if: steps.ver.outputs.exists == 'false'
@@ -79,10 +93,23 @@ jobs:
           ANIMA_CARGO_TARGET: aarch64-apple-darwin
         run: |
           set -eu
+          export CARGO_INCREMENTAL=1
           sh scripts/bundle-macos.sh --zip "dist/anima-${VERSION}.zip"
           file dist/anima.app/Contents/MacOS/anima | grep -q arm64
           file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
           file dist/anima.app/Contents/MacOS/techne | grep -q arm64
+          du -sh target ateliet/target techne/target || true
+
+      - name: salvar cache do build (target + incremental)
+        if: steps.ver.outputs.exists == 'false'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ateliet/target
+            techne/target
+          key: build-arm64-v1-${{ github.run_id }}
 
       - name: assinar o manifesto da suíte
         if: steps.ver.outputs.exists == 'false'
