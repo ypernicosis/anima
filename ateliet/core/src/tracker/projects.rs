@@ -144,11 +144,14 @@ pub struct ProjectTask {
     pub stage: Option<String>,
     pub due: Option<NaiveDate>,
     pub priority: Priority,
+    /// Free writing about the task. Stored as indented continuation lines
+    /// under the checklist item, so the project note stays readable Markdown.
+    pub details: String,
 }
 
 impl ProjectTask {
     pub fn new(text: impl Into<String>) -> ProjectTask {
-        ProjectTask { text: text.into().trim().to_string(), done: false, stage: None, due: None, priority: Priority::None }
+        ProjectTask { text: text.into().trim().to_string(), done: false, stage: None, due: None, priority: Priority::None, details: String::new() }
     }
 
     pub fn is_open(&self) -> bool {
@@ -449,6 +452,63 @@ impl Project {
         if let Some(t) = self.tasks.get_mut(index) {
             t.done = !t.done;
         }
+    }
+
+    /// Rename a task keeping its stage, date, priority and details.
+    pub fn set_task_text(&mut self, index: usize, text: &str) {
+        let text = text.trim().replace('\n', " ");
+        if text.is_empty() {
+            return;
+        }
+        if let Some(t) = self.tasks.get_mut(index) {
+            t.text = text;
+        }
+    }
+
+    /// Write the task's own notes. Surrounding lines in the kind of normalized
+    /// LF text the editor produces are kept; trailing blank lines are trimmed.
+    pub fn set_task_details(&mut self, index: usize, details: &str) {
+        if let Some(t) = self.tasks.get_mut(index) {
+            t.details = details.replace("\r\n", "\n").replace('\r', "\n").trim_end().to_string();
+        }
+    }
+
+    fn same_task_stage(a: Option<&str>, b: Option<&str>) -> bool {
+        match (a, b) {
+            (Some(x), Some(y)) => normalize(x) == normalize(y),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// The previous/next task in the same visible group (same stage, or both
+    /// without a stage), skipping tasks of other stages in the checklist.
+    pub fn task_neighbor(&self, index: usize, delta: isize) -> Option<usize> {
+        if delta == 0 {
+            return None;
+        }
+        let current = self.tasks.get(index)?;
+        let step = if delta < 0 { -1 } else { 1 };
+        let mut i = index as isize + step;
+        while i >= 0 && (i as usize) < self.tasks.len() {
+            let j = i as usize;
+            if Self::same_task_stage(current.stage.as_deref(), self.tasks[j].stage.as_deref()) {
+                return Some(j);
+            }
+            i += step;
+        }
+        None
+    }
+
+    pub fn can_move_task(&self, index: usize, delta: isize) -> bool {
+        self.task_neighbor(index, delta).is_some()
+    }
+
+    /// Swap a task with its neighbor in the same group; returns its new index.
+    pub fn move_task(&mut self, index: usize, delta: isize) -> Option<usize> {
+        let other = self.task_neighbor(index, delta)?;
+        self.tasks.swap(index, other);
+        Some(other)
     }
 
     pub fn remove_task(&mut self, index: usize) {
@@ -1081,16 +1141,36 @@ fn parse_tasks(text: &str) -> Vec<ProjectTask> {
     let lines: Vec<&str> = text.lines().collect();
     let Some((head, end)) = section(&lines, &TASK_HEADING) else { return Vec::new() };
     let mut out = Vec::new();
-    for line in &lines[head + 1..end] {
-        let Some(c) = TASK_CHECKBOX.captures(line) else { continue };
+    let mut i = head + 1;
+    while i < end {
+        let line = lines[i];
+        let Some(c) = TASK_CHECKBOX.captures(line) else {
+            i += 1;
+            continue;
+        };
         let raw = c[2].trim();
         let stage = field(raw, &["etapa", "stage", "fase"]);
         let due = field(raw, &["due", "prazo", "data"]).and_then(|v| parse_date(&v)).or_else(|| emoji_date(raw));
         let priority = field(raw, &["prioridade", "priority"]).map(|v| Priority::parse(&v)).unwrap_or_default();
         let text = clean_text(raw);
-        if !text.is_empty() {
-            out.push(ProjectTask { text, done: !c[1].trim().is_empty(), stage, due, priority });
+        // Continuation lines are indented by four spaces (or a tab): free
+        // writing under the task, including blank lines and nested lists.
+        let mut details_lines: Vec<&str> = Vec::new();
+        let mut j = i + 1;
+        while j < end {
+            let l = lines[j];
+            if let Some(rest) = l.strip_prefix("    ").or_else(|| l.strip_prefix('\t')) {
+                details_lines.push(rest.trim_end_matches('\r'));
+                j += 1;
+            } else {
+                break;
+            }
         }
+        let details = details_lines.join("\n").trim_end().to_string();
+        if !text.is_empty() {
+            out.push(ProjectTask { text, done: !c[1].trim().is_empty(), stage, due, priority, details });
+        }
+        i = j;
     }
     out
 }
@@ -1326,6 +1406,11 @@ fn task_block(tasks: &[ProjectTask]) -> String {
         }
         out.push_str(&line);
         out.push('\n');
+        for detail_line in t.details.lines() {
+            out.push_str("    ");
+            out.push_str(detail_line);
+            out.push('\n');
+        }
     }
     out
 }
@@ -1511,7 +1596,7 @@ fn rewrite_list_section(text: &str, heading: &Regex, title: &str, block: &str, c
             if t.is_empty() || t.starts_with('|') || (!keep_lists && is_list_line(l)) {
                 continue;
             }
-            if checklist && CHECKBOX.is_match(l) {
+            if checklist && (CHECKBOX.is_match(l) || l.starts_with("    ") || l.starts_with('\t')) {
                 continue;
             }
             extras.push(l);
@@ -1891,5 +1976,43 @@ mod tests {
         let totals = minutes_by_area(&[a, b], d("2026-12-01"), d("2026-12-03"));
         assert_eq!(totals.get("Música"), Some(&30));
         assert_eq!(totals.get("Jogos"), Some(&45));
+    }
+
+    #[test]
+    fn task_details_rename_and_order_round_trip() {
+        let mut p = Project::new("Rotina/Projetos/Teste.md", "Teste", "Música", d("2026-12-01"));
+        p.add_milestone("Primeira");
+        p.add_milestone("Segunda");
+        p.add_task("A", Some("Primeira"));
+        p.add_task("B", None);
+        p.add_task("C", Some("Primeira"));
+        p.add_task("D", Some("Segunda"));
+        p.set_task_details(0, "linha 1\n\nlinha 3\n- [ ] sub\n");
+        assert_eq!(p.tasks[0].details, "linha 1\n\nlinha 3\n- [ ] sub");
+
+        let text = p.render();
+        assert!(text.contains("- [ ] A [etapa:: Primeira]\n    linha 1\n    \n    linha 3\n    - [ ] sub\n"));
+        let mut again = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        assert_eq!(again.tasks[0].details, "linha 1\n\nlinha 3\n- [ ] sub");
+        assert_eq!(again.tasks.len(), 4);
+
+        again.set_task_text(0, "A renomeada");
+        assert_eq!(again.tasks[0].text, "A renomeada");
+        assert_eq!(again.tasks[0].details, "linha 1\n\nlinha 3\n- [ ] sub");
+
+        // Reordering is per displayed group and carries the details with the task.
+        assert!(again.can_move_task(2, -1));
+        assert!(!again.can_move_task(2, 1), "D is in another stage");
+        assert_eq!(again.move_task(2, -1), Some(0));
+        let names: Vec<&str> = again.tasks.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(names, vec!["C", "B", "A renomeada", "D"]);
+        assert_eq!(again.tasks[2].details, "linha 1\n\nlinha 3\n- [ ] sub");
+        assert_eq!(again.move_task(2, 1), None);
+        assert_eq!(again.move_task(1, 1), None, "only one loose task");
+
+        let text = again.render();
+        let round = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        assert_eq!(round.tasks, again.tasks);
+        assert_eq!(round.render(), text);
     }
 }

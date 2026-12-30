@@ -2013,4 +2013,53 @@ mod tests {
         let focus = t.project_focus(today, 2);
         assert_eq!(focus.first().map(String::as_str), Some("a"));
     }
+
+    #[test]
+    fn tasks_can_be_detailed_renamed_and_reordered_from_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Rotina/Projetos")).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let mut p = Project::new("Rotina/Projetos/Teste.md", "Teste", "Música", today);
+        p.add_milestone("Primeira");
+        std::fs::write(dir.path().join("Rotina/Projetos/Teste.md"), p.render()).unwrap();
+        let vault = crate::vault::Vault::open(dir.path(), egui::Context::default());
+        let mut t = Tracker::default();
+        t.open(&vault);
+        t.open_obra(&vault, "teste");
+        for text in ["cd sheet Andromeda", "cd sheet Percy", "cd sheet Eris"] {
+            t.obra_add_task(&vault, Some("Primeira"), text);
+        }
+
+        // Detalhes: abre o editor da tarefa e o buffer é salvo pelo flush.
+        t.obra_toggle_task_details(&vault, 0);
+        assert_eq!(t.obra.as_ref().unwrap().task_open, Some(0));
+        t.obra.as_mut().unwrap().task_detail = "Estudar as armaduras\n\nUsar referências do Pinterest.".into();
+        let body = t.obra.as_ref().unwrap().task_detail.clone();
+        t.obra_task_details_changed(0, &body);
+        t.flush_obra(&vault);
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        let parsed = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        assert_eq!(parsed.tasks[0].details, "Estudar as armaduras\n\nUsar referências do Pinterest.");
+
+        // Renomear: mantém etapa e detalhes.
+        t.obra_start_task_rename(&vault, 1);
+        t.obra_rename_task(&vault, 1, "cd sheet Percy Jackson");
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        let parsed = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        assert_eq!(parsed.tasks[1].text, "cd sheet Percy Jackson");
+        assert_eq!(parsed.tasks[1].stage.as_deref(), Some("Primeira"));
+
+        // Ordem: sobe a terceira tarefa dentro da mesma etapa; os detalhes vão com a tarefa.
+        assert!(t.obra_move_task(&vault, 2, -1));
+        let text = std::fs::read_to_string(dir.path().join("Rotina/Projetos/Teste.md")).unwrap();
+        let parsed = Project::parse("Rotina/Projetos/Teste.md", &text).unwrap();
+        let names: Vec<&str> = parsed.tasks.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(names, vec!["cd sheet Andromeda", "cd sheet Eris", "cd sheet Percy Jackson"]);
+        assert!(parsed.tasks[0].details.contains("Usar referências do Pinterest."));
+        assert!(!t.obra_move_task(&vault, 0, -1), "a primeira não sobe");
+        assert!(!t.obra_move_task(&vault, 2, 1), "a última não desce");
+
+        t.obra_toggle_task_details(&vault, 0);
+        assert_eq!(t.obra.as_ref().unwrap().task_open, None);
+    }
 }

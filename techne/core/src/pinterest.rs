@@ -110,6 +110,16 @@ pub fn archive_path(data_dir: &Path, source: &str) -> PathBuf {
     data_dir.join("web-archives").join(format!("{name}.sqlite3"))
 }
 
+/// Forget what was downloaded from this address (gallery-dl's sqlite archive
+/// and the native reader's list) so a full backfill re-reads every pin.
+pub fn reset_archive(archive: &Path) {
+    let _ = fs::remove_file(archive);
+    let _ = fs::remove_file(PathBuf::from(format!("{}.native", archive.display())));
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(PathBuf::from(format!("{}{suffix}", archive.display())));
+    }
+}
+
 // ── downloaders ───────────────────────────────────────────────────────────
 
 /// gallery-dl, looked up where Pictogrep looks for it and where Homebrew and
@@ -271,6 +281,22 @@ fn pin_image(pin: &Value, base: &Url) -> Option<(String, String)> {
     (resolved.scheme().starts_with("http") && pictogrep::is_image_name(&format!("x.{ext}"))).then(|| (resolved.to_string(), format!("pinterest:{id}")))
 }
 
+/// How many pins a public board says it has, without downloading anything.
+pub fn board_pin_count(raw: &str) -> Result<usize, String> {
+    let board = validate_url(raw)?;
+    let parts = path_parts(&board);
+    if is_short_host(board.host_str().unwrap_or("")) || parts.len() < 2 || parts[0] == "pin" {
+        return Err("not a board address".into());
+    }
+    let agent = http();
+    let answer = resource(&agent, &board, "BoardResource", json!({ "username": parts[0], "slug": parts[1] }))?
+        .ok_or("board not found")?;
+    answer["resource_response"]["data"]["pin_count"]
+        .as_u64()
+        .map(|n| n as usize)
+        .ok_or_else(|| "board pin count unavailable".into())
+}
+
 /// Every picture of a public board (or the one picture of a pin).
 fn native_list(agent: &ureq::Agent, mut board: Url, limit: usize) -> Result<Vec<(String, String)>, String> {
     let short = is_short_host(board.host_str().unwrap_or(""));
@@ -392,29 +418,108 @@ pub struct Outcome {
     pub added: Vec<PathBuf>,
 }
 
-/// Downloads into a temporary folder, then moves every new picture into the
-/// destination. Whatever arrived before a cancel is still imported.
+/// Where a download stages files before importing: stable under the library
+/// data dir so a crash mid-import leaves the files where the next run finds
+/// them, or a temp folder when there is no archive path to anchor it.
+fn staging_dir(archive: Option<&Path>) -> PathBuf {
+    if let Some(a) = archive {
+        if let (Some(stem), Some(data)) = (a.file_stem(), a.parent().and_then(|p| p.parent())) {
+            return data.join("web-staging").join(stem);
+        }
+    }
+    std::env::temp_dir().join(format!("ateliet-download-{}-{}", std::process::id(), now()))
+}
+
+/// Leftover download folders from older versions or a killed process: their
+/// pictures are recovered into this import and the folders removed. A folder
+/// whose process is still alive is left alone.
+fn legacy_staging(active: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    let Ok(rd) = fs::read_dir(std::env::temp_dir()) else {
+        return (files, dirs);
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        if path == active || !path.is_dir() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix("ateliet-download-") else {
+            continue;
+        };
+        let pid: i32 = rest.split('-').next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        if pid <= 0 || pid == std::process::id() as i32 {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            if alive {
+                continue;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            continue;
+        }
+        let mut found = false;
+        for f in walkdir::WalkDir::new(&path).into_iter().flatten() {
+            if f.file_type().is_file() && pictogrep::is_image_name(&f.file_name().to_string_lossy()) {
+                files.push(f.into_path());
+                found = true;
+            }
+        }
+        if found {
+            dirs.push(path);
+        }
+    }
+    (files, dirs)
+}
+
+/// Downloads into a staging folder, then moves every new picture into the
+/// destination. Whatever arrived before a cancel or an interrupted import is
+/// still kept and recovered, instead of being skipped forever by the archive.
 pub fn run(plan: &Plan, cancel: &AtomicBool, progress: &dyn Fn(&str, usize, usize)) -> Result<Outcome, String> {
-    let tmp = std::env::temp_dir().join(format!("ateliet-download-{}-{}", std::process::id(), Instant::now().elapsed().as_nanos() ^ now() as u128));
-    fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let cleanup = TempDir(tmp.clone());
+    let stage = staging_dir(plan.archive.as_deref());
+    fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+    let cleanup = TempDir(stage.clone());
+    // A full import (limit 0) ignores any old archive: a stale archive from an
+    // interrupted import must not hide pins that never reached the library.
+    if plan.limit == 0 {
+        if let Some(a) = &plan.archive {
+            reset_archive(a);
+        }
+    }
+    let (legacy_files, legacy_dirs) = legacy_staging(&stage);
     let report = |files: usize| progress("downloading", files, 0);
-    let d = Download { url: &plan.source, dir: &tmp, limit: plan.limit, archive: plan.archive.as_deref(), cancel, progress: &report };
+    let d = Download { url: &plan.source, dir: &stage, limit: plan.limit, archive: plan.archive.as_deref(), cancel, progress: &report };
     let downloaded = match gallery_dl() {
         Some(bin) => run_gallery_dl(&bin, &d),
         None => run_native(&d),
     };
-    if let Err(e) = downloaded {
-        if !cancel.load(Ordering::Relaxed) {
-            return Err(e);
-        }
-    }
-    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&tmp).into_iter().flatten().filter(|e| e.file_type().is_file() && pictogrep::is_image_name(&e.file_name().to_string_lossy())).map(|e| e.into_path()).collect();
+    let mut files: Vec<PathBuf> = legacy_files;
+    files.extend(
+        walkdir::WalkDir::new(&stage)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file() && pictogrep::is_image_name(&e.file_name().to_string_lossy()))
+            .map(|e| e.into_path()),
+    );
     files.sort();
     files.truncate(MAX_IMAGES);
-    if files.is_empty() && !plan.allow_empty && !cancel.load(Ordering::Relaxed) {
-        return Err("nothing at that address could be downloaded as a picture".into());
+    let download_err = downloaded.err();
+    if files.is_empty() {
+        if let Some(e) = download_err.as_ref() {
+            if !cancel.load(Ordering::Relaxed) {
+                return Err(e.clone());
+            }
+        }
+        if !plan.allow_empty && !cancel.load(Ordering::Relaxed) {
+            return Err("nothing at that address could be downloaded as a picture".into());
+        }
     }
+    let download_error = download_err.filter(|_| !cancel.load(Ordering::Relaxed));
     let (dir, collection, home) = match &plan.dest {
         Dest::Shared { home, collection } => (home.library(), collection.clone(), Some(home.clone())),
         Dest::Vault { dir } => (dir.clone(), None, None),
@@ -454,6 +559,9 @@ pub fn run(plan: &Plan, cancel: &AtomicBool, progress: &dyn Fn(&str, usize, usiz
         }
         let _ = fs::remove_file(file);
     }
+    for d in legacy_dirs {
+        let _ = fs::remove_dir_all(d);
+    }
     progress("importing", total, total);
     if let Some(h) = &home {
         if let Some(c) = &collection {
@@ -464,6 +572,9 @@ pub fn run(plan: &Plan, cancel: &AtomicBool, progress: &dyn Fn(&str, usize, usiz
         pictogrep::library_changed(h, &batch.added);
     }
     drop(cleanup);
+    if let Some(e) = download_error {
+        return Err(e);
+    }
     Ok(Outcome {
         result: json!({
             "board": plan.name, "sourceUrl": plan.source, "folder": collection.unwrap_or_default(),
@@ -668,5 +779,42 @@ mod tests {
         forget(&dir, "https://pinterest.com/a/b/").unwrap();
         assert!(followed(&dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_archive_apaga_sqlite_e_marcas_do_leitor_nativo() {
+        let d = tempfile::tempdir().unwrap();
+        let archive = d.path().join("web-archives").join("x.sqlite3");
+        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        std::fs::write(&archive, b"db").unwrap();
+        let native = PathBuf::from(format!("{}.native", archive.display()));
+        std::fs::write(&native, b"id\n").unwrap();
+        let wal = PathBuf::from(format!("{}-wal", archive.display()));
+        std::fs::write(&wal, b"w").unwrap();
+        reset_archive(&archive);
+        assert!(!archive.exists());
+        assert!(!native.exists());
+        assert!(!wal.exists());
+    }
+
+    #[test]
+    fn staging_fica_estavel_sob_o_data_dir_e_board_pin_count_recusa_perfil() {
+        let d = tempfile::tempdir().unwrap();
+        let archive = d.path().join("data/web-archives/abc.sqlite3");
+        assert_eq!(staging_dir(Some(&archive)), d.path().join("data/web-staging/abc"));
+        assert!(staging_dir(None).starts_with(std::env::temp_dir()));
+        assert!(board_pin_count("https://pinterest.com/ana").is_err());
+    }
+
+    #[test]
+    fn legacy_staging_recupera_imagens_de_download_orfao() {
+        let dir = std::env::temp_dir().join(format!("ateliet-download-999999-{}", now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = dir.join("x.jpg");
+        std::fs::write(&img, b"x").unwrap();
+        let (files, dirs) = legacy_staging(Path::new("/nonexistent-ativo"));
+        assert!(files.contains(&img), "leftover não foi encontrado");
+        assert!(dirs.contains(&dir), "pasta órfã não foi listada");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

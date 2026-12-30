@@ -173,6 +173,9 @@ A fita primeiro, o digital depois.
 ## Tarefas
 
 - [ ] Reservar o estúdio [etapa:: Gravar as bases] [due:: 2027-01-10]
+    Confirmar o horário com o técnico.
+    Levar os cabos extras.
+- [ ] Afinar o piano
 
 ## Materiais
 
@@ -203,7 +206,10 @@ A fita primeiro, o digital depois.
   da etapa vira um link `[[...]]`; o caderno fica só com as etapas curtas.
 - As **Tarefas** usam `- [ ] texto` com os campos inline `[etapa:: …]`,
   `[due:: AAAA-MM-DD]` e `[prioridade:: alta]`. Elas são da obra, não do
-  arquivo global `Rotina/Tarefas.md`.
+  arquivo global `Rotina/Tarefas.md`. Cada tarefa pode ter **detalhes** em
+  texto livre nas linhas recuadas abaixo dela (quatro espaços); na tela, a
+  seta abre o editor de detalhes, o menu de contexto **Renomear** edita o
+  nome e as setas ↑/↓ (ou o menu) mudam a ordem dentro da mesma etapa.
 - Os **Materiais** são uma lista de `[[notas]]` ou `[links](url)`; o campo
   `[etapa:: …]` pendura o material numa etapa.
 - As **Decisões** são uma tabela `Data | Decisão | Por quê`; as **Questões**

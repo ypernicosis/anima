@@ -202,3 +202,40 @@ botão descontam o botão e o espaçamento da largura; o swatch de cor vazio fic
 neutro em vez de parecer preenchido; as seções abrem com `linhas.clamp(3, 10)`
 (mostrando o bloco de query inteiro até 10 linhas); e a linha de dicas ganhou
 separadores e teclas destacadas.
+
+## d18 — Pinterest: backfill de verdade e recuperação de downloads órfãos
+
+**fato.** a biblioteca compartilhada só mostrava 14 imagens de um quadro com
+1440 pins. O archive do gallery-dl tinha 66 entradas — 13 já na biblioteca e
+53 paradas em `ateliet-download-*` no temp do sistema, de uma importação
+interrompida — e o acompanhamento só baixava a janela dos 20 pins mais novos,
+que o archive já mandava pular. Resultado: atualizar nunca trazia o resto.
+
+**consequência.** uma importação completa (`backfill`/limit 0) ignora o archive
+antigo e baixa o quadro inteiro; o import mora em `data/web-staging/<hash>`
+(estável entre execuções), então arquivos deixados por um fechamento no meio
+do import são importados na próxima tentativa; pastas `ateliet-download-*`
+órfãs de processos mortos são recuperadas para o destino e removidas. No
+acompanhamento, um worker consulta `pin_count` do quadro (sem bloquear a UI):
+se a coleção/pasta tem menos de 80% dos pins (e falta mais de 3), o update
+vira backfill sem archive; senão baixa só os novos. O botão da pasta seguida
+virou `atualizar` visível e o archive/pins de cada fonte continuam
+compatíveis com o Pictogrep.
+
+## d19 — tarefas do Ateliê com detalhes, renomear e reordenar
+
+**fato.** no Ateliê, uma tarefa de projeto era só uma linha `- [ ] texto` e o
+menu de contexto só oferecia removê-la; não havia como escrever sobre ela,
+mudar o nome ou mudar a ordem na etapa.
+
+**consequência.** `ProjectTask` ganhou `details`; o Markdown guarda os detalhes
+como linhas de continuação recuadas por quatro espaços abaixo do item (com
+linhas em branco e listas aninhadas preservadas), e `rewrite_list_section`
+ignora essas continuações ao renderizar de novo para não duplicá-las. No
+Tracker, a linha da tarefa ganhou seta para abrir um editor de detalhes (salvo
+pelo mesmo debounce de 650 ms do brief/caderno), menu de contexto para
+**Renomear tarefa** (edição inline com Enter/Esc) e **Escrever detalhes**, e
+setas ↑/↓ (também no menu) para trocar a tarefa de lugar dentro do mesmo grupo
+de etapa, levando os detalhes junto. Cada ação discreta entra na pilha de
+desfazer do projeto; os índices do editor/renomear são remapeados ao mover ou
+remover.

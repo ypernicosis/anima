@@ -34,6 +34,12 @@ impl Default for PinState {
     }
 }
 
+/// A followed board missing a large part of its pins (more than 20% and at
+/// least four) gets a full backfill instead of only the newest window.
+fn needs_backfill(local: usize, pins: usize) -> bool {
+    local + 3 < pins && local.saturating_mul(5) < pins.saturating_mul(4)
+}
+
 impl ImagesState {
     fn data_dir(&self) -> PathBuf {
         match &self.shared {
@@ -85,6 +91,59 @@ impl ImagesState {
         let ctx = ctx.clone();
         self.pin.seen_end = false;
         std::thread::spawn(move || {
+            let report = |phase: &str, done: usize, total: usize| {
+                downloads.progress(phase, done, total);
+                ctx.request_repaint();
+            };
+            match pinterest::run(&plan, &cancel, &report) {
+                Ok(o) => downloads.finish(Ok(o.result)),
+                Err(e) => downloads.finish(Err(e)),
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn count_images(dir: &Path) -> usize {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut n = 0;
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                n += Self::count_images(&p);
+            } else if p.is_file() && techne_core::images::is_image(&p.to_string_lossy()) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// How many pictures the destination already has on disk.
+    fn local_count(&self, collection: &Option<String>, vault_dir: Option<&Path>) -> usize {
+        match (&self.shared, vault_dir) {
+            (Some(h), _) => match collection {
+                Some(c) => pictogrep::collection_images(h, c).len(),
+                None => Self::count_images(&h.library()),
+            },
+            (None, Some(d)) => Self::count_images(d),
+            _ => 0,
+        }
+    }
+
+    /// A followed board's check: it asks the board how many pins it has in a
+    /// worker (never blocking the UI) and, when the local collection has a
+    /// large backlog, ignores the old archive and backfills everything missing.
+    fn run_followed(&mut self, mut plan: Plan, local: usize, cancel: Arc<std::sync::atomic::AtomicBool>, ctx: &egui::Context) {
+        let downloads = self.pin.downloads.clone();
+        let ctx = ctx.clone();
+        self.pin.seen_end = false;
+        std::thread::spawn(move || {
+            if let Ok(pins) = pinterest::board_pin_count(&plan.source) {
+                if needs_backfill(local, pins) {
+                    plan.limit = 0;
+                }
+            }
             let report = |phase: &str, done: usize, total: usize| {
                 downloads.progress(phase, done, total);
                 ctx.request_repaint();
@@ -149,10 +208,11 @@ impl ImagesState {
             Some(_) => (pictogrep::collection_name(&f.folder.replace('.', " ")).ok(), None),
             None => (None, Some(self.root.join(&f.folder))),
         };
+        let local = self.local_count(&collection, vault_dir.as_deref());
         let cancel = self.pin.downloads.start(&f.name, automatic).ok_or("Já há um download em andamento.")?;
         pinterest::mark_synced(&data, &f.url);
         let plan = self.plan(&source, &f.name, collection, vault_dir, pinterest::FOLLOW_NEWEST, true, true);
-        self.run(plan, cancel, ctx);
+        self.run_followed(plan, local, cancel, ctx);
         Ok(())
     }
 
@@ -292,7 +352,10 @@ impl ImagesState {
                                 if kit::icon_button_sized(ui, icons::X, "Deixar de seguir", false, p, 20.0, 11.0).clicked() {
                                     forget = Some(fl.url.clone());
                                 }
-                                if kit::icon_button_sized(ui, icons::ROTATE_CW, "Ver agora os pins novos", false, p, 20.0, 11.0).clicked() {
+                                if kit::quiet(ui, Some(icons::ROTATE_CW), "atualizar", p)
+                                    .on_hover_text("Traz os pins que faltam e os novos desta pasta")
+                                    .clicked()
+                                {
                                     check = Some(fl.clone());
                                 }
                             });
@@ -345,5 +408,21 @@ impl ImagesState {
         if job.state == "running" {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backlog_grande_dispara_backfill_e_library_completa_nao() {
+        assert!(needs_backfill(14, 1440));
+        assert!(needs_backfill(0, 10));
+        assert!(needs_backfill(700, 1000));
+        assert!(!needs_backfill(1400, 1440));
+        assert!(!needs_backfill(800, 1000));
+        assert!(!needs_backfill(8, 10));
+        assert!(!needs_backfill(0, 0));
     }
 }

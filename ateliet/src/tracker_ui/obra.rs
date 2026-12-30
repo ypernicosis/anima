@@ -61,6 +61,13 @@ pub struct Obra {
     pub link_first: bool,
     pub task_text: String,
     pub task_stage: Option<String>,
+    /// Inline rename of one task: (index in pr.tasks, draft).
+    pub task_rename: Option<(usize, String)>,
+    pub task_rename_focus: bool,
+    /// The task whose details editor is open.
+    pub task_open: Option<usize>,
+    pub task_detail: String,
+    pub task_detail_focus: bool,
     pub decision_date: String,
     pub decision_text: String,
     pub decision_why: String,
@@ -95,6 +102,11 @@ impl Obra {
             link_first: true,
             task_text: String::new(),
             task_stage: None,
+            task_rename: None,
+            task_rename_focus: false,
+            task_open: None,
+            task_detail: String::new(),
+            task_detail_focus: false,
             decision_date: String::new(),
             decision_text: String::new(),
             decision_why: String::new(),
@@ -201,8 +213,19 @@ impl Tracker {
 
     // ── opening sections ───────────────────────────────────────────────────
 
+    fn clear_task_edit(&mut self) {
+        if let Some(o) = &mut self.obra {
+            o.task_rename = None;
+            o.task_rename_focus = false;
+            o.task_open = None;
+            o.task_detail.clear();
+            o.task_detail_focus = false;
+        }
+    }
+
     pub fn obra_home(&mut self, vault: &Vault) {
         self.flush_obra(vault);
+        self.clear_task_edit();
         if let Some(o) = &mut self.obra {
             o.section = Section::Home;
             o.scroll_top = true;
@@ -212,6 +235,7 @@ impl Tracker {
 
     pub fn obra_open_brief(&mut self, vault: &Vault) {
         self.flush_obra(vault);
+        self.clear_task_edit();
         let Some(pr) = self.obra_project().cloned() else { return };
         if let Some(o) = &mut self.obra {
             o.section = Section::Brief;
@@ -224,6 +248,7 @@ impl Tracker {
 
     pub fn obra_open_section(&mut self, vault: &Vault, section: Section) {
         self.flush_obra(vault);
+        self.clear_task_edit();
         if let Some(o) = &mut self.obra {
             o.section = section;
             o.scroll_top = true;
@@ -233,6 +258,7 @@ impl Tracker {
 
     pub fn obra_open_stage(&mut self, vault: &Vault, stage: &str) {
         self.flush_obra(vault);
+        self.clear_task_edit();
         let Some(pr) = self.obra_project().cloned() else { return };
         let Some(m) = pr.milestones.iter().find(|m| model::normalize(&m.text) == model::normalize(stage)).cloned() else { return };
         let mut body = pr.stage_body(&m.text);
@@ -438,6 +464,133 @@ impl Tracker {
             self.projects[i].remove_task(index);
             self.save_project(vault, &id);
         }
+        if let Some(o) = &mut self.obra {
+            if let Some((ri, draft)) = o.task_rename.take() {
+                if ri == index {
+                    o.task_rename_focus = false;
+                } else {
+                    o.task_rename = Some((if ri > index { ri - 1 } else { ri }, draft));
+                }
+            }
+            match o.task_open {
+                Some(x) if x == index => {
+                    o.task_open = None;
+                    o.task_detail.clear();
+                    o.task_detail_focus = false;
+                }
+                Some(x) if x > index => o.task_open = Some(x - 1),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn obra_rename_task(&mut self, vault: &Vault, index: usize, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            if let Some(o) = &mut self.obra {
+                o.task_rename = None;
+                o.task_rename_focus = false;
+            }
+            return;
+        }
+        self.flush_obra(vault);
+        let Some(o) = &self.obra else { return };
+        let id = o.project.clone();
+        let Some(pr) = self.project(&id).cloned() else { return };
+        let Some(current) = pr.tasks.get(index) else { return };
+        if current.text != text {
+            self.push_project_undo(&id);
+            if let Some(i) = self.index_project_ro(&id) {
+                self.projects[i].set_task_text(index, text);
+                self.save_project(vault, &id);
+            }
+            if let Some(o) = &mut self.obra {
+                o.saved_at = Some(Instant::now());
+            }
+        }
+        if let Some(o) = &mut self.obra {
+            o.task_rename = None;
+            o.task_rename_focus = false;
+        }
+    }
+
+    pub fn obra_start_task_rename(&mut self, vault: &Vault, index: usize) {
+        self.flush_obra(vault);
+        let Some(pr) = self.obra_project().cloned() else { return };
+        let Some(task) = pr.tasks.get(index) else { return };
+        if let Some(o) = &mut self.obra {
+            o.task_rename = Some((index, task.text.clone()));
+            o.task_rename_focus = true;
+        }
+    }
+
+    pub fn obra_toggle_task_details(&mut self, vault: &Vault, index: usize) {
+        self.flush_obra(vault);
+        let Some(pr) = self.obra_project().cloned() else { return };
+        let Some(task) = pr.tasks.get(index) else { return };
+        let already = self.obra.as_ref().is_some_and(|o| o.task_open == Some(index));
+        if let Some(o) = &mut self.obra {
+            if already {
+                o.task_open = None;
+                o.task_detail.clear();
+                o.task_detail_focus = false;
+            } else {
+                o.task_open = Some(index);
+                o.task_detail = task.details.clone();
+                o.task_detail_focus = true;
+                o.task_rename = None;
+                o.task_rename_focus = false;
+            }
+        }
+    }
+
+    /// Live edits of the open task's details: in memory now, saved by the
+    /// same 650 ms debounce as the brief and the stage notebook.
+    pub fn obra_task_details_changed(&mut self, index: usize, text: &str) {
+        let Some(o) = &self.obra else { return };
+        let id = o.project.clone();
+        if let Some(i) = self.index_project_ro(&id) {
+            self.projects[i].set_task_details(index, text);
+        }
+        self.touch_project();
+    }
+
+    /// Reorder a task inside its stage group; keeps the details open on the
+    /// same task and pushes one undo snapshot for the move.
+    pub fn obra_move_task(&mut self, vault: &Vault, index: usize, dir: isize) -> bool {
+        self.flush_obra(vault);
+        let Some(o) = &self.obra else { return false };
+        let id = o.project.clone();
+        let Some(i) = self.index_project_ro(&id) else { return false };
+        let Some(target) = self.projects[i].task_neighbor(index, dir) else { return false };
+        self.push_project_undo(&id);
+        let moved = {
+            let Some(i) = self.index_project_ro(&id) else { return false };
+            self.projects[i].move_task(index, dir)
+        };
+        if moved.is_none() {
+            return false;
+        }
+        self.save_project(vault, &id);
+        if let Some(o) = &mut self.obra {
+            o.saved_at = Some(Instant::now());
+            o.task_open = match o.task_open {
+                Some(x) if x == index => Some(target),
+                Some(x) if x == target => Some(index),
+                other => other,
+            };
+            if let Some((ri, draft)) = o.task_rename.take() {
+                let ri = if ri == index {
+                    target
+                } else if ri == target {
+                    index
+                } else {
+                    ri
+                };
+                o.task_rename = Some((ri, draft));
+            }
+        }
+        true
     }
 
     pub fn obra_add_material(&mut self, vault: &Vault, material: Material) {
@@ -1383,8 +1536,9 @@ fn stage_page(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, tod
     if tasks.is_empty() {
         ui.label(RichText::new("Nenhuma tarefa ainda. Uma etapa grande fica menor quando vira uma lista curta.").font(FontId::proportional(10.5)).color(p.muted));
     }
-    for (task_index, task) in &tasks {
-        task_row(t, ui, vault, p, task, *task_index, color);
+    let task_count = tasks.len();
+    for (pos, (task_index, task)) in tasks.iter().enumerate() {
+        task_row(t, ui, vault, p, task, *task_index, color, pos > 0, pos + 1 < task_count);
     }
     let mut task_text = t.obra.as_ref().map(|o| o.task_text.clone()).unwrap_or_default();
     let add = ui.add(egui::TextEdit::singleline(&mut task_text).hint_text("Nova tarefa nesta etapa…").desired_width(f32::INFINITY).margin(egui::Margin::symmetric(9, 5)));
@@ -1471,41 +1625,247 @@ fn stage_page(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, tod
     });
 }
 
-fn task_row(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, task: &ProjectTask, index: usize, color: Color32) {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskRowAct {
+    Toggle,
+    Rename,
+    Details,
+    Up,
+    Down,
+    Remove,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn task_row(
+    t: &mut Tracker,
+    ui: &mut egui::Ui,
+    vault: &Vault,
+    p: Palette,
+    task: &ProjectTask,
+    index: usize,
+    color: Color32,
+    can_up: bool,
+    can_down: bool,
+) {
+    let renaming = t.obra.as_ref().and_then(|o| match &o.task_rename {
+        Some((i, text)) if *i == index => Some(text.clone()),
+        _ => None,
+    });
+    let open = t.obra.as_ref().is_some_and(|o| o.task_open == Some(index));
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
     if ui.rect_contains_pointer(rect) {
         ui.painter().rect_filled(rect, 6.0, p.bg_hover);
     }
-    let c = rect.center() - egui::vec2(rect.width() / 2.0 - 10.0, 0.0);
+    let mut act: Option<TaskRowAct> = None;
+    let cy = rect.center().y;
+    let c = egui::pos2(rect.left() + 12.0, cy);
+    let cb = ui.interact(
+        egui::Rect::from_center_size(c, egui::vec2(22.0, 22.0)),
+        ui.id().with(("obra-task-check", index)),
+        Sense::click(),
+    );
     if task.done {
         ui.painter().circle_filled(c, 7.0, color);
         ui.painter().text(c, Align2::CENTER_CENTER, icons::CHECK, kit::icon_font(8.0), p.on_accent);
     } else {
         ui.painter().circle_stroke(c, 7.0, Stroke::new(1.2_f32, mix(p.border_strong, color, 0.25)));
     }
-    ui.painter().text(egui::pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, &task.text, FontId::proportional(11.0), if task.done { p.faint } else { p.text });
+    if cb.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if cb.clicked() {
+        act = Some(TaskRowAct::Toggle);
+    }
+
+    let right = rect.right() - 4.0;
+    let down_rect = egui::Rect::from_center_size(egui::pos2(right - 10.0, cy), egui::vec2(22.0, 22.0));
+    let up_rect = egui::Rect::from_center_size(egui::pos2(right - 32.0, cy), egui::vec2(22.0, 22.0));
+    let details_rect = egui::Rect::from_center_size(egui::pos2(right - 58.0, cy), egui::vec2(24.0, 24.0));
+    let mut text_right = right - 74.0;
     if let Some(d) = task.due {
-        ui.painter().text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, d.format("%d/%m").to_string(), FontId::proportional(9.0), p.faint);
+        ui.painter().text(egui::pos2(text_right, cy), Align2::RIGHT_CENTER, d.format("%d/%m").to_string(), FontId::proportional(9.0), p.faint);
+        text_right -= 34.0;
     }
     if task.priority != Priority::None {
-        let c = match task.priority {
+        let pc = match task.priority {
             Priority::High => p.error,
             Priority::Medium => Color32::from_rgb(176, 138, 90),
             Priority::Low => p.muted,
             Priority::None => p.faint,
         };
-        let x = if task.due.is_some() { rect.right() - 48.0 } else { rect.right() - 12.0 };
-        ui.painter().circle_filled(egui::pos2(x, rect.center().y), 3.0, c);
+        ui.painter().circle_filled(egui::pos2(text_right - 4.0, cy), 3.0, pc);
+        text_right -= 14.0;
     }
-    if resp.clicked() {
-        t.obra_toggle_task(vault, index);
-    }
-    resp.context_menu(|ui| {
-        if kit::menu_item(ui, icons::TRASH_2, "Remover tarefa", p) {
-            t.obra_remove_task(vault, index);
-            ui.close();
+    let text_x = rect.left() + 24.0;
+    let text_w = (text_right - text_x).max(40.0);
+
+    if let Some(mut draft) = renaming {
+        let edit_rect = egui::Rect::from_min_max(egui::pos2(text_x, rect.top() + 2.0), egui::pos2(text_x + text_w, rect.bottom() - 2.0));
+        let edit = ui.put(
+            edit_rect,
+            egui::TextEdit::singleline(&mut draft)
+                .desired_width(text_w)
+                .margin(egui::Margin::symmetric(5, 2))
+                .font(FontId::proportional(11.0)),
+        );
+        let focus_now = t.obra.as_ref().is_some_and(|o| o.task_rename_focus);
+        if focus_now {
+            edit.request_focus();
+            if let Some(o) = &mut t.obra {
+                o.task_rename_focus = false;
+            }
         }
-    });
+        if edit.changed() {
+            if let Some(o) = &mut t.obra {
+                if let Some((i, d)) = &mut o.task_rename {
+                    if *i == index {
+                        *d = draft.clone();
+                    }
+                }
+            }
+        }
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let lost = edit.lost_focus();
+        if esc {
+            if let Some(o) = &mut t.obra {
+                o.task_rename = None;
+                o.task_rename_focus = false;
+            }
+        } else if (lost || enter) && !draft.trim().is_empty() {
+            t.obra_rename_task(vault, index, &draft);
+        }
+    } else {
+        let text_rect = egui::Rect::from_min_size(egui::pos2(text_x, rect.top()), egui::vec2(text_w, rect.height()));
+        let text_resp = ui.interact(text_rect, ui.id().with(("obra-task-text", index)), Sense::click());
+        let mut job = egui::text::LayoutJob::single_section(
+            task.text.clone(),
+            egui::TextFormat {
+                font_id: FontId::proportional(11.0),
+                color: if task.done { p.faint } else { p.text },
+                ..Default::default()
+            },
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        ui.painter().galley(egui::pos2(text_x, cy - g.size().y / 2.0), g, if task.done { p.faint } else { p.text });
+        if text_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if text_resp.clicked() {
+            act = Some(TaskRowAct::Toggle);
+        }
+        text_resp.context_menu(|ui| {
+            if kit::menu_item(ui, icons::NOTEBOOK_PEN, if open { "Recolher detalhes" } else { "Escrever detalhes" }, p) {
+                act = Some(TaskRowAct::Details);
+                ui.close();
+            }
+            if kit::menu_item(ui, icons::PEN_LINE, "Renomear tarefa", p) {
+                act = Some(TaskRowAct::Rename);
+                ui.close();
+            }
+            if can_up && kit::menu_item(ui, icons::ARROW_UP, "Mover para cima", p) {
+                act = Some(TaskRowAct::Up);
+                ui.close();
+            }
+            if can_down && kit::menu_item(ui, icons::ARROW_DOWN, "Mover para baixo", p) {
+                act = Some(TaskRowAct::Down);
+                ui.close();
+            }
+            ui.separator();
+            if kit::menu_item(ui, icons::TRASH_2, "Remover tarefa", p) {
+                act = Some(TaskRowAct::Remove);
+                ui.close();
+            }
+        });
+    }
+
+    if can_up {
+        if ui
+            .put(up_rect, egui::Button::new(RichText::new(icons::ARROW_UP).font(kit::icon_font(11.5)).color(p.muted)).frame(false))
+            .on_hover_text("Mover para cima")
+            .clicked()
+        {
+            act = Some(TaskRowAct::Up);
+        }
+    }
+    if can_down {
+        if ui
+            .put(down_rect, egui::Button::new(RichText::new(icons::ARROW_DOWN).font(kit::icon_font(11.5)).color(p.muted)).frame(false))
+            .on_hover_text("Mover para baixo")
+            .clicked()
+        {
+            act = Some(TaskRowAct::Down);
+        }
+    }
+    let detail_glyph = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+    let detail_color = if open { p.accent_strong } else if !task.details.is_empty() { p.muted } else { p.faint };
+    let detail_tip = if open { "Recolher detalhes" } else if task.details.is_empty() { "Escrever detalhes" } else { "Ver detalhes" };
+    if ui
+        .put(details_rect, egui::Button::new(RichText::new(detail_glyph).font(kit::icon_font(12.0)).color(detail_color)).frame(false))
+        .on_hover_text(detail_tip)
+        .clicked()
+    {
+        act = Some(TaskRowAct::Details);
+    }
+
+    if open {
+        let want_focus = t.obra.as_ref().is_some_and(|o| o.task_detail_focus);
+        let mut detail = t.obra.as_ref().map(|o| o.task_detail.clone()).unwrap_or_default();
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 4.0).max(120.0));
+                egui::Frame::new()
+                    .fill(p.bg_secondary)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(9, 7))
+                    .show(ui, |ui| {
+                        let rows = detail.lines().count().clamp(3, 10);
+                        let resp = ui.add(
+                            egui::TextEdit::multiline(&mut detail)
+                                .hint_text(RichText::new("Escreva sobre esta tarefa… (markdown)").color(p.faint))
+                                .desired_rows(rows)
+                                .desired_width(f32::INFINITY)
+                                .frame(egui::Frame::NONE)
+                                .margin(egui::Margin::symmetric(2, 1)),
+                        );
+                        if want_focus {
+                            resp.request_focus();
+                        }
+                        changed = resp.changed();
+                    });
+            });
+        });
+        if want_focus {
+            if let Some(o) = &mut t.obra {
+                o.task_detail_focus = false;
+            }
+        }
+        if changed {
+            if let Some(o) = &mut t.obra {
+                o.task_detail = detail.clone();
+            }
+            t.obra_task_details_changed(index, &detail);
+        }
+        ui.add_space(2.0);
+    }
+
+    match act {
+        Some(TaskRowAct::Toggle) => t.obra_toggle_task(vault, index),
+        Some(TaskRowAct::Rename) => t.obra_start_task_rename(vault, index),
+        Some(TaskRowAct::Details) => t.obra_toggle_task_details(vault, index),
+        Some(TaskRowAct::Up) => {
+            let _ = t.obra_move_task(vault, index, -1);
+        }
+        Some(TaskRowAct::Down) => {
+            let _ = t.obra_move_task(vault, index, 1);
+        }
+        Some(TaskRowAct::Remove) => t.obra_remove_task(vault, index),
+        None => {}
+    }
 }
 
 // ── brief ───────────────────────────────────────────────────────────────────
@@ -1623,8 +1983,9 @@ fn tasks_page(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, pr:
         });
         ui.add_space(2.0);
         let color = widgets::color(&pr.color, p.accent);
-        for (index, task) in tasks {
-            task_row(t, ui, vault, p, task, index, color);
+        let count = tasks.len();
+        for (pos, (index, task)) in tasks.into_iter().enumerate() {
+            task_row(t, ui, vault, p, task, index, color, pos > 0, pos + 1 < count);
         }
         ui.add_space(8.0);
     }
@@ -1633,8 +1994,9 @@ fn tasks_page(t: &mut Tracker, ui: &mut egui::Ui, vault: &Vault, p: Palette, pr:
         ui.label(RichText::new("Sem etapa").font(kit::medium(10.5)).color(p.faint));
         ui.add_space(2.0);
         let color = widgets::color(&pr.color, p.accent);
-        for (index, task) in loose {
-            task_row(t, ui, vault, p, task, index, color);
+        let count = loose.len();
+        for (pos, (index, task)) in loose.into_iter().enumerate() {
+            task_row(t, ui, vault, p, task, index, color, pos > 0, pos + 1 < count);
         }
     }
 }
