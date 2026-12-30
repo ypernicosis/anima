@@ -18,7 +18,11 @@ concurrency:
 jobs:
   macos:
     if: github.repository == 'ypernicosis/anima'
-    runs-on: macos-15
+    # O pool arm64 do GitHub está saturado (jobs ficam 15 min na fila e são
+    # cancelados sem runner). O runner Intel aloca na hora; o bundle x64 roda
+    # no Apple Silicon via Rosetta e voltamos para macos-15 quando o pool
+    # arm64 normalizar.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
