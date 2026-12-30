@@ -115,7 +115,7 @@ jobs:
           file dist/anima.app/Contents/MacOS/anima | grep -q arm64
           file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
           file dist/anima.app/Contents/MacOS/techne | grep -q arm64
-          if grep -q "Compiling " "$RUNNER_TEMP/build.log"; then
+          if grep -q "Compiling" "$RUNNER_TEMP/build.log"; then
             echo "compiled=true" >> "$GITHUB_OUTPUT"
             python3 scripts/ci-prune-target.py
             python3 scripts/ci-mtimes.py save
@@ -127,8 +127,12 @@ jobs:
           du -sh target ateliet/target techne/target || true
           du -sh techne/target/aarch64-apple-darwin/release/incremental || true
 
+      # Depois que o cache completo existe, não reenviamos GBs a cada
+      # release: o build só recompila o que mudou e o cache base (com
+      # incremental) continua servindo. Para renovar o cache base, rode o
+      # workflow warm-cache manualmente.
       - name: salvar cache do build (target + incremental)
-        if: steps.ver.outputs.exists == 'false' && steps.build.outputs.compiled == 'true'
+        if: steps.ver.outputs.exists == 'false' && steps.build-cache.outputs.cache-matched-key == ''
         continue-on-error: true
         uses: actions/cache/save@v4
         with:

@@ -67,7 +67,7 @@ jobs:
           file dist/anima.app/Contents/MacOS/anima | grep -q arm64
           file dist/anima.app/Contents/MacOS/ateliet | grep -q arm64
           file dist/anima.app/Contents/MacOS/techne | grep -q arm64
-          if grep -q "Compiling " "$RUNNER_TEMP/build.log"; then
+          if grep -q "Compiling" "$RUNNER_TEMP/build.log"; then
             echo "compiled=true" >> "$GITHUB_OUTPUT"
             python3 scripts/ci-prune-target.py
             python3 scripts/ci-mtimes.py save
